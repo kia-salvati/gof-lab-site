@@ -1,0 +1,1211 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>07-04 Object Pool · GoF Lab</title>
+  <link rel="stylesheet" href="../../assets/style.css">
+  <style>
+    /* page-local: the step badge in a section title, the memory hook, issue numbers, then/now cards */
+    h2 .step { display: inline-block; margin-right: 8px; padding: 1px 9px; border-radius: 99px; font: 700 12px var(--mono); letter-spacing: .06em;
+      text-transform: uppercase; vertical-align: 3px; color: var(--accent); border: 1px solid var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
+    .hook { margin: 18px 0; padding: 16px 20px; border: 1px solid var(--abstract); border-radius: var(--radius); text-align: center;
+      background: color-mix(in srgb, var(--abstract) 8%, var(--bg-raised)); }
+    .hook b { display: block; font-size: 1.25rem; line-height: 1.35; }
+    .hook span { color: var(--text-dim); font-size: 14.5px; }
+    .cd-roles ul { margin: 4px 0 2px; padding-left: 1.15em; }
+    .fields.plain td:first-child { font-family: var(--sans); font-size: 14px; font-weight: 600; }
+    .issue-n { display: inline-block; min-width: 1.7em; margin-right: 6px; padding: 0 6px; border-radius: 6px; text-align: center; font: 700 13px/1.6 var(--mono);
+      color: var(--on-color); background: var(--plumbing); vertical-align: 1px; }
+    .then-now { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); }
+    .then-now > .card { margin: 0; }
+    .card h4 .chip { margin-left: 6px; vertical-align: 1px; }
+  </style>
+  <link rel="manifest" href="../../manifest.webmanifest">
+  <meta name="theme-color" content="#0f1419">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="GoF Lab">
+  <link rel="icon" type="image/svg+xml" href="../../assets/pwa/icon.svg">
+  <link rel="apple-touch-icon" href="../../assets/pwa/apple-touch-icon.png">
+  <link rel="stylesheet" href="../../assets/pwa/pwa.css">
+  <script defer src="../../assets/pwa/pwa.js"></script>
+</head>
+<body>
+<nav class="topbar">
+  <a class="brand" href="../../index.html">GoF Lab</a>
+  <a href="../../index.html#roadmap">Course map</a>
+  <a href="../glossary.html">Glossary</a>
+  <a href="../../index.html#m07">07 Games + modern C++</a>
+  <a href="07-04-object-pool.html">07-04 Object Pool</a>
+</nav>
+
+<main>
+  <span class="lesson-tag">Module 07 · Lesson 04 · ~45 min</span>
+  <h1>Object Pool: allocate once, reuse forever</h1>
+  <p class="lede">A combo attack pops up a floating damage number for every hit; a machine gun fires twenty bullets a second; each lives for a moment. Creating and destroying every one of them on the heap costs time and, over hours of play, can break free memory into pieces too small to use.
+    An <b>object pool</b> allocates a fixed set of objects once and lends them out again and again. Its one real danger is reuse itself: somebody may still be holding the old object when it comes back as a new one.</p>
+
+  <div class="grid lesson-head">
+    <div class="card"><h4>Goals</h4><ul>
+      <li>Draw a pool with its slots and its free list, and follow acquire and release step by step</li>
+      <li>Explain what a pool saves (allocation time, fragmentation) and what it costs (fixed capacity, stale data, stale references)</li>
+      <li>Choose a policy for a full pool</li>
+      <li>Write a pool with generation-checked handles in C++</li>
+      <li>Tell an object pool from a flyweight and from a prototype</li>
+    </ul></div>
+    <div class="card"><h4>Needs</h4><ul>
+      <li><a href="../04-structural/04-06-flyweight.html">04-06</a> Flyweight (shared at once, vs lent one at a time)</li>
+      <li><a href="../03-creational/03-04-prototype.html">03-04</a> Prototype (filling a pooled object from a template)</li>
+      <li><a href="07-02-update-method.html">07-02</a> Update Method (objects that die during an update)</li>
+      <li><a href="07-03-component-ecs.html">07-03</a> Component and ECS (packed arrays, ids that come back)</li>
+    </ul></div>
+    <div class="card"><h4>New words</h4><ul>
+      <li><a href="../glossary.html#object-pool">object pool</a>: a fixed set of reusable objects that are lent out and returned instead of created and destroyed</li>
+      <li><a href="../glossary.html#free-list">free list</a>: a list (often threaded through the unused slots themselves) of the slots ready to hand out</li>
+      <li><a href="../glossary.html#fragmentation">fragmentation</a>: free memory split into pieces too small for the next request</li>
+      <li><a href="../glossary.html#handle-pool">handle</a>: a small value (index + generation) that game code keeps instead of a pointer</li>
+      <li><a href="../glossary.html#generation-handle">generation</a>: a counter per slot, increased on every release, that makes old handles detectably stale</li>
+      <li><a href="../glossary.html#stale-reference">stale reference</a>: a pointer, index or handle to an object that is gone (and maybe replaced)</li>
+    </ul></div>
+  </div>
+
+  <div class="colorkey">
+    <span class="chip c-client">game code (asks the pool)</span>
+    <span class="chip c-abstract">the pool's interface: acquire / release / get</span>
+    <span class="chip c-concrete">the pool's implementation</span>
+    <span class="chip c-message">a call</span>
+    <span class="chip c-instance">a slot in use (a live object)</span>
+    <span class="chip c-plumbing">a free slot, the free list</span>
+    <span class="chip c-creation">the one-time allocation at start-up</span>
+    <span class="chip c-state">generation numbers, handles</span>
+    <span class="chip c-fail">what breaks (only in problem steps)</span>
+  </div>
+  <p class="muted small">Beyond the book: <i>Design Patterns</i> has no Object Pool. This lesson follows Nystrom's chapter "Object Pool" in <i>Game Programming Patterns</i> (sources at the end), in our own words and examples, and adds generation-checked handles, the usual modern answer to stale references.
+    Order: <b>① See it → ② Why → ③ Check it → ④ Do it</b>.</p>
+
+  <!-- ═══════════════════════════════ ① SEE IT -->
+  <h2 id="problem"><span class="step">① See it</span>The problem: thousands of tiny lives on the heap</h2>
+  <p>Our fight lands three hits per tick, and each hit shows a floating damage number (a <b>hit number</b>) for two ticks. Written the obvious way, every hit number is its own heap object: <code>std::make_unique&lt;HitNumber&gt;</code> when it appears, a delete when it fades.
+    Over 1000 ticks that is 3000 allocations and 3000 frees, for a game that never has more than six hit numbers on screen at once.</p>
+  <p class="muted small">Nystrom's chapter motivates the pattern with the particles of a spell; the hit numbers here are our own example.</p>
+  <div id="problem-picture"></div>
+  <div class="grid">
+    <div class="card comp c-fail"><h4>Allocation costs time</h4><p>A general-purpose allocator searches, locks and bookkeeps. In a frame budget of 16 ms, thousands of small allocations show up.</p></div>
+    <div class="card comp c-fail"><h4>Fragmentation</h4><p>Many small blocks freed in random order leave memory full of holes. On a console or phone with no spare memory, a large request can fail although enough is free in total.</p></div>
+    <div class="card comp c-fail"><h4>Unpredictable</h4><p>How long <code>new</code> takes depends on the heap's state. Games care about the worst frame, not the average one.</p></div>
+  </div>
+
+  <h2 id="solution"><span class="step">① See it</span>The solution: a fixed set of slots and a free list</h2>
+  <p>Allocate all the slots you will ever need <b>once</b>, at start-up, in one block. Each slot is either in use or free. The free ones are linked into a <b>free list</b>: <b>acquire</b> takes the head of the list and fills the slot; <b>release</b> puts the slot back at the head.
+    Both are O(1), neither touches the heap, and the memory never moves or splinters. If the list is empty, the pool is full, and the game needs a policy.</p>
+  <div id="pool-scene"></div>
+  <div class="grid">
+    <div class="card comp c-creation"><h4>1. Allocate once</h4><p>All slots in one block, at a moment when a pause doesn't matter (loading a level).</p></div>
+    <div class="card comp c-plumbing"><h4>2. A free list</h4><p>The unused slots link to each other. Taking or returning one changes a pointer or index, nothing else.</p></div>
+    <div class="card comp c-instance"><h4>3. Reset on reuse</h4><p>A slot still holds its last occupant's data. Acquire must set <b>every</b> field again.</p></div>
+  </div>
+
+  <h2 id="analogy"><span class="step">① See it</span>Real-world analogy: a bike-share station</h2>
+  <p>A city doesn't build a new bike for every ride and scrap it at the end. It owns a fixed number of bikes in docks: you take one, ride, and return it to a dock; the next rider gets the same bike.
+    When all docks are empty, you wait or walk: the city chose that limit. And before a bike goes out again, someone should check it: the last rider may have left the seat at the wrong height.</p>
+  <div id="analogy-picture"></div>
+  <div class="table-scroll">
+    <table class="fields plain stack">
+      <tr><th>At the station</th><th>In the code</th><th>Role</th></tr>
+      <tr><td>The bikes the city bought</td><td>the slots, allocated once</td><td><b class="s-creation">pool storage</b></td></tr>
+      <tr><td>The docked bikes</td><td><code>free_</code> / the free list</td><td><b class="s-plumbing">free list</b></td></tr>
+      <tr><td>Taking and returning a bike</td><td><code>acquire()</code>, <code>release()</code></td><td><b class="s-abstract">pool interface</b></td></tr>
+      <tr><td>Adjusting the seat before riding</td><td>setting every field in acquire</td><td><b class="s-instance">re-initialization</b></td></tr>
+      <tr><td>A ride receipt with a ride number</td><td><code>Handle{index, generation}</code></td><td><b class="s-state">handle</b></td></tr>
+    </table>
+  </div>
+  <p class="muted small"><b>Where the analogy stops.</b> A bike is used by one rider at a time, as pooled objects are; it is not shared by many at once. Sharing at once is Flyweight (<a href="#related">related</a>).</p>
+
+  <h2 id="motivation"><span class="step">① See it</span>A hit-number pool, tick by tick</h2>
+  <p>Six slots, numbers that stay two ticks, and bursts of 4, 4, 0 and 3 hits. Watch the free list: it starts in order, then fills from its head with whatever was freed last. In tick 2 the pool is full and two numbers are simply not shown: in a flurry of hits, nobody counts the floating numbers.</p>
+  <pre class="out" data-example="07-04/hit-number-pool">pool of 6 slots, free list: 0 1 2 3 4 5
+tick 1: show 4 -&gt; 0 1 2 3 | faded: none | live 4 | free: 4 5
+tick 2: show 4 -&gt; 4 5 (2 refused: pool full) | faded: 0 1 2 3 | live 2 | free: 3 2 1 0
+tick 3: show 0 -&gt; none | faded: 4 5 | live 0 | free: 5 4 3 2 1 0
+tick 4: show 3 -&gt; 5 4 3 | faded: none | live 3 | free: 2 1 0
+1000 ticks x 3 hits: one heap object per hit number = 3000 allocations; pool = 0 (its 6 slots were made once), refused 0</pre>
+  <p class="muted small">The last line counts allocations of a hit-number object in the same game run for 1000 ticks: one per hit without a pool, none with the pool after start-up. The pool never refused one there: six slots fit three numbers shown for two ticks exactly. The code is in <a href="#sample-code">④ Sample code</a>.</p>
+
+  <h2 id="structure"><span class="step">① See it</span>The structure: a pool, its slots and handles</h2>
+  <p>Our class diagram (ours; the chapter draws none). The numbers are the roles in the list below.</p>
+  <div id="structure-diagram"></div>
+
+  <h3 id="participants">Participants</h3>
+  <ol class="cd-roles" data-for="structure">
+    <li><b>Pool</b> <code>HitNumberPool</code> (example) · <code>Pool&lt;T&gt;</code> (stale-handle example, lab)
+      <ul><li>allocates every slot once; hands out free slots and takes them back; decides what happens when it is full.</li></ul></li>
+    <li><b>Reusable object (slot)</b> <code>HitNumber</code>, <code>Enemy</code> inside a <code>Slot</code>
+      <ul><li>knows nothing about the pool (in our versions); is re-initialized on every acquire.</li></ul></li>
+    <li><b>Free list</b> <code>nextFree_</code> + <code>firstFree_</code> (a side array of next indices, hit-number pool) · <code>free_</code> stack (lab)
+      <ul><li>the slots ready to hand out; LIFO, so the most recently used memory (likely still in cache) goes out first.</li></ul></li>
+    <li><b>Handle</b> (ours, beyond the chapter) <code>Handle{index, generation}</code>
+      <ul><li>what clients keep instead of a pointer; the pool checks its generation on every <code>get</code>.</li></ul></li>
+    <li><b>Client</b> the combat code, the towers
+      <ul><li>acquires, uses through the handle, releases exactly once.</li></ul></li>
+  </ol>
+
+  <h2 id="collaborations"><span class="step">① See it</span>Collaborations: reuse, and the reference that outlived its object</h2>
+  <p>Two towers aim at the same orc. Tower A remembers the orc's <b>slot index</b>; tower B remembers a <b>handle</b>. The orc dies, its slot returns to the pool, and a goblin is spawned into the same slot.</p>
+  <div id="handle-lanes"></div>
+  <pre class="out" data-example="07-04/stale-handle">spawn orc in slot 0 (generation 0)
+orc dies; slot 0 goes back to the pool
+spawn goblin in slot 0 (generation 1)
+tower A (index 0) shoots goblin: wrong target!
+tower B (slot 0, generation 0) finds its target gone and picks a new one
+releasing the orc's handle again changes nothing: goblin still has 10 hp</pre>
+  <p class="muted small">The same thing happens with a raw pointer into a pool: in C++ it still points at valid memory (the slot), so not even AddressSanitizer can tell that it now means a different object.</p>
+
+  <div class="hook" id="hook">
+    <b>Allocate once; lend, take back, lend again.</b>
+    <span>Reset everything on reuse, and never trust an old pointer: keep a handle with a generation.</span>
+  </div>
+
+  <!-- ═══════════════════════════════ ② WHY -->
+  <h2 id="intent"><span class="step">② Why</span>Intent, and when to use it</h2>
+  <div class="callout why">
+    <strong>Intent (our summary)</strong>
+    Make creating and discarding many short-lived objects cheap and predictable, in time <b>and</b> in memory, by lending out objects from a set that is allocated once and taking them back for reuse, instead of allocating and freeing each one.
+  </div>
+  <p class="muted small">Nystrom's intent names two goals (speed and memory) and one means (reuse instead of per-object allocation); ours keeps all three in its own sentence.</p>
+  <div class="grid">
+    <div class="card"><h4>The problem before</h4><p>Effects, bullets and enemies created by the thousand per minute; allocation time in every frame; heaps fragmenting over long sessions on fixed-memory hardware.</p></div>
+    <div class="card"><h4>Why it was built this way</h4><p>If the maximum number alive at once is known, all of them can be allocated up front. A free list makes the bookkeeping O(1) and costs no extra memory when threaded through the unused slots.</p></div>
+    <div class="card"><h4>Also known as</h4><p>A <b>free list allocator</b>, a <b>slab</b> or <b>fixed-size block allocator</b> (the memory side); <b>connection pool</b>, <b>thread pool</b> (the expensive-resource side). Handles with generations: <b>generational indices</b>, slot maps.</p></div>
+  </div>
+
+  <h3 id="applicability">Use it when</h3>
+  <div class="pair">
+    <div class="card"><h4>✅ Any of these is true</h4>
+      <ul>
+        <li>Objects of one kind are <b>created and destroyed often</b>, and you know roughly how many live at once.</li>
+        <li>They are <b>similar in size</b> (one slot size fits all).</li>
+        <li>Allocation is <b>slow or fragments</b> memory on your target (consoles, phones, long sessions).</li>
+        <li>Each object wraps an <b>expensive resource</b> (a connection, a thread, a GPU buffer) that is worth keeping open.</li>
+      </ul></div>
+    <div class="card"><h4 id="not-for">🚫 Not for</h4>
+      <ul>
+        <li><b>Rare or long-lived objects.</b> One boss created once per level gains nothing.</li>
+        <li><b>Small plain objects in Java or JavaScript</b> on the server: a modern garbage collector allocates them very cheaply, and pooled objects living long can make collection slower. Pool expensive things, not every object. <span class="muted small">(General guidance, not measured for this lesson.)</span></li>
+        <li><b>Objects of wildly different sizes.</b> Every slot must fit the largest; use several pools by size, or a general allocator.</li>
+        <li><b>Sharing one object among many users at once.</b> That is Flyweight (04-06); a pool lends each object to one user at a time.</li>
+      </ul></div>
+  </div>
+
+  <h2 id="known-uses"><span class="step">② Why</span>Where it is used</h2>
+  <div class="book-vs"><b>No book; today</b> Epic's Niagara API checked 2026-12-14 (through Epic's search results); other cards say when they are not re-checked.</div>
+  <div class="then-now">
+    <div class="card"><h4>Niagara component pooling <span class="chip c-instance">Unreal</span></h4><p>Spawning a Niagara effect (<code>SpawnSystemAtLocation</code>) takes a <code>PoolingMethod</code> of type <code>ENCPoolMethod</code>: <code>None</code> (create fresh, outside the pool), <code>AutoRelease</code> (taken from the pool and returned when the effect completes) or <code>ManualRelease</code> (taken from the pool; you return it).
+      Epic keeps the pool in <code>UNiagaraComponentPool</code>. <span class="muted small">Epic's public issue tracker lists a report (UE-355672) of pooled particles appearing at the previous effect's location: exactly the "reset on reuse" pitfall. It affected 5.6 and 5.7 and is marked fixed for 5.8. Seen in search results only, not reproduced.</span></p></div>
+    <div class="card"><h4>Actor pools <span class="chip c-instance">Unreal</span></h4><p>Projectiles and enemies are often pooled by deactivating and hiding actors instead of destroying them, because spawning an actor runs its whole lifecycle (<a href="07-02-update-method.html">07-02</a>). <span class="muted small">A common practice in game code and community plugins; we found no single Epic page that prescribes it.</span></p></div>
+    <div class="card"><h4>Thread pools and connection pools <span class="chip c-plumbing">Java</span></h4><p><code>java.util.concurrent.Executors.newFixedThreadPool(n)</code> reuses a fixed set of threads for many tasks; JDBC connection pools keep database connections open between requests. Here the saved cost is not the allocation but the expensive creation of the resource.</p></div>
+    <div class="card"><h4>Allocators <span class="chip c-plumbing">C++</span></h4><p>The C++17 <code>std::pmr</code> memory resources include pooled ones (<code>std::pmr::unsynchronized_pool_resource</code>, <code>synchronized_pool_resource</code>) that keep blocks of fixed sizes for reuse: the pool idea as an allocator under ordinary containers.</p></div>
+  </div>
+
+  <h2 id="consequences"><span class="step">② Why</span>What you get, and what it costs</h2>
+  <div class="grid">
+    <div class="card comp c-concrete"><h4>✅ No allocation during play</h4><p>Acquire and release are O(1) and never call the heap. 3000 allocations become 0 after start-up in our run.</p></div>
+    <div class="card comp c-concrete"><h4>✅ No fragmentation, good locality</h4><p>One block that never moves; live objects sit next to each other in memory (lesson <a href="07-03-component-ecs.html">07-03</a>'s data locality).</p></div>
+    <div class="card comp c-fail"><h4>⚠️ Fixed capacity</h4><p>Too small and it refuses objects; too large and it wastes memory all game long. Size from measurements, per kind of object.</p></div>
+    <div class="card comp c-fail"><h4>⚠️ Old data in new objects</h4><p>A slot is not cleaned by a destructor and constructor. Forget to reset one field and the new object inherits it. Nystrom's tip: in debug builds, overwrite a released slot with a value nobody would mistake for real data, so a stale read stands out.</p></div>
+    <div class="card comp c-fail"><h4>⚠️ References outlive their objects</h4><p>A pointer or index to a released slot silently means the next occupant. Use generation-checked handles.</p></div>
+  </div>
+
+  <h3 id="full-policy">When the pool is full</h3>
+  <p>Nystrom's chapter lists four answers to a full pool. We keep his four, sorted here by what the caller gets back, with our own examples:</p>
+  <div class="grid">
+    <div class="card"><h4>Nothing: refuse</h4><p><code>acquire</code> returns "no slot" and the caller goes on without it. Fine when nobody can count the objects: our tick 2 drops two hit numbers in a flurry of hits.</p></div>
+    <div class="card"><h4>A slot taken from a live object</h4><p>The pool ends the life of the live object that matters least right now and hands its slot over: the bullet hole that has been on the wall longest, the hit number about to fade anyway.</p></div>
+    <div class="card"><h4>A new slot: grow</h4><p>The pool allocates more storage when it runs out (another block of slots). Allocation comes back, but rarely and at a moment you control; you may shrink again later.</p></div>
+    <div class="card"><h4>Always a slot: size for the worst case</h4><p>Measure the most that can be alive at once and make the pool that big, so "full" cannot happen. Needed when a missing object breaks the game (a key a puzzle needs). Our long run: six slots for three hits shown for two ticks.</p></div>
+  </div>
+
+  <h3 id="overuse">🚫 Over-use and pitfalls</h3>
+  <ul>
+    <li><b>Pooling without measuring.</b> Adding a pool where allocation never showed in a profile adds the pitfalls above for nothing.</li>
+    <li><b>Partial reset.</b> Acquire sets the value and position but not the color: a normal hit shows up in the red of the last critical hit. Reset everything, or construct a fresh value into the slot.</li>
+    <li><b>Double release.</b> A bullet that hits two targets in one frame is released twice; the same slot is then handed to two owners. Validate the handle in <code>release</code> (the lab's break-it).</li>
+    <li><b>Keeping references alive.</b> In Java and JavaScript a free slot that still references a big object keeps it from being collected. Clear it on release.</li>
+    <li><b>Hidden global pools.</b> A pool reached through a singleton everywhere has the Singleton's problems (lesson <a href="../03-creational/03-05-singleton.html">03-05</a>). Pass it to the code that spawns.</li>
+  </ul>
+
+  <!-- ═══════════════════════════════ ③ CHECK IT -->
+  <h2 id="check"><span class="step">③ Check it</span>Twelve questions</h2>
+  <p>Ten to choose, two to think through. No score. Every option explains itself after you choose.</p>
+  <div id="pool-quiz"></div>
+
+  <!-- ═══════════════════════════════ ④ DO IT -->
+  <h2 id="how-to-implement"><span class="step">④ Do it</span>How to implement it: 6 steps</h2>
+  <ol class="howto">
+    <li class="c-fail"><b>Measure first</b>
+      <p>Is allocation (or fragmentation, or resource creation) really the cost? Count allocations per frame and look at the worst frames.</p></li>
+    <li class="c-creation"><b>Choose the capacity and allocate once</b>
+      <p>From the measured maximum alive at once, per kind of object. One block, at load time.</p></li>
+    <li class="c-plumbing"><b>Thread a free list</b>
+      <p>Through the free slots themselves (an index or pointer in each, <a href="#impl-1">issue 1</a>) or as a separate stack of indices.</p></li>
+    <li class="c-instance"><b>Acquire resets everything</b>
+      <p>Fill every field (or construct a fresh value into the slot). Who initializes: <a href="#impl-2">issue 2</a>.</p></li>
+    <li class="c-state"><b>Hand out handles, check them</b>
+      <p>Index + generation; release bumps the generation and ignores stale handles; get returns nothing for them. (<a href="#impl-3">issue 3</a>)</p></li>
+    <li class="c-abstract"><b>Decide the full-pool policy</b>
+      <p>Never full, refuse, recycle the least important, or grow. (<a href="#full-policy">when full</a>)</p></li>
+  </ol>
+
+  <h2 id="implementation"><span class="step">④ Do it</span>Four design questions</h2>
+  <p class="muted small">Questions 2 and 4 are the two design decisions of Nystrom's chapter (who initializes a reused object; whether objects know they are pooled), and question 1 discusses his free list kept inside a <code>union</code>. Question 3, the handles, is ours.</p>
+
+  <h3 id="impl-1"><span class="issue-n">1</span>Where does the free list live?</h3>
+  <p>A free slot's data is unused, so the list can live <b>inside</b> it: the slot's memory holds "next free index" while it is free and the object while it is in use. The hit-number pool keeps the next-free index in a separate array of the same size, which is simpler and costs one <code>int</code> per slot.
+    Packing both into the same bytes with a <code>union</code>, as Nystrom does, saves that <code>int</code> (a <code>std::variant&lt;HitNumber, int&gt;</code> would not: it adds its own tag, padded to the alignment, so it is as big as the two separate fields); it is worth it only when slots are tiny and there are millions. The lab uses a separate stack of free indices: clearest to write.</p>
+
+  <h3 id="impl-2"><span class="issue-n">2</span>Who initializes a reused object?</h3>
+  <p><b>The pool</b>: <code>acquire(life)</code> takes the initial values and fills the slot itself, so outside code never sees a half-initialized object; but the pool must offer one acquire per way of initializing. <b>The caller</b>: <code>acquire()</code> returns a slot and the caller fills it; a smaller pool interface, but every caller must remember every field.
+    Our examples take the whole value (<code>acquire(T value)</code>): the pool moves a complete, freshly built value in. A prototype can supply that value: copy a configured template into the slot (Prototype, <a href="../03-creational/03-04-prototype.html">03-04</a>).</p>
+
+  <h3 id="impl-3"><span class="issue-n">3</span>Pointers, indices or handles?</h3>
+  <p>A <b>pointer</b> into the pool is fastest and can't be checked. An <b>index</b> survives the pool's array moving (if it ever grows) but can't be checked either. A <b>handle</b> (index + generation) costs one comparison per access and turns "wrong object" into "no object", which the caller can handle.
+    With a 32-bit generation a slot would have to be reused about four billion times before an old handle could match again by wrapping around.</p>
+
+  <h3 id="impl-4"><span class="issue-n">4</span>Do objects know they are pooled?</h3>
+  <p>If yes, the object can carry its own "in use" flag or derive it from its state (a hit number with <code>ticksLeft == 0</code> is free, as in our hit-number pool; Nystrom's particles do the same with their frame count), and the pool can be its only creator (a private constructor and a <code>friend</code> pool). If no, any type can be pooled: the pool keeps the flags itself, which is what a generic <code>Pool&lt;T&gt;</code> does (our lab).</p>
+
+  <h2 id="sample-code"><span class="step">④ Do it</span>Sample code</h2>
+  <h3 id="code-particle-pool">The hit-number pool</h3>
+  <p>The program behind <a href="#motivation">the tick-by-tick run</a>: a free list of next indices (<code>nextFree_</code>), a refuse-when-full policy, and the 1000-tick count. Java and JavaScript store the hit numbers' data in plain <code>int</code> arrays (<code>int[]</code>, <code>Int32Array</code>): one object per hit number is exactly what the pool avoids.</p>
+  <div class="code-tabs" data-example="07-04/hit-number-pool">
+<pre data-lang="cpp">// Object Pool: a fixed set of slots for floating damage numbers ("hit numbers"), allocated once. A free list links
+// the unused slots, so taking and returning one is O(1) and allocates nothing. When the pool is full, new ones are refused.
+#include &lt;array&gt;
+#include &lt;iostream&gt;
+#include &lt;memory&gt;
+#include &lt;optional&gt;
+#include &lt;string&gt;
+#include &lt;vector&gt;
+
+struct HitNumber {
+    int ticksLeft = 0;          // &gt; 0 while in use
+};
+
+class HitNumberPool {
+public:
+    static constexpr int kCapacity = 6;
+
+    HitNumberPool() {                                     // link every slot into the free list once, at start-up
+        for (int i = 0; i &lt; kCapacity; ++i) nextFree_[static_cast&lt;std::size_t&gt;(i)] = i + 1 &lt; kCapacity ? i + 1 : kNone;
+        firstFree_ = 0;
+    }
+
+    std::optional&lt;int&gt; acquire(int life) {           // O(1): take the head of the free list
+        if (firstFree_ == kNone) return std::nullopt;  // full: this game simply skips the hit number
+        const int slot = firstFree_;
+        firstFree_ = nextFree_[static_cast&lt;std::size_t&gt;(slot)];
+        numbers_[static_cast&lt;std::size_t&gt;(slot)] = HitNumber{life};   // re-initialize EVERYTHING: the slot holds old data
+        ++live_;
+        return slot;
+    }
+
+    void release(int slot) {                          // O(1): push the slot back onto the head
+        nextFree_[static_cast&lt;std::size_t&gt;(slot)] = firstFree_;
+        firstFree_ = slot;
+        --live_;
+    }
+
+    std::string update() {                            // age every live hit number; return the ones that faded
+        std::string faded;
+        for (int slot = 0; slot &lt; kCapacity; ++slot) {
+            HitNumber&amp; number = numbers_[static_cast&lt;std::size_t&gt;(slot)];
+            if (number.ticksLeft == 0) continue;
+            if (--number.ticksLeft == 0) {
+                release(slot);
+                faded += ' ' + std::to_string(slot);
+            }
+        }
+        return faded;
+    }
+
+    std::string freeList() const {
+        std::string text;
+        for (int slot = firstFree_; slot != kNone; slot = nextFree_[static_cast&lt;std::size_t&gt;(slot)]) text += ' ' + std::to_string(slot);
+        return text.empty() ? " (empty)" : text;
+    }
+    int live() const { return live_; }
+
+private:
+    static constexpr int kNone = -1;
+    std::array&lt;HitNumber, kCapacity&gt; numbers_{};
+    std::array&lt;int, kCapacity&gt; nextFree_{};
+    int firstFree_ = kNone;
+    int live_ = 0;
+};
+
+// The version without a pool: every hit number is its own heap object, created and destroyed one by one.
+class HeapHitNumbers {
+public:
+    void show(int life) {
+        numbers_.push_back(std::make_unique&lt;HitNumber&gt;(HitNumber{life}));
+        ++allocations_;
+    }
+    void update() {
+        for (auto&amp; number : numbers_) --number-&gt;ticksLeft;
+        std::erase_if(numbers_, [](const auto&amp; number) { return number-&gt;ticksLeft == 0; });   // each erase frees one
+    }
+    int allocations() const { return allocations_; }
+private:
+    std::vector&lt;std::unique_ptr&lt;HitNumber&gt;&gt; numbers_;
+    int allocations_ = 0;
+};
+
+int main() {
+    HitNumberPool pool;
+    std::cout &lt;&lt; "pool of " &lt;&lt; HitNumberPool::kCapacity &lt;&lt; " slots, free list:" &lt;&lt; pool.freeList() &lt;&lt; '\n';
+    const int burst[] = {4, 4, 0, 3};
+    for (int tick = 1; tick &lt;= 4; ++tick) {
+        std::string taken;
+        int refused = 0;
+        for (int i = 0; i &lt; burst[tick - 1]; ++i) {
+            if (const std::optional&lt;int&gt; slot = pool.acquire(2)) taken += ' ' + std::to_string(*slot);
+            else ++refused;
+        }
+        std::cout &lt;&lt; "tick " &lt;&lt; tick &lt;&lt; ": show " &lt;&lt; burst[tick - 1] &lt;&lt; " -&gt;" &lt;&lt; (taken.empty() ? " none" : taken);
+        if (refused &gt; 0) std::cout &lt;&lt; " (" &lt;&lt; refused &lt;&lt; " refused: pool full)";
+        const std::string faded = pool.update();
+        std::cout &lt;&lt; " | faded:" &lt;&lt; (faded.empty() ? " none" : faded) &lt;&lt; " | live " &lt;&lt; pool.live() &lt;&lt; " | free:" &lt;&lt; pool.freeList() &lt;&lt; '\n';
+    }
+
+    // The same game for 1000 ticks, 3 hits per tick, each number shown 2 ticks: how often does each version allocate one?
+    HeapHitNumbers heap;
+    HitNumberPool longRun;
+    int refusedInLongRun = 0;
+    for (int tick = 0; tick &lt; 1000; ++tick) {
+        for (int i = 0; i &lt; 3; ++i) {
+            heap.show(2);
+            if (!longRun.acquire(2)) ++refusedInLongRun;
+        }
+        heap.update();
+        longRun.update();
+    }
+    std::cout &lt;&lt; "1000 ticks x 3 hits: one heap object per hit number = " &lt;&lt; heap.allocations()
+              &lt;&lt; " allocations; pool = 0 (its 6 slots were made once), refused " &lt;&lt; refusedInLongRun &lt;&lt; '\n';
+}</pre>
+<pre data-lang="java">// Object Pool: a fixed set of slots for floating damage numbers ("hit numbers"), allocated once. A free list links
+// the unused slots, so taking and returning one is O(1) and allocates nothing. When the pool is full, new ones are refused.
+import java.util.ArrayList;
+import java.util.List;
+import java.util.OptionalInt;
+
+public final class Main {
+    static final class HitNumber {
+        int ticksLeft = 0;                             // &gt; 0 while in use
+
+        HitNumber(int ticksLeft) { this.ticksLeft = ticksLeft; }
+    }
+
+    static final class HitNumberPool {
+        static final int CAPACITY = 6;
+        private static final int NONE = -1;
+        private final int[] ticksLeft = new int[CAPACITY];   // the hit numbers' data, packed (no object per number)
+        private final int[] nextFree = new int[CAPACITY];
+        private int firstFree;
+        private int live = 0;
+
+        HitNumberPool() {                                  // link every slot into the free list once, at start-up
+            for (int i = 0; i &lt; CAPACITY; i++) nextFree[i] = i + 1 &lt; CAPACITY ? i + 1 : NONE;
+            firstFree = 0;
+        }
+
+        OptionalInt acquire(int life) {                // O(1): take the head of the free list
+            if (firstFree == NONE) return OptionalInt.empty();   // full: this game simply skips the hit number
+            int slot = firstFree;
+            firstFree = nextFree[slot];
+            ticksLeft[slot] = life;                    // re-initialize EVERYTHING: the slot holds old data
+            live++;
+            return OptionalInt.of(slot);
+        }
+
+        void release(int slot) {                       // O(1): push the slot back onto the head
+            nextFree[slot] = firstFree;
+            firstFree = slot;
+            live--;
+        }
+
+        String update() {                              // age every live hit number; return the ones that faded
+            StringBuilder faded = new StringBuilder();
+            for (int slot = 0; slot &lt; CAPACITY; slot++) {
+                if (ticksLeft[slot] == 0) continue;
+                if (--ticksLeft[slot] == 0) {
+                    release(slot);
+                    faded.append(' ').append(slot);
+                }
+            }
+            return faded.toString();
+        }
+
+        String freeList() {
+            StringBuilder text = new StringBuilder();
+            for (int slot = firstFree; slot != NONE; slot = nextFree[slot]) text.append(' ').append(slot);
+            return text.isEmpty() ? " (empty)" : text.toString();
+        }
+
+        int live() { return live; }
+    }
+
+    // The version without a pool: every hit number is its own heap object, created and dropped one by one.
+    static final class HeapHitNumbers {
+        private final List&lt;HitNumber&gt; numbers = new ArrayList&lt;&gt;();
+        private int allocations = 0;
+
+        void show(int life) {
+            numbers.add(new HitNumber(life));
+            allocations++;
+        }
+
+        void update() {
+            for (HitNumber number : numbers) number.ticksLeft--;
+            numbers.removeIf(number -&gt; number.ticksLeft == 0);   // garbage for the collector
+        }
+
+        int allocations() { return allocations; }
+    }
+
+    public static void main(String[] args) {
+        HitNumberPool pool = new HitNumberPool();
+        System.out.println("pool of " + HitNumberPool.CAPACITY + " slots, free list:" + pool.freeList());
+        int[] burst = {4, 4, 0, 3};
+        for (int tick = 1; tick &lt;= 4; tick++) {
+            StringBuilder taken = new StringBuilder();
+            int refused = 0;
+            for (int i = 0; i &lt; burst[tick - 1]; i++) {
+                OptionalInt slot = pool.acquire(2);
+                if (slot.isPresent()) taken.append(' ').append(slot.getAsInt());
+                else refused++;
+            }
+            StringBuilder line = new StringBuilder("tick " + tick + ": show " + burst[tick - 1] + " -&gt;" + (taken.isEmpty() ? " none" : taken));
+            if (refused &gt; 0) line.append(" (").append(refused).append(" refused: pool full)");
+            String faded = pool.update();
+            line.append(" | faded:").append(faded.isEmpty() ? " none" : faded).append(" | live ").append(pool.live()).append(" | free:").append(pool.freeList());
+            System.out.println(line);
+        }
+
+        // The same game for 1000 ticks, 3 hits per tick, each number shown 2 ticks: how often does each version allocate one?
+        HeapHitNumbers heap = new HeapHitNumbers();
+        HitNumberPool longRun = new HitNumberPool();
+        int refusedInLongRun = 0;
+        for (int tick = 0; tick &lt; 1000; tick++) {
+            for (int i = 0; i &lt; 3; i++) {
+                heap.show(2);
+                if (longRun.acquire(2).isEmpty()) refusedInLongRun++;
+            }
+            heap.update();
+            longRun.update();
+        }
+        System.out.println("1000 ticks x 3 hits: one heap object per hit number = " + heap.allocations()
+                + " allocations; pool = 0 (its 6 slots were made once), refused " + refusedInLongRun);
+    }
+}</pre>
+<pre data-lang="js">// Object Pool: a fixed set of slots for floating damage numbers ("hit numbers"), allocated once. A free list links
+// the unused slots, so taking and returning one is O(1) and allocates nothing. When the pool is full, new ones are refused.
+const NONE = -1;
+
+class HitNumberPool {
+  static CAPACITY = 6;
+  #ticksLeft = new Int32Array(HitNumberPool.CAPACITY);   // the hit numbers' data, packed (no object per number)
+  #nextFree = new Int32Array(HitNumberPool.CAPACITY);
+  #firstFree = 0;
+  #live = 0;
+
+  constructor() {                                    // link every slot into the free list once, at start-up
+    for (let i = 0; i &lt; HitNumberPool.CAPACITY; i++) this.#nextFree[i] = i + 1 &lt; HitNumberPool.CAPACITY ? i + 1 : NONE;
+  }
+
+  acquire(life) {                                    // O(1): take the head of the free list
+    if (this.#firstFree === NONE) return null;       // full: this game simply skips the hit number
+    const slot = this.#firstFree;
+    this.#firstFree = this.#nextFree[slot];
+    this.#ticksLeft[slot] = life;                    // re-initialize EVERYTHING: the slot holds old data
+    this.#live++;
+    return slot;
+  }
+
+  release(slot) {                                    // O(1): push the slot back onto the head
+    this.#nextFree[slot] = this.#firstFree;
+    this.#firstFree = slot;
+    this.#live--;
+  }
+
+  update() {                                         // age every live hit number; return the ones that faded
+    let faded = "";
+    for (let slot = 0; slot &lt; HitNumberPool.CAPACITY; slot++) {
+      if (this.#ticksLeft[slot] === 0) continue;
+      if (--this.#ticksLeft[slot] === 0) {
+        this.release(slot);
+        faded += ` ${slot}`;
+      }
+    }
+    return faded;
+  }
+
+  freeList() {
+    let text = "";
+    for (let slot = this.#firstFree; slot !== NONE; slot = this.#nextFree[slot]) text += ` ${slot}`;
+    return text === "" ? " (empty)" : text;
+  }
+  get live() { return this.#live; }
+}
+
+// The version without a pool: every hit number is its own heap object, created and dropped one by one.
+class HeapHitNumbers {
+  #numbers = [];
+  allocations = 0;
+  show(life) { this.#numbers.push({ ticksLeft: life }); this.allocations++; }
+  update() {
+    for (const number of this.#numbers) number.ticksLeft--;
+    this.#numbers = this.#numbers.filter((number) =&gt; number.ticksLeft &gt; 0);   // garbage for the collector
+  }
+}
+
+const pool = new HitNumberPool();
+console.log(`pool of ${HitNumberPool.CAPACITY} slots, free list:${pool.freeList()}`);
+const burst = [4, 4, 0, 3];
+for (let tick = 1; tick &lt;= 4; tick++) {
+  let taken = "";
+  let refused = 0;
+  for (let i = 0; i &lt; burst[tick - 1]; i++) {
+    const slot = pool.acquire(2);
+    if (slot !== null) taken += ` ${slot}`;
+    else refused++;
+  }
+  let line = `tick ${tick}: show ${burst[tick - 1]} -&gt;${taken === "" ? " none" : taken}`;
+  if (refused &gt; 0) line += ` (${refused} refused: pool full)`;
+  const faded = pool.update();
+  line += ` | faded:${faded === "" ? " none" : faded} | live ${pool.live} | free:${pool.freeList()}`;
+  console.log(line);
+}
+
+// The same game for 1000 ticks, 3 hits per tick, each number shown 2 ticks: how often does each version allocate one?
+const heap = new HeapHitNumbers();
+const longRun = new HitNumberPool();
+let refusedInLongRun = 0;
+for (let tick = 0; tick &lt; 1000; tick++) {
+  for (let i = 0; i &lt; 3; i++) {
+    heap.show(2);
+    if (longRun.acquire(2) === null) refusedInLongRun++;
+  }
+  heap.update();
+  longRun.update();
+}
+console.log(`1000 ticks x 3 hits: one heap object per hit number = ${heap.allocations} allocations; ` +
+  `pool = 0 (its 6 slots were made once), refused ${refusedInLongRun}`);</pre>
+</div>
+
+  <h3 id="code-stale-handle">Handles with generations</h3>
+  <p>The program behind <a href="#collaborations">the two towers</a>: a generic pool whose <code>get</code> checks the generation and whose <code>release</code> ignores stale handles. The lab builds the same <code>Pool&lt;T&gt;</code>.</p>
+  <div class="code-tabs" data-example="07-04/stale-handle">
+<pre data-lang="cpp">// A pool reuses slots, so a plain index can outlive the object it meant: it silently points at the next occupant.
+// A handle carries the slot's generation too; the pool bumps the generation on every release, so old handles fail.
+#include &lt;cstdint&gt;
+#include &lt;iostream&gt;
+#include &lt;optional&gt;
+#include &lt;string&gt;
+#include &lt;utility&gt;
+#include &lt;vector&gt;
+
+struct Handle {
+    std::uint32_t index;
+    std::uint32_t generation;
+};
+
+template &lt;class T&gt;
+class Pool {
+public:
+    explicit Pool(std::uint32_t capacity) : slots_(capacity) {
+        for (std::uint32_t i = capacity; i &gt; 0; --i) free_.push_back(i - 1);   // a stack: slot 0 is handed out first
+    }
+
+    std::optional&lt;Handle&gt; acquire(T value) {
+        if (free_.empty()) return std::nullopt;
+        const std::uint32_t index = free_.back();
+        free_.pop_back();
+        Slot&amp; slot = slots_[index];
+        slot.value = std::move(value);
+        slot.inUse = true;
+        return Handle{index, slot.generation};
+    }
+
+    void release(Handle handle) {
+        if (get(handle) == nullptr) return;           // stale or already released: ignore
+        Slot&amp; slot = slots_[handle.index];
+        slot.inUse = false;
+        slot.value = T{};                             // drop what the old occupant owned
+        ++slot.generation;                            // every handle to the old occupant is now stale
+        free_.push_back(handle.index);
+    }
+
+    T* get(Handle handle) {                           // nullptr when the handle is stale
+        Slot&amp; slot = slots_[handle.index];
+        return slot.inUse &amp;&amp; slot.generation == handle.generation ? &amp;slot.value : nullptr;
+    }
+
+    T&amp; atIndex(std::uint32_t index) { return slots_[index].value; }   // the unsafe way: no check at all
+
+private:
+    struct Slot {
+        T value{};
+        std::uint32_t generation = 0;
+        bool inUse = false;
+    };
+    std::vector&lt;Slot&gt; slots_;
+    std::vector&lt;std::uint32_t&gt; free_;
+};
+
+struct Enemy {
+    std::string name;
+    int hp = 0;
+};
+
+int main() {
+    Pool&lt;Enemy&gt; enemies(2);
+    const Handle orc = *enemies.acquire(Enemy{"orc", 30});
+    std::cout &lt;&lt; "spawn orc in slot " &lt;&lt; orc.index &lt;&lt; " (generation " &lt;&lt; orc.generation &lt;&lt; ")\n";
+
+    const std::uint32_t towerAIndex = orc.index;      // BEFORE: tower A remembers a plain index
+    const Handle towerBHandle = orc;                  // AFTER: tower B remembers a handle
+
+    enemies.release(orc);
+    std::cout &lt;&lt; "orc dies; slot " &lt;&lt; orc.index &lt;&lt; " goes back to the pool\n";
+    const Handle goblin = *enemies.acquire(Enemy{"goblin", 10});
+    std::cout &lt;&lt; "spawn goblin in slot " &lt;&lt; goblin.index &lt;&lt; " (generation " &lt;&lt; goblin.generation &lt;&lt; ")\n";
+
+    Enemy&amp; aimedByA = enemies.atIndex(towerAIndex);
+    std::cout &lt;&lt; "tower A (index " &lt;&lt; towerAIndex &lt;&lt; ") shoots " &lt;&lt; aimedByA.name &lt;&lt; ": wrong target!\n";
+
+    if (Enemy* aimedByB = enemies.get(towerBHandle)) std::cout &lt;&lt; "tower B shoots " &lt;&lt; aimedByB-&gt;name &lt;&lt; '\n';
+    else std::cout &lt;&lt; "tower B (slot " &lt;&lt; towerBHandle.index &lt;&lt; ", generation " &lt;&lt; towerBHandle.generation
+                   &lt;&lt; ") finds its target gone and picks a new one\n";
+
+    enemies.release(towerBHandle);                    // a second release through the old handle is ignored
+    std::cout &lt;&lt; "releasing the orc's handle again changes nothing: goblin still has "
+              &lt;&lt; enemies.get(goblin)-&gt;hp &lt;&lt; " hp\n";
+}</pre>
+<pre data-lang="java">// A pool reuses slots, so a plain index can outlive the object it meant: it silently points at the next occupant.
+// A handle carries the slot's generation too; the pool bumps the generation on every release, so old handles fail.
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Deque;
+import java.util.List;
+import java.util.Optional;
+
+public final class Main {
+    record Handle(int index, int generation) {}
+
+    static final class Pool&lt;T&gt; {
+        private static final class Slot&lt;T&gt; {
+            T value;
+            int generation = 0;
+            boolean inUse = false;
+        }
+
+        private final List&lt;Slot&lt;T&gt;&gt; slots = new ArrayList&lt;&gt;();
+        private final Deque&lt;Integer&gt; free = new ArrayDeque&lt;&gt;();   // a stack: slot 0 is handed out first
+
+        Pool(int capacity) {
+            for (int i = 0; i &lt; capacity; i++) slots.add(new Slot&lt;&gt;());
+            for (int i = capacity; i &gt; 0; i--) free.push(i - 1);
+        }
+
+        Optional&lt;Handle&gt; acquire(T value) {
+            if (free.isEmpty()) return Optional.empty();
+            int index = free.pop();
+            Slot&lt;T&gt; slot = slots.get(index);
+            slot.value = value;
+            slot.inUse = true;
+            return Optional.of(new Handle(index, slot.generation));
+        }
+
+        void release(Handle handle) {
+            if (get(handle) == null) return;           // stale or already released: ignore
+            Slot&lt;T&gt; slot = slots.get(handle.index());
+            slot.inUse = false;
+            slot.value = null;                         // let the collector have it (a GC'd pool must drop references)
+            slot.generation++;                         // every handle to the old occupant is now stale
+            free.push(handle.index());
+        }
+
+        T get(Handle handle) {                         // null when the handle is stale
+            Slot&lt;T&gt; slot = slots.get(handle.index());
+            return slot.inUse &amp;&amp; slot.generation == handle.generation() ? slot.value : null;
+        }
+
+        T atIndex(int index) { return slots.get(index).value; }   // the unsafe way: no check at all
+    }
+
+    record Enemy(String name, int hp) {}
+
+    public static void main(String[] args) {
+        Pool&lt;Enemy&gt; enemies = new Pool&lt;&gt;(2);
+        Handle orc = enemies.acquire(new Enemy("orc", 30)).orElseThrow();
+        System.out.println("spawn orc in slot " + orc.index() + " (generation " + orc.generation() + ")");
+
+        int towerAIndex = orc.index();                 // BEFORE: tower A remembers a plain index
+        Handle towerBHandle = orc;                     // AFTER: tower B remembers a handle
+
+        enemies.release(orc);
+        System.out.println("orc dies; slot " + orc.index() + " goes back to the pool");
+        Handle goblin = enemies.acquire(new Enemy("goblin", 10)).orElseThrow();
+        System.out.println("spawn goblin in slot " + goblin.index() + " (generation " + goblin.generation() + ")");
+
+        Enemy aimedByA = enemies.atIndex(towerAIndex);
+        System.out.println("tower A (index " + towerAIndex + ") shoots " + aimedByA.name() + ": wrong target!");
+
+        Enemy aimedByB = enemies.get(towerBHandle);
+        if (aimedByB != null) System.out.println("tower B shoots " + aimedByB.name());
+        else System.out.println("tower B (slot " + towerBHandle.index() + ", generation " + towerBHandle.generation()
+                + ") finds its target gone and picks a new one");
+
+        enemies.release(towerBHandle);                 // a second release through the old handle is ignored
+        System.out.println("releasing the orc's handle again changes nothing: goblin still has " + enemies.get(goblin).hp() + " hp");
+    }
+}</pre>
+<pre data-lang="js">// A pool reuses slots, so a plain index can outlive the object it meant: it silently points at the next occupant.
+// A handle carries the slot's generation too; the pool bumps the generation on every release, so old handles fail.
+
+class Pool {
+  #slots;
+  #free = [];                                        // a stack: slot 0 is handed out first
+
+  constructor(capacity) {
+    this.#slots = Array.from({ length: capacity }, () =&gt; ({ value: null, generation: 0, inUse: false }));
+    for (let i = capacity; i &gt; 0; i--) this.#free.push(i - 1);
+  }
+
+  acquire(value) {
+    if (this.#free.length === 0) return null;
+    const index = this.#free.pop();
+    const slot = this.#slots[index];
+    slot.value = value;
+    slot.inUse = true;
+    return Object.freeze({ index, generation: slot.generation });
+  }
+
+  release(handle) {
+    if (this.get(handle) === null) return;           // stale or already released: ignore
+    const slot = this.#slots[handle.index];
+    slot.inUse = false;
+    slot.value = null;                               // let the collector have it (a GC'd pool must drop references)
+    slot.generation++;                               // every handle to the old occupant is now stale
+    this.#free.push(handle.index);
+  }
+
+  get(handle) {                                      // null when the handle is stale
+    const slot = this.#slots[handle.index];
+    return slot.inUse &amp;&amp; slot.generation === handle.generation ? slot.value : null;
+  }
+
+  atIndex(index) { return this.#slots[index].value; }   // the unsafe way: no check at all
+}
+
+const enemies = new Pool(2);
+const orc = enemies.acquire({ name: "orc", hp: 30 });
+console.log(`spawn orc in slot ${orc.index} (generation ${orc.generation})`);
+
+const towerAIndex = orc.index;                       // BEFORE: tower A remembers a plain index
+const towerBHandle = orc;                            // AFTER: tower B remembers a handle
+
+enemies.release(orc);
+console.log(`orc dies; slot ${orc.index} goes back to the pool`);
+const goblin = enemies.acquire({ name: "goblin", hp: 10 });
+console.log(`spawn goblin in slot ${goblin.index} (generation ${goblin.generation})`);
+
+const aimedByA = enemies.atIndex(towerAIndex);
+console.log(`tower A (index ${towerAIndex}) shoots ${aimedByA.name}: wrong target!`);
+
+const aimedByB = enemies.get(towerBHandle);
+if (aimedByB !== null) console.log(`tower B shoots ${aimedByB.name}`);
+else console.log(`tower B (slot ${towerBHandle.index}, generation ${towerBHandle.generation}) finds its target gone and picks a new one`);
+
+enemies.release(towerBHandle);                       // a second release through the old handle is ignored
+console.log(`releasing the orc's handle again changes nothing: goblin still has ${enemies.get(goblin).hp} hp`);</pre>
+</div>
+
+  <h2 id="across-languages"><span class="step">④ Do it</span>🔀 Across languages</h2>
+  <div class="table-scroll">
+    <table class="fields plain stack" style="min-width: 720px">
+      <tr><th></th><th>C++20</th><th>Java 21+</th><th>JavaScript</th></tr>
+      <tr><td>What a pool saves</td><td><code>new</code>/<code>delete</code> time, fragmentation</td><td>GC allocation is cheap; pools pay off for expensive resources (threads, connections, big buffers)</td><td>same as Java; also avoids GC pauses in animation loops</td></tr>
+      <tr><td>Slots of values</td><td><code>std::array&lt;HitNumber, N&gt;</code>: the objects themselves, contiguous</td><td>an array of objects holds references; pack with <code>int[]</code> per field</td><td>arrays of objects are references; pack with typed arrays</td></tr>
+      <tr><td>Release clears the slot</td><td><code>value = T{}</code> runs the old value's cleanup (e.g. frees a string)</td><td>set the reference to <code>null</code> so the GC can collect it</td><td>set it to <code>undefined</code> for the same reason</td></tr>
+      <tr><td>A stale pointer</td><td>still points at valid memory: no crash, wrong object</td><td>a stale reference keeps the old object (or sees the reused one if you pooled the object itself)</td><td>same as Java</td></tr>
+      <tr><td>Built in</td><td><code>std::pmr::unsynchronized_pool_resource</code> (C++17)</td><td><code>Executors.newFixedThreadPool</code> (threads)</td><td>none</td></tr>
+    </table>
+  </div>
+
+  <h2 id="refactor"><span class="step">④ Do it</span>Refactor: a remembered index → a checked handle</h2>
+  <div id="handle-refactor"></div>
+
+  <h2 id="related"><span class="step">④ Do it</span>Related patterns</h2>
+  <div id="related-compare"></div>
+  <div class="grid">
+    <div class="card"><h4>Flyweight <span class="muted small"><a href="../04-structural/04-06-flyweight.html">04-06</a></span></h4><p>Both keep a set of objects for reuse. A flyweight is <b>shared by many at the same time</b> and must not change; a pooled object is <b>lent to one user at a time</b> and changes freely while lent.</p></div>
+    <div class="card"><h4>Prototype <span class="muted small"><a href="../03-creational/03-04-prototype.html">03-04</a></span></h4><p>A pool needs a fresh value on every acquire; copying a configured prototype into the slot gives "spawn a goblin like this one" without allocation.</p></div>
+    <div class="card"><h4>Singleton <span class="muted small"><a href="../03-creational/03-05-singleton.html">03-05</a></span></h4><p>Pools are often made global for convenience; the same arguments against hidden globals apply.</p></div>
+    <div class="card"><h4>Component and ECS <span class="muted small"><a href="07-03-component-ecs.html">07-03</a></span></h4><p>A pool is a packed array with a free list; ECS ids that come back need the same generations.</p></div>
+    <div class="card"><h4>Event Queue <span class="muted small"><a href="07-05-event-queue.html">07-05</a></span></h4><p>Queued messages can live in a pool, so posting an event never allocates.</p></div>
+  </div>
+
+  <!-- ═══════════════════════════════ one picture -->
+  <h2 id="one-picture">One picture</h2>
+  <div id="one-picture-figure"></div>
+
+  <div class="recap">
+    <h2>Recap</h2>
+    <ul>
+      <li><b>Object Pool</b> = allocate a fixed set once, lend objects out and take them back, so creating and discarding many short-lived objects is cheap and predictable in time and memory.</li>
+      <li><b>Free list:</b> acquire takes its head, release pushes on it; O(1), no heap; LIFO reuses warm memory first.</li>
+      <li><b>Full pool:</b> never full by sizing, refuse, recycle the least important, or grow.</li>
+      <li><b>Costs:</b> fixed capacity, old data in reused objects (reset everything), and references that outlive their objects.</li>
+      <li><b>Handles:</b> index + generation; release bumps the generation; get rejects stale handles; release ignores them.</li>
+      <li><b>Not Flyweight:</b> a pooled object belongs to one user at a time; a flyweight is shared by many at once.</li>
+    </ul>
+  </div>
+
+  <div class="callout">
+    <strong>🧪 Lab: <code>labs/07-04_object_pool/</code></strong>
+    You write a generic <code>Pool&lt;T&gt;</code> in C++20: <code>acquire</code> (or "full"), <code>release</code> that resets the slot and bumps its generation, <code>get</code> that rejects stale and foreign handles, and <code>forEachLive</code>.
+    Break it → fix it: trust every release, and a double release hands one slot to two owners.
+    Finished Java and JavaScript versions sit next to yours. Check it with <code>node tools/check-code.mjs labs --only 07-04</code>: ⏳ until done, ✓ when right.
+    <p class="muted small lab-private">The labs and the runnable example projects are part of the private course repo and aren't included on this site. Every example's code is on the page.</p>
+  </div>
+
+  <div class="callout book">
+    <strong>Sources: beyond the book</strong>
+    <i>Design Patterns</i> has no Object Pool; this lesson relates it to the book's Flyweight (04-06) and Prototype (03-04) and retells the sources below in our own words, with our own examples and code.
+    Added here: the hit-number run with its free list (Nystrom's own example is a spell's particles), the allocation count, the generation-checked handles and the two towers, the quiz and the lab. The four full-pool policies, the debug-fill tip and design questions 2 and 4 are Nystrom's, credited where they appear.
+    <p class="small"><b>Sources.</b> Robert Nystrom, <i>Game Programming Patterns</i> (2014), chapter <a href="https://gameprogrammingpatterns.com/object-pool.html">"Object Pool"</a> (read 2026-12-14) ·
+      Epic Games, <a href="https://dev.epicgames.com/documentation/en-us/unreal-engine/API/Plugins/Niagara/ENCPoolMethod">ENCPoolMethod</a> and <a href="https://dev.epicgames.com/documentation/unreal-engine/API/Plugins/Niagara/UNiagaraComponentPool">UNiagaraComponentPool</a> (API reference, via Epic's search results) ·
+      cppreference, <a href="https://en.cppreference.com/w/cpp/memory/unsynchronized_pool_resource">std::pmr::unsynchronized_pool_resource</a> ·
+      Oracle, <a href="https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/Executors.html">Executors</a> ·
+      MDN, <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Int32Array">Int32Array</a>.</p>
+  </div>
+  <div class="next-prev">
+    <a href="07-03-component-ecs.html"><small>◀ Back</small>07-03 · Component and ECS</a>
+    <a class="next" href="07-05-event-queue.html"><small>Next ▶</small>07-05 · Event Queue and double buffering</a>
+  </div>
+</main>
+
+<script src="../../assets/lab.js"></script>
+<script src="07-04-picture.js"></script>
+<script>
+  GofLab.markCurrentNav();
+  const { $ } = GofLab;
+
+  /* ── ① the problem: one heap object per hit number. The count: examples/07-04/hit-number-pool, last line ── */
+  GofLab.infographic($("problem-picture"), {
+    id: "problem-picture", title: "The problem: thousands of tiny lives on the heap", sub: "3 hits per tick, each number shown 2 ticks · the count is from <code>examples/07-04/hit-number-pool</code>",
+    label: "Combat code asks the heap allocator for a new block per hit number and frees it two ticks later; the freed blocks leave holes; a big request finds no hole large enough; every allocation costs time in the frame; 3000 allocations for at most 6 live hit numbers",
+    items: [
+      { id: "spell", icon: "bolt", label: "Combat", sub: "3 hits per tick", tone: "client", x: 0, y: 0 },
+      { id: "heap", icon: "database", label: "Heap allocator", sub: "new, then delete", tone: "plumbing", x: 1, y: 0 },
+      { id: "holes", icon: "shapes", label: "Holes", sub: "free memory in small pieces", tone: "fail", x: 2, y: 0 },
+      { id: "live", label: "6 alive at most", sub: "yet 3000 allocations", tone: "fail", x: 0, y: 1 },
+      { id: "frame", icon: "clock", label: "The frame", sub: "pays for every new", tone: "fail", x: 1, y: 1 },
+      { id: "big", icon: "picture", label: "A big request", sub: "a level's texture", tone: "client", x: 2, y: 1 },
+    ],
+    arrows: [
+      { from: "spell", to: "heap", n: 1, label: "new", tone: "creation", note: "<b>Every hit number is a new heap object.</b> <code>std::make_unique&lt;HitNumber&gt;</code> when it appears: over 1000 ticks, 3000 allocations." },
+      { from: "heap", to: "holes", n: 2, label: "delete", note: "<b>Every fade is a delete.</b> Small blocks freed in between other allocations leave the free memory in pieces: fragmentation." },
+      { from: "big", to: "holes", n: 3, style: "blocked", note: "<b>A large request finds no hole big enough,</b> although enough memory is free in total. On a console or a phone there is no spare memory to fall back on." },
+      { from: "heap", to: "frame", n: 4, tone: "fail", note: "<b>Each new and delete costs time</b> inside the frame, and how much depends on the heap's state: the worst frame gets worse." },
+    ],
+    steps: [
+      { title: "Every hit number = new", text: "The obvious way: each hit number is its own heap object, created when it appears.", highlight: ["spell", "heap", 1] },
+      { title: "Every fade = delete", text: "Two ticks later it is freed. Thousands of small blocks come and go between longer-lived ones.", highlight: ["heap", "holes", 2] },
+      { title: "After hours: free memory in small pieces", text: "The total free memory is fine; the largest hole is not. A big allocation fails.", highlight: ["holes", "big", 3] },
+      { title: "And the frame pays every time", text: "A general-purpose allocator searches, locks and bookkeeps. With a 16 ms budget, thousands of calls show up.", highlight: ["heap", "frame", 4] },
+      { title: "The whole problem", text: "1000 ticks × 3 hits = <b>3000 allocations</b> and 3000 frees, for a game that never has more than <b>6</b> hit numbers on screen at once." },
+    ],
+  });
+
+  /* ── ① the solution as a running pool: every step is one line of examples/07-04/hit-number-pool (expected.txt) ── */
+  const freeSlots = (n) => ({ n, kind: "plumbing", hollow: true }), usedSlots = (n) => ({ n, kind: "instance" });
+  GofLab.scene($("pool-scene"), {
+    id: "pool", label: "Combat code asks a hit-number pool of six slots for hit numbers; the pool was allocated once from the heap; slots go out from the head of the free list and come back to it", narrow: "column", labelFit: "wrap",
+    size: { w: 620, h: 300 },
+    nodes: [
+      { id: "spell", x: 90, y: 130, type: "client", icon: "bolt", label: "Combat", sub: "shows hit numbers" },
+      { id: "pool", x: 310, y: 130, type: "concrete", icon: "table", label: "HitNumberPool", sub: "6 slots, one block", queue: { kind: "instance", cols: 6, rows: 1 } },
+      { id: "heap", x: 530, y: 130, kind: "plumbing", icon: "memory", label: "Heap", sub: "asked once" },
+    ],
+    wires: [
+      { id: "acq", from: "spell", to: "pool" },
+      { id: "back", from: "pool", to: "pool", loop: "above", labelOffset: [0, -12] },
+      { id: "alloc", from: "heap", to: "pool" },
+    ],
+    packets: { hit: { kind: "instance", label: "acquire: a hit number takes the head of the free list" }, freed: { kind: "plumbing", label: "release: a slot goes back on the head" }, block: { kind: "creation", label: "the one allocation, at start-up" } },
+    legend: [{ kind: "instance", label: "a slot in use" }, { kind: "plumbing", label: "a free slot", shape: "hollow" }, { kind: "plumbing", label: "refused on purpose (pool full)", shape: "stop" }],
+    metrics: [
+      { id: "live", label: "Live", unit: "numbers", digits: 0, kind: "instance" },
+      { id: "free", label: "Free list" },
+      { id: "refused", label: "Refused", digits: 0 },
+      { id: "allocs", label: "new in play", digits: 0 },
+      { id: "naive", label: "Without a pool", unit: "new" },
+    ],
+    detailTitle: "The program prints", detailClass: "wire",
+    steps: [
+      { name: "Start-up", title: "One allocation: six slots, all free",
+        body: ["All the slots the game will ever need are made <b>once</b>, in one block, when a pause doesn't matter.", "Every slot is linked into the <b>free list</b>, in order."],
+        changes: [["+", "one block of 6 slots"], ["+", "free list 0 1 2 3 4 5"]],
+        metrics: { live: 0, free: "0 1 2 3 4 5", refused: 0, allocs: 0, naive: "–" },
+        detail: "pool of 6 slots, free list: 0 1 2 3 4 5",
+        state: { focus: ["heap", "pool"], nodes: { pool: { queue: [freeSlots(6)], queueText: "all six free" } }, wires: { alloc: { label: "6 slots, once", narrow: { label: "" } } },
+          flows: [{ wire: "alloc", packet: "block", once: true, period: 1.6 }] } },
+      { name: "Tick 1", title: "Show 4: the head of the free list, four times",
+        body: ["<code>acquire</code> takes the first free slot and fills it: slots 0, 1, 2, 3.", "No search, no heap: one index changes. Every field of the slot is set again, because it still holds its last occupant's data."],
+        changes: [["~", "Live 0 → 4"], ["~", "Free list 0 1 2 3 4 5 → 4 5"]],
+        metrics: { live: 4, free: "4 5", refused: 0, allocs: 0, naive: "–" },
+        detail: "tick 1: show 4 -&gt; 0 1 2 3 | faded: none | live 4 | free: 4 5",
+        state: { focus: ["spell", "pool"], nodes: { pool: { queue: [usedSlots(4), freeSlots(2)], queueText: "in use: 0 1 2 3" } }, wires: { acq: { label: "acquire × 4" } },
+          flows: [{ wire: "acq", packet: "hit", count: 4, once: true, period: 1.6, spread: 0.5 }] } },
+      { name: "Tick 2", title: "Show 4 with 2 free slots: two hit numbers are refused",
+        body: ["Slots 4 and 5 go out; then the free list is empty and <code>acquire</code> returns nothing. This game's policy: skip the number. In a flurry of hits, nobody counts them.",
+          "Then the four numbers of tick 1 fade. Each <code>release</code> pushes its slot on the <b>head</b> of the list: 0, then 1, 2, 3."],
+        tip: { label: "Not a failure", html: "A full pool is a limit the game chose. Other policies: <a href=\"#full-policy\">when the pool is full</a>." },
+        changes: [["~", "Refused 0 → 2"], ["~", "Live 4 → 2"], ["~", "Free list 4 5 → 3 2 1 0"]],
+        metrics: { live: 2, free: "3 2 1 0", refused: 2, allocs: 0, naive: "–" },
+        detail: "tick 2: show 4 -&gt; 4 5 (2 refused: pool full) | faded: 0 1 2 3 | live 2 | free: 3 2 1 0",
+        state: { focus: ["spell", "pool"], nodes: { pool: { queue: [freeSlots(4), usedSlots(2)], queueText: "in use: 4 5 · 2 refused" } },
+          wires: { acq: { label: "acquire × 4", blocked: 0.7 }, back: { label: "release × 4", narrow: { label: "" } } },
+          flows: [{ wire: "acq", packet: "hit", count: 2, once: true, period: 1.4, spread: 0.4 }, { wire: "back", packet: "freed", count: 4, once: true, delay: 1.5, period: 1.6, spread: 0.5 }], cycle: 6 } },
+      { name: "Tick 3", title: "No hits; slots 4 and 5 come back",
+        body: ["The two numbers of tick 2 fade. 4 is pushed, then 5: the list now starts with the slots that were freed <b>last</b>.", "The memory never moved and has no holes."],
+        changes: [["~", "Live 2 → 0"], ["~", "Free list 3 2 1 0 → 5 4 3 2 1 0"]],
+        metrics: { live: 0, free: "5 4 3 2 1 0", refused: 2, allocs: 0, naive: "–" },
+        detail: "tick 3: show 0 -&gt; none | faded: 4 5 | live 0 | free: 5 4 3 2 1 0",
+        state: { focus: ["pool"], nodes: { pool: { queue: [freeSlots(6)], queueText: "all six free" } }, wires: { back: { label: "release × 2", narrow: { label: "" } } },
+          flows: [{ wire: "back", packet: "freed", count: 2, once: true, period: 1.6, spread: 0.5 }] } },
+      { name: "Tick 4", title: "Show 3: the most recently freed slots go out first",
+        body: ["The numbers land in slots <b>5, 4, 3</b>, not 0, 1, 2: the free list is a stack (LIFO).", "That is a feature: the slot used last is the one most likely still in the CPU's cache."],
+        changes: [["~", "Live 0 → 3"], ["~", "Free list 5 4 3 2 1 0 → 2 1 0"]],
+        metrics: { live: 3, free: "2 1 0", refused: 2, allocs: 0, naive: "–" },
+        detail: "tick 4: show 3 -&gt; 5 4 3 | faded: none | live 3 | free: 2 1 0",
+        state: { focus: ["spell", "pool"], nodes: { pool: { queue: [freeSlots(3), usedSlots(3)], queueText: "in use: 3 4 5" } }, wires: { acq: { label: "acquire × 3" } },
+          flows: [{ wire: "acq", packet: "hit", count: 3, once: true, period: 1.6, spread: 0.5 }] } },
+      { name: "1000 ticks", tag: "idea", title: "No new, no delete after start-up",
+        body: ["The same game for 1000 ticks, 3 hits per tick, each number shown 2 ticks. One heap object per hit number: <b>3000 allocations</b>. The pool: <b>0</b>, and it never refused one.",
+          "Six slots fit three numbers shown for two ticks exactly: sizing the pool is part of the design."],
+        changes: [["~", "Without a pool: 3000 allocations"], ["~", "With the pool: 0 after start-up"]],
+        metrics: { live: "–", free: "–", refused: 0, allocs: 0, naive: { value: 3000, tone: "fail" } },
+        detail: "1000 ticks x 3 hits: one heap object per hit number = 3000 allocations; pool = 0 (its 6 slots were made once), refused 0",
+        state: { nodes: { pool: { queue: [usedSlots(6)], queueText: "peak: all six in use" } }, wires: { acq: { label: "acquire × 3000" } },
+          flows: [{ wire: "acq", packet: "hit", count: 3, period: 2 }, { wire: "back", packet: "freed", count: 3, period: 2, phase: 0.5 }] } },
+    ],
+  });
+
+  /* ── ① analogy: a bike-share station ── */
+  GofLab.infographic($("analogy-picture"), {
+    id: "analogy-picture", title: "Real-world analogy: a bike-share station", sub: "six bikes, bought once · one rider per bike at a time",
+    label: "A city buys six bikes once and puts them in docks; riders take one and return it; when all docks are empty a rider walks or waits; a returned bike still has the last rider's seat height; an old receipt does not unlock today's bike",
+    items: [
+      { id: "empty", icon: "alert", label: "All docks empty", sub: "walk, or wait", tone: "plumbing", x: 0, y: 0, compact: { x: 1, y: 0 } },
+      { id: "city", icon: "home", label: "The city", sub: "buys six bikes once", tone: "creation", x: 1.5, y: 0, compact: { x: 0, y: 0 } },
+      { id: "rider", icon: "person", label: "Rider", sub: "takes one, returns it", tone: "client", x: 0, y: 1, compact: { x: 1, y: 1 } },
+      { id: "station", icon: "cabinet", label: "The docks", sub: "bikes waiting", tone: "plumbing", x: 1.5, y: 1, compact: { x: 0, y: 1 } },
+      { id: "receipt", icon: "file", label: "An old receipt", sub: "ride no. 41, bike 3", tone: "state", x: 0, y: 2, compact: { x: 1, y: 2 } },
+      { id: "seat", icon: "gear", label: "The seat", sub: "still at the last height", tone: "fail", x: 1.5, y: 2, compact: { x: 0, y: 2 } },
+    ],
+    arrows: [
+      { from: "city", to: "station", n: 1, tone: "creation", note: "<b>Bought once.</b> Nobody builds a bike for a ride and scraps it afterwards: the pool's storage is allocated at start-up." },
+      { from: "rider", to: "station", n: 2, both: true, style: "fat", note: "<b>Take, ride, return.</b> The next rider gets the same bike: <code>acquire()</code> and <code>release()</code>." },
+      { from: "rider", to: "empty", n: 3, style: "dashed", tone: "plumbing", note: "<b>A full pool.</b> All bikes are out: walk, or wait. The city chose that limit." },
+      { from: "station", to: "seat", n: 4, style: "dashed", tone: "fail", note: "<b>Old data.</b> A returned bike is not a new bike. Adjust the seat before riding: reset every field on acquire." },
+      { from: "rider", to: "receipt", n: 5, style: "dashed", tone: "state", note: "<b>A stale handle.</b> Yesterday's receipt names bike 3, ride 41. Bike 3 is on ride 57 today: the numbers don't match, the lock stays shut. (Numbers are ours.)" },
+    ],
+    steps: [
+      { title: "The city buys six bikes once", text: "A fixed number, decided up front.", highlight: ["city", "station", 1] },
+      { title: "Take a bike, return it", text: "A bike is used by one rider at a time, then by the next. Taking and returning costs nothing compared with building one.", highlight: ["rider", "station", 2] },
+      { title: "All docks empty: walk, or wait", text: "The station doesn't conjure a seventh bike. What happens now is a policy.", highlight: ["rider", "empty", 3] },
+      { title: "The seat is still at the last rider's height", text: "Whatever the last user left is still there. The new rider must set everything.", highlight: ["station", "seat", 4] },
+      { title: "Your old receipt doesn't unlock today's bike", text: "The receipt names a bike <b>and</b> a ride. The same bike on a later ride is, for the lock, a different thing.", highlight: ["rider", "receipt", 5] },
+      { title: "The whole station", text: "Buy once, lend, take back, lend again; a limit, a reset, and receipts that expire." },
+    ],
+  });
+
+  /* ── ① the structure (our diagram): Pool<T> of examples/07-04/stale-handle ── */
+  GofLab.classDiagram($("structure-diagram"), {
+    id: "structure", label: "A Client keeps Handles and asks a Pool; the Pool owns a fixed array of Slots and a stack of free indices; a Handle names a slot and the generation it was issued for",
+    classes: [
+      { id: "Client", name: "Client", kind: "client", role: "<b>Game code:</b> the combat code, the towers. Acquires, uses the object through its handle, releases exactly once. Keeps handles, never pointers." },
+      { id: "Pool", name: "Pool<T>", role: "<b>The pool.</b> Allocates every slot once; lends free slots and takes them back; checks every handle.",
+        fields: ["slots: vector<Slot>", "free: vector<uint32>"],
+        methods: [{ sig: "acquire(value)", note: "returns <code>optional&lt;Handle&gt;</code>: nothing when the pool is full" },
+          { sig: "release(handle)", note: "a stale handle is ignored; else <code>inUse = false; value = T{}; ++generation;</code> and the index is pushed on <code>free</code>" },
+          { sig: "get(handle): T*", note: "<code>nullptr</code> unless the slot is in use and the generations match" }] },
+      { id: "Slot", name: "Slot", kind: "instance", role: "<b>One reusable place.</b> The value itself (not a pointer to it), a generation that counts how often the slot was released, and an in-use flag.",
+        fields: ["value: T", "generation: uint32", "inUse: bool"] },
+      { id: "Handle", name: "Handle", kind: "state", role: "<b>What clients keep instead of a pointer.</b> A small value: which slot, and which occupant of it.",
+        fields: ["index: uint32", "generation: uint32"] },
+    ],
+    relations: [
+      { from: "Client", to: "Pool", type: "associates", label: "asks", compact: { label: "" } },
+      { from: "Pool", to: "Slot", type: "composes", label: "slots", many: true },
+      { from: "Client", to: "Handle", type: "composes", label: "keeps" },
+      { from: "Handle", to: "Slot", type: "uses", label: "names" },
+    ],
+    layout: { rows: [["Client", "Pool"], ["Handle", "Slot"]], gapX: 90, grid: true },
+    compact: [["Pool"], ["Client", "Slot"], ["Handle"]],
+    callouts: [{ on: "Pool", n: 1 }, { on: "Slot", n: 2 }, { on: "Pool.free", n: 3 }, { on: "Handle", n: 4 }, { on: "Client", n: 5 }],
+    steps: [
+      { title: "The pool", text: "One object owns all the storage. <code>acquire</code>, <code>release</code> and <code>get</code> are its whole interface.", highlight: ["Pool"] },
+      { title: "The slots", text: "A fixed array, allocated once. The filled diamond: the slots live and die with the pool. Each has a <code>generation</code> that <code>release</code> increments.", highlight: ["Pool", "Slot"] },
+      { title: "The free list", text: "Here a stack of free indices: <code>acquire</code> pops one, <code>release</code> pushes one. (The hit-number pool threads the list through an array of next-free indices instead.)", highlight: ["Pool", "Pool.free"] },
+      { title: "The handle", text: "<code>index</code> says which slot; <code>generation</code> says which occupant. After a release the slot's generation has moved on, and every old handle is stale.", highlight: ["Handle", "Slot", "Slot.generation", "Handle.generation"] },
+      { title: "The client", text: "It never holds a <code>T*</code> across frames. It holds a <code>Handle</code> and asks <code>get</code> each time; <code>nullptr</code> means “gone”.", highlight: ["Client", "Handle", "Pool", "Pool.get"] },
+      { title: "The whole structure", text: "Allocate once, lend through handles, check the generation on every access." },
+    ],
+  });
+
+  /* ── ① collaborations: the whole run of examples/07-04/stale-handle ── */
+  GofLab.lanes($("handle-lanes"), {
+    id: "handle-lanes", title: "Collaborations: a slot is reused; who notices?", sub: "tower A remembers an index, tower B a handle · <code>examples/07-04/stale-handle</code>",
+    label: "The game acquires an orc in slot 0 with generation 0; tower A keeps index 0, tower B keeps the handle; the orc is released and a goblin acquired into slot 0 with generation 1; tower A's index reads the goblin; tower B's handle gets nullptr; a second release of the orc's handle is ignored",
+    lanes: [
+      { id: "game", label: "game", sub: "main()", kind: "client", icon: "gear" },
+      { id: "pool", label: "pool", sub: ": Pool<Enemy>", kind: "concrete", icon: "cabinet" },
+      { id: "a", label: "tower A", sub: "keeps an index", kind: "client", icon: "flag", short: "A" },
+      { id: "b", label: "tower B", sub: "keeps a handle", kind: "client", icon: "flag", short: "B" },
+    ],
+    messages: [
+      { from: "game", to: "pool", label: "acquire(orc)", text: "The pool pops the first free index and moves the orc into slot 0." },
+      { from: "pool", to: "game", kind: "return", label: "Handle{0, 0}", note: "slot 0, generation 0", text: "<code>spawn orc in slot 0 (generation 0)</code>. The handle is the orc's name from now on." },
+      { from: "game", to: "a", label: "aim: index 0", text: "<b>Before.</b> Tower A remembers where the orc is: a plain index." },
+      { from: "game", to: "b", label: "aim: Handle{0, 0}", text: "<b>After.</b> Tower B remembers the handle: the slot <b>and</b> the generation it was issued for." },
+      { from: "game", to: "pool", label: "release(orc)", note: "slot 0: generation 1", text: "<code>orc dies; slot 0 goes back to the pool</code>. The value is cleared and the slot's generation becomes 1: every handle with generation 0 is now stale." },
+      { from: "game", to: "pool", label: "acquire(goblin)", text: "The free stack hands out the slot it got back last: slot 0 again." },
+      { from: "pool", to: "game", kind: "return", label: "Handle{0, 1}", text: "<code>spawn goblin in slot 0 (generation 1)</code>." },
+      { from: "a", to: "pool", label: "atIndex(0)", tone: "fail", text: "Tower A reads whatever is in slot 0 now. No check is possible: an index is just a number." },
+      { from: "pool", to: "a", kind: "return", label: "goblin", tone: "fail", note: "wrong target!", text: "<code>tower A (index 0) shoots goblin: wrong target!</code> No crash, no warning: valid memory, wrong object." },
+      { from: "b", to: "pool", label: "get({0, 0})", text: "Tower B asks with its handle." },
+      { from: "pool", to: "b", kind: "return", label: "nullptr", note: "generation 0 ≠ 1", text: "The slot's generation is 1, the handle says 0. <code>tower B (slot 0, generation 0) finds its target gone and picks a new one</code>." },
+      { from: "game", to: "pool", label: "release({0, 0})", note: "ignored: stale", text: "A second release through the orc's old handle. <code>release</code> validates first, so nothing happens: <code>goblin still has 10 hp</code>. Without the check, the goblin's slot would be handed out twice." },
+    ],
+    doneTitle: "The whole story",
+    done: "One slot, two occupants ① ⑥. The index follows the slot ⑧ ⑨; the handle follows the occupant ⑩ ⑪. A double release ⑫ is harmless.",
+  });
+
+  /* ── ④ refactor: both panes are examples/07-04/stale-handle/cpp/main.cpp, verbatim ── */
+  GofLab.refactor($("handle-refactor"), {
+    id: "handle-refactor", lang: "cpp",
+    before: { title: "Tower A: a remembered index", code: `
+          T& atIndex(std::uint32_t index) { return slots_[index].value; }   // the unsafe way: no check at all
+
+          Enemy& aimedByA = enemies.atIndex(towerAIndex);
+          std::cout << "tower A (index " << towerAIndex << ") shoots " << aimedByA.name << ": wrong target!\\n";` },
+    after: { title: "Tower B: a checked handle", code: `
+          T* get(Handle handle) {                           // nullptr when the handle is stale
+              Slot& slot = slots_[handle.index];
+              return slot.inUse && slot.generation == handle.generation ? &slot.value : nullptr;
+          }
+
+          if (Enemy* aimedByB = enemies.get(towerBHandle)) std::cout << "tower B shoots " << aimedByB->name << '\\n';
+          else std::cout << "tower B (slot " << towerBHandle.index << ", generation " << towerBHandle.generation
+                         << ") finds its target gone and picks a new one\\n";` },
+    moved: [
+      { from: 1, to: [1, 4], kind: "state", label: "get() compares generations", text: "<code>atIndex</code> returns whatever the slot holds now. <code>get</code> returns the object only if the slot is in use <b>and</b> still has the generation the handle was issued for." },
+      { from: 3, to: 6, kind: "client", label: "The tower asks, and checks the answer", text: "A reference can't say “nothing”; a pointer can. The <code>if</code> makes the caller deal with a target that is gone." },
+      { from: 4, to: [7, 8], kind: "instance", label: "“Wrong target” becomes “target gone”", text: "Before: <code>tower A (index 0) shoots goblin: wrong target!</code> After: <code>tower B (slot 0, generation 0) finds its target gone and picks a new one</code>." },
+    ],
+    note: "One comparison per access turns “silently the wrong object” into “no object”, which the caller can handle.",
+  });
+
+  /* ── ④ related patterns ── */
+  const mini = (items, arrows) => ({ compact: "same", items, arrows });
+  GofLab.compare($("related-compare"), {
+    id: "related-compare", title: "Object Pool · Flyweight · Prototype",
+    cards: [
+      { title: "Object Pool", sub: "this lesson: reuse, one after another", tone: "concrete", icon: "cabinet", picked: "This lesson",
+        mini: mini([{ id: "c", label: "Client", tone: "client", x: 0, y: 0 }, { id: "p", label: "Pool", tone: "concrete", x: 1, y: 0 }, { id: "s", label: "slots", tone: "instance", x: 1, y: 1 }], [{ from: "c", to: "p" }]),
+        rows: [
+          { label: "Purpose", items: ["Reuse objects from a set allocated once, instead of allocating and freeing each"] },
+          { label: "Who uses an object", items: ["<b>One user at a time</b>, then the next", "It changes freely while lent"] },
+          { label: "Use when", items: ["Many short lives, a known maximum alive at once"] },
+          { label: "Watch out", items: ["Old data in a reused slot", "References that outlive their object", "A fixed capacity"] },
+        ], link: { href: "#structure", label: "Structure" } },
+      { title: "Flyweight", sub: "04-06: shared by many at once", tone: "abstract", icon: "copy",
+        mini: mini([{ id: "c", label: "Client", tone: "client", x: 0, y: 0 }, { id: "f", label: "Factory", tone: "creation", x: 1, y: 0 }, { id: "s", label: "flyweights", tone: "instance", x: 1, y: 1 }], [{ from: "c", to: "f" }]),
+        rows: [
+          { label: "Purpose", items: ["Share fine-grained objects so that huge numbers of them stay affordable"] },
+          { label: "Who uses an object", items: ["<b>Many users at the same time</b>", "It must not change: only shared, intrinsic state"] },
+          { label: "Use when", items: ["Very many objects whose state is mostly the same"] },
+          { label: "Watch out", items: ["No per-user state inside the shared object"] },
+        ], link: { href: "../04-structural/04-06-flyweight.html", label: "04-06 Flyweight" } },
+      { title: "Prototype", sub: "03-04: a template to copy", tone: "creation", icon: "copy",
+        mini: mini([{ id: "c", label: "Client", tone: "client", x: 0, y: 0 }, { id: "p", label: "Prototype", tone: "abstract", x: 1, y: 0 }, { id: "k", label: "a copy", tone: "instance", x: 1, y: 1 }], [{ from: "c", to: "p" }]),
+        rows: [
+          { label: "Purpose", items: ["Make new objects by copying a configured one"] },
+          { label: "Who uses an object", items: ["Every user gets <b>its own copy</b>"] },
+          { label: "Use when", items: ["With a pool: copy a configured template into the slot on acquire"] },
+          { label: "Watch out", items: ["Deep or shallow copy"] },
+        ], link: { href: "../03-creational/03-04-prototype.html", label: "03-04 Prototype" } },
+    ],
+  });
+
+  /* ── one picture ── */
+  GofLab.onePicture($("one-picture-figure"), "07-04");
+
+  /* ── ③ the quiz ── */
+  /* In the data the right option is written first. PLACES[k] = where question k shows it (0 = A, 1 = B, 2 = C). */
+  const PLACES = [1, 0, 2, 1, 2, 0, 1, 2, 0, 0];
+  const placed = (questions) => { let k = 0; return questions.map((q) => { if (!q.options) return q; const [right, ...rest] = q.options; const at = PLACES[k++ % PLACES.length]; rest.splice(at, 0, right); return { ...q, options: rest }; }); };
+  GofLab.quiz($("pool-quiz"), placed([
+    { tag: "what", prompt: "What does <code>acquire</code> do in a pool with a free list?", options: [
+      { text: "Takes the slot at the head of the free list, fills it, and marks it in use; O(1), no heap.", correct: true, explain: "Release does the reverse: push the slot back on the head." },
+      { text: "Allocates a new object and adds it to the pool.", explain: "That is what the pool exists to avoid after start-up." },
+      { text: "Searches all slots for the oldest object and resets it.", explain: "That is one possible full-pool policy (recycle), not acquire itself." }] },
+    { tag: "what", prompt: "What is a handle's generation for?", options: [
+      { text: "To tell whether the slot still holds the object the handle was issued for.", correct: true, explain: "Release bumps the slot's generation; a handle with the old number is stale." },
+      { text: "To count how many objects the pool has created.", explain: "It counts reuses of one slot, not creations." },
+      { text: "To sort live objects by age.", explain: "Not its job; it only detects reuse." }] },
+    { tag: "why", prompt: "In the tick-by-tick run, why does tick 4 get slots 5, 4, 3 (not 0, 1, 2)?", options: [
+      { text: "Released slots are pushed on the head of the free list, so the most recently freed come out first.", correct: true, explain: "4 and 5 faded last (tick 3), after 0–3 (tick 2): free list 5 4 3 2 1 0." },
+      { text: "Because slots 0–2 are still in use.", explain: "In tick 4 no hit number is alive before the burst: live was 0." },
+      { text: "Because the pool hands out slots at random.", explain: "The free list is fully deterministic." }] },
+    { tag: "why", prompt: "Why can't AddressSanitizer catch tower A's wrong target in C++?", options: [
+      { text: "The slot's memory is valid and in use, just by a different object: there is no memory error.", correct: true, explain: "The bug is a logic error (wrong identity), which is why handles check the generation." },
+      { text: "Because ASan is off in the examples.", explain: "The course builds examples with -fsanitize=address,undefined." },
+      { text: "Because indices are not pointers.", explain: "A raw pointer into the slot would have the same problem." }] },
+    { tag: "where", prompt: "In Unreal, how do you ask Niagara to take an effect from its pool and return it automatically when it finishes?", options: [
+      { text: "Spawn it with <code>PoolingMethod</code> = <code>ENCPoolMethod::AutoRelease</code>.", correct: true, explain: "ManualRelease takes it from the pool but leaves returning to you; None creates it fresh." },
+      { text: "Call <code>SpawnActor</code> with a pool flag.", explain: "Niagara pooling is a parameter of spawning the system, not of SpawnActor." },
+      { text: "Make the effect a Singleton.", explain: "One shared effect is not a pool." }] },
+    { tag: "where", prompt: "Which of these is an object pool?", options: [
+      { text: "A database connection pool that lends a connection to one request at a time.", correct: true, explain: "Exclusive, temporary use of an expensive object, then returned (as in lesson 04-06's quiz)." },
+      { text: "<code>Integer.valueOf(42)</code> returning the same cached object to everyone.", explain: "Shared by many at once and immutable: that's Flyweight." },
+      { text: "Cloning a configured enemy to make a new one.", explain: "That's Prototype." }] },
+    { tag: "how", prompt: "A game releases the same bullet handle twice in one frame. With the lab's <code>release</code>, what happens?", options: [
+      { text: "The second release finds a stale handle (generation changed) and is ignored.", correct: true, explain: "Without that check the index is pushed twice, and two acquires return the same slot." },
+      { text: "The slot is freed twice, which is harmless.", explain: "It is not harmless: one slot ends up with two owners." },
+      { text: "The program crashes immediately.", explain: "Nothing crashes; it goes wrong silently later. That's why the check matters." }] },
+    { tag: "how", prompt: "Why does the lab's <code>release</code> set <code>value = T{}</code>?", options: [
+      { text: "So a free slot doesn't keep the old occupant's resources (a texture, a buffer) alive.", correct: true, explain: "The test holds a shared_ptr and checks its use count drops; in Java/JS, clearing the reference lets the GC collect it." },
+      { text: "Because acquire can't overwrite an old value.", explain: "It can; the reset is about the time between release and the next acquire." },
+      { text: "To bump the generation.", explain: "That's a separate line." }] },
+    { tag: "notfor", prompt: "When is a pool NOT a good idea?", options: [
+      { text: "For small plain objects in a Java web service, without measurements that show allocation matters.", correct: true, explain: "The GC allocates such objects cheaply; the pool adds stale data and stale references for nothing." },
+      { text: "For bullets in a console shooter that fires 20 per second.", explain: "That's the classic case." },
+      { text: "For database connections.", explain: "Connections are expensive to open: pooling them is standard." }] },
+    { tag: "notfor", prompt: "Which statement does NOT describe the difference between Object Pool and Flyweight?", options: [
+      { text: "A flyweight is created per user; a pooled object is shared by everyone.", correct: true, explain: "It's the other way round: flyweights are shared by many at once; a pooled object has one user at a time." },
+      { text: "A flyweight must not change; a pooled object changes freely while lent.", explain: "True." },
+      { text: "Both keep a set of objects for reuse.", explain: "True: that's why they're compared." }] },
+    { tag: "scenario", prompt: "Players report that every so often a new enemy spawns already burning. Enemies come from a pool. What is the likely bug, and two fixes?",
+      hint: "What does a slot still hold after release?",
+      reveal: "<p>Stale data: an enemy that died burning was released, and the next acquire set health and position but not the burning state. Fix 1: in acquire, build a complete fresh value and move it into the slot (our <code>acquire(T value)</code>), or copy a clean prototype in (03-04), so no field can be forgotten. Fix 2, to catch the rest: in debug builds, fill released slots with a recognizable pattern (or call a <code>reset()</code> that asserts every field) so a forgotten field shows up immediately instead of occasionally.</p>" },
+    { tag: "scenario", prompt: "Your homing missiles keep a raw <code>Enemy*</code> to their target, and enemies are pooled. Sometimes a missile turns around and hits a different enemy. Explain and fix.",
+      hint: "The two towers.",
+      reveal: "<p>The target died and its slot was reused by a new enemy; the missile's pointer still points at valid memory in the pool, so it now chases the new occupant. Fix: give missiles a <b>handle</b> (index + generation) instead of a pointer, and look the target up through the pool every tick. When <code>get</code> returns nothing, the missile retargets or flies straight on. In Unreal, the comparable tool for actors is a weak object pointer (<code>TWeakObjectPtr</code>; not re-checked for this lesson), which becomes invalid when its object is destroyed (lesson 07-09 returns to lifetime-safe references).</p>" },
+  ]));
+</script>
+</body>
+</html>

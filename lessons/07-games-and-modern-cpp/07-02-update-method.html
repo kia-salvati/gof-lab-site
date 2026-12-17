@@ -1,0 +1,1254 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>07-02 Update Method and lifecycle hooks · GoF Lab</title>
+  <link rel="stylesheet" href="../../assets/style.css">
+  <style>
+    /* page-local: the step badge in a section title, the memory hook, issue numbers, then/now cards */
+    h2 .step { display: inline-block; margin-right: 8px; padding: 1px 9px; border-radius: 99px; font: 700 12px var(--mono); letter-spacing: .06em;
+      text-transform: uppercase; vertical-align: 3px; color: var(--accent); border: 1px solid var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
+    .hook { margin: 18px 0; padding: 16px 20px; border: 1px solid var(--abstract); border-radius: var(--radius); text-align: center;
+      background: color-mix(in srgb, var(--abstract) 8%, var(--bg-raised)); }
+    .hook b { display: block; font-size: 1.25rem; line-height: 1.35; }
+    .hook span { color: var(--text-dim); font-size: 14.5px; }
+    .cd-roles ul { margin: 4px 0 2px; padding-left: 1.15em; }
+    .fields.plain td:first-child { font-family: var(--sans); font-size: 14px; font-weight: 600; }
+    .issue-n { display: inline-block; min-width: 1.7em; margin-right: 6px; padding: 0 6px; border-radius: 6px; text-align: center; font: 700 13px/1.6 var(--mono);
+      color: var(--on-color); background: var(--plumbing); vertical-align: 1px; }
+    .then-now { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); }
+    .then-now > .card { margin: 0; }
+    .card h4 .chip { margin-left: 6px; vertical-align: 1px; }
+  </style>
+  <link rel="manifest" href="../../manifest.webmanifest">
+  <meta name="theme-color" content="#0f1419">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="GoF Lab">
+  <link rel="icon" type="image/svg+xml" href="../../assets/pwa/icon.svg">
+  <link rel="apple-touch-icon" href="../../assets/pwa/apple-touch-icon.png">
+  <link rel="stylesheet" href="../../assets/pwa/pwa.css">
+  <script defer src="../../assets/pwa/pwa.js"></script>
+</head>
+<body>
+<nav class="topbar">
+  <a class="brand" href="../../index.html">GoF Lab</a>
+  <a href="../../index.html#roadmap">Course map</a>
+  <a href="../glossary.html">Glossary</a>
+  <a href="../../index.html#m07">07 Games + modern C++</a>
+  <a href="07-02-update-method.html">07-02 Update Method</a>
+</nav>
+
+<main>
+  <span class="lesson-tag">Module 07 · Lesson 02 · ~50 min</span>
+  <h1>Update Method: every object takes one step, every tick</h1>
+  <p class="lede">A game world is full of things that act on their own: a sunflower grows day by day, a hive sends out bees, a bee buzzes until its life runs out. None of them may run a loop of its own, or the game loop (<a href="07-01-game-loop.html">07-01</a>) would stop.
+    The <b>Update Method</b> gives each object one small function, <code>update</code>, that advances it by <b>one step and returns</b>; the world calls it on every object, every tick.
+    Engines wrap it in a <b>lifecycle</b> (begin play, tick, end play), and that lifecycle is a Template Method you already know.</p>
+
+  <div class="grid lesson-head">
+    <div class="card"><h4>Goals</h4><ul>
+      <li>Draw the World → Entity.update structure and the begin play / tick / end play lifecycle</li>
+      <li>Turn a behavior written as a loop into state kept between updates</li>
+      <li>Explain why objects added or removed during the update pass must wait, and write the deferred version</li>
+      <li>Map the lifecycle onto Unreal's <code>BeginPlay</code>, <code>Tick</code> and <code>EndPlay</code>, and onto Template Method</li>
+    </ul></div>
+    <div class="card"><h4>Needs</h4><ul>
+      <li><a href="07-01-game-loop.html">07-01</a> Game Loop (who calls <code>update</code>)</li>
+      <li><a href="../05-behavioral/05-10-template-method.html">05-10</a> Template Method (hooks, the Hollywood principle)</li>
+      <li><a href="../05-behavioral/05-08-state.html">05-08</a> State (behavior that spans many updates)</li>
+      <li><a href="../00-oo-foundations/00-01-objects-interfaces-dispatch.html">00-01</a> dynamic dispatch (and why it is off inside a C++ constructor)</li>
+    </ul></div>
+    <div class="card"><h4>New words</h4><ul>
+      <li><a href="../glossary.html#update-method">update method</a>: an object's function that advances it by one step and returns</li>
+      <li><a href="../glossary.html#tick">tick</a>: one call of every object's update; Unreal's name for it</li>
+      <li><a href="../glossary.html#lifecycle-hook">lifecycle hook</a>: a function the engine calls at a fixed moment of an object's life (begin play, tick, end play)</li>
+      <li><a href="../glossary.html#deferred-removal">deferred removal</a>: marking an object dead during the pass and removing it after</li>
+      <li><a href="../glossary.html#dormant-object">dormant object</a>: an object kept in the world but skipped by updates</li>
+      <li><a href="../glossary.html#coroutine">coroutine</a>: a function that can pause in the middle and resume on the next call</li>
+    </ul></div>
+  </div>
+
+  <div class="colorkey">
+    <span class="chip c-client">the world (it calls everyone)</span>
+    <span class="chip c-abstract">the base class: update and the hooks</span>
+    <span class="chip c-concrete">an object's own behavior</span>
+    <span class="chip c-message">a call from the world</span>
+    <span class="chip c-instance">a live object</span>
+    <span class="chip c-state">state kept between updates</span>
+    <span class="chip c-creation">spawned during a tick</span>
+    <span class="chip c-fail">what breaks (only in problem steps)</span>
+  </div>
+  <p class="muted small">Beyond the book: <i>Design Patterns</i> has no Update Method. This lesson follows Nystrom's chapter "Update Method" in <i>Game Programming Patterns</i> and Epic's "Actor Lifecycle" page (sources at the end), in our own words and examples.
+    Order: <b>① See it → ② Why → ③ Check it → ④ Do it</b>. Code is in C++, Java and JavaScript.</p>
+
+  <!-- ═══════════════════════════════ ① SEE IT -->
+  <h2 id="problem"><span class="step">① See it</span>The problem: behavior written as a loop never gives control back</h2>
+  <p>The natural way to write a growing sunflower is a loop: wait a day, grow a little, and repeat until it blooms. Put that loop in the game and all the waiting happens <b>inside one frame</b>: the frame doesn't end until the flower is done, so the player sees a frozen screen and then a flower, never the growing.
+    Move the sunflower's steps into the main loop instead, and the main loop fills up with every object's heights, counters and lifetimes, one block per kind of object.</p>
+  <p class="muted small">Nystrom's chapter makes the same two points with his own example (a patrolling guard and two timed statues); the sunflower, hive and bees here are ours.</p>
+  <div id="problem-picture"></div>
+  <div class="grid">
+    <div class="card comp c-fail"><h4>A loop inside a frame</h4><p>Anything that waits or loops "until" blocks the game loop. The rest of the world freezes.</p></div>
+    <div class="card comp c-fail"><h4>One giant function</h4><p>If the main loop steps every object itself, it must know every kind of object and keep all their state.</p></div>
+    <div class="card comp c-fail"><h4>No room to grow</h4><p>A level designer can't add a new kind of object without editing the loop.</p></div>
+  </div>
+
+  <h2 id="solution"><span class="step">① See it</span>The solution: each object updates itself, one step at a time</h2>
+  <p>Give every object a common base class with a virtual <code>update()</code>. The object keeps whatever it needs to remember between calls in its own fields: where it is, which way it is going, how many ticks are left.
+    The world keeps a list of objects and, once per tick, calls <code>update()</code> on each. A new kind of object is a new subclass; the world never changes.</p>
+  <div id="solution-picture"></div>
+  <div class="grid">
+    <div class="card comp c-abstract"><h4>1. One step, then return</h4><p><code>update()</code> does a frame's worth of work and returns. No loops that wait, no sleeping.</p></div>
+    <div class="card comp c-state"><h4>2. State lives in the object</h4><p>What a loop kept in local variables now lives in fields, so the next call can pick up where this one stopped.</p></div>
+    <div class="card comp c-client"><h4>3. The world only iterates</h4><p>The world knows the base class, not the kinds. Objects can come from a level file or an editor.</p></div>
+  </div>
+
+  <h2 id="analogy"><span class="step">① See it</span>Real-world analogy: a board game's round</h2>
+  <p>In a board game round, each player takes one turn and passes the dice. Nobody plays three turns in a row, and nobody waits at the table for the end of the game before passing.
+    Each player remembers their own position on the board. A player who joins mid-round starts next round; a player who drops out leaves at the end of the round, so the order of the others isn't disturbed.</p>
+  <div id="analogy-picture"></div>
+  <div class="table-scroll">
+    <table class="fields plain stack">
+      <tr><th>At the table</th><th>In the code</th><th>Role</th></tr>
+      <tr><td>One round</td><td><code>World::tick</code></td><td><b class="s-client">the world's pass</b></td></tr>
+      <tr><td>A player's turn</td><td><code>Entity::update</code></td><td><b class="s-abstract">update method</b></td></tr>
+      <tr><td>A player's square</td><td><code>height_</code>, <code>ticks_</code>, <code>lifeLeft_</code></td><td><b class="s-state">state kept between updates</b></td></tr>
+      <tr><td>Joins next round</td><td><code>World::spawn</code> → pending list</td><td><b class="s-creation">deferred spawn</b></td></tr>
+      <tr><td>Leaves at the end of the round</td><td><code>markDead()</code>, then the sweep</td><td><b class="s-fail">deferred removal</b></td></tr>
+    </table>
+  </div>
+  <p class="muted small"><b>Where the analogy stops.</b> Players think about their turn; objects must be quick, because the whole round has to fit into one frame (lesson <a href="07-01-game-loop.html">07-01</a>).</p>
+
+  <h2 id="motivation"><span class="step">① See it</span>A small world, five ticks</h2>
+  <p>Our world holds a sunflower that grows one step per tick and blooms at height 3, and a hive that sends out a bee every second tick; a bee lives two ticks.
+    Watch two things in the output: a bee spawned during a tick <b>joins after the pass</b> and first buzzes on the next tick; a bee that finishes is <b>removed after the pass</b>.</p>
+  <pre class="out" data-example="07-02/world-update">tick 1
+  sunflower height=1
+tick 2
+  sunflower height=2
+  hive spawns bee#1
+  + bee#1 joins
+tick 3
+  sunflower height=3, blooms
+  bee#1 buzz (life 1)
+tick 4
+  hive spawns bee#2
+  bee#1 buzz (life 0)
+  + bee#2 joins
+  - bee#1 removed
+tick 5
+  bee#2 buzz (life 1)</pre>
+  <p class="muted small">Tick 4 shows both at once: bee#2 is spawned and joins; bee#1 updates for the last time and is removed. The sunflower's "day" is one update, not a wait; after it blooms its update returns at once (a candidate for a dormant object, <a href="#impl-5">issue 5</a>). The code is in <a href="#sample-code">④ Sample code</a>.</p>
+
+  <h2 id="structure"><span class="step">① See it</span>The structure: a world and its objects</h2>
+  <p>Our class diagram (ours, not from Nystrom's chapter). The numbers are the roles in the list below.</p>
+  <div id="structure-diagram"></div>
+
+  <h3 id="participants">Participants</h3>
+  <ol class="cd-roles" data-for="structure">
+    <li><b>World</b> <code>World</code> (examples, lab) · Unreal's <code>UWorld</code> plays this role
+      <ul><li>owns the objects; once per tick calls <code>update</code> on each live, active one;</li>
+        <li>defers changes to its list: newcomers wait in a pending list, the dead are swept after the pass.</li></ul></li>
+    <li><b>Entity</b> <code>Entity</code> · <code>Actor</code> (lifecycle example) · <code>AActor</code> in Unreal
+      <ul><li>declares <code>update</code> (one step, then return), and often lifecycle hooks around it.</li></ul></li>
+    <li><b>ConcreteEntity</b> <code>Sunflower</code>, <code>Hive</code>, <code>Bee</code>
+      <ul><li>implements <code>update</code>; keeps in its fields everything it must remember until the next tick.</li></ul></li>
+    <li><b>State kept between updates</b> <code>height_</code>, <code>bloomed_</code>, <code>ticks_</code>, <code>lifeLeft_</code>
+      <ul><li>what a loop would hold in local variables; the next call picks up where this one stopped.</li></ul></li>
+    <li><b>Pending list</b> (ours) <code>pending_</code>
+      <ul><li>objects spawned during a pass wait here and join when the pass is over.</li></ul></li>
+  </ol>
+
+  <h2 id="collaborations"><span class="step">① See it</span>Collaborations: the lifecycle around the update</h2>
+  <p>Engines don't just call <code>update</code>. They call a fixed series of hooks over an object's life: <b>begin play</b> once, before its first tick; <b>tick</b> every frame (if ticking is on); <b>end play</b> once, when it leaves.
+    The world fixes the order; the objects fill in the hooks they need. Our example uses Unreal's names in small code of our own.</p>
+  <div id="lifecycle-lanes"></div>
+  <pre class="out" data-example="07-02/lifecycle">spawn
+  door: begin play, locked
+  torch: begin play, fuel 2
+  lantern: begin play, fuel 5
+  lantern: also opens its shutter
+tick 1
+  torch: tick 20 ms, fuel 1
+  lantern: tick 20 ms, fuel 4
+tick 2
+  torch: tick 20 ms, fuel 0
+  lantern: tick 20 ms, fuel 3
+  torch: end play (destroyed)
+tick 3
+  lantern: tick 20 ms, fuel 2
+unload level
+  door: end play (level unloaded)
+  lantern: end play (level unloaded)</pre>
+  <p class="muted small">The door never ticks: ticking is opt-in (in Unreal, <code>PrimaryActorTick.bCanEverTick</code>). The torch asks to be destroyed during tick 2; its end play runs after the pass. The lantern extends its parent's <code>beginPlay</code> by calling it first, as Unreal code calls <code>Super::BeginPlay()</code>.</p>
+
+  <div class="hook" id="hook">
+    <b>One step, then return. The world decides when; the object decides what.</b>
+    <span>Changes to the list wait until the pass is over.</span>
+  </div>
+
+  <!-- ═══════════════════════════════ ② WHY -->
+  <h2 id="intent"><span class="step">② Why</span>Intent, and when to use it</h2>
+  <div class="callout why">
+    <strong>Intent (our summary)</strong>
+    Let many <b>independent</b> objects live in one world at the same time by giving each its own small step function, which the world calls once per tick, so every object advances <b>one frame's worth</b> of behavior per call.
+  </div>
+  <p class="muted small">Nystrom's intent has the same two parts (many independent objects; each call covers one frame of behavior); ours states them in its own sentence.</p>
+  <div class="grid">
+    <div class="card"><h4>The problem before</h4><p>Behavior written as loops can't share a frame; behavior written into the main loop makes one function that knows every kind of object.</p></div>
+    <div class="card"><h4>Why it was built this way</h4><p>Dynamic dispatch (lesson <a href="../00-oo-foundations/00-01-objects-interfaces-dispatch.html">00-01</a>): the world calls one virtual function, each kind answers with its own behavior. The object keeps its own state, so the world stays small.</p></div>
+    <div class="card"><h4>Also known as</h4><p><b>Tick</b> (Unreal), <b>Update</b> (Unity's <code>MonoBehaviour</code>), <b>process</b> (Godot's <code>_process</code>) <span class="muted small">(Unity and Godot names from general knowledge, not re-checked)</span>; the hooks around it: <b>lifecycle methods</b>.</p></div>
+  </div>
+
+  <h3 id="applicability">Use it when</h3>
+  <div class="pair">
+    <div class="card"><h4>✅ Any of these is true</h4>
+      <ul>
+        <li>Your game or simulation has <b>many objects that act at once</b>: characters, enemies, projectiles, effects.</li>
+        <li>Their behavior is <b>mostly independent</b> and <b>changes over time</b>, step by step.</li>
+        <li>New kinds of objects should be added <b>without changing the world</b> (from data, from an editor).</li>
+      </ul></div>
+    <div class="card"><h4 id="not-for">🚫 Not for</h4>
+      <ul>
+        <li><b>Things that only react to events.</b> A door that opens when a key is used needs a callback (lesson <a href="07-05-event-queue.html">07-05</a>), not a tick that checks 60 times a second; in Unreal, leave its tick off.</li>
+        <li><b>Rules without time.</b> Chess move validation doesn't need per-frame updates.</li>
+        <li><b>Tightly coupled groups.</b> If ten objects must change together, a system that processes them together is clearer (lesson <a href="07-03-component-ecs.html">07-03</a>, ECS).</li>
+        <li><b>Long computations.</b> A path search that takes 200 ms does not belong in one <code>update</code>; spread it over frames or move it off the game thread.</li>
+      </ul></div>
+  </div>
+
+  <h2 id="known-uses"><span class="step">② Why</span>Where it is used</h2>
+  <div class="book-vs"><b>No book; today</b> The book has no Known Uses here. Epic's pages checked 2026-12-14; other cards say when they are not re-checked.</div>
+  <div class="then-now">
+    <div class="card"><h4><code>AActor::Tick</code> and the actor lifecycle <span class="chip c-instance">Unreal</span></h4><p>An actor overrides <code>virtual void Tick(float DeltaSeconds)</code>; ticking is off unless the actor sets <code>PrimaryActorTick.bCanEverTick</code> (and it can be switched with <code>SetActorTickEnabled</code>). Components do the same with <code>TickComponent</code> and <code>PrimaryComponentTick</code>.
+      Around it, Epic's "Actor Lifecycle" page lists the spawn path <code>SpawnActor</code> → <code>PostActorCreated</code> → <code>OnConstruction</code> → <code>PostInitializeComponents</code> → <code>BeginPlay</code>, and the end: <code>Destroy</code> → <code>EndPlay</code>, then garbage collection.</p></div>
+    <div class="card"><h4><code>EndPlay</code> and its reasons <span class="chip c-instance">Unreal</span></h4><p><code>EndPlay(const EEndPlayReason::Type EndPlayReason)</code> runs when an actor leaves play for any reason: <code>Destroyed</code>, <code>LevelTransition</code>, <code>EndPlayInEditor</code>, <code>RemovedFromWorld</code> (level streamed out) or <code>Quit</code>.
+      Our example's <code>EndReason</code> has two of them, under our own names.</p></div>
+    <div class="card"><h4>Unity and Godot <span class="chip c-plumbing">other engines</span></h4><p>Unity's <code>MonoBehaviour</code> has <code>Start</code>, <code>Update</code>, <code>OnDestroy</code>; Godot's nodes have <code>_ready</code>, <code>_process(delta)</code>, <code>_exit_tree</code>. Same lifecycle, other names. <span class="muted small">Named from general knowledge, not re-checked for this lesson.</span></p></div>
+    <div class="card"><h4>Beyond games <span class="chip c-plumbing">everywhere</span></h4><p>UI frameworks call lifecycle hooks too: Web Components' <code>connectedCallback</code> / <code>disconnectedCallback</code>, Android's <code>onCreate</code> / <code>onDestroy</code>. They are Template Method hooks (lesson <a href="../05-behavioral/05-10-template-method.html">05-10</a>), usually without a per-frame update.</p></div>
+  </div>
+
+  <h2 id="consequences"><span class="step">② Why</span>What you get, and what it costs</h2>
+  <div class="grid">
+    <div class="card comp c-concrete"><h4>✅ Behavior lives with its data</h4><p>Each kind of object is one class; the world is a short loop. New kinds don't touch it.</p></div>
+    <div class="card comp c-concrete"><h4>✅ Everyone moves "at once"</h4><p>Within one frame, all objects take a step, so to the player they appear to act at the same time.</p></div>
+    <div class="card comp c-fail"><h4>⚠️ Code split into frame-sized slices</h4><p>"Walk to the door, wait 2 s, open it" becomes state: which phase, how long waited. That is where State (<a href="../05-behavioral/05-08-state.html">05-08</a>) and coroutines help (<a href="#impl-4">issue 4</a>).</p></div>
+    <div class="card comp c-fail"><h4>⚠️ Objects update in order</h4><p>An object later in the list already sees what earlier ones did this tick. Usually harmless; when it matters, read last tick's state (double buffer, lesson <a href="07-05-event-queue.html">07-05</a>).</p></div>
+    <div class="card comp c-fail"><h4>⚠️ The list changes while you walk it</h4><p>Objects spawn and die during the pass. Changing the list at once skips neighbors or crashes; defer both.</p></div>
+  </div>
+
+  <h3 id="remove-while-iterating">Removing during the pass: the skipped neighbor</h3>
+  <p>Three critters; the ant is done after its first update. Erase it immediately and the next critter slides into its slot just before the index moves on:</p>
+  <pre class="out" data-example="07-02/remove-while-iterating">before: erase at once
+  ant updated and is done
+  cat updated
+  left: bat (updates: 0) cat (updates: 1)
+after: mark dead, sweep after the pass
+  ant updated and is done
+  bat updated
+  cat updated
+  left: bat (updates: 1) cat (updates: 1)</pre>
+  <p>In the first run the bat was never updated: it has 0 updates after a full tick. The fix is to <b>mark</b> the ant dead and <b>sweep</b> the dead after the pass (<code>std::erase_if</code>, Java's <code>removeIf</code>, JS <code>filter</code>), which also keeps the others in order.
+    In C++ it can be worse than a skip: erasing from a vector inside a range-<code>for</code> over it invalidates the loop's iterators, which is undefined behavior; Java's for-each usually throws <code>ConcurrentModificationException</code> (fail-fast is best-effort: removing the second-to-last element just ends the loop early, and the last one is skipped); JavaScript's <code>for…of</code> silently skips (all three tested with g++ 16, Java 25, Node 22).</p>
+
+  <h3 id="constructor-trap">The constructor is not a hook</h3>
+  <p>Why have a "begin play" at all, when every object has a constructor? Because during construction the object is not finished. A virtual call from a base-class constructor behaves differently in each of our languages, and none of them is what you want.
+    We tested a base <code>Actor</code> whose constructor prints <code>describe()</code>, and a <code>Torch</code> subclass that overrides it and has a field <code>fuel = 3</code>:</p>
+  <div class="table-scroll">
+    <table class="fields plain stack">
+      <tr><th>Language</th><th>Prints</th><th>Why</th></tr>
+      <tr><td>C++ (g++ 16)</td><td><code>Actor::describe</code></td><td>during the base constructor the object is still an <code>Actor</code>: the call is not dispatched to the override (lesson <a href="../00-oo-foundations/00-01-objects-interfaces-dispatch.html">00-01</a>)</td></tr>
+      <tr><td>Java (25)</td><td><code>Torch.describe fuel=0</code></td><td>the override runs before <code>Torch</code>'s field initializers: it sees the default 0</td></tr>
+      <tr><td>JavaScript (Node 22)</td><td><code>Torch.describe fuel=undefined</code></td><td>the override runs before the subclass's class fields are set</td></tr>
+    </table>
+  </div>
+  <p class="muted small">Scratch test, not a course example (the three outputs differ by design). The rule in all three: set up in a hook the engine calls on a <b>finished</b> object (<code>beginPlay</code>), not in the constructor. In Unreal, Epic's lifecycle page puts spawned actors' constructor-like work in <code>PostActorCreated</code> and gameplay start in <code>BeginPlay</code>.</p>
+
+  <h3 id="overuse">🚫 Over-use and pitfalls</h3>
+  <ul>
+    <li><b>Ticking everything.</b> Thousands of objects whose update only checks "anything to do?" cost a call each per frame. Turn ticking off and react to events, or tick less often: Unreal actors and components can tick every frame, at a minimum interval, or not at all (Epic, "Actor Ticking"; the setters are <code>AActor::SetActorTickInterval</code> and <code>UActorComponent::SetComponentTickInterval</code> in Epic's API reference).</li>
+    <li><b>Deep entity hierarchies.</b> <code>Enemy</code> → <code>FlyingEnemy</code> → <code>FlyingShootingEnemy</code>… The update method invites inheritance; prefer components (lesson <a href="07-03-component-ecs.html">07-03</a>).</li>
+    <li><b>Order dependence by accident.</b> A test passes because the player happens to update before the camera. Make the order explicit (Unreal's tick groups and prerequisites) or remove the dependence.</li>
+    <li><b>Forgetting the parent's hook.</b> An override of <code>BeginPlay</code> that doesn't call <code>Super::BeginPlay()</code> skips the parent's setup silently (05-10's "extend with a hook, not with a call to the parent").</li>
+  </ul>
+
+  <!-- ═══════════════════════════════ ③ CHECK IT -->
+  <h2 id="check"><span class="step">③ Check it</span>Twelve questions</h2>
+  <p>Ten to choose, two to think through. No score. Every option explains itself after you choose.</p>
+  <div id="update-quiz"></div>
+
+  <!-- ═══════════════════════════════ ④ DO IT -->
+  <h2 id="how-to-implement"><span class="step">④ Do it</span>How to implement it: 6 steps</h2>
+  <ol class="howto">
+    <li class="c-abstract"><b>Declare the step</b>
+      <p>A base class with <code>virtual void update(World&amp;, step)</code>, plus the hooks you need (begin play, end play), empty by default. (<a href="#structure">structure</a>)</p></li>
+    <li class="c-state"><b>Turn loops into fields</b>
+      <p>Everything a loop kept in locals (position, direction, phase, time waited) becomes a member. One call = one step. (<a href="#impl-4">issue 4</a>)</p></li>
+    <li class="c-client"><b>Give the world a list</b>
+      <p>It owns the objects (<code>std::vector&lt;std::unique_ptr&lt;Entity&gt;&gt;</code>) and calls <code>update</code> on each live, active one, in order.</p></li>
+    <li class="c-creation"><b>Defer spawns</b>
+      <p>New objects go to a pending list; they begin play and join at a fixed point of the tick. (<a href="#impl-2">issue 2</a>)</p></li>
+    <li class="c-fail"><b>Defer removals</b>
+      <p>Mark dead during the pass; after it, call end play once and sweep. (<a href="#remove-while-iterating">the skipped neighbor</a>)</p></li>
+    <li class="c-message"><b>Decide the order and the step</b>
+      <p>Fixed step from the game loop, or a variable <code>dt</code>; which objects update first. (<a href="#impl-3">issue 3</a>)</p></li>
+  </ol>
+
+  <h2 id="implementation"><span class="step">④ Do it</span>Five design questions</h2>
+  <p class="muted small">Questions 1 and 5 are the two design decisions Nystrom's chapter ends with (where update lives; how dormant objects are handled). Question 2's "remember the count" and the notes behind 3 and 4 (a variable step, state kept between frames, coroutines) are also points his chapter makes; the pending list, the tests and the language notes are ours.</p>
+
+  <h3 id="impl-1"><span class="issue-n">1</span>Where does <code>update</code> live?</h3>
+  <div class="grid">
+    <div class="card"><h4>On the entity class</h4><p>Simplest: subclass and override. Fine for a handful of kinds; deep hierarchies follow.</p></div>
+    <div class="card"><h4>On components</h4><p>The entity forwards <code>update</code> to its parts (physics, AI, graphics), each with its own update. Unreal does both: actors tick, components tick. Next lesson.</p></div>
+    <div class="card"><h4>On a delegate</h4><p>The entity forwards to a state object (State, <a href="../05-behavioral/05-08-state.html">05-08</a>) or a strategy (05-09); swapping the object changes the behavior. Our <a href="07-01-game-loop.html">07-01</a> game modes do this.</p></div>
+  </div>
+
+  <h3 id="impl-2"><span class="issue-n">2</span>When do new objects join?</h3>
+  <p>Two safe answers. <b>Remember the count</b> before the pass and append newcomers to the same list: they wait until the next tick because the loop stops at the old count (works with an index loop; never with a range-<code>for</code> in C++, where <code>push_back</code> may reallocate).
+    Or keep a <b>pending list</b> and move it in at a fixed point (our examples and lab). The pending list also gives begin play a natural moment, and handles objects that spawn others from their own begin play.</p>
+
+  <h3 id="impl-3"><span class="issue-n">3</span>Pass the time step?</h3>
+  <p>With the fixed-step loop from <a href="07-01-game-loop.html">07-01</a>, every update simulates the same step, so objects may not even need a parameter (our world example). With a variable step, <code>update(dt)</code> must scale movement by <code>dt</code>, and large <code>dt</code> values can overshoot: a sunflower at height 1 that grows 1 per tick, handed <code>dt</code> = 3 ticks, lands on height 4, never equals 3 and never blooms, unless the code clamps the height or tests <code>&gt;=</code>.
+    Unreal passes <code>DeltaSeconds</code>, the game time since the last frame (scaled by time dilation).</p>
+
+  <h3 id="impl-4"><span class="issue-n">4</span>Behavior that spans many ticks</h3>
+  <p>"Fetch water, wait 2 s at the well, carry it back" must become state. Three tools: <b>explicit fields</b> (our sunflower's <code>height_</code> and <code>bloomed_</code>); a <b>state machine</b> (State, one object per phase); or a <b>coroutine</b>: a function that suspends at <code>yield</code> and resumes on the next update, so the behavior reads top to bottom again.
+    JavaScript has generators (<code>function*</code> + <code>yield</code>); C++20 has coroutines (<code>co_yield</code>, and <code>std::generator</code> in C++23); Java has no built-in coroutine for this (virtual threads block, they don't yield to your loop).</p>
+
+  <h3 id="impl-5"><span class="issue-n">5</span>Dormant objects</h3>
+  <p>An object far from the player, or waiting for a trigger, can stay in the world but skip updates. A flag is simplest (our lab's <code>active</code>; our bloomed sunflower would qualify), but every frame still walks past it; with many dormant objects keep a separate list of the active ones, at the cost of keeping two lists in sync. Unreal's <code>SetActorTickEnabled(false)</code> takes an actor out of ticking.</p>
+
+  <h2 id="sample-code"><span class="step">④ Do it</span>Sample code</h2>
+  <h3 id="code-world">The world and its objects</h3>
+  <p>The program behind <a href="#motivation">the five ticks</a>. The C++ world owns its objects through <code>std::unique_ptr</code>; spawning during a tick goes to <code>pending_</code>.</p>
+  <div class="code-tabs" data-example="07-02/world-update">
+<pre data-lang="cpp">// Update Method: the world keeps a list of objects and asks each one to advance itself by one step.
+// Objects added during a tick join after it; objects that finish are marked dead and swept after it.
+#include &lt;iostream&gt;
+#include &lt;memory&gt;
+#include &lt;string&gt;
+#include &lt;utility&gt;
+#include &lt;vector&gt;
+
+class World;
+
+class Entity {
+public:
+    explicit Entity(std::string name) : name_(std::move(name)) {}
+    virtual ~Entity() = default;
+    virtual void update(World&amp; world) = 0;          // advance by exactly one step, then return
+    const std::string&amp; name() const { return name_; }
+    bool dead() const { return dead_; }
+protected:
+    void markDead() { dead_ = true; }               // removed by the world after this tick
+private:
+    std::string name_;
+    bool dead_ = false;
+};
+
+class World {
+public:
+    void add(std::unique_ptr&lt;Entity&gt; entity) { entities_.push_back(std::move(entity)); }
+    void spawn(std::unique_ptr&lt;Entity&gt; entity) { pending_.push_back(std::move(entity)); }   // safe during a tick
+
+    void tick(int number) {
+        std::cout &lt;&lt; "tick " &lt;&lt; number &lt;&lt; '\n';
+        for (const auto&amp; entity : entities_)
+            if (!entity-&gt;dead()) entity-&gt;update(*this);
+        for (auto&amp; entity : pending_) {             // newcomers join after the pass: their first update is next tick
+            std::cout &lt;&lt; "  + " &lt;&lt; entity-&gt;name() &lt;&lt; " joins\n";
+            entities_.push_back(std::move(entity));
+        }
+        pending_.clear();
+        std::erase_if(entities_, [](const auto&amp; entity) {
+            if (entity-&gt;dead()) std::cout &lt;&lt; "  - " &lt;&lt; entity-&gt;name() &lt;&lt; " removed\n";
+            return entity-&gt;dead();
+        });
+    }
+
+private:
+    std::vector&lt;std::unique_ptr&lt;Entity&gt;&gt; entities_;
+    std::vector&lt;std::unique_ptr&lt;Entity&gt;&gt; pending_;
+};
+
+// Its state survives between calls: how tall it is and whether it has bloomed.
+// Written as a loop ("grow, wait a day, grow again") it would hold the frame; here each call is one day.
+class Sunflower : public Entity {
+public:
+    Sunflower() : Entity("sunflower") {}
+    void update(World&amp;) override {
+        if (bloomed_) return;                        // nothing left to do: a candidate for a dormant flag
+        ++height_;
+        std::cout &lt;&lt; "  sunflower height=" &lt;&lt; height_;
+        if (height_ == kBloomHeight) {
+            bloomed_ = true;
+            std::cout &lt;&lt; ", blooms";
+        }
+        std::cout &lt;&lt; '\n';
+    }
+private:
+    static constexpr int kBloomHeight = 3;
+    int height_ = 0;
+    bool bloomed_ = false;
+};
+
+class Bee : public Entity {
+public:
+    explicit Bee(int number) : Entity("bee#" + std::to_string(number)) {}
+    void update(World&amp;) override {
+        --lifeLeft_;
+        std::cout &lt;&lt; "  " &lt;&lt; name() &lt;&lt; " buzz (life " &lt;&lt; lifeLeft_ &lt;&lt; ")\n";
+        if (lifeLeft_ == 0) markDead();
+    }
+private:
+    int lifeLeft_ = 2;
+};
+
+// Adds objects while the world is updating.
+class Hive : public Entity {
+public:
+    Hive() : Entity("hive") {}
+    void update(World&amp; world) override {
+        if (++ticks_ % 2 == 0) {
+            std::cout &lt;&lt; "  hive spawns bee#" &lt;&lt; ++bees_ &lt;&lt; '\n';
+            world.spawn(std::make_unique&lt;Bee&gt;(bees_));
+        }
+    }
+private:
+    int ticks_ = 0;
+    int bees_ = 0;
+};
+
+int main() {
+    World world;
+    world.add(std::make_unique&lt;Sunflower&gt;());
+    world.add(std::make_unique&lt;Hive&gt;());
+    for (int number = 1; number &lt;= 5; ++number) world.tick(number);
+}</pre>
+<pre data-lang="java">// Update Method: the world keeps a list of objects and asks each one to advance itself by one step.
+// Objects added during a tick join after it; objects that finish are marked dead and swept after it.
+import java.util.ArrayList;
+import java.util.List;
+
+public final class Main {
+    abstract static class Entity {
+        private final String name;
+        private boolean dead = false;
+
+        Entity(String name) { this.name = name; }
+
+        abstract void update(World world);            // advance by exactly one step, then return
+
+        String name() { return name; }
+
+        boolean dead() { return dead; }
+
+        protected void markDead() { dead = true; }   // removed by the world after this tick
+    }
+
+    static final class World {
+        private final List&lt;Entity&gt; entities = new ArrayList&lt;&gt;();
+        private final List&lt;Entity&gt; pending = new ArrayList&lt;&gt;();
+
+        void add(Entity entity) { entities.add(entity); }
+
+        void spawn(Entity entity) { pending.add(entity); }   // safe during a tick
+
+        void tick(int number) {
+            System.out.println("tick " + number);
+            for (Entity entity : entities)
+                if (!entity.dead()) entity.update(this);
+            for (Entity entity : pending) {          // newcomers join after the pass: their first update is next tick
+                System.out.println("  + " + entity.name() + " joins");
+                entities.add(entity);
+            }
+            pending.clear();
+            entities.removeIf(entity -&gt; {
+                if (entity.dead()) System.out.println("  - " + entity.name() + " removed");
+                return entity.dead();
+            });
+        }
+    }
+
+    // Its state survives between calls: how tall it is and whether it has bloomed.
+    // Written as a loop ("grow, wait a day, grow again") it would hold the frame; here each call is one day.
+    static final class Sunflower extends Entity {
+        private static final int BLOOM_HEIGHT = 3;
+        private int height = 0;
+        private boolean bloomed = false;
+
+        Sunflower() { super("sunflower"); }
+
+        @Override void update(World world) {
+            if (bloomed) return;                     // nothing left to do: a candidate for a dormant flag
+            height++;
+            String line = "  sunflower height=" + height;
+            if (height == BLOOM_HEIGHT) {
+                bloomed = true;
+                line += ", blooms";
+            }
+            System.out.println(line);
+        }
+    }
+
+    static final class Bee extends Entity {
+        private int lifeLeft = 2;
+
+        Bee(int number) { super("bee#" + number); }
+
+        @Override void update(World world) {
+            lifeLeft--;
+            System.out.println("  " + name() + " buzz (life " + lifeLeft + ")");
+            if (lifeLeft == 0) markDead();
+        }
+    }
+
+    // Adds objects while the world is updating.
+    static final class Hive extends Entity {
+        private int ticks = 0;
+        private int bees = 0;
+
+        Hive() { super("hive"); }
+
+        @Override void update(World world) {
+            if (++ticks % 2 == 0) {
+                System.out.println("  hive spawns bee#" + ++bees);
+                world.spawn(new Bee(bees));
+            }
+        }
+    }
+
+    public static void main(String[] args) {
+        World world = new World();
+        world.add(new Sunflower());
+        world.add(new Hive());
+        for (int number = 1; number &lt;= 5; number++) world.tick(number);
+    }
+}</pre>
+<pre data-lang="js">// Update Method: the world keeps a list of objects and asks each one to advance itself by one step.
+// Objects added during a tick join after it; objects that finish are marked dead and swept after it.
+
+class Entity {
+  #dead = false;
+  constructor(name) { this.name = name; }
+  update(world) { throw new Error("subclass must implement update"); }   // advance by exactly one step, then return
+  get dead() { return this.#dead; }
+  markDead() { this.#dead = true; }                  // removed by the world after this tick
+}
+
+class World {
+  #entities = [];
+  #pending = [];
+
+  add(entity) { this.#entities.push(entity); }
+  spawn(entity) { this.#pending.push(entity); }      // safe during a tick
+
+  tick(number) {
+    console.log(`tick ${number}`);
+    for (const entity of this.#entities)
+      if (!entity.dead) entity.update(this);
+    for (const entity of this.#pending) {            // newcomers join after the pass: their first update is next tick
+      console.log(`  + ${entity.name} joins`);
+      this.#entities.push(entity);
+    }
+    this.#pending = [];
+    this.#entities = this.#entities.filter((entity) =&gt; {
+      if (entity.dead) console.log(`  - ${entity.name} removed`);
+      return !entity.dead;
+    });
+  }
+}
+
+// Its state survives between calls: how tall it is and whether it has bloomed.
+// Written as a loop ("grow, wait a day, grow again") it would hold the frame; here each call is one day.
+class Sunflower extends Entity {
+  static #bloomHeight = 3;
+  #height = 0;
+  #bloomed = false;
+  constructor() { super("sunflower"); }
+  update() {
+    if (this.#bloomed) return;                     // nothing left to do: a candidate for a dormant flag
+    this.#height++;
+    let line = `  sunflower height=${this.#height}`;
+    if (this.#height === Sunflower.#bloomHeight) {
+      this.#bloomed = true;
+      line += ", blooms";
+    }
+    console.log(line);
+  }
+}
+
+class Bee extends Entity {
+  #lifeLeft = 2;
+  constructor(number) { super(`bee#${number}`); }
+  update() {
+    this.#lifeLeft--;
+    console.log(`  ${this.name} buzz (life ${this.#lifeLeft})`);
+    if (this.#lifeLeft === 0) this.markDead();
+  }
+}
+
+// Adds objects while the world is updating.
+class Hive extends Entity {
+  #ticks = 0;
+  #bees = 0;
+  constructor() { super("hive"); }
+  update(world) {
+    if (++this.#ticks % 2 === 0) {
+      console.log(`  hive spawns bee#${++this.#bees}`);
+      world.spawn(new Bee(this.#bees));
+    }
+  }
+}
+
+const world = new World();
+world.add(new Sunflower());
+world.add(new Hive());
+for (let number = 1; number &lt;= 5; number++) world.tick(number);</pre>
+</div>
+
+  <h3 id="code-lifecycle">The lifecycle</h3>
+  <p>The program behind <a href="#collaborations">the collaborations output</a>. The C++ hooks are <code>protected</code> and <code>World</code> is a <code>friend</code>: only the world runs the lifecycle (the book's issue "using C++ access control", 05-10). Java uses <code>protected</code>; JavaScript relies on convention.</p>
+  <div class="code-tabs" data-example="07-02/lifecycle">
+<pre data-lang="cpp">// Lifecycle hooks: the world (the engine's side) fixes WHEN each hook runs; actors only fill the hooks in.
+// That is Template Method (05-10) at engine scale. The names follow Unreal's BeginPlay / Tick / EndPlay, in our own small code.
+#include &lt;iostream&gt;
+#include &lt;memory&gt;
+#include &lt;string&gt;
+#include &lt;utility&gt;
+#include &lt;vector&gt;
+
+enum class EndReason { Destroyed, LevelUnloaded };
+
+const char* toText(EndReason reason) { return reason == EndReason::Destroyed ? "destroyed" : "level unloaded"; }
+
+class World;
+
+class Actor {
+public:
+    explicit Actor(std::string name) : name_(std::move(name)) {}
+    virtual ~Actor() = default;
+    const std::string&amp; name() const { return name_; }
+
+protected:
+    // Hooks: empty by default; the world calls them, actors override the ones they need.
+    virtual void beginPlay() {}
+    virtual void tick(World&amp;, int /*stepMs*/) {}
+    virtual void endPlay(EndReason) {}
+    bool tickEnabled_ = false;                         // like Unreal, an actor ticks only if it asks to
+
+private:
+    friend class World;                                // only the world runs the lifecycle
+    std::string name_;
+    bool pendingDestroy_ = false;
+};
+
+class World {
+public:
+    Actor&amp; spawn(std::unique_ptr&lt;Actor&gt; actor) {
+        Actor&amp; spawned = *actor;
+        actors_.push_back(std::move(actor));
+        spawned.beginPlay();                           // 1 once, before its first tick
+        return spawned;
+    }
+
+    void destroy(Actor&amp; actor) { actor.pendingDestroy_ = true; }   // safe during a tick: handled after the pass
+
+    void tick(int number, int stepMs) {
+        std::cout &lt;&lt; "tick " &lt;&lt; number &lt;&lt; '\n';
+        for (const auto&amp; actor : actors_)
+            if (actor-&gt;tickEnabled_ &amp;&amp; !actor-&gt;pendingDestroy_) actor-&gt;tick(*this, stepMs);   // 2 every frame
+        std::erase_if(actors_, [](const auto&amp; actor) {
+            if (actor-&gt;pendingDestroy_) actor-&gt;endPlay(EndReason::Destroyed);              // 3 once, at the end
+            return actor-&gt;pendingDestroy_;
+        });
+    }
+
+    void unloadLevel() {
+        std::cout &lt;&lt; "unload level\n";
+        for (const auto&amp; actor : actors_) actor-&gt;endPlay(EndReason::LevelUnloaded);       // 3 for everyone left
+        actors_.clear();
+    }
+
+private:
+    std::vector&lt;std::unique_ptr&lt;Actor&gt;&gt; actors_;
+};
+
+// Uses only BeginPlay and EndPlay: it never ticks.
+class Door : public Actor {
+public:
+    Door() : Actor("door") {}
+protected:
+    void beginPlay() override { std::cout &lt;&lt; "  door: begin play, locked\n"; }
+    void endPlay(EndReason reason) override { std::cout &lt;&lt; "  door: end play (" &lt;&lt; toText(reason) &lt;&lt; ")\n"; }
+};
+
+class Torch : public Actor {
+public:
+    Torch(std::string name, int fuel) : Actor(std::move(name)), fuel_(fuel) { tickEnabled_ = true; }
+protected:
+    void beginPlay() override { std::cout &lt;&lt; "  " &lt;&lt; name() &lt;&lt; ": begin play, fuel " &lt;&lt; fuel_ &lt;&lt; '\n'; }
+    void tick(World&amp; world, int stepMs) override {
+        std::cout &lt;&lt; "  " &lt;&lt; name() &lt;&lt; ": tick " &lt;&lt; stepMs &lt;&lt; " ms, fuel " &lt;&lt; --fuel_ &lt;&lt; '\n';
+        if (fuel_ == 0) world.destroy(*this);
+    }
+    void endPlay(EndReason reason) override { std::cout &lt;&lt; "  " &lt;&lt; name() &lt;&lt; ": end play (" &lt;&lt; toText(reason) &lt;&lt; ")\n"; }
+private:
+    int fuel_;
+};
+
+// Extends a parent's hook the Unreal way: override it and call the parent first (Super::BeginPlay() there).
+class Lantern : public Torch {
+public:
+    Lantern() : Torch("lantern", 5) {}
+protected:
+    void beginPlay() override {
+        Torch::beginPlay();                            // forget this line and the parent's setup silently never runs
+        std::cout &lt;&lt; "  lantern: also opens its shutter\n";
+    }
+};
+
+int main() {
+    World world;
+    std::cout &lt;&lt; "spawn\n";
+    world.spawn(std::make_unique&lt;Door&gt;());
+    world.spawn(std::make_unique&lt;Torch&gt;("torch", 2));
+    world.spawn(std::make_unique&lt;Lantern&gt;());
+    for (int number = 1; number &lt;= 3; ++number) world.tick(number, 20);
+    world.unloadLevel();
+}</pre>
+<pre data-lang="java">// Lifecycle hooks: the world (the engine's side) fixes WHEN each hook runs; actors only fill the hooks in.
+// That is Template Method (05-10) at engine scale. The names follow Unreal's BeginPlay / Tick / EndPlay, in our own small code.
+import java.util.ArrayList;
+import java.util.List;
+
+public final class Main {
+    enum EndReason {
+        DESTROYED("destroyed"), LEVEL_UNLOADED("level unloaded");
+
+        final String text;
+
+        EndReason(String text) { this.text = text; }
+    }
+
+    abstract static class Actor {
+        private final String name;
+        private boolean pendingDestroy = false;
+        protected boolean tickEnabled = false;        // like Unreal, an actor ticks only if it asks to
+
+        Actor(String name) { this.name = name; }
+
+        String name() { return name; }
+
+        // Hooks: empty by default; the world calls them, actors override the ones they need.
+        protected void beginPlay() {}
+
+        protected void tick(World world, int stepMs) {}
+
+        protected void endPlay(EndReason reason) {}
+    }
+
+    static final class World {
+        private final List&lt;Actor&gt; actors = new ArrayList&lt;&gt;();
+
+        Actor spawn(Actor actor) {
+            actors.add(actor);
+            actor.beginPlay();                         // 1 once, before its first tick
+            return actor;
+        }
+
+        void destroy(Actor actor) { actor.pendingDestroy = true; }   // safe during a tick: handled after the pass
+
+        void tick(int number, int stepMs) {
+            System.out.println("tick " + number);
+            for (Actor actor : actors)
+                if (actor.tickEnabled &amp;&amp; !actor.pendingDestroy) actor.tick(this, stepMs);   // 2 every frame
+            actors.removeIf(actor -&gt; {
+                if (actor.pendingDestroy) actor.endPlay(EndReason.DESTROYED);               // 3 once, at the end
+                return actor.pendingDestroy;
+            });
+        }
+
+        void unloadLevel() {
+            System.out.println("unload level");
+            for (Actor actor : actors) actor.endPlay(EndReason.LEVEL_UNLOADED);             // 3 for everyone left
+            actors.clear();
+        }
+    }
+
+    // Uses only BeginPlay and EndPlay: it never ticks.
+    static final class Door extends Actor {
+        Door() { super("door"); }
+
+        @Override protected void beginPlay() { System.out.println("  door: begin play, locked"); }
+
+        @Override protected void endPlay(EndReason reason) { System.out.println("  door: end play (" + reason.text + ")"); }
+    }
+
+    static class Torch extends Actor {
+        private int fuel;
+
+        Torch(String name, int fuel) { super(name); this.fuel = fuel; tickEnabled = true; }
+
+        @Override protected void beginPlay() { System.out.println("  " + name() + ": begin play, fuel " + fuel); }
+
+        @Override protected void tick(World world, int stepMs) {
+            System.out.println("  " + name() + ": tick " + stepMs + " ms, fuel " + --fuel);
+            if (fuel == 0) world.destroy(this);
+        }
+
+        @Override protected void endPlay(EndReason reason) { System.out.println("  " + name() + ": end play (" + reason.text + ")"); }
+    }
+
+    // Extends a parent's hook the Unreal way: override it and call the parent first (Super::BeginPlay() there).
+    static final class Lantern extends Torch {
+        Lantern() { super("lantern", 5); }
+
+        @Override protected void beginPlay() {
+            super.beginPlay();                         // forget this line and the parent's setup silently never runs
+            System.out.println("  lantern: also opens its shutter");
+        }
+    }
+
+    public static void main(String[] args) {
+        World world = new World();
+        System.out.println("spawn");
+        world.spawn(new Door());
+        world.spawn(new Torch("torch", 2));
+        world.spawn(new Lantern());
+        for (int number = 1; number &lt;= 3; number++) world.tick(number, 20);
+        world.unloadLevel();
+    }
+}</pre>
+<pre data-lang="js">// Lifecycle hooks: the world (the engine's side) fixes WHEN each hook runs; actors only fill the hooks in.
+// That is Template Method (05-10) at engine scale. The names follow Unreal's BeginPlay / Tick / EndPlay, in our own small code.
+const EndReason = Object.freeze({ DESTROYED: "destroyed", LEVEL_UNLOADED: "level unloaded" });
+
+class Actor {
+  pendingDestroy = false;                            // set by the world only (by convention)
+  tickEnabled = false;                               // like Unreal, an actor ticks only if it asks to
+  constructor(name) { this.name = name; }
+
+  // Hooks: empty by default; the world calls them, actors override the ones they need.
+  beginPlay() {}
+  tick(world, stepMs) {}
+  endPlay(reason) {}
+}
+
+class World {
+  #actors = [];
+
+  spawn(actor) {
+    this.#actors.push(actor);
+    actor.beginPlay();                               // 1 once, before its first tick
+    return actor;
+  }
+
+  destroy(actor) { actor.pendingDestroy = true; }    // safe during a tick: handled after the pass
+
+  tick(number, stepMs) {
+    console.log(`tick ${number}`);
+    for (const actor of this.#actors)
+      if (actor.tickEnabled &amp;&amp; !actor.pendingDestroy) actor.tick(this, stepMs);   // 2 every frame
+    this.#actors = this.#actors.filter((actor) =&gt; {
+      if (actor.pendingDestroy) actor.endPlay(EndReason.DESTROYED);               // 3 once, at the end
+      return !actor.pendingDestroy;
+    });
+  }
+
+  unloadLevel() {
+    console.log("unload level");
+    for (const actor of this.#actors) actor.endPlay(EndReason.LEVEL_UNLOADED);    // 3 for everyone left
+    this.#actors = [];
+  }
+}
+
+// Uses only BeginPlay and EndPlay: it never ticks.
+class Door extends Actor {
+  constructor() { super("door"); }
+  beginPlay() { console.log("  door: begin play, locked"); }
+  endPlay(reason) { console.log(`  door: end play (${reason})`); }
+}
+
+class Torch extends Actor {
+  #fuel;
+  constructor(name, fuel) { super(name); this.#fuel = fuel; this.tickEnabled = true; }
+  beginPlay() { console.log(`  ${this.name}: begin play, fuel ${this.#fuel}`); }
+  tick(world, stepMs) {
+    console.log(`  ${this.name}: tick ${stepMs} ms, fuel ${--this.#fuel}`);
+    if (this.#fuel === 0) world.destroy(this);
+  }
+  endPlay(reason) { console.log(`  ${this.name}: end play (${reason})`); }
+}
+
+// Extends a parent's hook the Unreal way: override it and call the parent first (Super::BeginPlay() there).
+class Lantern extends Torch {
+  constructor() { super("lantern", 5); }
+  beginPlay() {
+    super.beginPlay();                               // forget this line and the parent's setup silently never runs
+    console.log("  lantern: also opens its shutter");
+  }
+}
+
+const world = new World();
+console.log("spawn");
+world.spawn(new Door());
+world.spawn(new Torch("torch", 2));
+world.spawn(new Lantern());
+for (let number = 1; number &lt;= 3; number++) world.tick(number, 20);
+world.unloadLevel();</pre>
+</div>
+  <p class="muted small">The before/after critters behind <a href="#remove-while-iterating">the skipped neighbor</a> are <code>examples/07-02/remove-while-iterating</code>, in the same three languages.</p>
+
+  <h2 id="across-languages"><span class="step">④ Do it</span>🔀 Across languages</h2>
+  <div class="table-scroll">
+    <table class="fields plain stack" style="min-width: 720px">
+      <tr><th></th><th>C++20</th><th>Java 21+</th><th>JavaScript</th></tr>
+      <tr><td>Who owns the objects</td><td>the world: <code>std::vector&lt;std::unique_ptr&lt;Entity&gt;&gt;</code></td><td>the world's <code>List</code>; the garbage collector frees them</td><td>the world's array; the garbage collector frees them</td></tr>
+      <tr><td>Sweep the dead</td><td><code>std::erase_if</code> (C++20)</td><td><code>removeIf</code></td><td><code>filter</code> (a new array)</td></tr>
+      <tr><td>Erase inside a for-each</td><td>undefined behavior (invalidated iterators)</td><td>usually <code>ConcurrentModificationException</code> (best-effort)</td><td>silently skips the next element</td></tr>
+      <tr><td>Only the world calls hooks</td><td><code>protected</code> + <code>friend class World</code></td><td><code>protected</code> (package access also sees it)</td><td>convention only</td></tr>
+      <tr><td>Virtual call in a constructor</td><td>base version (no dispatch)</td><td>the override, with fields not yet set</td><td>the override, with class fields not yet set</td></tr>
+      <tr><td>Behavior over many ticks</td><td>fields, State, or C++20 coroutines</td><td>fields or State</td><td>fields, State, or generators</td></tr>
+    </table>
+  </div>
+
+  <h2 id="refactor"><span class="step">④ Do it</span>Refactor: erase at once → mark and sweep</h2>
+  <div id="sweep-refactor"></div>
+
+  <h2 id="related"><span class="step">④ Do it</span>Related patterns</h2>
+  <div id="related-compare"></div>
+  <div class="grid">
+    <div class="card"><h4>Template Method <span class="muted small"><a href="../05-behavioral/05-10-template-method.html">05-10</a></span></h4><p>The lifecycle is a template method owned by the engine: begin play → tick … → end play. Your overrides are hooks; the engine calls them (the Hollywood principle).</p></div>
+    <div class="card"><h4>Game Loop <span class="muted small"><a href="07-01-game-loop.html">07-01</a></span></h4><p>The loop's single <code>update</code> step becomes "tick the world". The three together (loop, update method, components) are the core of most engines.</p></div>
+    <div class="card"><h4>State <span class="muted small"><a href="../05-behavioral/05-08-state.html">05-08</a></span></h4><p>The usual way to write behavior that spans many ticks: the entity's <code>update</code> forwards to its current state object.</p></div>
+    <div class="card"><h4>Component <span class="muted small"><a href="07-03-component-ecs.html">07-03</a></span></h4><p>When one entity's update grows to cover input, physics and graphics, split it into components, each with its own update.</p></div>
+    <div class="card"><h4>Event Queue and Double Buffer <span class="muted small"><a href="07-05-event-queue.html">07-05</a></span></h4><p>React to events instead of polling in every tick; read last tick's state so the update order stops mattering.</p></div>
+  </div>
+
+  <!-- ═══════════════════════════════ one picture -->
+  <h2 id="one-picture">One picture</h2>
+  <div id="one-picture-figure"></div>
+
+  <div class="recap">
+    <h2>Recap</h2>
+    <ul>
+      <li><b>Update Method</b> = each object has an <code>update</code> that advances it one step and returns; the world calls it on every object once per tick.</li>
+      <li><b>State moves into fields:</b> what a loop kept in locals (position, direction, time waited) lives in the object between calls; State and coroutines help with long behaviors.</li>
+      <li><b>Defer list changes:</b> newcomers join after the pass; the dead are marked, ended once, and swept after it, so nobody is skipped and the order holds.</li>
+      <li><b>Lifecycle hooks</b> (begin play, tick, end play) are a Template Method owned by the engine; Unreal: <code>BeginPlay</code>, <code>Tick</code> (opt-in), <code>EndPlay(EEndPlayReason)</code>.</li>
+      <li><b>Not in the constructor:</b> C++ doesn't dispatch there; Java and JS dispatch to an object whose fields aren't set yet.</li>
+      <li><b>Costs:</b> code sliced into frames, update order, a tick for things that only need events.</li>
+    </ul>
+  </div>
+
+  <div class="callout">
+    <strong>🧪 Lab: <code>labs/07-02_update_method/</code></strong>
+    You write the three tricky parts of a world's tick in C++20: <code>flushSpawns</code> (begin play, then join, even when begin play spawns more), <code>updatePass</code> (skip the dead and the dormant, remove nothing) and <code>sweepDead</code> (end play once, keep the order).
+    Break it → fix it: erase a dead entity inside the pass and watch its neighbor miss a tick.
+    Finished Java and JavaScript versions sit next to yours. Check it with <code>node tools/check-code.mjs labs --only 07-02</code>: ⏳ until done, ✓ when right.
+    <p class="muted small lab-private">The labs and the runnable example projects are part of the private course repo and aren't included on this site. Every example's code is on the page.</p>
+  </div>
+
+  <div class="callout book">
+    <strong>Sources: beyond the book</strong>
+    <i>Design Patterns</i> has no Update Method; the lifecycle part builds on the book's Template Method (lesson 05-10). This lesson retells the sources below in our own words, with our own examples and code.
+    Added here: the five-tick world (sunflower, hive and bees; Nystrom's own example is a patrolling guard and two statues), the skipped-neighbor run, the lifecycle run, the constructor test in three languages, the quiz and the lab.
+    <p class="small"><b>Sources.</b> Robert Nystrom, <i>Game Programming Patterns</i> (2014), chapter "Update Method", <a href="https://gameprogrammingpatterns.com/update-method.html">gameprogrammingpatterns.com/update-method.html</a> (read 2026-12-14) ·
+      Epic Games, <a href="https://dev.epicgames.com/documentation/en-us/unreal-engine/unreal-engine-actor-lifecycle">Actor Lifecycle</a>, <a href="https://dev.epicgames.com/documentation/en-us/unreal-engine/actor-ticking-in-unreal-engine">Actor Ticking</a>,
+      <a href="https://dev.epicgames.com/documentation/unreal-engine/API/Runtime/Engine/AActor/Tick">AActor::Tick</a>, <a href="https://dev.epicgames.com/documentation/unreal-engine/API/Runtime/Engine/EEndPlayReason__Type">EEndPlayReason::Type</a> (API reference; values checked through Epic's search results) ·
+      cppreference, <a href="https://en.cppreference.com/w/cpp/container/vector/erase2">std::erase_if (std::vector)</a>, <a href="https://en.cppreference.com/w/cpp/language/coroutines">coroutines</a> ·
+      Oracle, <a href="https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/ConcurrentModificationException.html">ConcurrentModificationException</a> ·
+      MDN, <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Statements/function*">function*</a>.</p>
+  </div>
+  <div class="next-prev">
+    <a href="07-01-game-loop.html"><small>◀ Back</small>07-01 · Game Loop and fixed time steps</a>
+    <a class="next" href="07-03-component-ecs.html"><small>Next ▶</small>07-03 · Component and ECS</a>
+  </div>
+</main>
+
+<script src="../../assets/lab.js"></script>
+<script src="07-02-picture.js"></script>
+<script>
+  GofLab.markCurrentNav();
+  const { $ } = GofLab;
+
+  /* ── ① the problem: a loop of its own, or everything in the main loop ── */
+  GofLab.infographic($("problem-picture"), {
+    id: "problem-picture", title: "The problem: the behavior has no home", sub: "a loop of its own traps the frame · the main loop can't hold every kind of object",
+    label: "Left: the game loop calls a sunflower whose own loop waits day after day inside the call, so render is not reached until it is done. Right: a main loop that steps the sunflower, the hive and the bees itself, and must be edited for every new kind",
+    items: [
+      { id: "loop", icon: "clock", label: "Game loop", sub: "one frame", tone: "client", x: 0, y: 0, compact: { x: 0, y: 0 } },
+      { id: "flower", icon: "undo", label: "Sunflower's own loop", sub: "wait a day, grow, until bloom", tone: "fail", x: 1, y: 0, compact: { x: 1, y: 0 } },
+      { id: "render", icon: "window", label: "render()", sub: "not reached in time", tone: "plumbing", x: 1, y: 1, compact: { x: 1, y: 1 } },
+      { id: "main", icon: "list", label: "Main loop", sub: "steps everything itself", tone: "fail", x: 2.4, y: 0, compact: { x: 0, y: 2.5 } },
+      { id: "d", label: "sunflower", sub: "height, bloomed", tone: "state", x: 3.4, y: 0, compact: { x: 1, y: 2.5 } },
+      { id: "l", label: "bees", sub: "a life count each", tone: "state", x: 3.4, y: 1, compact: { x: 1, y: 3.5 } },
+      { id: "h", label: "hive", sub: "a counter, its bees", tone: "state", x: 3.4, y: 2, compact: { x: 1, y: 4.5 } },
+      { id: "new", icon: "star", label: "A new kind", sub: "edit the loop again", tone: "creation", x: 2.4, y: 2, compact: { x: 0, y: 4.5 } },
+    ],
+    frames: [
+      { id: "own", label: "A loop of its own", tone: "plumbing", items: ["loop", "flower", "render"] },
+      { id: "all", label: "Everything in the main loop", tone: "plumbing", items: ["main", "d", "l", "h", "new"] },
+    ],
+    arrows: [
+      { from: "loop", to: "flower", n: 1, note: "<b>The frame is trapped.</b> The loop calls the sunflower's behavior, written the natural way: “wait a day, grow, repeat until it blooms”. The call returns only when the flower is done." },
+      { from: "flower", to: "render", n: 2, style: "blocked", note: "<b>The frame doesn't end.</b> The screen is not redrawn while the flower grows; the player sees a frozen game, then a flower." },
+      { from: "main", to: "d", n: 3, route: "fan", tone: "fail", note: "<b>One giant function.</b> The main loop steps every object itself, so it keeps every object's heights, counters and lifetimes and knows every kind." },
+      { from: "main", to: "l", n: 3, route: "fan", tone: "fail" },
+      { from: "main", to: "h", n: 3, route: "fan", tone: "fail" },
+      { from: "new", to: "main", n: 4, style: "dashed", tone: "creation", note: "<b>No room to grow.</b> Every new kind of object is another block in the same function. A level designer can't add one without a programmer." },
+    ],
+    badges: [{ on: "render", mark: "no" }],
+    steps: [
+      { title: "The trapped frame", text: "A behavior written as a loop that waits runs <b>inside one frame</b>. Everything after it in the game loop, the rest of the world and the renderer, waits until it is done.", highlight: ["own", 1, 2] },
+      { title: "The main loop grows with every kind", text: "Move the steps into the main loop instead: one step of the sunflower, one of the hive, one of each bee. Now the loop holds all their state.", highlight: ["main", "d", "l", "h", 3] },
+      { title: "A new kind means editing the loop", text: "Doors, torches, clouds: each one adds variables and a block to the same function.", highlight: ["main", "new", 4] },
+      { title: "The whole problem", text: "The behavior needs a home that gives control back after one step, and that the main loop does not have to know." },
+    ],
+  });
+
+  /* ── ① the solution: the world's pass. States and events: examples/07-02/world-update ── */
+  GofLab.infographic($("solution-picture"), {
+    id: "solution-picture", title: "The solution: the world calls update() on each object, once per tick", sub: "each object keeps its own state · events from <code>examples/07-02/world-update</code>",
+    label: "A World calls update on its list of objects: a sunflower and a hive, each with its own state; a bee spawned by the hive joins the list after the pass and is removed after the pass in which its life ends",
+    items: [
+      { id: "world", icon: "list", label: "World", sub: "tick: for each, update()", tone: "client", x: 0, y: 1, compact: { x: 0, y: 0 } },
+      { id: "flower", label: "sunflower", sub: "height 0, not bloomed", tone: "instance", x: 1.4, y: 0.45, compact: { x: 0, y: 1.4 } },
+      { id: "hive", label: "hive", sub: "ticks 0, bees 0", tone: "instance", x: 1.4, y: 1.55, compact: { x: 0, y: 3.4 } },
+      { id: "bee", icon: "star", label: "bee#1", sub: "spawned in tick 2", tone: "creation", x: 2.8, y: 1, compact: { x: 1, y: 2.4 } },
+      { id: "gone", label: "Removed", sub: "after the pass of tick 4", tone: "plumbing", x: 2.8, y: 0, compact: { x: 1, y: 1.4 } },
+    ],
+    frames: [{ id: "list", label: "Objects", tone: "instance", items: ["flower", "hive"] }],
+    arrows: [
+      { from: "world", to: "list", n: 1, label: "update()", style: "fat", compact: { label: "" }, note: "<b>One step each, then return.</b> Tick 1: the sunflower grows to <code>height=1</code> and returns; the hive only counts." },
+      { from: "hive", to: "bee", n: 2, tone: "creation", note: "<b>Spawned during the pass.</b> Tick 2: <code>hive spawns bee#1</code>. The bee goes to the world's pending list, not into the list being walked." },
+      { from: "bee", to: "list", n: 3, style: "dashed", tone: "creation", note: "<b>Joins after the pass.</b> <code>+ bee#1 joins</code> is printed when tick 2's pass is over. Its first update is in tick 3: <code>bee#1 buzz (life 1)</code>." },
+      { from: "bee", to: "gone", n: 4, style: "dashed", tone: "plumbing", note: "<b>Removed after the pass.</b> Tick 4: <code>bee#1 buzz (life 0)</code> marks it dead; <code>- bee#1 removed</code> follows when the pass is over." },
+    ],
+    steps: [
+      { title: "Tick 1: every object takes one step", text: "The world walks its list and calls <code>update()</code>. The sunflower prints <code>sunflower height=1</code>. What it must remember until the next call (height, bloomed) is in its own fields.", highlight: ["world", "list", 1] },
+      { title: "Tick 2: the hive spawns a bee", text: "<code>hive spawns bee#1</code>, then <code>+ bee#1 joins</code>: the newcomer waits outside until the pass is over.", highlight: ["hive", "bee", "list", 2, 3] },
+      { title: "Tick 3: the bee is one of the objects", text: "<code>sunflower height=3, blooms</code> (from now on its update returns at once), <code>bee#1 buzz (life 1)</code>.", highlight: ["world", "list", "bee", 1] },
+      { title: "Tick 4: the bee's last update", text: "<code>bee#1 buzz (life 0)</code>: it marks itself dead and stays in the list until the pass ends. Then <code>- bee#1 removed</code>.", highlight: ["bee", "gone", 4] },
+      { title: "The whole solution", text: "The world never changes when a new kind arrives; objects carry their own state; the list changes only between passes." },
+    ],
+  });
+
+  /* ── ① analogy: a board game's round (names and squares are ours) ── */
+  GofLab.infographic($("analogy-picture"), {
+    id: "analogy-picture", title: "Real-world analogy: a board game's round", sub: "one round = one tick · one turn = one update()",
+    label: "Four players take one turn each and pass the dice; each remembers their own square; a friend who arrives mid-round plays from the next round; a player who has to leave goes when the round ends",
+    items: [
+      { id: "new", icon: "person", label: "A friend arrives", sub: "plays from next round", tone: "creation", x: 0, y: 0.5, compact: { x: 0, y: 0 } },
+      { id: "ann", icon: "person", label: "Ann", sub: "on square 12", tone: "instance", x: 1.2, y: 0, compact: { x: 0, y: 1.4 } },
+      { id: "ben", icon: "person", label: "Ben", sub: "on square 7", tone: "instance", x: 2.2, y: 0, compact: { x: 1, y: 1.4 } },
+      { id: "cy", icon: "person", label: "Cy", sub: "on square 20", tone: "instance", x: 2.2, y: 1, compact: { x: 1, y: 2.4 } },
+      { id: "dee", icon: "person", label: "Dee", sub: "on square 3", tone: "instance", x: 1.2, y: 1, compact: { x: 0, y: 2.4 } },
+      { id: "out", icon: "home", label: "Cy has to go", sub: "leaves when the round ends", tone: "plumbing", x: 3.3, y: 1, compact: { x: 1, y: 3.8 } },
+    ],
+    frames: [{ id: "round", label: "One round", tone: "client", items: ["ann", "ben", "cy", "dee"] }],
+    arrows: [
+      { from: "ann", to: "ben", n: 1, note: "<b>One turn each, then pass the dice.</b> Nobody plays three turns in a row, and nobody keeps the dice until the game is over: <code>update()</code> returns." },
+      { from: "ben", to: "cy", n: 1 }, { from: "cy", to: "dee", n: 1 }, { from: "dee", to: "ann", n: 1 },
+      { from: "new", to: "round", n: 2, style: "dashed", tone: "creation", note: "<b>Joining waits.</b> The friend sits down now and takes the first turn next round: the pending list." },
+      { from: "cy", to: "out", n: 3, style: "dashed", tone: "plumbing", note: "<b>Leaving waits too.</b> Cy stays at the table until the round is over, so nobody's turn is skipped: mark, then sweep." },
+    ],
+    steps: [
+      { title: "One turn each, then pass", text: "A turn is short and ends. The round goes on to the next player.", highlight: ["round", 1] },
+      { title: "Everybody remembers their square", text: "The board state of each player is theirs: square 12, square 7. Next round they continue from there. That is the state an object keeps between updates.", highlight: ["ann", "ben", "cy", "dee"] },
+      { title: "A friend arrives mid-round", text: "No squeezing in between Ben and Cy while the dice are moving. The friend plays from the next round.", highlight: ["new", "round", 2] },
+      { title: "A player has to leave", text: "Cy finishes the round and leaves when it ends. Pull the chair out mid-round and the turn order of the others shifts.", highlight: ["cy", "out", 3] },
+      { title: "The whole table", text: "Short turns, own squares, and a seating list that only changes between rounds." },
+    ],
+  });
+
+  /* ── ① the structure (our diagram): examples/07-02/world-update ── */
+  GofLab.classDiagram($("structure-diagram"), {
+    id: "structure", label: "World owns a list of Entity objects and a pending list; Entity declares update; Sunflower, Hive and Bee implement it and keep their own state; Hive calls World.spawn",
+    classes: [
+      { id: "World", name: "World", kind: "client", role: "<b>The world.</b> Owns the objects (<code>std::vector&lt;std::unique_ptr&lt;Entity&gt;&gt;</code>); once per tick it updates each one, then lets the pending ones join and sweeps the dead.",
+        fields: ["entities: Entity list", "pending: Entity list"], methods: ["add(entity)", "spawn(entity)", "tick(number)"] },
+      { id: "Entity", name: "Entity", abstract: true, kind: "abstract", role: "<b>The update method.</b> One virtual function that advances the object by one step and returns.",
+        methods: [{ sig: "update(world)", abstract: true }, "name()", "dead(): bool", "markDead()"] },
+      { id: "Sunflower", name: "Sunflower", role: "Grows one step per update and blooms at height 3; after that its update returns at once.", fields: ["height: int", "bloomed: bool"], methods: ["update(world)"] },
+      { id: "Hive", name: "Hive", role: "Spawns a bee on every second update, through <code>World::spawn</code>.", fields: ["ticks: int", "bees: int"], methods: ["update(world)"] },
+      { id: "Bee", name: "Bee", role: "Buzzes twice, then marks itself dead.", fields: ["lifeLeft: int"], methods: ["update(world)"] },
+    ],
+    relations: [
+      { from: "World", to: "Entity", type: "composes", label: "entities", many: true },
+      { from: "Sunflower", to: "Entity", type: "inherits" },
+      { from: "Hive", to: "Entity", type: "inherits" },
+      { from: "Bee", to: "Entity", type: "inherits" },
+      { from: "Hive", to: "World", type: "uses", label: "spawn()" },
+    ],
+    notes: [{ id: "pass", on: "World.tick", text: "for each live entity:\n  update(world)\nthen: pending join,\n  the dead are erased" }],
+    layout: { rows: [["pass", "World", "Entity"], ["Bee", "Hive", "Sunflower"]], gapX: 34 },
+    compact: [["pass"], ["World"], ["Entity"], ["Sunflower"], ["Hive", "Bee"]],
+    callouts: [{ on: "World", n: 1 }, { on: "Entity", n: 2 }, { on: "Sunflower", n: 3 }, { on: "Sunflower.height", n: 4 }, { on: "World.pending", n: 5 }],
+    steps: [
+      { title: "The world", text: "It owns the objects and knows only their base class. <code>add</code> is for setup; <code>spawn</code> is safe during a tick.", highlight: ["World"] },
+      { title: "The update method", text: "<code>Entity::update</code>: do one step, then return. The filled diamond says the world owns its entities (<code>unique_ptr</code>).", highlight: ["World", "Entity", "Entity.update"] },
+      { title: "The kinds and their state", text: "Each subclass overrides <code>update</code> and keeps in fields what a loop would keep in local variables: a height, a counter, a life left.", highlight: ["Entity", "Sunflower", "Hive", "Bee"] },
+      { title: "One tick", text: "Update every live entity; <b>then</b> move the pending ones in; <b>then</b> erase the dead. The list never changes while it is walked.", highlight: ["World", "World.tick"], notes: ["pass"] },
+      { title: "The pending list", text: "<code>Hive::update</code> calls <code>world.spawn(bee)</code> in the middle of the pass. The bee waits in <code>pending</code> and first updates on the next tick.", highlight: ["World", "World.pending", "World.spawn", "Hive"] },
+      { title: "The whole structure", text: "A new kind of object is one more subclass. <code>World</code> does not change." },
+    ],
+  });
+
+  /* ── ① collaborations: the whole run of examples/07-02/lifecycle ── */
+  GofLab.lanes($("lifecycle-lanes"), {
+    id: "lifecycle-lanes", title: "Collaborations: begin play, tick, end play", sub: "every hook is called by the world, in an order the world fixes · <code>examples/07-02/lifecycle</code>",
+    label: "The world calls beginPlay on a door, a torch and a lantern; ticks the torch and the lantern; the torch asks to be destroyed in tick 2 and gets endPlay after that pass; at unload the door and the lantern get endPlay",
+    lanes: [
+      { id: "world", label: "world", sub: ": World", kind: "client", icon: "list" },
+      { id: "door", label: "door", sub: ": Door", kind: "object", icon: "lock" },
+      { id: "torch", label: "torch", sub: ": Torch", kind: "object", icon: "bolt" },
+      { id: "lantern", label: "lantern", sub: ": Lantern", kind: "object", icon: "bolt" },
+    ],
+    messages: [
+      { from: "world", to: "door", label: "beginPlay()", note: "locked", text: "<b>Spawn.</b> Begin play runs once, on a finished object, before its first tick: <code>door: begin play, locked</code>." },
+      { from: "world", to: "torch", label: "beginPlay()", note: "fuel 2", text: "<code>torch: begin play, fuel 2</code>. The torch's constructor switched its ticking on; the door's did not." },
+      { from: "world", to: "lantern", label: "beginPlay()", text: "The lantern overrides the hook its parent <code>Torch</code> already fills in." },
+      { from: "lantern", to: "lantern", kind: "self", label: "Torch::beginPlay()", note: "fuel 5", text: "It calls the parent's version first (<code>lantern: begin play, fuel 5</code>), then adds its own line: <code>lantern: also opens its shutter</code>. In Unreal: <code>Super::BeginPlay()</code>." },
+      { from: "world", to: "torch", label: "tick(20 ms)", note: "fuel 1", text: "<b>Tick 1.</b> The world walks its actors and ticks those that asked for it. The door is skipped: its tick is off." },
+      { from: "world", to: "lantern", label: "tick(20 ms)", note: "fuel 4", text: "<code>lantern: tick 20 ms, fuel 4</code>. The lantern inherits <code>Torch::tick</code>." },
+      { from: "world", to: "torch", label: "tick(20 ms)", note: "fuel 0", text: "<b>Tick 2.</b> The torch burns its last fuel." },
+      { from: "torch", to: "world", label: "destroy(torch)", note: "marked only", text: "From inside its own tick the torch asks to be destroyed. The world only sets a flag: the pass is still running." },
+      { from: "world", to: "lantern", label: "tick(20 ms)", note: "fuel 3", text: "The pass goes on as if nothing happened: <code>lantern: tick 20 ms, fuel 3</code>." },
+      { from: "world", to: "torch", kind: "destroy", label: "endPlay()", note: "destroyed", text: "<b>After the pass</b> the world sweeps: <code>torch: end play (destroyed)</code>, once, then the torch is gone." },
+      { from: "world", to: "lantern", label: "tick(20 ms)", note: "fuel 2", text: "<b>Tick 3.</b> Only the lantern is left to tick." },
+      { from: "world", to: "door", kind: "destroy", label: "endPlay()", note: "level unloaded", text: "<b>Unload.</b> Everyone still in the world gets end play, with the reason: <code>door: end play (level unloaded)</code>. The door used two hooks and never ticked." },
+      { from: "world", to: "lantern", kind: "destroy", label: "endPlay()", note: "level unloaded", text: "<code>lantern: end play (level unloaded)</code>. It inherits <code>Torch::endPlay</code>." },
+    ],
+    groups: [{ from: 1, to: 4, kind: "frame", label: "spawn" }, { from: 5, to: 6, kind: "frame", label: "tick 1" }, { from: 7, to: 10, kind: "frame", label: "tick 2" },
+      { from: 11, to: 11, kind: "frame", label: "tick 3" }, { from: 12, to: 13, kind: "frame", label: "unload level" }],
+    doneTitle: "The whole life",
+    done: "Begin play once ①–④, tick only for those who ask ⑤–⑨ ⑪, end play once with a reason ⑩ ⑫ ⑬. The world fixes the order; the actors fill in hooks: a Template Method (lesson <a href=\"../05-behavioral/05-10-template-method.html\">05-10</a>).",
+  });
+
+  /* ── ④ refactor: both panes are examples/07-02/remove-while-iterating/cpp/main.cpp, verbatim ── */
+  GofLab.refactor($("sweep-refactor"), {
+    id: "sweep-refactor", lang: "cpp",
+    before: { title: "Erase at once: the bat is skipped", code: `
+      // BEFORE: erase as soon as an object is done.
+      void tickErasingAtOnce(std::vector<Critter>& critters) {
+          for (std::size_t i = 0; i < critters.size(); ++i) {
+              critters[i].update();
+              if (critters[i].dead) critters.erase(critters.begin() + static_cast<long>(i));   // the next one slides into slot i
+          }                                                                                    // ... and ++i steps over it
+      }` },
+    after: { title: "Mark, then sweep after the pass", code: `
+      // AFTER: update everyone, then sweep the dead in a second pass.
+      void tickThenSweep(std::vector<Critter>& critters) {
+          for (Critter& critter : critters) critter.update();
+          std::erase_if(critters, [](const Critter& critter) { return critter.dead; });
+      }` },
+    moved: [
+      { from: 5, to: 4, kind: "creation", label: "The erase leaves the loop", text: "Before: the ant is done at <code>i = 0</code> and is erased right there. [ant, bat, cat] becomes [bat, cat]: the bat now sits in slot 0. After: one <code>std::erase_if</code>, when the pass is over." },
+      { from: 6, to: null, kind: "client", label: "No index steps over a neighbor", text: "Before: <code>++i</code> moves on to slot 1, which is the cat. The bat is never updated: <code>left: bat (updates: 0) cat (updates: 1)</code>." },
+      { from: [3, 4], to: 3, kind: "instance", label: "Update everyone first", text: "The list does not change while it is walked, so a plain range-<code>for</code> is safe, and every critter gets its update." },
+    ],
+    note: "Everyone got exactly one update: <code>left: bat (updates: 1) cat (updates: 1)</code>. The sweep also keeps the survivors in order.",
+  });
+
+  /* ── ④ related patterns ── */
+  const mini = (items, arrows) => ({ compact: "same", items, arrows });
+  GofLab.compare($("related-compare"), {
+    id: "related-compare", title: "Update Method · Template Method · Game Loop · Component", cols: 2,
+    cards: [
+      { title: "Update Method", sub: "this lesson: one step per object", tone: "concrete", icon: "list", picked: "This lesson",
+        mini: mini([{ id: "w", label: "World", tone: "client", x: 0, y: 0 }, { id: "e", label: "Entity", tone: "abstract", x: 1, y: 0 }, { id: "d", label: "Sunflower, Bee", tone: "concrete", x: 1, y: 1 }], [{ from: "w", to: "e" }]),
+        rows: [
+          { label: "Purpose", items: ["Each object takes one step per tick, then returns"] },
+          { label: "Use when", items: ["Many independent objects act over time"] },
+          { label: "Next to update()", items: ["It <b>is</b> <code>update()</code>: one virtual function per object"] },
+          { label: "Watch out", items: ["The list changes during the pass", "Objects update in order"] },
+        ], link: { href: "#structure", label: "Structure" } },
+      { title: "Template Method", sub: "05-10: the lifecycle around it", tone: "message", icon: "layers",
+        mini: mini([{ id: "w", label: "World", tone: "client", x: 0, y: 0 }, { id: "a", label: "Actor hooks", tone: "abstract", x: 1, y: 0 }, { id: "t", label: "Torch", tone: "concrete", x: 1, y: 1 }], [{ from: "w", to: "a" }]),
+        rows: [
+          { label: "Purpose", items: ["Fix an algorithm's order; subclasses fill in steps"] },
+          { label: "Use when", items: ["The engine owns the order: begin play → tick → end play"] },
+          { label: "Next to update()", items: ["It is the lifecycle <b>around</b> update: your overrides are hooks"] },
+          { label: "Watch out", items: ["Forgetting to call the parent's hook"] },
+        ], link: { href: "../05-behavioral/05-10-template-method.html", label: "05-10 Template Method" } },
+      { title: "Game Loop", sub: "07-01: who calls it", tone: "client", icon: "clock",
+        mini: mini([{ id: "l", label: "GameLoop", tone: "client", x: 0, y: 0 }, { id: "w", label: "World.tick", tone: "concrete", x: 1, y: 0 }], [{ from: "l", to: "w" }]),
+        rows: [
+          { label: "Purpose", items: ["Let game time advance on its own schedule"] },
+          { label: "Use when", items: ["The world moves without input"] },
+          { label: "Next to update()", items: ["It is who <b>calls</b> update: the loop's update step ticks the world"] },
+          { label: "Watch out", items: ["An update slower than its step"] },
+        ], link: { href: "07-01-game-loop.html", label: "07-01 Game Loop" } },
+      { title: "Component", sub: "07-03: where update moves", tone: "instance", icon: "shapes",
+        mini: mini([{ id: "e", label: "Entity", tone: "concrete", x: 0, y: 0 }, { id: "p", label: "Physics", tone: "instance", x: 1, y: 0 }, { id: "g", label: "Graphics", tone: "instance", x: 1, y: 1 }], [{ from: "e", to: "p" }, { from: "e", to: "g", bend: "vh" }]),
+        rows: [
+          { label: "Purpose", items: ["Split one entity into parts, one per domain"] },
+          { label: "Use when", items: ["One update covers input, physics and graphics"] },
+          { label: "Next to update()", items: ["It is where update <b>moves</b> when entities grow: each part has its own"] },
+          { label: "Watch out", items: ["Parts that need each other"] },
+        ], link: { href: "07-03-component-ecs.html", label: "07-03 Component and ECS" } },
+    ],
+  });
+
+  /* ── one picture ── */
+  GofLab.onePicture($("one-picture-figure"), "07-02");
+
+  /* ── ③ the quiz ── */
+  /* In the data the right option is written first. PLACES[k] = where question k shows it (0 = A, 1 = B, 2 = C). */
+  const PLACES = [2, 0, 1, 1, 2, 0, 0, 2, 1, 0];
+  const placed = (questions) => { let k = 0; return questions.map((q) => { if (!q.options) return q; const [right, ...rest] = q.options; const at = PLACES[k++ % PLACES.length]; rest.splice(at, 0, right); return { ...q, options: rest }; }); };
+  GofLab.quiz($("update-quiz"), placed([
+    { tag: "what", prompt: "What must an update method do before it returns?", options: [
+      { text: "Exactly one step of the object's behavior, then return to the world.", correct: true, explain: "Everything else (other objects, rendering) runs in the same frame and waits for it." },
+      { text: "Run the object's behavior until it is finished.", explain: "That is the trapped loop from the problem: the frame never ends." },
+      { text: "Update every other object it knows.", explain: "The world calls everyone; an object only steps itself." }] },
+    { tag: "what", prompt: "Which hook runs once, before an object's first tick, on a finished object?", options: [
+      { text: "Begin play (Unreal: <code>BeginPlay</code>).", correct: true, explain: "In our example the door is locked and the torch lit in beginPlay; the world calls it before the first tick." },
+      { text: "The constructor.", explain: "The constructor runs on an unfinished object: C++ doesn't dispatch, Java and JS see unset fields." },
+      { text: "End play.", explain: "End play runs once at the end, with a reason." }] },
+    { tag: "why", prompt: "Why does a bee spawned during tick 2 first buzz in tick 3?", options: [
+      { text: "New objects wait in a pending list and join after the pass, so the pass only walks objects that were there when it started.", correct: true, explain: "That keeps the pass's list stable and gives begin play a fixed moment." },
+      { text: "Because bees are slow.", explain: "Its life counts ticks; the delay comes from the world." },
+      { text: "Because the hive updates last.", explain: "The order of the hive in the list doesn't matter: spawns are deferred." }] },
+    { tag: "why", prompt: "In the critter run, why does erasing at once leave the bat with 0 updates?", options: [
+      { text: "The bat slides into the ant's slot, then the index moves on to the next slot.", correct: true, explain: "So the bat is skipped for a whole tick. Marking and sweeping afterwards fixes it." },
+      { text: "Because erase also deletes the next element.", explain: "It removes one element; the others shift left." },
+      { text: "Because the bat was dead too.", explain: "It had 3 lives; it simply wasn't visited." }] },
+    { tag: "where", prompt: "Where does per-frame code go in an Unreal actor, and what must be on?", options: [
+      { text: "In an override of <code>Tick(float DeltaSeconds)</code>, with <code>PrimaryActorTick.bCanEverTick</code> set.", correct: true, explain: "Ticking is off by default; components use TickComponent and PrimaryComponentTick." },
+      { text: "In <code>BeginPlay</code>, inside a <code>while</code> loop.", explain: "That would block the engine's loop." },
+      { text: "In the constructor.", explain: "The constructor runs once, early, on an unfinished object." }] },
+    { tag: "where", prompt: "Which object should NOT tick every frame?", options: [
+      { text: "A door that opens only when a key is used on it.", correct: true, explain: "It only reacts to an event: give it a callback (07-05) and turn its tick off." },
+      { text: "A homing missile.", explain: "It steers every frame." },
+      { text: "A bee flying to a flower.", explain: "It moves every frame." }] },
+    { tag: "how", prompt: "How does the lifecycle example make sure only the world calls the hooks in C++?", options: [
+      { text: "The hooks are <code>protected</code> and <code>World</code> is a <code>friend</code> of <code>Actor</code>.", correct: true, explain: "Outside code can't call beginPlay; subclasses can override it." },
+      { text: "The hooks are <code>public</code> and documented.", explain: "Then anyone could call them, twice." },
+      { text: "The hooks are <code>final</code>.", explain: "Final hooks could not be overridden at all." }] },
+    { tag: "how", prompt: "You remove dead objects by swapping the last one into the hole (fast, O(1)). What changes?", options: [
+      { text: "The update order of the survivors.", correct: true, explain: "The last object jumps ahead. The lab's \"order kept\" test catches it. Fine when order never matters, surprising when it does." },
+      { text: "Some objects are updated twice.", explain: "Not in the sweep after the pass; only the order changes." },
+      { text: "Nothing at all.", explain: "Order is the price of the O(1) removal." }] },
+    { tag: "notfor", prompt: "Which is NOT a good way to write \"walk to the door, wait 2 s, open it\" with an update method?", options: [
+      { text: "A loop with <code>sleep(2000)</code> inside <code>update</code>.", correct: true, explain: "Sleeping inside update freezes the whole frame for 2 s." },
+      { text: "A phase field and a timer field checked each update.", explain: "That is the plain, explicit way." },
+      { text: "A State object per phase, or a coroutine that yields each tick.", explain: "Both keep the behavior readable across ticks." }] },
+    { tag: "notfor", prompt: "Which statement about update order is NOT true?", options: [
+      { text: "All objects read the same, last-tick state of each other.", correct: true, explain: "Only with a double buffer (07-05). Normally a later object already sees this tick's changes of earlier ones." },
+      { text: "Objects update one after another, in list order.", explain: "True: that is what the pass does." },
+      { text: "Unreal lets you order ticks with tick groups and prerequisites.", explain: "True: TG_PrePhysics … TG_PostUpdateWork, AddTickPrerequisiteActor." }] },
+    { tag: "scenario", prompt: "A teammate's <code>AEnemy::BeginPlay</code> override sets up the enemy's weapon, but the enemy's health bar (set up by the parent class) never appears. What happened, and what are two fixes?",
+      hint: "Lesson 05-10: extending with a call to the parent vs with a hook.",
+      reveal: "<p>The override doesn't call <code>Super::BeginPlay()</code>, so the parent's setup (the health bar) never runs; nothing warns about it. Fix 1, the Unreal convention: call <code>Super::BeginPlay();</code> first in every override. Fix 2, the Template Method way (05-10): make the parent's <code>BeginPlay</code> do its own setup and then call a new empty hook (say <code>OnEnemyReady</code>), and let subclasses override only the hook, so they can't forget the parent's part.</p>" },
+    { tag: "scenario", prompt: "Your level has 20,000 trees that sway in the wind, each ticking its own sway. The frame takes 9 ms just for that. What do you change?",
+      hint: "Think of dormant objects, and of what 07-03 says about systems.",
+      reveal: "<p>Most trees are far away or off screen: make them <b>dormant</b> (tick off, or a separate active list) and wake them near the camera. For the ones that do sway, don't make 20,000 virtual calls on scattered objects: let <b>one system</b> update all sway values in a tight loop over a contiguous array (lesson 07-03, components and ECS), or move the sway into a vertex shader so the CPU does nothing. Measure before and after; the update method is the right shape for a few hundred interesting objects, not for 20,000 identical ones.</p>" },
+  ]));
+</script>
+</body>
+</html>

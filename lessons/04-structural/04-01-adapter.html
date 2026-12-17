@@ -1,0 +1,2561 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>04-01 Adapter · GoF Lab</title>
+  <link rel="stylesheet" href="../../assets/style.css">
+  <style>
+    /* page-local: the step badge in a section title, the memory hook */
+    h2 .step { display: inline-block; margin-right: 8px; padding: 1px 9px; border-radius: 99px; font: 700 12px var(--mono); letter-spacing: .06em;
+      text-transform: uppercase; vertical-align: 3px; color: var(--accent); border: 1px solid var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
+    .hook { margin: 18px 0; padding: 16px 20px; border: 1px solid var(--abstract); border-radius: var(--radius); text-align: center;
+      background: color-mix(in srgb, var(--abstract) 8%, var(--bg-raised)); }
+    .hook b { display: block; font-size: 1.25rem; line-height: 1.35; }
+    .hook span { color: var(--text-dim); font-size: 14.5px; }
+    .cd-roles ul { margin: 4px 0 2px; padding-left: 1.15em; }
+    .fields.plain td:first-child { font-family: var(--sans); font-size: 14px; font-weight: 600; }
+    .issue-n { display: inline-block; min-width: 1.7em; margin-right: 6px; padding: 0 6px; border-radius: 6px; text-align: center; font: 700 13px/1.6 var(--mono);
+      color: var(--on-color); background: var(--plumbing); vertical-align: 1px; }
+    .then-now { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); }
+    .then-now > .card { margin: 0; }
+    .card h4 .chip { margin-left: 6px; vertical-align: 1px; }
+  </style>
+  <link rel="manifest" href="../../manifest.webmanifest">
+  <meta name="theme-color" content="#0f1419">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="GoF Lab">
+  <link rel="icon" type="image/svg+xml" href="../../assets/pwa/icon.svg">
+  <link rel="apple-touch-icon" href="../../assets/pwa/apple-touch-icon.png">
+  <link rel="stylesheet" href="../../assets/pwa/pwa.css">
+  <script defer src="../../assets/pwa/pwa.js"></script>
+</head>
+<body>
+<nav class="topbar">
+  <a class="brand" href="../../index.html">GoF Lab</a>
+  <a href="../../index.html#roadmap">Course map</a>
+  <a href="../glossary.html">Glossary</a>
+  <a href="../../index.html#m04">04 Structural patterns</a>
+  <a href="04-01-adapter.html">04-01 Adapter</a>
+</nav>
+
+<main>
+  <span class="lesson-tag">Module 04 · Lesson 01 · ~60 min</span>
+  <h1>Adapter: make an existing class fit the interface you need</h1>
+  <p class="lede">You found a class that does exactly the work you need, but it speaks the wrong language: other method names, other arguments, other units.
+    You may not change it. <b>Adapter</b> puts a small class in between that <b>looks like what your code expects</b> and <b>translates every call</b> into the existing class's terms.
+    This lesson also opens the chapter on <b>structural patterns</b>.</p>
+
+  <div class="grid lesson-head">
+    <div class="card"><h4>Goals</h4><ul>
+      <li>Explain what structural patterns have in common, and the difference between a class pattern and an object pattern</li>
+      <li>Draw the class adapter and the object adapter from memory, and name the four roles</li>
+      <li>Choose between a class and an object adapter for a given situation</li>
+      <li>Write an adapter that converts, forwards and adds behavior, in C++, Java and JavaScript</li>
+      <li>Spot an adapter in a library you already use, and tell it apart from Bridge, Decorator and Proxy</li>
+    </ul></div>
+    <div class="card"><h4>Needs</h4><ul>
+      <li><a href="../00-oo-foundations/00-03-class-vs-interface-inheritance.html">00-03</a> class vs interface inheritance, private inheritance</li>
+      <li><a href="../00-oo-foundations/00-04-composition-and-delegation.html">00-04</a> composition and delegation</li>
+      <li><a href="../01-introduction/01-03-template-and-catalog.html">01-03</a> the pattern template; class vs object scope</li>
+      <li><a href="../02-lexi/02-05-window-systems.html">02-05</a> Lexi's window systems (helpful for the Bridge comparison)</li>
+    </ul></div>
+    <div class="card"><h4>New words</h4><ul>
+      <li><a href="../glossary.html#structural-pattern">structural pattern</a>: a pattern about how classes and objects are put together into larger structures</li>
+      <li><a href="../glossary.html#adapter">adapter</a>: an object (or class) that converts one interface into another one a client expects</li>
+      <li><a href="../glossary.html#adaptee">adaptee</a>: the existing class whose interface gets converted</li>
+      <li><a href="../glossary.html#class-adapter">class adapter</a>: an adapter that inherits from the adaptee</li>
+      <li><a href="../glossary.html#object-adapter">object adapter</a>: an adapter that holds an adaptee object and forwards to it</li>
+      <li><a href="../glossary.html#pluggable-adapter">pluggable adapter</a>: a reusable class with interface adaptation built in</li>
+      <li><a href="../glossary.html#two-way-adapter">two-way adapter</a>: one object that conforms to both interfaces it connects</li>
+      <li><a href="../glossary.html#narrow-interface">narrow interface</a>: the smallest set of operations an adapter needs from the adaptee</li>
+    </ul></div>
+  </div>
+
+  <div class="colorkey">
+    <span class="chip c-client">client code: the caller</span>
+    <span class="chip c-abstract">abstract type / interface: Target</span>
+    <span class="chip c-concrete">concrete class: Adaptee, Adapter</span>
+    <span class="chip c-message">a call between objects (forwarding)</span>
+    <span class="chip c-instance">a live object</span>
+    <span class="chip c-state">data: a value being converted</span>
+    <span class="chip c-creation">creation</span>
+    <span class="chip c-fail">what breaks (only in problem steps)</span>
+  </div>
+  <p class="muted small">Replaces the book's introduction to structural patterns and its Adapter chapter (pages 155–170): every section is here, in the order <b>① See it → ② Why → ③ Check it → ④ Do it</b>.
+    Code is in C++, Java and JavaScript: pick a tab once and every listing on the page follows.</p>
+
+  <!-- ═══════════════════════════════ ① SEE IT -->
+  <h2 id="structural-patterns"><span class="step">① See it</span>Before Adapter: what "structural" means</h2>
+  <p><b>Structural patterns</b> are about how classes and objects are <b>put together</b> into bigger structures. There are two ways to put things together, and the seven patterns use one or both:</p>
+  <div class="pair">
+    <div class="card comp c-abstract"><h4>By inheritance: class patterns</h4><p>Combine <b>classes</b> at compile time. Multiple inheritance can merge two independently written libraries into one class.
+      The class form of Adapter works this way: it inherits the adaptee's code, privately, and offers the interface the client wants on top. Fixed once the program is compiled.</p></div>
+    <div class="card comp c-message"><h4>By composition: object patterns</h4><p>Combine <b>objects</b> at run time: one object holds others and sends them requests. Because the links are just references,
+      you can <b>change the structure while the program runs</b>. A class hierarchy cannot do that.</p></div>
+  </div>
+  <div id="structural-map"></div>
+  <p class="muted small">Many of these look alike on a class diagram, because they are built from the same two mechanisms. The book compares them at the end of the chapter: lesson <a href="04-08-structural-discussion.html">04-08</a>.</p>
+
+  <h2 id="problem"><span class="step">① See it</span>The problem: the right class with the wrong interface</h2>
+  <p>A drawing editor's key abstraction is the <b>Shape</b>: something you can draw, select and move. Lines and polygons are easy to write.
+    Text is not: even simple editing needs screen updates and buffer management. A UI toolkit already has a polished <code>TextView</code>. But the toolkit was written without Shapes in mind.</p>
+  <div id="problem-picture"></div>
+  <p>Two bad options: change <code>TextView</code> (you rarely have the toolkit's source, and even if you did, a general toolkit should not take on one application's interface), or write text editing again from scratch.</p>
+
+  <h2 id="solution"><span class="step">① See it</span>The solution: a small class that translates</h2>
+  <p>Write <b><code>TextShape</code></b>: a <code>Shape</code> on the outside, a <code>TextView</code> user on the inside. The editor talks to it like any shape; it turns each request into <code>TextView</code> calls.</p>
+  <div id="solution-picture"></div>
+  <div class="grid">
+    <div class="card comp c-state"><h4>1. Convert</h4><p><code>boundingBox()</code> wants two corners; <code>TextView</code> has an origin and an extent. The adapter does the arithmetic.</p></div>
+    <div class="card comp c-message"><h4>2. Forward</h4><p><code>isEmpty()</code> exists on both sides. The adapter passes it straight through.</p></div>
+    <div class="card comp c-creation"><h4>3. Add</h4><p>Shapes can be <b>dragged</b>; <code>TextView</code> cannot. The adapter supplies what the adaptee lacks: <code>createManipulator()</code>.</p></div>
+  </div>
+
+  <h2 id="analogy"><span class="step">① See it</span>Real-world analogy: a travel plug adapter</h2>
+  <p>A laptop charger has a US plug; the hotel wall in Europe has a different socket. You do not rewire the hotel or cut the cable. You put a <b>plug adapter</b> in between.</p>
+  <div id="analogy-picture"></div>
+  <div class="table-scroll">
+    <table class="fields plain stack">
+      <tr><th>In the picture</th><th>In the code</th><th>Role</th></tr>
+      <tr><td>The wall socket, which accepts only one plug shape</td><td>the drawing editor, which calls only <code>Shape</code> methods</td><td><b class="s-client">Client</b></td></tr>
+      <tr><td>"A European plug": the shape the wall expects</td><td>the interface <code>Shape</code></td><td><b class="s-abstract">Target</b></td></tr>
+      <tr><td>The charger: works, wrong plug</td><td><code>TextView</code></td><td><b class="s-concrete">Adaptee</b></td></tr>
+      <tr><td>The plug adapter</td><td><code>TextShape</code></td><td><b class="s-concrete">Adapter</b></td></tr>
+      <tr><td>A voltage converter</td><td>an adapter that does real work (unit conversion, a missing operation)</td><td>"how much adapting" (<a href="#how-much">issue 1</a>)</td></tr>
+    </table>
+  </div>
+  <p class="muted small"><b>Where the analogy stops.</b> A plug adapter only reshapes. A software adapter can also <b>add</b> behavior the adaptee never had, like <code>createManipulator()</code>.
+    And a code adapter can serve two "walls" at once (<a href="#two-way">two-way adapters</a>).</p>
+
+  <h2 id="motivation"><span class="step">① See it</span>Watch it run: the editor meets a TextView</h2>
+  <p>The program behind the pictures: the editor holds four shapes, one line and three text shapes. It asks each one for its box and whether it is empty, then for a manipulator to drag it by (1, 1).
+    <span class="muted">(The book's Motivation, pp. 157–158, from the ET++Draw editor.)</span></p>
+  <div id="motivation-lanes"></div>
+  <p>The classes behind the exchange. Tap a class for its role; the lettered notes say how <code>TextShape</code> answers.</p>
+  <div id="motivation-diagram"></div>
+  <p>The same program as code. The client function <code>showAll</code> never names <code>TextView</code>.</p>
+  <div class="code-tabs" data-example="04-01/text-shape">
+<pre data-lang="cpp">// Adapter, the book's Motivation: a drawing editor reuses a toolkit's TextView as one of its Shapes.
+#include &lt;algorithm&gt;
+#include &lt;iostream&gt;
+#include &lt;memory&gt;
+#include &lt;sstream&gt;
+#include &lt;string&gt;
+#include &lt;utility&gt;
+#include &lt;vector&gt;
+
+struct Point {
+    int x = 0;
+    int y = 0;
+};
+std::ostream&amp; operator&lt;&lt;(std::ostream&amp; out, Point p) { return out &lt;&lt; '(' &lt;&lt; p.x &lt;&lt; ',' &lt;&lt; p.y &lt;&lt; ')'; }
+
+// A box given by two opposite corners: the editor's way to say "where is it".
+struct Box {
+    Point bottomLeft;
+    Point topRight;
+};
+std::ostream&amp; operator&lt;&lt;(std::ostream&amp; out, const Box&amp; box) { return out &lt;&lt; box.bottomLeft &lt;&lt; '-' &lt;&lt; box.topRight; }
+
+// ---- The toolkit: someone else's code. We may not change it. -------------------------
+namespace toolkit {
+
+struct Extent {
+    int width = 0;
+    int height = 0;
+};
+
+// Adaptee: a text view that knows its origin and its extent (not its corners).
+class TextView {
+public:
+    TextView(Point origin, Extent extent, std::string text)
+        : origin_(origin), extent_(extent), text_(std::move(text)) {}
+    virtual ~TextView() = default;
+
+    Point origin() const { return origin_; }
+    Extent extent() const { return extent_; }
+    const std::string&amp; text() const { return text_; }
+    virtual bool isEmpty() const { return text_.empty(); }
+
+private:
+    Point origin_;
+    Extent extent_;
+    std::string text_;
+};
+
+// A toolkit subclass: a heading, drawn twice as tall.
+class HeadingView : public TextView {
+public:
+    HeadingView(Point origin, Extent extent, std::string text)
+        : TextView(origin, {extent.width, extent.height * 2}, std::move(text)) {}
+};
+
+}  // namespace toolkit
+
+// ---- The editor's own code ---------------------------------------------------------------
+// Knows how to drag a shape. The editor asks each Shape for the right one.
+class Manipulator {
+public:
+    virtual ~Manipulator() = default;
+    virtual std::string dragBy(int dx, int dy) const = 0;
+};
+
+// Target: the interface the drawing editor (the client) works with.
+class Shape {
+public:
+    virtual ~Shape() = default;
+    virtual std::string kind() const = 0;
+    virtual Box boundingBox() const = 0;
+    virtual bool isEmpty() const = 0;
+    virtual std::unique_ptr&lt;Manipulator&gt; createManipulator() const = 0;
+};
+
+Box moved(Box box, int dx, int dy) {
+    return {{box.bottomLeft.x + dx, box.bottomLeft.y + dy}, {box.topRight.x + dx, box.topRight.y + dy}};
+}
+
+// An easy Shape the editor writes itself.
+class LineShape : public Shape {
+public:
+    LineShape(Point from, Point to) : from_(from), to_(to) {}
+    std::string kind() const override { return "line"; }
+    Box boundingBox() const override {
+        return {{std::min(from_.x, to_.x), std::min(from_.y, to_.y)}, {std::max(from_.x, to_.x), std::max(from_.y, to_.y)}};
+    }
+    bool isEmpty() const override { return false; }
+    std::unique_ptr&lt;Manipulator&gt; createManipulator() const override;
+
+private:
+    Point from_;
+    Point to_;
+};
+
+class LineManipulator : public Manipulator {
+public:
+    explicit LineManipulator(const LineShape&amp; line) : line_(line) {}
+    std::string dragBy(int dx, int dy) const override {
+        std::ostringstream out;
+        out &lt;&lt; "drag of the line to " &lt;&lt; moved(line_.boundingBox(), dx, dy);
+        return out.str();
+    }
+
+private:
+    const LineShape&amp; line_;
+};
+
+std::unique_ptr&lt;Manipulator&gt; LineShape::createManipulator() const { return std::make_unique&lt;LineManipulator&gt;(*this); }
+
+// Adapter (object version): a Shape that holds a TextView and answers in its terms.
+class TextShape : public Shape {
+public:
+    explicit TextShape(std::unique_ptr&lt;toolkit::TextView&gt; text) : text_(std::move(text)) {}
+
+    std::string kind() const override { return "text"; }
+
+    // Conversion: origin + extent -&gt; two corners.
+    Box boundingBox() const override {
+        const Point origin = text_-&gt;origin();
+        const toolkit::Extent extent = text_-&gt;extent();
+        return {origin, {origin.x + extent.width, origin.y + extent.height}};
+    }
+
+    // Plain forwarding: same request, another name.
+    bool isEmpty() const override { return text_-&gt;isEmpty(); }
+
+    // New behavior: TextView cannot be dragged, so the adapter supplies it.
+    std::unique_ptr&lt;Manipulator&gt; createManipulator() const override;
+
+    const toolkit::TextView&amp; view() const { return *text_; }
+
+private:
+    std::unique_ptr&lt;toolkit::TextView&gt; text_;   // the adaptee; the adapter owns it
+};
+
+class TextManipulator : public Manipulator {
+public:
+    explicit TextManipulator(const TextShape&amp; shape) : shape_(shape) {}
+    std::string dragBy(int dx, int dy) const override {
+        std::ostringstream out;
+        out &lt;&lt; "drag of \"" &lt;&lt; shape_.view().text() &lt;&lt; "\" to " &lt;&lt; moved(shape_.boundingBox(), dx, dy);
+        return out.str();
+    }
+
+private:
+    const TextShape&amp; shape_;
+};
+
+std::unique_ptr&lt;Manipulator&gt; TextShape::createManipulator() const { return std::make_unique&lt;TextManipulator&gt;(*this); }
+
+// Client: the drawing editor. It knows Shape, and nothing about TextView.
+void showAll(const std::vector&lt;std::unique_ptr&lt;Shape&gt;&gt;&amp; shapes) {
+    for (const auto&amp; shape : shapes) {
+        std::cout &lt;&lt; shape-&gt;kind() &lt;&lt; "  box " &lt;&lt; shape-&gt;boundingBox() &lt;&lt; "  empty: " &lt;&lt; (shape-&gt;isEmpty() ? "yes" : "no") &lt;&lt; '\n';
+    }
+    for (const auto&amp; shape : shapes) {
+        std::cout &lt;&lt; shape-&gt;kind() &lt;&lt; ": " &lt;&lt; shape-&gt;createManipulator()-&gt;dragBy(1, 1) &lt;&lt; '\n';
+    }
+}
+
+int main() {
+    std::vector&lt;std::unique_ptr&lt;Shape&gt;&gt; shapes;
+    shapes.push_back(std::make_unique&lt;LineShape&gt;(Point{0, 0}, Point{4, 3}));
+    shapes.push_back(std::make_unique&lt;TextShape&gt;(std::make_unique&lt;toolkit::TextView&gt;(Point{2, 1}, toolkit::Extent{10, 2}, "Hello")));
+    shapes.push_back(std::make_unique&lt;TextShape&gt;(std::make_unique&lt;toolkit::HeadingView&gt;(Point{0, 5}, toolkit::Extent{16, 2}, "Title")));
+    shapes.push_back(std::make_unique&lt;TextShape&gt;(std::make_unique&lt;toolkit::TextView&gt;(Point{5, 5}, toolkit::Extent{0, 1}, "")));
+    showAll(shapes);
+}</pre>
+<pre data-lang="java">// Adapter, the book's Motivation: a drawing editor reuses a toolkit's TextView as one of its Shapes.
+import java.util.List;
+
+record Point(int x, int y) {
+    @Override public String toString() { return "(" + x + "," + y + ")"; }
+}
+
+// A box given by two opposite corners: the editor's way to say "where is it".
+record Box(Point bottomLeft, Point topRight) {
+    Box moved(int dx, int dy) {
+        return new Box(new Point(bottomLeft.x() + dx, bottomLeft.y() + dy), new Point(topRight.x() + dx, topRight.y() + dy));
+    }
+    @Override public String toString() { return bottomLeft + "-" + topRight; }
+}
+
+// ---- The toolkit: someone else's code. We may not change it. -------------------------
+record Extent(int width, int height) {}
+
+// Adaptee: a text view that knows its origin and its extent (not its corners).
+class TextView {
+    private final Point origin;
+    private final Extent extent;
+    private final String text;
+
+    TextView(Point origin, Extent extent, String text) {
+        this.origin = origin;
+        this.extent = extent;
+        this.text = text;
+    }
+
+    Point origin() { return origin; }
+    Extent extent() { return extent; }
+    String text() { return text; }
+    boolean isEmpty() { return text.isEmpty(); }
+}
+
+// A toolkit subclass: a heading, drawn twice as tall.
+class HeadingView extends TextView {
+    HeadingView(Point origin, Extent extent, String text) {
+        super(origin, new Extent(extent.width(), extent.height() * 2), text);
+    }
+}
+
+// ---- The editor's own code ---------------------------------------------------------------
+// Knows how to drag a shape. The editor asks each Shape for the right one.
+interface Manipulator {
+    String dragBy(int dx, int dy);
+}
+
+// Target: the interface the drawing editor (the client) works with.
+interface Shape {
+    String kind();
+    Box boundingBox();
+    boolean isEmpty();
+    Manipulator createManipulator();
+}
+
+// An easy Shape the editor writes itself.
+record LineShape(Point from, Point to) implements Shape {
+    @Override public String kind() { return "line"; }
+    @Override public Box boundingBox() {
+        return new Box(new Point(Math.min(from.x(), to.x()), Math.min(from.y(), to.y())),
+                       new Point(Math.max(from.x(), to.x()), Math.max(from.y(), to.y())));
+    }
+    @Override public boolean isEmpty() { return false; }
+    @Override public Manipulator createManipulator() { return new LineManipulator(this); }
+}
+
+record LineManipulator(LineShape line) implements Manipulator {
+    @Override public String dragBy(int dx, int dy) { return "drag of the line to " + line.boundingBox().moved(dx, dy); }
+}
+
+// Adapter (object version): a Shape that holds a TextView and answers in its terms.
+final class TextShape implements Shape {
+    private final TextView text;   // the adaptee
+
+    TextShape(TextView text) { this.text = text; }
+
+    @Override public String kind() { return "text"; }
+
+    // Conversion: origin + extent -&gt; two corners.
+    @Override public Box boundingBox() {
+        Point origin = text.origin();
+        Extent extent = text.extent();
+        return new Box(origin, new Point(origin.x() + extent.width(), origin.y() + extent.height()));
+    }
+
+    // Plain forwarding: same request, another name.
+    @Override public boolean isEmpty() { return text.isEmpty(); }
+
+    // New behavior: TextView cannot be dragged, so the adapter supplies it.
+    @Override public Manipulator createManipulator() { return new TextManipulator(this); }
+
+    TextView view() { return text; }
+}
+
+record TextManipulator(TextShape shape) implements Manipulator {
+    @Override public String dragBy(int dx, int dy) {
+        return "drag of \"" + shape.view().text() + "\" to " + shape.boundingBox().moved(dx, dy);
+    }
+}
+
+public final class Main {
+    private Main() {}
+
+    // Client: the drawing editor. It knows Shape, and nothing about TextView.
+    static void showAll(List&lt;Shape&gt; shapes) {
+        for (Shape shape : shapes) {
+            System.out.println(shape.kind() + "  box " + shape.boundingBox() + "  empty: " + (shape.isEmpty() ? "yes" : "no"));
+        }
+        for (Shape shape : shapes) {
+            System.out.println(shape.kind() + ": " + shape.createManipulator().dragBy(1, 1));
+        }
+    }
+
+    public static void main(String[] args) {
+        showAll(List.of(
+            new LineShape(new Point(0, 0), new Point(4, 3)),
+            new TextShape(new TextView(new Point(2, 1), new Extent(10, 2), "Hello")),
+            new TextShape(new HeadingView(new Point(0, 5), new Extent(16, 2), "Title")),
+            new TextShape(new TextView(new Point(5, 5), new Extent(0, 1), ""))));
+    }
+}</pre>
+<pre data-lang="js">// Adapter, the book's Motivation: a drawing editor reuses a toolkit's TextView as one of its Shapes.
+// JavaScript has no interface keyword: a "Shape" is any object with kind(), boundingBox(), isEmpty()
+// and createManipulator().
+const point = (x, y) =&gt; ({ x, y });
+const showPoint = (p) =&gt; `(${p.x},${p.y})`;
+// A box given by two opposite corners: the editor's way to say "where is it".
+const showBox = (box) =&gt; `${showPoint(box.bottomLeft)}-${showPoint(box.topRight)}`;
+const moved = (box, dx, dy) =&gt; ({
+  bottomLeft: point(box.bottomLeft.x + dx, box.bottomLeft.y + dy),
+  topRight: point(box.topRight.x + dx, box.topRight.y + dy),
+});
+
+// ---- The toolkit: someone else's code. We may not change it. -------------------------
+// Adaptee: a text view that knows its origin and its extent (not its corners).
+class TextView {
+  #origin;
+  #extent;
+  #text;
+  constructor(origin, extent, text) {
+    this.#origin = origin;
+    this.#extent = extent;
+    this.#text = text;
+  }
+  origin() { return this.#origin; }
+  extent() { return this.#extent; }
+  text() { return this.#text; }
+  isEmpty() { return this.#text.length === 0; }
+}
+
+// A toolkit subclass: a heading, drawn twice as tall.
+class HeadingView extends TextView {
+  constructor(origin, extent, text) {
+    super(origin, { width: extent.width, height: extent.height * 2 }, text);
+  }
+}
+
+// ---- The editor's own code ---------------------------------------------------------------
+// An easy Shape the editor writes itself.
+class LineShape {
+  #from;
+  #to;
+  constructor(from, to) {
+    this.#from = from;
+    this.#to = to;
+  }
+  kind() { return "line"; }
+  boundingBox() {
+    return {
+      bottomLeft: point(Math.min(this.#from.x, this.#to.x), Math.min(this.#from.y, this.#to.y)),
+      topRight: point(Math.max(this.#from.x, this.#to.x), Math.max(this.#from.y, this.#to.y)),
+    };
+  }
+  isEmpty() { return false; }
+  createManipulator() {
+    return { dragBy: (dx, dy) =&gt; `drag of the line to ${showBox(moved(this.boundingBox(), dx, dy))}` };
+  }
+}
+
+// Adapter (object version): a Shape that holds a TextView and answers in its terms.
+class TextShape {
+  #text; // the adaptee
+  constructor(text) { this.#text = text; }
+
+  kind() { return "text"; }
+
+  // Conversion: origin + extent -&gt; two corners.
+  boundingBox() {
+    const origin = this.#text.origin();
+    const extent = this.#text.extent();
+    return { bottomLeft: origin, topRight: point(origin.x + extent.width, origin.y + extent.height) };
+  }
+
+  // Plain forwarding: same request, another name.
+  isEmpty() { return this.#text.isEmpty(); }
+
+  // New behavior: TextView cannot be dragged, so the adapter supplies it.
+  createManipulator() { return new TextManipulator(this); }
+
+  view() { return this.#text; }
+}
+
+class TextManipulator {
+  #shape;
+  constructor(shape) { this.#shape = shape; }
+  dragBy(dx, dy) {
+    return `drag of "${this.#shape.view().text()}" to ${showBox(moved(this.#shape.boundingBox(), dx, dy))}`;
+  }
+}
+
+// Client: the drawing editor. It knows Shape, and nothing about TextView.
+function showAll(shapes) {
+  for (const shape of shapes) {
+    console.log(`${shape.kind()}  box ${showBox(shape.boundingBox())}  empty: ${shape.isEmpty() ? "yes" : "no"}`);
+  }
+  for (const shape of shapes) {
+    console.log(`${shape.kind()}: ${shape.createManipulator().dragBy(1, 1)}`);
+  }
+}
+
+showAll([
+  new LineShape(point(0, 0), point(4, 3)),
+  new TextShape(new TextView(point(2, 1), { width: 10, height: 2 }, "Hello")),
+  new TextShape(new HeadingView(point(0, 5), { width: 16, height: 2 }, "Title")),
+  new TextShape(new TextView(point(5, 5), { width: 0, height: 1 }, "")),
+]);</pre>
+  </div>
+  <pre class="out" data-example="04-01/text-shape">line  box (0,0)-(4,3)  empty: no
+text  box (2,1)-(12,3)  empty: no
+text  box (0,5)-(16,9)  empty: no
+text  box (5,5)-(5,6)  empty: yes
+line: drag of the line to (1,1)-(5,4)
+text: drag of "Hello" to (3,2)-(13,4)
+text: drag of "Title" to (1,6)-(17,10)
+text: drag of "" to (6,6)-(6,7)</pre>
+  <div class="grid">
+    <div class="card"><h4>Line 3: a subclass, free</h4><p>The "Title" is a <code>HeadingView</code>, a toolkit subclass of <code>TextView</code> that is twice as tall. The same <code>TextShape</code> adapts it, unchanged: 2 rows became 4.</p></div>
+    <div class="card"><h4>Line 4: forwarding</h4><p>An empty <code>TextView</code>: the adapter did not decide that, it asked.</p></div>
+    <div class="card"><h4>Lines 6–8: added behavior</h4><p>Every "drag of" line for text comes from <code>TextManipulator</code>, which the adapter created. <code>TextView</code> knows nothing about dragging.</p></div>
+  </div>
+  <div class="book-vs"><b>The book; here</b> The book's TextShape is a sketch inside a GUI framework. Here the "drawing" is text output, <code>Manipulator</code> only describes the drag, and
+    the adapter owns its <code>TextView</code> through a <code>std::unique_ptr</code> (in the book the client creates it and hands over a raw pointer).</div>
+
+  <h2 id="structure"><span class="step">① See it</span>The structure: two adapters, four roles</h2>
+  <p>The pattern has two forms (book p. 159). Both have the same roles; they differ in <b>how the adapter reaches the adaptee</b>.</p>
+  <div class="pair">
+    <div>
+      <p><b class="s-abstract">Class adapter</b>: inherits from both. One parent gives the interface, the other the implementation.</p>
+      <div id="class-adapter-diagram"></div>
+    </div>
+    <div>
+      <p><b class="s-concrete">Object adapter</b>: inherits the interface, <b>holds</b> an adaptee object and forwards to it.</p>
+      <div id="object-adapter-diagram"></div>
+    </div>
+  </div>
+
+  <h3 id="participants">Participants</h3>
+  <p class="muted small">In <code>code</code>: who plays the role in the drawing editor.</p>
+  <ol class="cd-roles" data-for="structure">
+    <li><b>Target</b> <code>Shape</code>
+      <ul><li>the interface the client works with, in the client's own (domain) terms.</li></ul></li>
+    <li><b>Client</b> <code>DrawingEditor</code>
+      <ul><li>works with objects that conform to Target, and only through Target.</li></ul></li>
+    <li><b>Adaptee</b> <code>TextView</code>
+      <ul><li>an <b>existing</b> interface that needs adapting. It does not know the adapter exists.</li></ul></li>
+    <li><b>Adapter</b> <code>TextShape</code>
+      <ul><li>makes the Adaptee's interface conform to Target: converts, forwards, adds.</li></ul></li>
+  </ol>
+
+  <h2 id="collaborations"><span class="step">① See it</span>Collaborations: one call in, one or more calls out</h2>
+  <p>A client calls an operation on the adapter. The adapter calls the adaptee's operations that do the real work, and turns the result into what the client asked for.</p>
+  <div id="adapter-lanes"></div>
+
+  <div class="hook" id="hook">
+    <b>An adapter changes the plug, not the power.</b>
+    <span>The adaptee does the work. The adapter only makes its interface fit: rename, convert, and fill in the gaps.</span>
+  </div>
+
+  <!-- ═══════════════════════════════ ② WHY -->
+  <h2 id="intent"><span class="step">② Why</span>Intent, and when to use it</h2>
+  <div class="callout why">
+    <strong>Intent</strong>
+    Turn a class's interface into the <b>different interface that clients expect</b>, so that classes whose interfaces do not match can <b>work together</b> after all.
+  </div>
+  <div class="grid">
+    <div class="card"><h4>The problem before</h4><p>Good, tested code that you could not use without changing it or copying it, only because its methods had other names, arguments or units than your design.</p></div>
+    <div class="card"><h4>Why it was built this way</h4><p>Neither side should bend: your application keeps its domain interface, the library keeps its general one. The mismatch gets <b>one</b> home: the adapter class.</p></div>
+    <div class="card"><h4>Also known as</h4><p><b>Wrapper</b>. Decorator has the same nickname (<a href="04-04-decorator.html">04-04</a>): both wrap an object. An adapter changes the interface; a decorator keeps it.</p></div>
+  </div>
+
+  <h3 id="applicability">Use it when</h3>
+  <div class="pair">
+    <div class="card"><h4>✅ Any of these</h4>
+      <ul>
+        <li>An <b>existing class</b> would do the job, but its interface is not the one your code needs.</li>
+        <li>You are writing a <b>reusable class</b> that must cooperate with <b>unrelated</b> classes, or with classes nobody has written yet, whose interfaces you cannot predict (<a href="#pluggable">pluggable adapters</a>).</li>
+        <li><i>Object adapter only:</i> you need <b>several existing subclasses</b>, and writing a class adapter for each is impractical. Adapt their common parent's interface once.</li>
+      </ul></div>
+    <div class="card"><h4 id="not-for">🚫 Not for</h4>
+      <ul>
+        <li><b>Code you own and can change.</b> If both sides are yours, rename the method or extract an interface. An adapter around your own class is indirection for nothing.</li>
+        <li><b>Adding responsibilities</b> while keeping the interface: that is Decorator (<a href="04-04-decorator.html">04-04</a>).</li>
+        <li><b>Controlling access</b> to an object with the same interface (lazy loading, permissions, remote calls): Proxy (<a href="04-07-proxy.html">04-07</a>).</li>
+        <li><b>Simplifying a whole subsystem</b> behind a new, smaller interface: Façade (<a href="04-05-facade.html">04-05</a>).</li>
+        <li><b>Planning for several implementations up front</b>: that is Bridge (<a href="04-02-bridge.html">04-02</a>); Adapter is the after-the-fact fix.</li>
+      </ul></div>
+  </div>
+
+  <h2 id="known-uses"><span class="step">② Why</span>Where it is used</h2>
+  <h3 id="uses-then">Then: the book's Known Uses (pp. 168–169)</h3>
+  <div class="then-now">
+    <div class="card"><h4>ET++Draw <span class="chip c-plumbing">UI</span></h4><p>The Motivation is real: the ET++Draw drawing application reused ET++'s text editing classes through a <code>TextShape</code> adapter.</p></div>
+    <div class="card"><h4>InterViews 2.6 <span class="chip c-plumbing">UI</span></h4><p><code>Interactor</code> (scroll bars, buttons, menus) and <code>Graphic</code> (lines, circles, polygons, splines) both draw, but share no parent class.
+      So a structured graphic could not sit in a dialog box. <code>GraphicBlock</code>, an <b>object adapter</b>, is an Interactor that holds a Graphic: now graphics can be displayed, scrolled and zoomed inside an Interactor tree.</p></div>
+    <div class="card"><h4>ObjectWorks\Smalltalk <span class="chip c-plumbing">UI</span></h4><p><code>ValueModel</code> is for views that show one value, read and written with <code>value</code> / <code>value:</code>.
+      Your object calls it <code>width</code> / <code>width:</code>. <code>PluggableAdaptor</code> adapts it without a subclass: give it a getter block and a setter block, or just the two selector names.
+      <code>TableAdaptor</code> does the same for tables: one object per row, plus the messages that fetch each column.</p></div>
+    <div class="card"><h4>NeXT AppKit <span class="chip c-plumbing">UI</span></h4><p><code>NXBrowser</code> shows hierarchical lists and reaches the data through a <b>delegate</b> object that adapts it (<a href="#impl-2">issue 2b</a>).</p></div>
+    <div class="card"><h4>Meyer's "Marriage of Convenience" <span class="chip c-plumbing">Eiffel</span></h4><p>A <b>class adapter</b>: <code>FixedStack</code> gets its implementation from <code>Array</code> and its interface from <code>Stack</code>: a stack with a fixed number of entries.</p></div>
+  </div>
+
+  <h3 id="uses-today">Today</h3>
+  <div class="book-vs"><b>The book; today</b> Drift item D-K7. The book's systems are gone; the pattern is everywhere. Each item below was checked against its official documentation or run on this course's machine.</div>
+  <div class="then-now">
+    <div class="card"><h4><code>Arrays.asList</code> <span class="chip c-plumbing">Java</span></h4><p>Adapts an array to the <code>List</code> interface: a fixed-size list <b>backed by</b> the array. <code>set</code> writes through to the array; <code>add</code> throws
+      <code>UnsupportedOperationException</code>, because an array cannot grow. An object adapter whose adaptee shows through.</p></div>
+    <div class="card"><h4><code>InputStreamReader</code> <span class="chip c-plumbing">Java</span></h4><p>Gives a byte stream the <code>Reader</code> interface, decoding bytes into characters with a charset. Its documentation calls it "a bridge" from byte streams to character streams:
+      in pattern terms it is an <b>adapter</b> (lesson <a href="04-08-structural-discussion.html">04-08</a> explains why the names get mixed up).</p></div>
+    <div class="card"><h4>Container adaptors <span class="chip c-plumbing">C++</span></h4><p><code>std::stack</code>, <code>std::queue</code> and <code>std::priority_queue</code> give a sequence container a narrower interface (<code>push</code>, <code>pop</code>, <code>top</code>).
+      <code>std::stack&lt;int&gt;</code> wraps a <code>std::deque&lt;int&gt;</code> by default; <code>std::stack&lt;int, std::vector&lt;int&gt;&gt;</code> wraps a vector. Meyer's FixedStack, standardized.</p></div>
+    <div class="card"><h4><code>util.promisify</code> <span class="chip c-plumbing">Node.js</span></h4><p>Takes a function in Node's error-first callback style and returns one that returns a <b>Promise</b>. Same work, the interface your <code>async</code> code expects.</p></div>
+    <div class="card"><h4>Ports and adapters <span class="chip c-plumbing">backend</span></h4><p>Hexagonal architecture names the idea: your domain defines interfaces ("ports"), and each database, queue or vendor SDK gets an <b>adapter</b> class that implements one.
+      Domain-driven design's "anti-corruption layer" is a set of adapters that keeps a legacy system's model out of yours. The <a href="#refactor">refactor</a> below is a small one.</p></div>
+    <div class="card"><h4>Test doubles <span class="chip c-plumbing">testing</span></h4><p>Once the vendor hides behind your own interface, a test can plug in a fake that records calls. The adapter is what makes the code testable (see the refactor's last lines).</p></div>
+  </div>
+
+  <h2 id="consequences"><span class="step">② Why</span>What you get, and what it costs</h2>
+  <p>The two forms make different trade-offs (p. 160):</p>
+  <div class="table-scroll">
+    <table class="fields plain stack">
+      <tr><th></th><th>Class adapter (inherits Adaptee)</th><th>Object adapter (holds an Adaptee)</th></tr>
+      <tr><td>Which adaptees?</td><td><b>exactly one concrete class</b>. Its subclasses each need their own adapter class</td><td><b>the adaptee and all its subclasses</b>, chosen at run time. Behavior added in the adapter applies to all of them at once</td></tr>
+      <tr><td>Override the adaptee's behavior?</td><td><b>easy</b>: the adapter is a subclass, so it overrides</td><td><b>harder</b>: subclass the adaptee, override there, and give the adapter that subclass</td></tr>
+      <tr><td>Objects and indirection</td><td><b>one object</b>; no pointer to follow</td><td><b>two objects</b>; one extra pointer per call</td></tr>
+      <tr><td>Language needs</td><td>multiple inheritance (C++), or an adaptee interface that can be implemented</td><td>any OO language</td></tr>
+    </table>
+  </div>
+  <p class="muted small">Both rows "which adaptees" and "override" run in the <a href="#sample-code">sample code</a>: the object adapter takes a <code>HeadingView</code>; a class adapter overrides <code>isEmpty()</code>.</p>
+
+  <h3 id="how-much"><span class="issue-n">1</span>How much adapting does an adapter do?</h3>
+  <p>Anything from <b>renaming</b> operations to <b>supporting a whole different set</b> of them. The work grows with the distance between the two interfaces.</p>
+  <p>The scale below has an example from this lesson at each mark. Try the what-ifs: they light the kinds of work one adapter does.</p>
+  <div class="formula wrap" id="adapting-spectrum">
+    <span class="eq">the adapter's <span class="s-message" data-sym="work">work</span> = the distance between <span class="s-abstract" data-sym="target">Target</span> and <span class="s-concrete" data-sym="adaptee">Adaptee</span></span>
+  </div>
+
+  <h3 id="pluggable"><span class="issue-n">2</span>Pluggable adapters: adaptation built into a class</h3>
+  <p>A class is more reusable when it assumes less about the classes that use it. Build the adaptation <b>into</b> the class, and other code no longer has to share its interface.
+    ObjectWorks\Smalltalk calls such a class a <b>pluggable adapter</b>.</p>
+  <p>Example: a <code>TreeDisplay</code> widget that draws any tree. In one application you could demand that every node subclass your own <code>Tree</code> class. In a toolkit you cannot: a directory tree answers <code>getSubdirectories</code>,
+    a class hierarchy answers <code>getSubclasses</code>, and the widget must draw both. The three ways to build it are <a href="#impl-2">implementation issue 2</a>.</p>
+
+  <h3 id="two-way"><span class="issue-n">3</span>Two-way adapters: transparent to both sides</h3>
+  <p>An adapted object no longer has the adaptee's interface, so code written for the adaptee cannot use it. A <b>two-way adapter</b> conforms to <b>both</b> interfaces, for when two clients need to see one object in two ways.</p>
+  <p>The book's example joins <b>Unidraw</b>, a graphical editor framework, with <b>QOCA</b>, a constraint solver. Both represent variables: Unidraw's <code>StateVariable</code>, QOCA's <code>ConstraintVariable</code>.
+    Unidraw needs QOCA variables as StateVariables, and QOCA must push solutions back into Unidraw's. The answer is <code>ConstraintStateVariable</code>: a subclass of <b>both</b>, translating each interface into the other.
+    Multiple inheritance is fine here because the two interfaces are very different (nothing to collide).</p>
+  <div id="two-way-diagram"></div>
+  <div class="code-tabs" data-example="04-01/two-way">
+<pre data-lang="cpp">// Adapter, consequence 3: a two-way adapter. One object conforms to BOTH interfaces,
+// so each of two systems can use it in its own terms (the book's Unidraw + QOCA example, p. 161).
+#include &lt;cmath&gt;
+#include &lt;iostream&gt;
+#include &lt;string&gt;
+#include &lt;utility&gt;
+
+// The graphical editor's view of a variable (Unidraw's StateVariable, cut down).
+class StateVariable {
+public:
+    virtual ~StateVariable() = default;
+    virtual const std::string&amp; name() const = 0;
+    virtual int state() const = 0;
+    virtual void setState(int newState) = 0;
+};
+
+// The constraint solver's view of a variable (QOCA's ConstraintVariable, cut down).
+class ConstraintVariable {
+public:
+    virtual ~ConstraintVariable() = default;
+    virtual double value() const = 0;
+    virtual void assign(double newValue) = 0;
+};
+
+// Two-way class adapter: a subclass of both, adapting each interface to the other.
+class ConstraintStateVariable : public StateVariable, public ConstraintVariable {
+public:
+    ConstraintStateVariable(std::string name, int state) : name_(std::move(name)), state_(state) {}
+    const std::string&amp; name() const override { return name_; }
+    int state() const override { return state_; }
+    void setState(int newState) override { state_ = newState; }
+    double value() const override { return state_; }                                         // int -&gt; double
+    void assign(double newValue) override { state_ = static_cast&lt;int&gt;(std::lround(newValue)); }   // double -&gt; int
+
+private:
+    std::string name_;
+    int state_;
+};
+
+// QOCA side: knows only ConstraintVariable. Keeps a + b == total by assigning b.
+void keepSum(const ConstraintVariable&amp; a, ConstraintVariable&amp; b, double total) { b.assign(total - a.value()); }
+
+// Unidraw side: knows only StateVariable.
+void show(const StateVariable&amp; variable) { std::cout &lt;&lt; "editor shows " &lt;&lt; variable.name() &lt;&lt; " = " &lt;&lt; variable.state() &lt;&lt; '\n'; }
+
+int main() {
+    ConstraintStateVariable width("width", 0);
+    ConstraintStateVariable margin("margin", 0);
+    for (int typed : {4, 7}) {
+        width.setState(typed);                  // the editor changes a StateVariable
+        std::cout &lt;&lt; "editor sets width = " &lt;&lt; typed &lt;&lt; '\n';
+        keepSum(width, margin, 10);             // the solver works on ConstraintVariables
+        show(margin);                           // the editor reads the solver's answer
+    }
+}</pre>
+<pre data-lang="java">// Adapter, consequence 3: a two-way adapter. One object conforms to BOTH interfaces,
+// so each of two systems can use it in its own terms (the book's Unidraw + QOCA example, p. 161).
+// Java has no multiple inheritance of classes: this works because both sides are interfaces.
+
+// The graphical editor's view of a variable (Unidraw's StateVariable, cut down).
+interface StateVariable {
+    String name();
+    int state();
+    void setState(int newState);
+}
+
+// The constraint solver's view of a variable (QOCA's ConstraintVariable, cut down).
+interface ConstraintVariable {
+    double value();
+    void assign(double newValue);
+}
+
+// Two-way adapter: one class that implements both, adapting each interface to the other.
+final class ConstraintStateVariable implements StateVariable, ConstraintVariable {
+    private final String name;
+    private int state;
+
+    ConstraintStateVariable(String name, int state) {
+        this.name = name;
+        this.state = state;
+    }
+
+    @Override public String name() { return name; }
+    @Override public int state() { return state; }
+    @Override public void setState(int newState) { state = newState; }
+    @Override public double value() { return state; }                                 // int -&gt; double
+    @Override public void assign(double newValue) { state = (int) Math.round(newValue); }   // double -&gt; int
+}
+
+public final class Main {
+    private Main() {}
+
+    // QOCA side: knows only ConstraintVariable. Keeps a + b == total by assigning b.
+    static void keepSum(ConstraintVariable a, ConstraintVariable b, double total) { b.assign(total - a.value()); }
+
+    // Unidraw side: knows only StateVariable.
+    static void show(StateVariable variable) { System.out.println("editor shows " + variable.name() + " = " + variable.state()); }
+
+    public static void main(String[] args) {
+        ConstraintStateVariable width = new ConstraintStateVariable("width", 0);
+        ConstraintStateVariable margin = new ConstraintStateVariable("margin", 0);
+        for (int typed : new int[] {4, 7}) {
+            width.setState(typed);                  // the editor changes a StateVariable
+            System.out.println("editor sets width = " + typed);
+            keepSum(width, margin, 10);             // the solver works on ConstraintVariables
+            show(margin);                           // the editor reads the solver's answer
+        }
+    }
+}</pre>
+<pre data-lang="js">// Adapter, consequence 3: a two-way adapter. One object conforms to BOTH interfaces,
+// so each of two systems can use it in its own terms (the book's Unidraw + QOCA example, p. 161).
+// JavaScript has no declared interfaces: the object simply has both sets of methods.
+
+// Two-way adapter: StateVariable (name, state, setState) for the editor,
+// ConstraintVariable (value, assign) for the solver.
+class ConstraintStateVariable {
+  #name;
+  #state;
+  constructor(name, state) {
+    this.#name = name;
+    this.#state = state;
+  }
+  name() { return this.#name; }
+  state() { return this.#state; }
+  setState(newState) { this.#state = newState; }
+  value() { return this.#state; } // int -&gt; number
+  assign(newValue) { this.#state = Math.round(newValue); } // number -&gt; int
+}
+
+// QOCA side: uses only value() and assign(). Keeps a + b == total by assigning b.
+const keepSum = (a, b, total) =&gt; b.assign(total - a.value());
+
+// Unidraw side: uses only name() and state().
+const show = (variable) =&gt; console.log(`editor shows ${variable.name()} = ${variable.state()}`);
+
+const width = new ConstraintStateVariable("width", 0);
+const margin = new ConstraintStateVariable("margin", 0);
+for (const typed of [4, 7]) {
+  width.setState(typed); // the editor changes a StateVariable
+  console.log(`editor sets width = ${typed}`);
+  keepSum(width, margin, 10); // the solver works on ConstraintVariables
+  show(margin); // the editor reads the solver's answer
+}</pre>
+  </div>
+  <pre class="out" data-example="04-01/two-way">editor sets width = 4
+editor shows margin = 6
+editor sets width = 7
+editor shows margin = 3</pre>
+  <div class="book-vs"><b>The book; here</b> Both interfaces are cut down to a few methods, and "solving" is one sum. In Java the trick only works because both sides are <b>interfaces</b>:
+    two library <i>classes</i> cannot be extended at once, so you would need two adapter objects sharing one variable.</div>
+
+  <h3 id="overuse">🚫 Over-use</h3>
+  <ul>
+    <li><b>Adapter on adapter.</b> A wraps B wraps C, each translating a little. Every layer is a place for a conversion bug (see the book's own slip in the <a href="#sample-code">sample code</a>). Adapt once, at the boundary.</li>
+    <li><b>Adapting your own code.</b> If you own both sides, change one of them. An adapter is for code you <b>cannot</b> or <b>should not</b> change.</li>
+    <li><b>A leaky adapter.</b> It returns the adaptee's types or throws its exceptions, so clients depend on the adaptee after all. Convert results <b>and</b> errors (the refactor turns an error code into a <code>bool</code>).</li>
+    <li><b>An adapter that grows a brain.</b> Business rules creep into the translation layer. Keep it about the interface; put logic where the domain lives.</li>
+  </ul>
+
+  <!-- ═══════════════════════════════ ③ CHECK IT -->
+  <h2 id="check"><span class="step">③ Check it</span>Twelve questions</h2>
+  <p>Ten to choose, two to think through. No score. Every option explains itself after you choose.</p>
+  <div id="adapter-quiz"></div>
+
+  <!-- ═══════════════════════════════ ④ DO IT -->
+  <h2 id="how-to-implement"><span class="step">④ Do it</span>How to implement it: 7 steps</h2>
+  <p>The order to follow when you adapt a class in your own code. Each step names where this lesson shows it.</p>
+  <ol class="howto">
+    <li class="c-plumbing"><b>Confirm you cannot (or should not) change either side</b>
+      <p>A library, a vendor SDK, a generated client, a legacy module. If you own both, rename instead (<a href="#not-for">not for</a>).</p></li>
+    <li class="c-abstract"><b>Write down the Target interface in the client's terms</b>
+      <p>What does the client want to ask, in its own words? <code>Shape</code>, <code>Notifier</code>. Not the adaptee's words. (<a href="#refactor">refactor</a>)</p></li>
+    <li class="c-concrete"><b>Find the narrow part of the Adaptee you need</b>
+      <p>The smallest set of operations that can answer Target: often two or three. (<a href="#impl-2">issue 2</a>)</p></li>
+    <li class="c-message"><b>Choose object or class adapter</b>
+      <p>Default: <b>object</b> (works with subclasses, any language). Class adapter: one fixed adaptee, you need to override it, and your language allows it. (<a href="#consequences">trade-offs</a>, <a href="#impl-1">issue 1</a>)</p></li>
+    <li class="c-state"><b>Implement each Target operation: forward, convert or add</b>
+      <p>Rename and pass through; convert arguments, results, units and <b>errors</b>; write what the adaptee lacks. (<a href="#sample-code">code</a>)</p></li>
+    <li class="c-client"><b>Point the client at Target only</b>
+      <p>Pass the adapter in where a Target is expected. No client code mentions the adaptee's type any more.</p></li>
+    <li class="c-instance"><b>Test the conversions with unequal values</b>
+      <p>Width ≠ height, non-zero origins, error paths. Conversion bugs hide behind symmetric test data. (the lab's break-it)</p></li>
+  </ol>
+
+  <h2 id="implementation"><span class="step">④ Do it</span>Two implementation questions</h2>
+  <p>The book calls Adapter usually straightforward and names two issues (pp. 162–164).</p>
+  <div class="table-scroll">
+    <table class="fields plain stack">
+      <tr><th>Issue</th><th>The question</th><th>Short answer</th></tr>
+      <tr><td><a href="#impl-1">1 Class adapters in C++</a></td><td>How do I inherit an implementation without exposing it?</td><td>Public inheritance from Target, <b>private</b> from Adaptee.</td></tr>
+      <tr><td><a href="#impl-2">2 Pluggable adapters</a></td><td>How do I build adaptation into a reusable class?</td><td>Find a narrow interface, then: abstract operations, a delegate object, or functions passed in.</td></tr>
+    </table>
+  </div>
+
+  <h3 id="impl-1"><span class="issue-n">1</span>Implementing class adapters in C++</h3>
+  <ul>
+    <li><b>The rule:</b> inherit <b>publicly</b> from Target and <b>privately</b> from Adaptee.</li>
+    <li><b>The effect:</b> the adapter is a <b>subtype of Target</b> (any code can use it as a <code>Shape</code>) but <b>not</b> of Adaptee: outside code cannot turn a <code>ClassTextShape*</code> into a <code>TextView*</code> or call <code>origin()</code> on it.
+      Inside, the adapter calls the inherited functions directly.</li>
+    <li><b>Why it matters:</b> with public inheritance, clients could bypass the adapter and call the adaptee's interface, which is exactly what the adapter exists to hide. (Private inheritance: lesson <a href="../00-oo-foundations/00-03-class-vs-interface-inheritance.html">00-03</a>.)</li>
+  </ul>
+  <p>The class adapter and the object adapter side by side, plus the two consequences that separate them: the object adapter takes a <code>TextView</code> subclass, and a class adapter can override the adaptee.</p>
+  <div class="code-tabs" data-example="04-01/class-and-object">
+<pre data-lang="book-cpp" data-label="C++98, as in the book (pp. 165–167)">// "C++98, as in the book": OUR code, written in the style of the book's Sample Code (pp. 165-167)
+// with the book's class names. Builds with:  g++ -std=c++98 -Wall -Wextra main.cpp
+// The book's two TextShape versions sit in two namespaces here so one program can show both.
+#include &lt;iostream&gt;
+using namespace std;
+
+typedef int Coord;
+
+class Point {
+public:
+    Point(Coord x = 0, Coord y = 0) : _x(x), _y(y) {}
+    Coord X() const { return _x; }
+    Coord Y() const { return _y; }
+private:
+    Coord _x, _y;
+};
+
+class Shape;
+
+// ---- Manipulator: animates a shape while the user drags it --------------------
+class Manipulator {
+public:
+    virtual ~Manipulator() {}
+    virtual const char* Name() const = 0;
+};
+
+class TextManipulator : public Manipulator {
+public:
+    TextManipulator(const Shape* shape) : _shape(shape) {}
+    virtual const char* Name() const { return "TextManipulator"; }
+private:
+    const Shape* _shape;
+};
+
+// ---- Target --------------------------------------------------------------------
+class Shape {
+public:
+    Shape() {}
+    virtual ~Shape() {}
+    virtual void BoundingBox(Point&amp; bottomLeft, Point&amp; topRight) const = 0;
+    virtual bool IsEmpty() const = 0;
+    virtual Manipulator* CreateManipulator() const = 0;   // a Factory Method (book, fn 1 p. 170)
+};
+
+// ---- Adaptee: the toolkit's TextView --------------------------------------------
+class TextView {
+public:
+    TextView(Coord x, Coord y, Coord width, Coord height, bool empty)
+        : _x(x), _y(y), _width(width), _height(height), _empty(empty) {}
+    virtual ~TextView() {}
+    void GetOrigin(Coord&amp; x, Coord&amp; y) const { x = _x; y = _y; }
+    void GetExtent(Coord&amp; width, Coord&amp; height) const { width = _width; height = _height; }
+    virtual bool IsEmpty() const { return _empty; }
+private:
+    Coord _x, _y, _width, _height;
+    bool _empty;
+};
+
+// ---- Class adapter: public Shape (interface), private TextView (implementation) --
+namespace ClassAdapter {
+
+class TextShape : public Shape, private TextView {
+public:
+    TextShape(Coord x, Coord y, Coord width, Coord height)
+        : TextView(x, y, width, height, false) {}
+    virtual void BoundingBox(Point&amp; bottomLeft, Point&amp; topRight) const;
+    virtual bool IsEmpty() const;
+    virtual Manipulator* CreateManipulator() const;
+};
+
+void TextShape::BoundingBox (Point&amp; bottomLeft, Point&amp; topRight) const {
+    Coord x, y, width, height;
+    GetOrigin(x, y);
+    GetExtent(width, height);
+    bottomLeft = Point(x, y);
+    topRight = Point(x + width, y + height);   // book slip S14 (p. 166): it adds height to x and width to y
+}
+
+bool TextShape::IsEmpty () const {
+    return TextView::IsEmpty();                // direct forwarding
+}
+
+Manipulator* TextShape::CreateManipulator () const {
+    return new TextManipulator(this);          // written from scratch: TextView has nothing like it
+}
+
+}  // namespace ClassAdapter
+
+// ---- Object adapter: public Shape, and a pointer to a TextView --------------------
+namespace ObjectAdapter {
+
+class TextShape : public Shape {
+public:
+    TextShape(TextView* t) : _text(t) {}      // the client creates the TextView and passes it in
+    virtual void BoundingBox(Point&amp; bottomLeft, Point&amp; topRight) const;
+    virtual bool IsEmpty() const;
+    virtual Manipulator* CreateManipulator() const;
+private:
+    TextView* _text;
+};
+
+void TextShape::BoundingBox (Point&amp; bottomLeft, Point&amp; topRight) const {
+    Coord x, y, width, height;
+    _text-&gt;GetOrigin(x, y);
+    _text-&gt;GetExtent(width, height);
+    bottomLeft = Point(x, y);
+    topRight = Point(x + width, y + height);   // corrected, as above
+}
+
+bool TextShape::IsEmpty () const {
+    return _text-&gt;IsEmpty();
+}
+
+Manipulator* TextShape::CreateManipulator () const {
+    return new TextManipulator(this);          // the same as in the class adapter
+}
+
+}  // namespace ObjectAdapter
+
+void Show (const char* label, const Shape&amp; shape) {
+    Point bottomLeft, topRight;
+    shape.BoundingBox(bottomLeft, topRight);
+    Manipulator* manipulator = shape.CreateManipulator();
+    cout &lt;&lt; label &lt;&lt; ": box (" &lt;&lt; bottomLeft.X() &lt;&lt; "," &lt;&lt; bottomLeft.Y() &lt;&lt; ")-("
+         &lt;&lt; topRight.X() &lt;&lt; "," &lt;&lt; topRight.Y() &lt;&lt; ")  empty: " &lt;&lt; (shape.IsEmpty() ? "yes" : "no")
+         &lt;&lt; "  drag with: " &lt;&lt; manipulator-&gt;Name() &lt;&lt; endl;
+    delete manipulator;                        // the caller owns what a factory method returns
+}
+
+int main () {
+    ClassAdapter::TextShape byInheritance(2, 1, 10, 2);
+    Show("class adapter", byInheritance);
+
+    TextView* textView = new TextView(2, 1, 10, 2, false);
+    ObjectAdapter::TextShape byComposition(textView);
+    Show("object adapter", byComposition);
+
+    delete textView;                           // the client created it, so the client deletes it
+    return 0;
+}</pre>
+<pre data-lang="cpp">// Adapter, the book's Sample Code (pp. 165-167) in C++20: the same TextView adapted twice,
+// once by inheritance (class adapter) and once by composition (object adapter).
+#include &lt;iostream&gt;
+#include &lt;memory&gt;
+#include &lt;string&gt;
+#include &lt;utility&gt;
+
+struct Point {
+    int x = 0;
+    int y = 0;
+};
+struct Box {
+    Point bottomLeft;
+    Point topRight;
+};
+std::ostream&amp; operator&lt;&lt;(std::ostream&amp; out, const Box&amp; box) {
+    return out &lt;&lt; '(' &lt;&lt; box.bottomLeft.x &lt;&lt; ',' &lt;&lt; box.bottomLeft.y &lt;&lt; ")-(" &lt;&lt; box.topRight.x &lt;&lt; ',' &lt;&lt; box.topRight.y &lt;&lt; ')';
+}
+
+// Target
+class Shape {
+public:
+    virtual ~Shape() = default;
+    virtual Box boundingBox() const = 0;
+    virtual bool isEmpty() const = 0;
+};
+
+// Adaptee (toolkit code) and a toolkit subclass
+struct Extent {
+    int width = 0;
+    int height = 0;
+};
+
+class TextView {
+public:
+    TextView(Point origin, Extent extent, std::string text) : origin_(origin), extent_(extent), text_(std::move(text)) {}
+    virtual ~TextView() = default;
+    Point origin() const { return origin_; }
+    Extent extent() const { return extent_; }
+    const std::string&amp; text() const { return text_; }
+    virtual bool isEmpty() const { return text_.empty(); }
+
+private:
+    Point origin_;
+    Extent extent_;
+    std::string text_;
+};
+
+class HeadingView : public TextView {
+public:
+    HeadingView(Point origin, Extent extent, std::string text)
+        : TextView(origin, {extent.width, extent.height * 2}, std::move(text)) {}
+};
+
+Box corners(Point origin, Extent extent) {
+    return {origin, {origin.x + extent.width, origin.y + extent.height}};   // width goes with x, height with y
+}
+
+// Class adapter: the interface from Shape (public), the implementation from TextView (private).
+// A ClassTextShape IS a Shape to everyone; it is a TextView only to itself.
+class ClassTextShape : public Shape, private TextView {
+public:
+    ClassTextShape(Point origin, Extent extent, std::string text) : TextView(origin, extent, std::move(text)) {}
+    Box boundingBox() const override { return corners(origin(), extent()); }   // inherited, called directly
+    bool isEmpty() const override { return TextView::isEmpty(); }
+};
+
+// Being a subclass, a class adapter can also change the adaptee's behavior:
+// this one counts a text of only spaces as empty.
+class TrimmingTextShape : public Shape, private TextView {
+public:
+    TrimmingTextShape(Point origin, Extent extent, std::string text) : TextView(origin, extent, std::move(text)) {}
+    Box boundingBox() const override { return corners(origin(), extent()); }
+    bool isEmpty() const override { return text().find_first_not_of(' ') == std::string::npos; }
+};
+
+// Object adapter: holds a TextView, so it takes any TextView subclass too.
+class ObjectTextShape : public Shape {
+public:
+    explicit ObjectTextShape(std::unique_ptr&lt;TextView&gt; text) : text_(std::move(text)) {}
+    Box boundingBox() const override { return corners(text_-&gt;origin(), text_-&gt;extent()); }
+    bool isEmpty() const override { return text_-&gt;isEmpty(); }
+
+private:
+    std::unique_ptr&lt;TextView&gt; text_;
+};
+
+void show(const std::string&amp; label, const Shape&amp; shape) {   // the client sees only Shape
+    std::cout &lt;&lt; label &lt;&lt; ": box " &lt;&lt; shape.boundingBox() &lt;&lt; "  empty: " &lt;&lt; (shape.isEmpty() ? "yes" : "no") &lt;&lt; '\n';
+}
+
+int main() {
+    const ClassTextShape byInheritance({2, 1}, {10, 2}, "Hello");
+    const ObjectTextShape byComposition(std::make_unique&lt;TextView&gt;(Point{2, 1}, Extent{10, 2}, "Hello"));
+    show("class adapter", byInheritance);
+    show("object adapter", byComposition);
+
+    // An object adapter adapts the subclass too, with no new code.
+    const ObjectTextShape heading(std::make_unique&lt;HeadingView&gt;(Point{0, 5}, Extent{16, 2}, "Title"));
+    show("object adapter, HeadingView", heading);
+    // ClassTextShape is welded to TextView: a heading would need a second class adapter.
+
+    // A class adapter may override the adaptee's behavior.
+    const TextView blank({5, 5}, {3, 1}, "   ");
+    const TrimmingTextShape trimmed({5, 5}, {3, 1}, "   ");
+    std::cout &lt;&lt; "TextView alone says \"   \" is empty: " &lt;&lt; (blank.isEmpty() ? "yes" : "no") &lt;&lt; '\n';
+    show("overriding class adapter", trimmed);
+}</pre>
+<pre data-lang="java">// Adapter, the book's Sample Code (pp. 165-167) in Java: the same TextView adapted twice,
+// once by inheritance (class adapter) and once by composition (object adapter).
+record Point(int x, int y) {}
+
+record Box(Point bottomLeft, Point topRight) {
+    @Override public String toString() {
+        return "(" + bottomLeft.x() + "," + bottomLeft.y() + ")-(" + topRight.x() + "," + topRight.y() + ")";
+    }
+
+    static Box corners(Point origin, Extent extent) {
+        return new Box(origin, new Point(origin.x() + extent.width(), origin.y() + extent.height()));   // width goes with x, height with y
+    }
+}
+
+// Target
+interface Shape {
+    Box boundingBox();
+    boolean isEmpty();
+}
+
+// Adaptee (toolkit code) and a toolkit subclass
+record Extent(int width, int height) {}
+
+class TextView {
+    private final Point origin;
+    private final Extent extent;
+    private final String text;
+
+    TextView(Point origin, Extent extent, String text) {
+        this.origin = origin;
+        this.extent = extent;
+        this.text = text;
+    }
+
+    public Point origin() { return origin; }
+    public Extent extent() { return extent; }
+    public String text() { return text; }
+    public boolean isEmpty() { return text.isEmpty(); }
+}
+
+class HeadingView extends TextView {
+    HeadingView(Point origin, Extent extent, String text) {
+        super(origin, new Extent(extent.width(), extent.height() * 2), text);
+    }
+}
+
+// Class adapter: the interface from Shape, the implementation from TextView.
+// Java has no private inheritance: a ClassTextShape is a TextView to everyone, too.
+class ClassTextShape extends TextView implements Shape {
+    ClassTextShape(Point origin, Extent extent, String text) { super(origin, extent, text); }
+    @Override public Box boundingBox() { return Box.corners(origin(), extent()); }   // inherited, called directly
+    // isEmpty() is inherited from TextView and already satisfies Shape.
+}
+
+// Being a subclass, a class adapter can also change the adaptee's behavior:
+// this one counts a text of only spaces as empty.
+class TrimmingTextShape extends TextView implements Shape {
+    TrimmingTextShape(Point origin, Extent extent, String text) { super(origin, extent, text); }
+    @Override public Box boundingBox() { return Box.corners(origin(), extent()); }
+    @Override public boolean isEmpty() { return text().isBlank(); }
+}
+
+// Object adapter: holds a TextView, so it takes any TextView subclass too.
+final class ObjectTextShape implements Shape {
+    private final TextView text;
+
+    ObjectTextShape(TextView text) { this.text = text; }
+    @Override public Box boundingBox() { return Box.corners(text.origin(), text.extent()); }
+    @Override public boolean isEmpty() { return text.isEmpty(); }
+}
+
+public final class Main {
+    private Main() {}
+
+    static void show(String label, Shape shape) {   // the client sees only Shape
+        System.out.println(label + ": box " + shape.boundingBox() + "  empty: " + (shape.isEmpty() ? "yes" : "no"));
+    }
+
+    public static void main(String[] args) {
+        Shape byInheritance = new ClassTextShape(new Point(2, 1), new Extent(10, 2), "Hello");
+        Shape byComposition = new ObjectTextShape(new TextView(new Point(2, 1), new Extent(10, 2), "Hello"));
+        show("class adapter", byInheritance);
+        show("object adapter", byComposition);
+
+        // An object adapter adapts the subclass too, with no new code.
+        show("object adapter, HeadingView", new ObjectTextShape(new HeadingView(new Point(0, 5), new Extent(16, 2), "Title")));
+        // ClassTextShape is welded to TextView: a heading would need a second class adapter.
+
+        // A class adapter may override the adaptee's behavior.
+        TextView blank = new TextView(new Point(5, 5), new Extent(3, 1), "   ");
+        System.out.println("TextView alone says \"   \" is empty: " + (blank.isEmpty() ? "yes" : "no"));
+        show("overriding class adapter", new TrimmingTextShape(new Point(5, 5), new Extent(3, 1), "   "));
+    }
+}</pre>
+<pre data-lang="js">// Adapter, the book's Sample Code (pp. 165-167) in JavaScript: the same TextView adapted twice,
+// once by inheritance (class adapter) and once by composition (object adapter).
+// A "Shape" here is any object with boundingBox() and isEmpty().
+const showBox = (box) =&gt; `(${box.bottomLeft.x},${box.bottomLeft.y})-(${box.topRight.x},${box.topRight.y})`;
+const corners = (origin, extent) =&gt; ({
+  bottomLeft: origin,
+  topRight: { x: origin.x + extent.width, y: origin.y + extent.height }, // width goes with x, height with y
+});
+
+// Adaptee (toolkit code) and a toolkit subclass
+class TextView {
+  #origin;
+  #extent;
+  #text;
+  constructor(origin, extent, text) {
+    this.#origin = origin;
+    this.#extent = extent;
+    this.#text = text;
+  }
+  origin() { return this.#origin; }
+  extent() { return this.#extent; }
+  text() { return this.#text; }
+  isEmpty() { return this.#text.length === 0; }
+}
+
+class HeadingView extends TextView {
+  constructor(origin, extent, text) {
+    super(origin, { width: extent.width, height: extent.height * 2 }, text);
+  }
+}
+
+// Class adapter: the Shape methods added to a subclass of TextView.
+// JavaScript has no private inheritance: every TextView method stays visible.
+class ClassTextShape extends TextView {
+  boundingBox() { return corners(this.origin(), this.extent()); } // inherited, called directly
+  // isEmpty() is inherited from TextView and already fits Shape.
+}
+
+// Being a subclass, a class adapter can also change the adaptee's behavior:
+// this one counts a text of only spaces as empty.
+class TrimmingTextShape extends TextView {
+  boundingBox() { return corners(this.origin(), this.extent()); }
+  isEmpty() { return this.text().trim().length === 0; }
+}
+
+// Object adapter: holds a TextView, so it takes any TextView subclass too.
+class ObjectTextShape {
+  #text;
+  constructor(text) { this.#text = text; }
+  boundingBox() { return corners(this.#text.origin(), this.#text.extent()); }
+  isEmpty() { return this.#text.isEmpty(); }
+}
+
+function show(label, shape) { // the client sees only Shape
+  console.log(`${label}: box ${showBox(shape.boundingBox())}  empty: ${shape.isEmpty() ? "yes" : "no"}`);
+}
+
+show("class adapter", new ClassTextShape({ x: 2, y: 1 }, { width: 10, height: 2 }, "Hello"));
+show("object adapter", new ObjectTextShape(new TextView({ x: 2, y: 1 }, { width: 10, height: 2 }, "Hello")));
+
+// An object adapter adapts the subclass too, with no new code.
+show("object adapter, HeadingView", new ObjectTextShape(new HeadingView({ x: 0, y: 5 }, { width: 16, height: 2 }, "Title")));
+// ClassTextShape is welded to TextView: a heading would need a second class adapter.
+
+// A class adapter may override the adaptee's behavior.
+const blank = new TextView({ x: 5, y: 5 }, { width: 3, height: 1 }, "   ");
+console.log(`TextView alone says "   " is empty: ${blank.isEmpty() ? "yes" : "no"}`);
+show("overriding class adapter", new TrimmingTextShape({ x: 5, y: 5 }, { width: 3, height: 1 }, "   "));</pre>
+  </div>
+  <pre class="out" data-example="04-01/class-and-object">class adapter: box (2,1)-(12,3)  empty: no
+object adapter: box (2,1)-(12,3)  empty: no
+object adapter, HeadingView: box (0,5)-(16,9)  empty: no
+TextView alone says "   " is empty: no
+overriding class adapter: box (5,5)-(8,6)  empty: yes</pre>
+  <p class="muted small" id="book-output"><b>Which tab prints what.</b> The output above is the modern tabs' (C++20, Java, JavaScript). The "C++98, as in the book" tab shows the book's two
+    <code>TextShape</code>s only and prints 2 lines: <code>class adapter: box (2,1)-(12,3)  empty: no  drag with: TextManipulator</code> and the same for the object adapter.</p>
+
+  <h3 id="impl-2"><span class="issue-n">2</span>Pluggable adapters: three ways</h3>
+  <p><b>Step one, for all three:</b> find a <b>narrow interface</b> for the adaptee: the fewest operations that let you adapt. Two operations are easier to adapt than dozens.
+    For <code>TreeDisplay</code> the adaptee is "any hierarchy", and two operations are enough: how to <b>show a node</b>, and how to <b>get its children</b>.</p>
+  <div id="pluggable-compare"></div>
+  <div class="grid">
+    <div class="card comp c-abstract"><h4>a. Abstract operations</h4><p><code>TreeDisplay</code> declares the narrow interface as <b>abstract operations</b>. A subclass such as <code>DirectoryTreeDisplay</code> implements them by asking the directory structure (book's figure, p. 163).</p></div>
+    <div class="card comp c-message"><h4>b. A delegate object</h4><p><code>TreeDisplay</code> <b>forwards</b> the narrow interface to a delegate; swap the delegate, change the adaptation. In Smalltalk or Objective-C you just register the delegate (NEXTSTEP does this a lot to avoid subclassing).
+      C++ needs the interface declared as an abstract <code>TreeAccessorDelegate</code>, mixed into an existing class (single inheritance if it has no parent, multiple if it does). That is still easier than a new <code>TreeDisplay</code> subclass (book's figure, p. 164).</p></div>
+    <div class="card comp c-state"><h4>c. Parameterized adapters</h4><p>Smalltalk's usual way: give the adapter one <b>block</b> per request. A block adapts a request with no subclass at all: one to turn a node into a graphic node, one to get its children.
+      If you build adaptation into a class, this is the convenient choice.</p></div>
+  </div>
+  <div class="code-tabs" data-example="04-01/tree-display">
+<pre data-lang="cpp">// Adapter, implementation issue 2: three ways to build interface adaptation INTO a reusable widget.
+// TreeDisplay draws any hierarchy. Its narrow interface: "label of a node" and "children of a node".
+#include &lt;functional&gt;
+#include &lt;iostream&gt;
+#include &lt;string&gt;
+#include &lt;utility&gt;
+#include &lt;vector&gt;
+
+// ---- Two hierarchies written by other people, with different interfaces ----------------
+struct Directory {
+    std::string name;
+    std::vector&lt;Directory&gt; subdirectories;
+    const std::vector&lt;Directory&gt;&amp; getSubdirectories() const { return subdirectories; }
+};
+
+struct ClassInfo {
+    std::string className;
+    std::vector&lt;ClassInfo&gt; subclasses;
+    const std::vector&lt;ClassInfo&gt;&amp; getSubclasses() const { return subclasses; }
+};
+
+// ---- (a) Abstract operations: TreeDisplay declares the narrow interface; a subclass adapts ----
+template &lt;typename Node&gt;
+class TreeDisplay {
+public:
+    virtual ~TreeDisplay() = default;
+    void display(const Node&amp; node, int depth = 0) const {
+        std::cout &lt;&lt; std::string(2 * depth, ' ') &lt;&lt; label(node) &lt;&lt; '\n';
+        for (const Node&amp; child : children(node)) display(child, depth + 1);
+    }
+
+protected:
+    virtual std::string label(const Node&amp; node) const = 0;
+    virtual const std::vector&lt;Node&gt;&amp; children(const Node&amp; node) const = 0;
+};
+
+class DirectoryTreeDisplay : public TreeDisplay&lt;Directory&gt; {
+protected:
+    std::string label(const Directory&amp; node) const override { return node.name + "/"; }
+    const std::vector&lt;Directory&gt;&amp; children(const Directory&amp; node) const override { return node.getSubdirectories(); }
+};
+
+// ---- (b) Delegate object: TreeDisplay forwards the narrow interface to a delegate ----------
+template &lt;typename Node&gt;
+class TreeAccessorDelegate {
+public:
+    virtual ~TreeAccessorDelegate() = default;
+    virtual std::string label(const Node&amp; node) const = 0;
+    virtual const std::vector&lt;Node&gt;&amp; children(const Node&amp; node) const = 0;
+};
+
+template &lt;typename Node&gt;
+class DelegatingTreeDisplay {
+public:
+    explicit DelegatingTreeDisplay(const TreeAccessorDelegate&lt;Node&gt;&amp; delegate) : delegate_(delegate) {}
+    void display(const Node&amp; node, int depth = 0) const {
+        std::cout &lt;&lt; std::string(2 * depth, ' ') &lt;&lt; delegate_.label(node) &lt;&lt; '\n';
+        for (const Node&amp; child : delegate_.children(node)) display(child, depth + 1);
+    }
+
+private:
+    const TreeAccessorDelegate&lt;Node&gt;&amp; delegate_;
+};
+
+// A class that already exists in the application takes on the delegate role (mixed in by inheritance).
+class ClassBrowser : public TreeAccessorDelegate&lt;ClassInfo&gt; {
+public:
+    std::string label(const ClassInfo&amp; node) const override { return node.className; }
+    const std::vector&lt;ClassInfo&gt;&amp; children(const ClassInfo&amp; node) const override { return node.getSubclasses(); }
+};
+
+// ---- (c) Parameterized adapter: TreeDisplay stores one function per request -------------------
+template &lt;typename Node&gt;
+class ParameterizedTreeDisplay {
+public:
+    ParameterizedTreeDisplay(std::function&lt;std::string(const Node&amp;)&gt; label,
+                             std::function&lt;const std::vector&lt;Node&gt;&amp;(const Node&amp;)&gt; children)
+        : label_(std::move(label)), children_(std::move(children)) {}
+    void display(const Node&amp; node, int depth = 0) const {
+        std::cout &lt;&lt; std::string(2 * depth, ' ') &lt;&lt; label_(node) &lt;&lt; '\n';
+        for (const Node&amp; child : children_(node)) display(child, depth + 1);
+    }
+
+private:
+    std::function&lt;std::string(const Node&amp;)&gt; label_;
+    std::function&lt;const std::vector&lt;Node&gt;&amp;(const Node&amp;)&gt; children_;
+};
+
+int main() {
+    const Directory root{"project", {{"src", {{"editor", {}}, {"toolkit", {}}}}, {"docs", {}}}};
+    const ClassInfo shape{"Shape", {{"LineShape", {}}, {"PolygonShape", {}}, {"TextShape", {}}}};
+
+    std::cout &lt;&lt; "(a) abstract operations, directories:\n";
+    DirectoryTreeDisplay{}.display(root);
+
+    std::cout &lt;&lt; "(b) delegate object, classes:\n";
+    const ClassBrowser browser;
+    DelegatingTreeDisplay&lt;ClassInfo&gt;{browser}.display(shape);
+
+    std::cout &lt;&lt; "(c) parameterized with functions, directories:\n";
+    const ParameterizedTreeDisplay&lt;Directory&gt; byFunctions(
+        [](const Directory&amp; node) { return "[" + node.name + "]"; },
+        [](const Directory&amp; node) -&gt; const std::vector&lt;Directory&gt;&amp; { return node.getSubdirectories(); });
+    byFunctions.display(root);
+}</pre>
+<pre data-lang="java">// Adapter, implementation issue 2: three ways to build interface adaptation INTO a reusable widget.
+// TreeDisplay draws any hierarchy. Its narrow interface: "label of a node" and "children of a node".
+import java.util.List;
+import java.util.function.Function;
+
+// ---- Two hierarchies written by other people, with different interfaces ----------------
+record Directory(String name, List&lt;Directory&gt; subdirectories) {
+    List&lt;Directory&gt; getSubdirectories() { return subdirectories; }
+}
+
+record ClassInfo(String className, List&lt;ClassInfo&gt; subclasses) {
+    List&lt;ClassInfo&gt; getSubclasses() { return subclasses; }
+}
+
+// ---- (a) Abstract operations: TreeDisplay declares the narrow interface; a subclass adapts ----
+abstract class TreeDisplay&lt;N&gt; {
+    final void display(N node, int depth) {
+        System.out.println("  ".repeat(depth) + label(node));
+        for (N child : children(node)) display(child, depth + 1);
+    }
+
+    protected abstract String label(N node);
+    protected abstract List&lt;N&gt; children(N node);
+}
+
+final class DirectoryTreeDisplay extends TreeDisplay&lt;Directory&gt; {
+    @Override protected String label(Directory node) { return node.name() + "/"; }
+    @Override protected List&lt;Directory&gt; children(Directory node) { return node.getSubdirectories(); }
+}
+
+// ---- (b) Delegate object: TreeDisplay forwards the narrow interface to a delegate ----------
+interface TreeAccessorDelegate&lt;N&gt; {
+    String label(N node);
+    List&lt;N&gt; children(N node);
+}
+
+final class DelegatingTreeDisplay&lt;N&gt; {
+    private final TreeAccessorDelegate&lt;N&gt; delegate;
+
+    DelegatingTreeDisplay(TreeAccessorDelegate&lt;N&gt; delegate) { this.delegate = delegate; }
+
+    void display(N node, int depth) {
+        System.out.println("  ".repeat(depth) + delegate.label(node));
+        for (N child : delegate.children(node)) display(child, depth + 1);
+    }
+}
+
+// A class that already exists in the application takes on the delegate role (implements the interface).
+final class ClassBrowser implements TreeAccessorDelegate&lt;ClassInfo&gt; {
+    @Override public String label(ClassInfo node) { return node.className(); }
+    @Override public List&lt;ClassInfo&gt; children(ClassInfo node) { return node.getSubclasses(); }
+}
+
+// ---- (c) Parameterized adapter: TreeDisplay stores one function per request -------------------
+final class ParameterizedTreeDisplay&lt;N&gt; {
+    private final Function&lt;N, String&gt; label;
+    private final Function&lt;N, List&lt;N&gt;&gt; children;
+
+    ParameterizedTreeDisplay(Function&lt;N, String&gt; label, Function&lt;N, List&lt;N&gt;&gt; children) {
+        this.label = label;
+        this.children = children;
+    }
+
+    void display(N node, int depth) {
+        System.out.println("  ".repeat(depth) + label.apply(node));
+        for (N child : children.apply(node)) display(child, depth + 1);
+    }
+}
+
+public final class Main {
+    private Main() {}
+
+    static Directory dir(String name, Directory... subdirectories) { return new Directory(name, List.of(subdirectories)); }
+    static ClassInfo cls(String name, ClassInfo... subclasses) { return new ClassInfo(name, List.of(subclasses)); }
+
+    public static void main(String[] args) {
+        Directory root = dir("project", dir("src", dir("editor"), dir("toolkit")), dir("docs"));
+        ClassInfo shape = cls("Shape", cls("LineShape"), cls("PolygonShape"), cls("TextShape"));
+
+        System.out.println("(a) abstract operations, directories:");
+        new DirectoryTreeDisplay().display(root, 0);
+
+        System.out.println("(b) delegate object, classes:");
+        new DelegatingTreeDisplay&lt;&gt;(new ClassBrowser()).display(shape, 0);
+
+        System.out.println("(c) parameterized with functions, directories:");
+        new ParameterizedTreeDisplay&lt;Directory&gt;(node -&gt; "[" + node.name() + "]", Directory::getSubdirectories).display(root, 0);
+    }
+}</pre>
+<pre data-lang="js">// Adapter, implementation issue 2: three ways to build interface adaptation INTO a reusable widget.
+// TreeDisplay draws any hierarchy. Its narrow interface: "label of a node" and "children of a node".
+
+// ---- Two hierarchies written by other people, with different interfaces ----------------
+const dir = (name, ...subdirectories) =&gt; ({ name, getSubdirectories: () =&gt; subdirectories });
+const cls = (className, ...subclasses) =&gt; ({ className, getSubclasses: () =&gt; subclasses });
+
+// ---- (a) Abstract operations: TreeDisplay declares the narrow interface; a subclass adapts ----
+class TreeDisplay {
+  display(node, depth = 0) {
+    console.log("  ".repeat(depth) + this.label(node));
+    for (const child of this.children(node)) this.display(child, depth + 1);
+  }
+  // "abstract": a subclass must supply these
+  label() { throw new Error("subclass must implement label()"); }
+  children() { throw new Error("subclass must implement children()"); }
+}
+
+class DirectoryTreeDisplay extends TreeDisplay {
+  label(node) { return `${node.name}/`; }
+  children(node) { return node.getSubdirectories(); }
+}
+
+// ---- (b) Delegate object: TreeDisplay forwards the narrow interface to a delegate ----------
+// In a dynamically typed language the delegate needs no declared interface: it just has the two methods.
+class DelegatingTreeDisplay {
+  #delegate;
+  constructor(delegate) { this.#delegate = delegate; }
+  display(node, depth = 0) {
+    console.log("  ".repeat(depth) + this.#delegate.label(node));
+    for (const child of this.#delegate.children(node)) this.display(child, depth + 1);
+  }
+}
+
+// A class that already exists in the application takes on the delegate role.
+class ClassBrowser {
+  label(node) { return node.className; }
+  children(node) { return node.getSubclasses(); }
+}
+
+// ---- (c) Parameterized adapter: TreeDisplay stores one function per request -------------------
+class ParameterizedTreeDisplay {
+  #label;
+  #children;
+  constructor(label, children) {
+    this.#label = label;
+    this.#children = children;
+  }
+  display(node, depth = 0) {
+    console.log("  ".repeat(depth) + this.#label(node));
+    for (const child of this.#children(node)) this.display(child, depth + 1);
+  }
+}
+
+const root = dir("project", dir("src", dir("editor"), dir("toolkit")), dir("docs"));
+const shape = cls("Shape", cls("LineShape"), cls("PolygonShape"), cls("TextShape"));
+
+console.log("(a) abstract operations, directories:");
+new DirectoryTreeDisplay().display(root);
+
+console.log("(b) delegate object, classes:");
+new DelegatingTreeDisplay(new ClassBrowser()).display(shape);
+
+console.log("(c) parameterized with functions, directories:");
+new ParameterizedTreeDisplay((node) =&gt; `[${node.name}]`, (node) =&gt; node.getSubdirectories()).display(root);</pre>
+  </div>
+  <pre class="out" data-example="04-01/tree-display">(a) abstract operations, directories:
+project/
+  src/
+    editor/
+    toolkit/
+  docs/
+(b) delegate object, classes:
+Shape
+  LineShape
+  PolygonShape
+  TextShape
+(c) parameterized with functions, directories:
+[project]
+  [src]
+    [editor]
+    [toolkit]
+  [docs]</pre>
+  <div class="book-vs"><b>The book; today</b> Drift item D-L3. The book's version (c) needs Smalltalk blocks, because C++ in 1994 had no closures. Today all three languages have them:
+    C++ lambdas in a <code>std::function</code> (C++11), Java lambdas and method references such as <code>Directory::getSubdirectories</code> (Java 8), JavaScript functions.
+    So (c) is now the everyday way, and (a) and (b) are for adapters with more than a couple of operations, or with state of their own.</div>
+
+  <h2 id="sample-code"><span class="step">④ Do it</span>Sample code: TextShape, both ways</h2>
+  <p>The book's sample (pp. 164–167) sketches the Motivation in C++. Everything it names is in the <a href="#impl-1">class-and-object listing</a> above, in the "C++98, as in the book" tab:</p>
+  <div class="table-scroll">
+    <table class="fields plain stack">
+      <tr><th>The book's code</th><th>What it does</th><th>In the modern tabs</th></tr>
+      <tr><td><code>Shape</code>: <code>BoundingBox(Point&amp; bottomLeft, Point&amp; topRight)</code>, <code>CreateManipulator()</code></td><td>Target. A box is two <b>opposite corners</b>, returned through reference parameters</td><td><code>boundingBox()</code> returns a <code>Box</code> value</td></tr>
+      <tr><td><code>TextView</code>: <code>GetOrigin(Coord&amp; x, Coord&amp; y)</code>, <code>GetExtent(Coord&amp; width, Coord&amp; height)</code>, <code>IsEmpty()</code></td><td>Adaptee. A box is an <b>origin plus a width and a height</b>. No manipulator</td><td><code>origin()</code>, <code>extent()</code>, <code>isEmpty()</code></td></tr>
+      <tr><td><code>class TextShape : public Shape, private TextView</code></td><td>the class adapter: interface public, implementation private</td><td><code>ClassTextShape</code> (Java/JS: <code>extends TextView</code>)</td></tr>
+      <tr><td><code>TextShape::BoundingBox</code></td><td><b>converts</b>: origin + extent → corners</td><td><code>corners(origin, extent)</code></td></tr>
+      <tr><td><code>TextShape::IsEmpty</code></td><td><b>forwards</b> directly: <code>TextView::IsEmpty()</code></td><td>the same</td></tr>
+      <tr><td><code>TextShape::CreateManipulator</code></td><td><b>adds</b>: <code>new TextManipulator(this)</code>, written from scratch. It is a <b>Factory Method</b> (book fn 1, p. 170; lesson <a href="../03-creational/03-03-factory-method.html">03-03</a>)</td><td>in the <a href="#motivation">Motivation listing</a></td></tr>
+      <tr><td><code>TextShape(TextView*)</code> with <code>_text</code></td><td>the object adapter: the client creates the TextView and passes it in; every operation goes through <code>_text</code></td><td><code>ObjectTextShape</code> owns a <code>std::unique_ptr&lt;TextView&gt;</code></td></tr>
+    </table>
+  </div>
+  <div class="book-vs"><b>Book slip (S14, p. 166)</b> The book's <code>BoundingBox</code> reads the origin into variables named <code>bottom</code> and <code>left</code> (the x and y values) and then builds the top-right corner as
+    <code>Point(bottom + height, left + width)</code>: it adds the <b>height to x</b> and the <b>width to y</b>. For a 10-wide, 2-tall text that gives a box 2 wide and 10 tall.
+    The corner is <code>(x + width, y + height)</code>. Every tab here uses the corrected line, and the lab's break-it lets you watch the book's version pass a square test and fail a wide one.</div>
+  <p>The book ends with the main argument for the object adapter: it takes a little <b>more code</b> (a pointer to set up, every call through it), but it is <b>more flexible</b>:
+    hand it any subclass of <code>TextView</code> and it works. In the output above that is the <code>HeadingView</code> line.</p>
+
+  <h2 id="across-languages"><span class="step">④ Do it</span>🔀 Across languages</h2>
+  <p>The object adapter is the same in all three. The <b>class</b> adapter is where the languages differ, because it depends on what inheritance can say.</p>
+  <div class="table-scroll">
+    <table class="fields plain stack" style="min-width: 760px">
+      <tr><th>Question</th><th>C++20</th><th>Java 21+</th><th>JavaScript</th></tr>
+      <tr><td>Class adapter</td><td><code>class A : public Target, private Adaptee</code></td><td><code>class A extends Adaptee implements Target</code>: only works when Target is an <b>interface</b></td><td><code>class A extends Adaptee</code> plus Target's methods</td></tr>
+      <tr><td>Hide the adaptee's interface?</td><td><b>yes</b>: private inheritance; <code>A*</code> does not convert to <code>Adaptee*</code></td><td><b>no</b>: <code>A</code> is an <code>Adaptee</code> to everyone</td><td><b>no</b>: every inherited method is callable</td></tr>
+      <tr><td>Inherited method satisfies Target?</td><td>no: you write the override, even if it only forwards</td><td>yes, if it is <code>public</code>. A package-private <code>isEmpty()</code> fails: "attempting to assign weaker access privileges"</td><td>yes: any method with the right name</td></tr>
+      <tr><td>Two-way adapter</td><td>multiple inheritance of two classes</td><td>only if both sides are interfaces</td><td>one object with both method sets</td></tr>
+      <tr><td>Object adapter owns the adaptee?</td><td>you choose: <code>std::unique_ptr</code> (owns) or a reference (borrows)</td><td>the collector decides; a field either way</td><td>the same as Java</td></tr>
+      <tr><td>Pluggable with functions</td><td><code>std::function</code> + lambdas</td><td><code>Function&lt;N, R&gt;</code> + lambdas / method references</td><td>plain functions</td></tr>
+      <tr><td>Does the client need a declared Target?</td><td>yes: an abstract class</td><td>yes: an interface</td><td>no: duck typing. Any object with the methods fits, and a mistake shows up only when a call fails</td></tr>
+    </table>
+  </div>
+  <div class="callout">
+    <strong>Heading to Unreal C++?</strong>
+    Engine code is full of adapters at its edges: the same game code talks to different platforms, input devices and third-party libraries through the engine's own interfaces.
+    The questions are this lesson's: who owns the wrapped object, which interface leaks through, and are the units converted (Unreal uses centimeters, many libraries use meters). <span class="muted small">Module 07 goes there.</span>
+  </div>
+
+  <h2 id="refactor"><span class="step">④ Do it</span>Refactor: vendor calls everywhere → one adapter</h2>
+  <p>The smell that asks for Adapter: the <b>same translation</b> to a foreign API written out at every call site. Here three features each build the vendor's <code>Payload</code>, look up the phone number and check an error code.</p>
+  <div class="code-tabs" data-example="04-01/vendor-refactor">
+<pre data-lang="cpp">// Refactor: vendor calls spread over the application -&gt; one Adapter behind the application's own interface.
+#include &lt;iostream&gt;
+#include &lt;map&gt;
+#include &lt;string&gt;
+#include &lt;vector&gt;
+
+// ---- The vendor's SDK (we cannot change it) ----------------------------------------------
+namespace vendor {
+
+struct Payload {
+    std::string body;
+    int priority;   // 1 = urgent ... 3 = low
+};
+
+class SmsGatewayClient {
+public:
+    // Returns 0 when the message was accepted, an error code otherwise.
+    int transmit(const std::string&amp; phoneNumber, const Payload&amp; payload) {
+        std::cout &lt;&lt; "  gateway &lt;- " &lt;&lt; phoneNumber &lt;&lt; " p" &lt;&lt; payload.priority &lt;&lt; " \"" &lt;&lt; payload.body &lt;&lt; "\"\n";
+        return 0;
+    }
+};
+
+}  // namespace vendor
+
+const std::map&lt;std::string, std::string&gt; phoneBook{{"ada", "555-0100"}, {"lin", "555-0199"}};
+
+// BEFORE: every feature speaks the vendor's language itself.
+namespace before {
+
+void orderShipped(vendor::SmsGatewayClient&amp; gateway, const std::string&amp; user, int order) {
+    const vendor::Payload payload{"Order " + std::to_string(order) + " shipped", 2};
+    if (gateway.transmit(phoneBook.at(user), payload) != 0) std::cout &lt;&lt; "  failed\n";
+}
+
+void passwordReset(vendor::SmsGatewayClient&amp; gateway, const std::string&amp; user, int code) {
+    const vendor::Payload payload{"Reset code " + std::to_string(code), 1};
+    if (gateway.transmit(phoneBook.at(user), payload) != 0) std::cout &lt;&lt; "  failed\n";
+}
+
+void dailyDigest(vendor::SmsGatewayClient&amp; gateway, const std::string&amp; user, int comments) {
+    const vendor::Payload payload{std::to_string(comments) + " new comments", 3};
+    if (gateway.transmit(phoneBook.at(user), payload) != 0) std::cout &lt;&lt; "  failed\n";
+}
+
+}  // namespace before
+
+// AFTER: the application owns its interface (Target); one class adapts the vendor (Adaptee) to it.
+namespace after {
+
+enum class Urgency { now, normal, whenever };
+
+class Notifier {   // Target
+public:
+    virtual ~Notifier() = default;
+    virtual bool notify(const std::string&amp; user, const std::string&amp; text, Urgency urgency) = 0;
+};
+
+class SmsNotifier : public Notifier {   // Adapter
+public:
+    explicit SmsNotifier(vendor::SmsGatewayClient&amp; gateway) : gateway_(gateway) {}
+    bool notify(const std::string&amp; user, const std::string&amp; text, Urgency urgency) override {
+        const vendor::Payload payload{text, static_cast&lt;int&gt;(urgency) + 1};   // our words -&gt; the vendor's
+        return gateway_.transmit(phoneBook.at(user), payload) == 0;           // its error code -&gt; our bool
+    }
+
+private:
+    vendor::SmsGatewayClient&amp; gateway_;   // the Adaptee
+};
+
+void orderShipped(Notifier&amp; notifier, const std::string&amp; user, int order) {
+    notifier.notify(user, "Order " + std::to_string(order) + " shipped", Urgency::normal);
+}
+
+void passwordReset(Notifier&amp; notifier, const std::string&amp; user, int code) {
+    notifier.notify(user, "Reset code " + std::to_string(code), Urgency::now);
+}
+
+void dailyDigest(Notifier&amp; notifier, const std::string&amp; user, int comments) {
+    notifier.notify(user, std::to_string(comments) + " new comments", Urgency::whenever);
+}
+
+// The payoff: a test needs no gateway at all.
+class RecordingNotifier : public Notifier {
+public:
+    bool notify(const std::string&amp; user, const std::string&amp; text, Urgency) override {
+        sent.push_back(user + ": " + text);
+        return true;
+    }
+    std::vector&lt;std::string&gt; sent;
+};
+
+}  // namespace after
+
+int main() {
+    vendor::SmsGatewayClient gateway;
+
+    std::cout &lt;&lt; "before (vendor calls in every feature):\n";
+    before::orderShipped(gateway, "ada", 17);
+    before::passwordReset(gateway, "ada", 4321);
+    before::dailyDigest(gateway, "lin", 3);
+
+    std::cout &lt;&lt; "after (one adapter):\n";
+    after::SmsNotifier sms(gateway);
+    after::orderShipped(sms, "ada", 17);
+    after::passwordReset(sms, "ada", 4321);
+    after::dailyDigest(sms, "lin", 3);
+
+    std::cout &lt;&lt; "after, in a test (no gateway):\n";
+    after::RecordingNotifier recorder;
+    after::orderShipped(recorder, "ada", 17);
+    after::dailyDigest(recorder, "lin", 3);
+    for (const std::string&amp; line : recorder.sent) std::cout &lt;&lt; "  recorded " &lt;&lt; line &lt;&lt; '\n';
+}</pre>
+<pre data-lang="java">// Refactor: vendor calls spread over the application -&gt; one Adapter behind the application's own interface.
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+
+// ---- The vendor's SDK (we cannot change it) ----------------------------------------------
+record Payload(String body, int priority) {}   // priority: 1 = urgent ... 3 = low
+
+class SmsGatewayClient {
+    /** Returns 0 when the message was accepted, an error code otherwise. */
+    int transmit(String phoneNumber, Payload payload) {
+        System.out.println("  gateway &lt;- " + phoneNumber + " p" + payload.priority() + " \"" + payload.body() + "\"");
+        return 0;
+    }
+}
+
+// BEFORE: every feature speaks the vendor's language itself.
+final class Before {
+    private Before() {}
+
+    static void orderShipped(SmsGatewayClient gateway, String user, int order) {
+        Payload payload = new Payload("Order " + order + " shipped", 2);
+        if (gateway.transmit(Main.PHONE_BOOK.get(user), payload) != 0) System.out.println("  failed");
+    }
+
+    static void passwordReset(SmsGatewayClient gateway, String user, int code) {
+        Payload payload = new Payload("Reset code " + code, 1);
+        if (gateway.transmit(Main.PHONE_BOOK.get(user), payload) != 0) System.out.println("  failed");
+    }
+
+    static void dailyDigest(SmsGatewayClient gateway, String user, int comments) {
+        Payload payload = new Payload(comments + " new comments", 3);
+        if (gateway.transmit(Main.PHONE_BOOK.get(user), payload) != 0) System.out.println("  failed");
+    }
+}
+
+// AFTER: the application owns its interface (Target); one class adapts the vendor (Adaptee) to it.
+enum Urgency { NOW, NORMAL, WHENEVER }
+
+interface Notifier {   // Target
+    boolean notify(String user, String text, Urgency urgency);
+}
+
+final class SmsNotifier implements Notifier {   // Adapter
+    private final SmsGatewayClient gateway;     // the Adaptee
+
+    SmsNotifier(SmsGatewayClient gateway) { this.gateway = gateway; }
+
+    @Override public boolean notify(String user, String text, Urgency urgency) {
+        Payload payload = new Payload(text, urgency.ordinal() + 1);           // our words -&gt; the vendor's
+        return gateway.transmit(Main.PHONE_BOOK.get(user), payload) == 0;     // its error code -&gt; our boolean
+    }
+}
+
+final class After {
+    private After() {}
+
+    static void orderShipped(Notifier notifier, String user, int order) {
+        notifier.notify(user, "Order " + order + " shipped", Urgency.NORMAL);
+    }
+
+    static void passwordReset(Notifier notifier, String user, int code) {
+        notifier.notify(user, "Reset code " + code, Urgency.NOW);
+    }
+
+    static void dailyDigest(Notifier notifier, String user, int comments) {
+        notifier.notify(user, comments + " new comments", Urgency.WHENEVER);
+    }
+}
+
+// The payoff: a test needs no gateway at all.
+final class RecordingNotifier implements Notifier {
+    final List&lt;String&gt; sent = new ArrayList&lt;&gt;();
+
+    @Override public boolean notify(String user, String text, Urgency urgency) {
+        sent.add(user + ": " + text);
+        return true;
+    }
+}
+
+public final class Main {
+    private Main() {}
+
+    static final Map&lt;String, String&gt; PHONE_BOOK = Map.of("ada", "555-0100", "lin", "555-0199");
+
+    public static void main(String[] args) {
+        SmsGatewayClient gateway = new SmsGatewayClient();
+
+        System.out.println("before (vendor calls in every feature):");
+        Before.orderShipped(gateway, "ada", 17);
+        Before.passwordReset(gateway, "ada", 4321);
+        Before.dailyDigest(gateway, "lin", 3);
+
+        System.out.println("after (one adapter):");
+        Notifier sms = new SmsNotifier(gateway);
+        After.orderShipped(sms, "ada", 17);
+        After.passwordReset(sms, "ada", 4321);
+        After.dailyDigest(sms, "lin", 3);
+
+        System.out.println("after, in a test (no gateway):");
+        RecordingNotifier recorder = new RecordingNotifier();
+        After.orderShipped(recorder, "ada", 17);
+        After.dailyDigest(recorder, "lin", 3);
+        for (String line : recorder.sent) System.out.println("  recorded " + line);
+    }
+}</pre>
+<pre data-lang="js">// Refactor: vendor calls spread over the application -&gt; one Adapter behind the application's own interface.
+
+// ---- The vendor's SDK (we cannot change it) ----------------------------------------------
+class SmsGatewayClient {
+  // payload = { body, priority } with priority 1 = urgent ... 3 = low.
+  // Returns 0 when the message was accepted, an error code otherwise.
+  transmit(phoneNumber, payload) {
+    console.log(`  gateway &lt;- ${phoneNumber} p${payload.priority} "${payload.body}"`);
+    return 0;
+  }
+}
+
+const phoneBook = new Map([["ada", "555-0100"], ["lin", "555-0199"]]);
+
+// BEFORE: every feature speaks the vendor's language itself.
+const before = {
+  orderShipped(gateway, user, order) {
+    const payload = { body: `Order ${order} shipped`, priority: 2 };
+    if (gateway.transmit(phoneBook.get(user), payload) !== 0) console.log("  failed");
+  },
+  passwordReset(gateway, user, code) {
+    const payload = { body: `Reset code ${code}`, priority: 1 };
+    if (gateway.transmit(phoneBook.get(user), payload) !== 0) console.log("  failed");
+  },
+  dailyDigest(gateway, user, comments) {
+    const payload = { body: `${comments} new comments`, priority: 3 };
+    if (gateway.transmit(phoneBook.get(user), payload) !== 0) console.log("  failed");
+  },
+};
+
+// AFTER: the application owns its interface (Target: notify(user, text, urgency) -&gt; boolean);
+// one class adapts the vendor (Adaptee) to it.
+const Urgency = Object.freeze({ now: 0, normal: 1, whenever: 2 });
+
+class SmsNotifier { // Adapter
+  #gateway; // the Adaptee
+  constructor(gateway) { this.#gateway = gateway; }
+  notify(user, text, urgency) {
+    const payload = { body: text, priority: urgency + 1 }; // our words -&gt; the vendor's
+    return this.#gateway.transmit(phoneBook.get(user), payload) === 0; // its error code -&gt; our boolean
+  }
+}
+
+const after = {
+  orderShipped(notifier, user, order) {
+    notifier.notify(user, `Order ${order} shipped`, Urgency.normal);
+  },
+  passwordReset(notifier, user, code) {
+    notifier.notify(user, `Reset code ${code}`, Urgency.now);
+  },
+  dailyDigest(notifier, user, comments) {
+    notifier.notify(user, `${comments} new comments`, Urgency.whenever);
+  },
+};
+
+// The payoff: a test needs no gateway at all.
+class RecordingNotifier {
+  sent = [];
+  notify(user, text) {
+    this.sent.push(`${user}: ${text}`);
+    return true;
+  }
+}
+
+const gateway = new SmsGatewayClient();
+
+console.log("before (vendor calls in every feature):");
+before.orderShipped(gateway, "ada", 17);
+before.passwordReset(gateway, "ada", 4321);
+before.dailyDigest(gateway, "lin", 3);
+
+console.log("after (one adapter):");
+const sms = new SmsNotifier(gateway);
+after.orderShipped(sms, "ada", 17);
+after.passwordReset(sms, "ada", 4321);
+after.dailyDigest(sms, "lin", 3);
+
+console.log("after, in a test (no gateway):");
+const recorder = new RecordingNotifier();
+after.orderShipped(recorder, "ada", 17);
+after.dailyDigest(recorder, "lin", 3);
+for (const line of recorder.sent) console.log(`  recorded ${line}`);</pre>
+  </div>
+  <p>The move, step by step (C++; the other two change in the same way). Matching colors mark the lines that moved:</p>
+  <div id="vendor-refactor-steps"></div>
+  <pre class="out" data-example="04-01/vendor-refactor">before (vendor calls in every feature):
+  gateway &lt;- 555-0100 p2 "Order 17 shipped"
+  gateway &lt;- 555-0100 p1 "Reset code 4321"
+  gateway &lt;- 555-0199 p3 "3 new comments"
+after (one adapter):
+  gateway &lt;- 555-0100 p2 "Order 17 shipped"
+  gateway &lt;- 555-0100 p1 "Reset code 4321"
+  gateway &lt;- 555-0199 p3 "3 new comments"
+after, in a test (no gateway):
+  recorded ada: Order 17 shipped
+  recorded lin: 3 new comments</pre>
+  <p class="muted small">The first two blocks are identical: the refactor kept the behavior. The last block is the reason to do it: the features run in a test without any gateway.
+    A second SMS vendor would now be one more adapter class, and the three features would not change.</p>
+
+  <h2 id="related"><span class="step">④ Do it</span>Related patterns</h2>
+  <p>Four patterns put one object in front of another and forward calls. They differ in <b>what happens to the interface</b> and <b>why the object is there</b>.</p>
+  <div id="related-compare"></div>
+  <h3 id="related-book">How the book connects them (p. 169)</h3>
+  <div class="grid">
+    <div class="card"><h4>Bridge <span class="muted small"><a href="04-02-bridge.html">04-02</a></span></h4><p>Structure much like an object adapter, but another intent: Bridge <b>separates</b> an interface from its implementation so both can vary easily and independently. An adapter <b>changes</b> the interface of an object that already exists.</p></div>
+    <div class="card"><h4>Decorator <span class="muted small"><a href="04-04-decorator.html">04-04</a></span></h4><p>Improves another object <b>without changing its interface</b>, so it is more transparent to the application than an adapter. That is why decorators can nest (recursive composition), and pure adapters cannot.</p></div>
+    <div class="card"><h4>Proxy <span class="muted small"><a href="04-07-proxy.html">04-07</a></span></h4><p>A representative or stand-in for another object that <b>keeps its interface</b>.</p></div>
+    <div class="card"><h4>Also met in this lesson</h4><p><code>CreateManipulator</code> is a <b>Factory Method</b> (<a href="../03-creational/03-03-factory-method.html">03-03</a>). A pluggable adapter's version (a) is a small Template Method (<a href="../05-behavioral/05-10-template-method.html">05-10</a>), version (c) a set of Strategies passed as functions (<a href="../05-behavioral/05-09-strategy.html">05-09</a>).
+      Façade (<a href="04-05-facade.html">04-05</a>) also wraps, but defines a <b>new</b> interface for many objects. Lesson <a href="04-08-structural-discussion.html">04-08</a> compares them all.</p></div>
+  </div>
+
+  <!-- ═══════════════════════════════ one picture -->
+  <h2 id="one-picture">One picture</h2>
+  <p>The whole lesson on one page. Screenshot it or print it. The numbers follow the lesson's order and match the list under the picture.</p>
+  <div id="one-picture-figure"></div>
+
+  <div class="recap">
+    <h2>Recap</h2>
+    <ul>
+      <li><b>Structural patterns</b> compose <b>classes</b> (inheritance, fixed at compile time) or <b>objects</b> (composition, changeable at run time). Adapter has both forms; the other six are object patterns.</li>
+      <li><b>Adapter</b> turns an existing class's interface into the one a client expects, so classes with incompatible interfaces work together. Also known as <b>Wrapper</b>.</li>
+      <li><b>Four roles:</b> Target (the client's interface), Client, Adaptee (the existing class), Adapter (converts, forwards, adds).</li>
+      <li><b>Class adapter:</b> inherits Target publicly and Adaptee privately; one object, can override the adaptee, but only fits that one class.</li>
+      <li><b>Object adapter:</b> holds an Adaptee; works with all its subclasses, harder to override, one extra pointer. The default choice.</li>
+      <li><b>Issues:</b> how much adapting (rename … emulate) · pluggable adapters (narrow interface; abstract operations, delegate, functions) · two-way adapters (one object, both interfaces).</li>
+      <li><b>The book's slip</b> (p. 166): width goes with x and height with y. Test conversions with unequal values.</li>
+      <li><b>Not for:</b> code you own, adding responsibilities (Decorator), access control (Proxy), a simpler subsystem interface (Façade), designing for several implementations (Bridge).</li>
+    </ul>
+  </div>
+
+  <div class="callout">
+    <strong>🧪 Lab: <code>labs/04-01_adapter/</code></strong>
+    You write <code>TextShape</code> in C++20 twice: as an object adapter (convert the box, forward <code>isEmpty</code>, add the manipulator) and as a class adapter with private inheritance.
+    Then a pluggable <code>TreeDisplay</code> that draws any hierarchy through two functions. Break it → fix it: the book's corner formula passes a square test and fails a wide one; public inheritance leaks the adaptee.
+    Finished Java and JavaScript versions sit next to yours. Check it with <code>node tools/check-code.mjs labs --only 04-01</code>: ⏳ until done, ✓ when right.
+    <p class="muted small lab-private">The labs and the runnable example projects are part of the private course repo and aren't included on this site. Every example's code is on the page.</p>
+  </div>
+
+  <div class="callout book">
+    <strong>The book: Structural patterns and Adapter (pages 155–170)</strong>
+    This lesson covers the chapter introduction (class vs object structural patterns, the tour of all seven) and every section of Adapter: Intent, Also Known As, Motivation, Applicability, Structure (both forms), Participants, Collaborations,
+    Consequences (both forms and the three issues), the two Implementation issues (with all three pluggable designs), Sample Code (both TextShapes), Known Uses and Related Patterns.
+    Labeled: book slip S14 (p. 166), drift items D-K7 and D-L3.
+    Added here, beyond the book: the problem → solution pictures, the plug analogy, the "how much adapting" scale, today's known uses, running code for pluggable and two-way adapters, Java and JavaScript versions, the vendor refactor, the over-use list.
+    <p class="small"><b>Sources.</b> Gamma, Helm, Johnson, Vlissides, <i>Design Patterns</i> (1994), pp. 155–170 ·
+      <a href="https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/Arrays.html#asList(T...)">Java SE 21: Arrays.asList</a> ·
+      <a href="https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/io/InputStreamReader.html">Java SE 21: InputStreamReader</a> ·
+      <a href="https://en.cppreference.com/w/cpp/container/stack">cppreference: std::stack</a> ·
+      <a href="https://nodejs.org/api/util.html#utilpromisifyoriginal">Node.js: util.promisify</a> ·
+      <a href="https://en.cppreference.com/w/cpp/utility/functional/function">cppreference: std::function</a>.
+      Behavior claims for <code>Arrays.asList</code>, <code>std::stack</code> and <code>util.promisify</code> were also run on JDK 25, g++ 16 and Node 22.</p>
+    <p class="small">Page numbers follow the electronic edition of the book; printed editions number pages differently.</p>
+  </div>
+  <div class="next-prev">
+    <a href="../03-creational/03-06-creational-discussion.html"><small>◀ Back</small>03-06 · Discussion of creational patterns</a>
+    <a class="next" href="04-02-bridge.html"><small>Next ▶</small>04-02 · Bridge</a>
+  </div>
+</main>
+
+<script src="../../assets/lab.js"></script>
+<script src="04-01-picture.js"></script>
+<script>
+  GofLab.markCurrentNav();
+  const { $ } = GofLab;
+
+  /* visual-pass:start */
+  const mini = (items, arrows) => ({ compact: "same", items, arrows });
+
+  /* ── ① the chapter's seven structural patterns ── */
+  GofLab.compare($("structural-map"), {
+    id: "structural-map", title: "The seven structural patterns", cols: 4, diff: false,
+    cards: [
+      { id: "adapter", title: "Adapter", sub: "04-01 · both forms", tone: "message", icon: "plug", picked: "This lesson",
+        mini: mini([{ id: "t", label: "Target", tone: "abstract", x: 0, y: 0 }, { id: "a", label: "Adapter", tone: "message", x: 0, y: 1 }, { id: "e", label: "Adaptee", tone: "plumbing", x: 1, y: 1 }], [{ from: "a", to: "e" }]),
+        rows: [
+          { label: "Idea", items: ["Makes one interface fit another: a <b>uniform view</b> of different interfaces"] },
+          { label: "Composes", items: ["<b>Classes</b> (class adapter: inherits the adaptee privately) or <b>objects</b> (object adapter: holds it)"] },
+        ], link: { href: "#problem", label: "The problem" } },
+      { id: "bridge", title: "Bridge", sub: "04-02 · object pattern", tone: "abstract", icon: "layers",
+        mini: mini([{ id: "a", label: "Window", tone: "abstract", x: 0, y: 0 }, { id: "i", label: "WindowImp", tone: "abstract", x: 1, y: 0 }, { id: "r", label: "kinds", tone: "concrete", x: 0, y: 1 }, { id: "c", label: "platforms", tone: "concrete", x: 1, y: 1 }], [{ from: "a", to: "i" }]),
+        rows: [
+          { label: "Idea", items: ["Splits an object's <b>abstraction</b> from its <b>implementation</b>, so each can change independently"] },
+          { label: "Composes", items: ["Objects: the abstraction holds an implementor"] },
+        ], link: { href: "04-02-bridge.html", label: "04-02 Bridge" } },
+      { id: "composite", title: "Composite", sub: "04-03 · object pattern", tone: "concrete", icon: "tree",
+        mini: mini([{ id: "c", label: "Composite", tone: "concrete", x: 0.5, y: 0 }, { id: "a", label: "Leaf", tone: "concrete", x: 0, y: 1 }, { id: "b", label: "Composite", tone: "concrete", x: 1, y: 1 }], [{ from: "c", to: "a" }, { from: "c", to: "b" }]),
+        rows: [
+          { label: "Idea", items: ["One class hierarchy for <b>primitive</b> objects and <b>composite</b> objects, so composites can hold primitives and composites to any depth"] },
+          { label: "Composes", items: ["Objects: a composite holds its children"] },
+        ], link: { href: "04-03-composite.html", label: "04-03 Composite" } },
+      { id: "decorator", title: "Decorator", sub: "04-04 · object pattern", tone: "instance", icon: "gift",
+        mini: mini([{ id: "b", label: "Border", tone: "instance", x: 0, y: 0 }, { id: "s", label: "Scroll", tone: "instance", x: 1, y: 0 }, { id: "t", label: "TextView", tone: "concrete", x: 1, y: 1 }], [{ from: "b", to: "s" }, { from: "s", to: "t" }]),
+        rows: [
+          { label: "Idea", items: ["Adds <b>responsibilities</b> to an object at run time by wrapping it, as many times as you like (a border, then a shadow, then scrolling)",
+            "Each wrapper has the wrapped object's interface, forwards to it, and does its own work before or after"] },
+          { label: "Composes", items: ["Objects: a wrapper holds the object it wraps"] },
+        ], link: { href: "04-04-decorator.html", label: "04-04 Decorator" } },
+      { id: "facade", title: "Façade", sub: "04-05 · object pattern", tone: "client", icon: "home",
+        mini: mini([{ id: "f", label: "Façade", tone: "client", x: 0, y: 0.5 }, { id: "a", label: "class", tone: "plumbing", x: 1, y: 0 }, { id: "b", label: "class", tone: "plumbing", x: 1, y: 1 }], [{ from: "f", to: "a" }, { from: "f", to: "b" }]),
+        rows: [
+          { label: "Idea", items: ["Where Flyweight makes many small objects, Façade makes <b>one</b> object that represents a <b>whole subsystem</b> and passes requests on to the objects behind it"] },
+          { label: "Composes", items: ["Objects: the façade knows the subsystem's objects"] },
+        ], link: { href: "04-05-facade.html", label: "04-05 Façade" } },
+      { id: "flyweight", title: "Flyweight", sub: "04-06 · object pattern", tone: "state", icon: "copy",
+        mini: mini([{ id: "a", label: "context", tone: "client", x: 0, y: 0 }, { id: "b", label: "context", tone: "client", x: 0, y: 1 }, { id: "f", label: "shared", tone: "state", x: 1, y: 0.5 }], [{ from: "a", to: "f" }, { from: "b", to: "f" }]),
+        rows: [
+          { label: "Idea", items: ["Objects get shared for two reasons, efficiency and consistency; Flyweight is about <b>space</b>",
+            "Sharing works only for objects with <b>no context-dependent state</b>: whatever context they need is handed to them per call"] },
+          { label: "Composes", items: ["Objects: many contexts refer to one shared object"] },
+        ], link: { href: "04-06-flyweight.html", label: "04-06 Flyweight" } },
+      { id: "proxy", title: "Proxy", sub: "04-07 · object pattern", tone: "creation", icon: "shield",
+        mini: mini([{ id: "s", label: "Subject", tone: "abstract", x: 0, y: 0 }, { id: "p", label: "Proxy", tone: "creation", x: 0, y: 1 }, { id: "r", label: "real one", tone: "concrete", x: 1, y: 1 }], [{ from: "p", to: "r" }]),
+        rows: [
+          { label: "Idea", items: ["A <b>stand-in</b> for another object: a local representative of an object in another address space, a placeholder for a big object that loads on demand, or a guard in front of a sensitive one",
+            "It sits between you and some property of the object, so it can <b>restrict, enhance or alter</b> it"] },
+          { label: "Composes", items: ["Objects: the proxy refers to the real object"] },
+        ], link: { href: "04-07-proxy.html", label: "04-07 Proxy" } },
+    ],
+  });
+
+  /* ── ① the problem ── */
+  GofLab.infographic($("problem-picture"), {
+    id: "problem-picture", title: "The problem: a useful class with the wrong interface", sub: "the editor speaks Shape · the toolkit's TextView does not",
+    label: "A drawing editor asks every Shape the same three questions; the toolkit's TextView has other operations and cannot be changed; rewriting it is wasteful",
+    items: [
+      { id: "editor", icon: "laptop", label: "Drawing editor", sub: "calls Shape only", tone: "client", x: 0, y: 0.5, compact: { x: 0, y: 0 } },
+      { id: "line", icon: "line", label: "LineShape", sub: "a Shape", tone: "concrete", x: 1.4, y: 0, compact: { x: 0, y: 1.35 } },
+      { id: "poly", icon: "shapes", label: "PolygonShape", sub: "a Shape", tone: "concrete", x: 1.4, y: 1, compact: { x: 1, y: 1.35 } },
+      { id: "tv", icon: "lock", label: "TextView", sub: "origin() extent() isEmpty()", tone: "concrete", x: 2.9, y: 0.5, compact: { x: 0, y: 2.9 } },
+      { id: "optA", icon: "lock", label: "Edit TextView?", sub: "no source code", tone: "fail", x: 2.9, y: 1.9, compact: { x: 1, y: 2.9 } },
+      { id: "optB", icon: "copy", label: "Write it again?", sub: "text editing, twice", tone: "fail", x: 1.4, y: 2.4, compact: { x: 1, y: 0 } },
+    ],
+    frames: [
+      { id: "shapes", label: "Shape", tone: "abstract", items: ["line", "poly"] },
+      { id: "toolkit", label: "Toolkit", tone: "plumbing", items: ["tv"] },
+    ],
+    arrows: [
+      { from: "editor", to: "shapes", n: 1, note: "<b>Three questions</b> for every shape: <code>boundingBox()</code> (two corners), <code>isEmpty()</code>, <code>createManipulator()</code> (something to drag it with)." },
+      { from: "shapes", to: "toolkit", n: 2, style: "blocked", note: "<b>No fit.</b> <code>TextView</code> has an <code>origin()</code> and an <code>extent()</code>, not a box of two corners, and nothing like <code>createManipulator()</code>." },
+      { from: "optA", to: "tv", n: 3, style: "blocked", note: "<b>Option A: make <code>TextView</code> a Shape.</b> You rarely have the toolkit's source. And a general toolkit must not learn one application's interface." },
+      { from: "optB", to: "shapes", n: 4, style: "dashed", tone: "fail", note: "<b>Option B: a new <code>TextShape</code> from scratch.</b> It works, and it repeats months of text-editing code that already exists." },
+    ],
+    steps: [
+      { title: "The editor asks every shape the same three questions", text: "<code>boundingBox()</code>, <code>isEmpty()</code>, <code>createManipulator()</code>. Lines and polygons answer them. The editor needs nothing else.", highlight: ["editor", "shapes", 1], hide: ["optA", "optB"] },
+      { title: "TextView answers other questions", text: "Shape asks for a bounding box: two corners. <code>TextView</code> offers an origin and an extent. It has no <code>createManipulator()</code> at all.", highlight: ["shapes", "toolkit", 2], hide: ["optA", "optB"] },
+      { title: "Option A: edit TextView to implement Shape", text: "Not possible without the source code. Not wise with it: every other program that uses the toolkit would get a drawing-editor concept.", highlight: ["optA", "toolkit", 3], hide: ["optB"] },
+      { title: "Option B: write TextShape from scratch", text: "Screen updates, buffer management, editing: all written and tested once already, inside <code>TextView</code>. Writing it again is waste.", highlight: ["optB", "shapes", 4] },
+      { title: "The whole problem", text: "A class that does the job, an interface that does not fit, and two bad ways out." },
+    ],
+  });
+
+  /* ── ① the solution (numbers: examples/04-01/text-shape) ── */
+  GofLab.infographic($("solution-picture"), {
+    id: "solution-picture", dense: true, title: "The solution: TextShape translates", sub: "a Shape on the outside · a TextView user on the inside",
+    label: "The editor calls TextShape like any Shape; TextShape converts boundingBox into origin and extent calls on the TextView, forwards isEmpty, and creates a TextManipulator itself",
+    items: [
+      { id: "editor", icon: "laptop", label: "Drawing editor", sub: "calls Shape only", tone: "client", x: 0, y: 1, compact: { x: 0, y: 1 } },
+      { id: "line", label: "LineShape", tone: "concrete", x: 1.4, y: 0.35, compact: { x: 1, y: 0.35 } },
+      { id: "ts", icon: "plug", label: "TextShape", sub: "the adapter", tone: "concrete", x: 1.4, y: 1, compact: { x: 1, y: 1 } },
+      { id: "tv", icon: "lock", label: "TextView", sub: "read-only, unchanged", tone: "concrete", x: 2.9, y: 1, compact: { x: 2, y: 1 } },
+      { id: "box", label: "the box", sub: "(2,1)-(12,3)", tone: "state", x: 0, y: 2.35, compact: { x: 0, y: 2.35 } },
+      { id: "manip", icon: "undo", label: "a manipulator", sub: "drags the text", tone: "creation", x: 1.4, y: 2.35, compact: { x: 1, y: 2.35 } },
+    ],
+    frames: [
+      { id: "shapes", label: "Shape", tone: "abstract", items: ["line", "ts"] },
+      { id: "toolkit", label: "Toolkit", tone: "plumbing", items: ["tv"] },
+    ],
+    arrows: [
+      { from: "editor", to: "ts", n: 1, note: "<b>The editor</b> calls <code>boundingBox()</code>, <code>isEmpty()</code> and <code>createManipulator()</code> on a <code>TextShape</code>, as on any shape." },
+      { from: "ts", to: "tv", n: 2, style: "fat", note: "<b>Convert and forward.</b> <code>boundingBox()</code> becomes <code>origin()</code> + <code>extent()</code>: origin (2,1) + extent 10x2 → corners (2,1)-(12,3). <code>isEmpty()</code> is passed on as it is." },
+      { id: "ret", from: "editor", to: "box", style: "dashed", tone: "state" },
+      { from: "ts", to: "manip", n: 3, tone: "creation", label: "new", note: "<b>Add.</b> <code>createManipulator()</code> is answered by the adapter alone: it creates a <code>TextManipulator</code>. <code>TextView</code> is not asked." },
+    ],
+    badges: [{ on: "tv", mark: "ok" }],
+    steps: [
+      { title: "boundingBox(): convert", text: "The editor asks <code>TextShape</code> ①. It asks the <code>TextView</code> for its origin and extent ② and does the arithmetic: (2,1) and 10x2 give the corners <b>(2,1)-(12,3)</b>, the answer the editor gets.", highlight: ["editor", "ts", "tv", "box", 1, 2, "ret"], hide: ["manip"] },
+      { title: "isEmpty(): forward", text: "The same request with the same name exists on both sides. <code>TextShape</code> passes it through ② and returns the answer unchanged.", highlight: ["editor", "ts", "tv", 1, 2], hide: ["manip", "box"] },
+      { title: "createManipulator(): add", text: "Shapes can be dragged; <code>TextView</code> has no such operation. <code>TextShape</code> creates a <code>TextManipulator</code> itself ③: drag support the adaptee lacks.", highlight: ["editor", "ts", "manip", 1, 3], hide: ["box"] },
+      { title: "TextView is unchanged", text: "The toolkit stays closed (✓). The editor sees one more Shape. All knowledge of both interfaces lives in one small class." },
+    ],
+  });
+
+  /* ── ① analogy ── */
+  GofLab.infographic($("analogy-picture"), {
+    id: "analogy-picture", title: "Real-world analogy: a travel plug adapter", sub: "the wall's pins on one side · the charger's holes on the other",
+    label: "A US charger does not fit a European wall socket; a plug adapter between them does; some adapters also convert the voltage",
+    items: [
+      { id: "wall", icon: "home", label: "Wall socket", sub: "wants a European plug", tone: "client", x: 0, y: 0, compact: { x: 0, y: 0 } },
+      { id: "charger", icon: "laptop", label: "Charger", sub: "works; US plug", tone: "concrete", x: 2.8, y: 0, compact: { x: 2, y: 0 } },
+      { id: "adapter", icon: "plug", label: "Plug adapter", sub: "reshapes the pins", tone: "message", x: 1.4, y: 1.15, compact: { x: 1, y: 1.15 } },
+      { id: "converter", icon: "bolt", label: "Converter", sub: "230 V → 110 V", tone: "state", x: 1.4, y: 2.3, compact: { x: 1, y: 2.3 } },
+    ],
+    arrows: [
+      { from: "wall", to: "charger", n: 1, style: "blocked", note: "<b>Wrong shape.</b> The charger works; its pins do not fit this wall." },
+      { id: "in", from: "wall", to: "adapter", n: 2, style: "fat", bend: "vh", at: 0.35, note: "<b>The adapter in between.</b> Its front is the plug the wall expects (the Target); its back takes the charger's plug. Power flows through." },
+      { id: "out", from: "adapter", to: "charger", style: "fat", bend: "hv", at: 0.35 },
+      { id: "cin", from: "wall", to: "converter", n: 3, style: "dashed", bend: "vh", at: 0.7, note: "<b>More work.</b> A converter also changes the voltage: more than reshaping pins. How much an adapter does is <a href=\"#how-much\">issue 1</a>." },
+      { id: "cout", from: "converter", to: "charger", style: "dashed", bend: "hv", at: 0.7 },
+    ],
+    badges: [{ on: "charger", mark: "ok" }],
+    steps: [
+      { title: "Wrong shape", text: "A US plug and a European socket. Both are fine. They do not fit each other.", highlight: ["wall", "charger", 1], hide: ["adapter", "converter"] },
+      { title: "An adapter in between", text: "You do not rewire the hotel or cut the cable. The plug adapter has the wall's pins on one side and the charger's holes on the other.", highlight: ["wall", "adapter", "charger", "in", "out"], hide: ["converter"] },
+      { title: "Some adapters also convert voltage", text: "230 V in, 110 V out: real work, not only a new shape. The further apart the two sides are, the more the adapter does.", highlight: ["wall", "converter", "charger", "cin", "cout"] },
+      { title: "The charger never changes", text: "Neither does the wall. Everything that knows about both sides sits in the adapter." },
+    ],
+  });
+
+  /* ── ① the Motivation in time (values: examples/04-01/text-shape, the "Hello" shape) ── */
+  GofLab.lanes($("motivation-lanes"), {
+    id: "motivation-lanes", title: "Watch it run: three requests to a TextShape",
+    label: "The editor asks a TextShape for its bounding box, whether it is empty, and for a manipulator; the TextShape converts, forwards and adds",
+    lanes: [
+      { id: "editor", label: "editor", sub: ": DrawingEditor", kind: "client", icon: "laptop" },
+      { id: "ts", label: "aTextShape", sub: "the adapter", kind: "object", icon: "plug", short: "shape" },
+      { id: "tv", label: "aTextView", sub: "the adaptee", kind: "object", icon: "text", short: "view" },
+      { id: "manip", label: "aManipulator", sub: ": TextManipulator", kind: "object", icon: "undo", short: "manip." },
+    ],
+    messages: [
+      { from: "editor", to: "ts", label: "boundingBox()", text: "The editor asks a shape for its box. It does not know this shape is an adapter." },
+      { from: "ts", to: "tv", label: "origin()", note: "returns (2,1)", text: "<b>Convert, part 1.</b> The adapter asks the <code>TextView</code> where it starts: <b>(2,1)</b>." },
+      { from: "ts", to: "tv", label: "extent()", note: "returns 10x2", text: "<b>Convert, part 2.</b> And how big it is: 10 wide, 2 high." },
+      { from: "ts", to: "editor", kind: "return", label: "(2,1)-(12,3)", note: "origin + extent", tone: "state", text: "The adapter adds the extent to the origin and answers in the editor's terms: two corners, <b>(2,1)-(12,3)</b>." },
+      { from: "editor", to: "ts", label: "isEmpty()", text: "The second question." },
+      { from: "ts", to: "tv", label: "isEmpty()", note: "false, passed back", text: "<b>Forward.</b> Same request, same name. The adapter passes it on and returns the <code>TextView</code>'s answer unchanged." },
+      { from: "editor", to: "ts", label: "createManipulator()", text: "The third question: \"give me something to drag you with\"." },
+      { from: "ts", to: "manip", kind: "create", label: "new", text: "<b>Add.</b> <code>TextView</code> has nothing like it, so the adapter creates a <code>TextManipulator</code> itself." },
+      { from: "editor", to: "manip", label: "dragBy(1, 1)", note: "to (3,2)-(13,4)", text: "The editor drags the text by (1, 1). The program prints: drag of \"Hello\" to <b>(3,2)-(13,4)</b>." },
+    ],
+    doneTitle: "The whole exchange",
+    done: "Three requests from the editor: one <b>converted</b> (①–④), one <b>forwarded</b> (⑤ ⑥), one <b>answered by the adapter alone</b> (⑦ ⑧). The <code>TextView</code> never hears the word Shape.",
+  });
+
+  /* ── ① the Motivation's classes (our redraw of the book's figure, p. 158) ── */
+  GofLab.classDiagram($("motivation-diagram"), {
+    id: "motivation", label: "DrawingEditor uses Shape; LineShape and TextShape are Shapes; TextShape holds a TextView and creates a TextManipulator",
+    classes: [
+      { id: "editor", name: "DrawingEditor", kind: "client", role: "<b>Client.</b> Holds many shapes and calls only <code>Shape</code> operations." },
+      { id: "shape", name: "Shape", abstract: true, role: "<b>Target.</b> The editor's own interface: a box, an emptiness test, a manipulator for dragging.",
+        methods: [{ sig: "boundingBox(): Box", abstract: true }, { sig: "isEmpty(): bool", abstract: true }, { sig: "createManipulator()", abstract: true }] },
+      { id: "line", name: "LineShape", role: "An ordinary shape, written for the editor.", methods: ["boundingBox(): Box", "createManipulator()"] },
+      { id: "textShape", name: "TextShape", role: "<b>Adapter.</b> A <code>Shape</code> that holds a <code>TextView</code>: converts, forwards, adds.",
+        methods: [{ sig: "boundingBox(): Box", note: "corners from <code>text-&gt;origin()</code> and <code>text-&gt;extent()</code>" }, "isEmpty(): bool",
+          { sig: "createManipulator()", note: "returns a new <code>TextManipulator</code>: a Factory Method (03-03)" }] },
+      { id: "textView", name: "TextView", external: true, role: "<b>Adaptee.</b> The toolkit's class. It knows nothing about shapes.", methods: ["origin(): Point", "extent(): Extent", "isEmpty(): bool"] },
+      { id: "manip", name: "Manipulator", abstract: true, role: "What the editor drags a shape with.", methods: [{ sig: "dragBy(dx, dy)", abstract: true }] },
+      { id: "tm", name: "TextManipulator", role: "The manipulator for text shapes. <code>TextShape</code> creates it; <code>TextView</code> has no part in it.", methods: ["dragBy(dx, dy)"] },
+    ],
+    relations: [
+      { from: "editor", to: "shape", type: "associates", many: true },
+      { from: "line", to: "shape", type: "inherits" },
+      { from: "textShape", to: "shape", type: "inherits" },
+      { from: "textShape", to: "textView", type: "composes", label: "text" },
+      { from: "tm", to: "manip", type: "inherits" },
+      { from: "textShape", to: "tm", type: "creates" },
+    ],
+    layout: { rows: [["editor", "shape", "manip"], ["line", "textShape", "tm"], [null, "textView", null]], grid: true, gapX: 40 },
+    compact: { rows: [["editor", "shape"], ["line", "textShape"], ["manip", "textView"], ["tm", null]], gapX: 18 },
+    steps: [
+      { title: "The editor and its shapes", text: "<code>DrawingEditor</code> holds many <code>Shape</code>s. <code>LineShape</code> is one, written for the editor.", highlight: ["editor", "shape", "line"], relations: [0, 1] },
+      { title: "TextShape is a Shape that has a TextView", text: "It inherits the interface and <b>holds</b> the toolkit's class. Here the adapter owns it (a <code>std::unique_ptr</code>): the filled diamond. The book hands over a plain pointer.", highlight: ["shape", "textShape", "textView"], relations: [2, 3] },
+      { title: "Convert and forward", text: "<code>boundingBox()</code> is computed from <code>origin()</code> and <code>extent()</code>. <code>isEmpty()</code> is passed on.", highlight: ["textShape", "textView", "textShape.boundingBox", "textShape.isEmpty", "textView.origin", "textView.extent", "textView.isEmpty"], relations: [3] },
+      { title: "Add", text: "<code>createManipulator()</code> returns a new <code>TextManipulator</code>. The dashed arrow means \"creates\".", highlight: ["textShape", "tm", "manip", "textShape.createManipulator"], relations: [4, 5] },
+      { title: "The whole Motivation", text: "One adapter class between a hierarchy you own and a class you cannot change." },
+    ],
+  });
+
+  /* ── ① Structure, both forms (our redraw of the book's two figures, p. 159) ── */
+  const ADAPTER_ROLES = {
+    target: "<b>Target</b> (Shape). The interface the client uses, in the client's own terms.",
+    client: "<b>Client</b> (DrawingEditor). Works with objects through Target only.",
+    adaptee: "<b>Adaptee</b> (TextView). An existing interface that needs adapting.",
+  };
+  const adapterClasses = (adapterRole, note) => [
+    { id: "client", name: "Client", kind: "client", role: ADAPTER_ROLES.client },
+    { id: "target", name: "Target", abstract: true, role: ADAPTER_ROLES.target, methods: [{ sig: "request()", abstract: true }] },
+    { id: "adaptee", name: "Adaptee", role: ADAPTER_ROLES.adaptee, methods: ["specificRequest()"] },
+    { id: "adapter", name: "Adapter", kind: "message", role: adapterRole, methods: [{ sig: "request()", note }] },
+  ];
+  const ADAPTER_CALLOUTS = [{ on: "target", n: 1 }, { on: "client", n: 2 }, { on: "adaptee", n: 3 }, { on: "adapter", n: 4 }];
+  GofLab.classDiagram($("class-adapter-diagram"), {
+    id: "class-adapter", label: "Class adapter: Client uses Target; Adapter inherits Target and Adaptee",
+    classes: adapterClasses("<b>Adapter</b> (TextShape), class form. Inherits Target's interface publicly and Adaptee's implementation privately.", "<code>specificRequest()</code>: a call to its own inherited method. No second object."),
+    relations: [
+      { from: "client", to: "target", type: "associates" },
+      { from: "adapter", to: "target", type: "inherits", label: "public" },
+      { from: "adapter", to: "adaptee", type: "inherits", label: "private" },
+    ],
+    callouts: ADAPTER_CALLOUTS, wide: false,
+    compact: { rows: [["client", "target"], ["adaptee", "adapter"]], gapX: 26 },
+  });
+  GofLab.classDiagram($("object-adapter-diagram"), {
+    id: "structure", label: "Object adapter: Client uses Target; Adapter inherits Target and holds an Adaptee",
+    classes: adapterClasses("<b>Adapter</b> (TextShape), object form. Inherits Target's interface and holds an Adaptee object.", "<code>adaptee-&gt;specificRequest()</code>: forwarded to the object it holds."),
+    relations: [
+      { from: "client", to: "target", type: "associates" },
+      { from: "adapter", to: "target", type: "inherits" },
+      { from: "adapter", to: "adaptee", type: "associates", label: "adaptee" },
+    ],
+    callouts: ADAPTER_CALLOUTS, wide: false,
+    compact: { rows: [["client", "target"], ["adaptee", "adapter"]], gapX: 26 },
+  });
+
+  /* ── ① Collaborations ── */
+  GofLab.lanes($("adapter-lanes"), {
+    id: "adapter-lanes", title: "Collaborations: one call in, one or more calls out",
+    label: "A client calls request on an adapter; the adapter calls specificRequest on the adaptee and converts the result on the way back",
+    lanes: [
+      { id: "client", label: "Client", sub: "knows Target", kind: "client", icon: "laptop" },
+      { id: "adapter", label: "anAdapter", sub: ": Adapter", kind: "object", icon: "plug", short: "adapter" },
+      { id: "adaptee", label: "anAdaptee", sub: ": Adaptee", kind: "object", icon: "box", short: "adaptee" },
+    ],
+    messages: [
+      { from: "client", to: "adapter", label: "request()", text: "The client calls an operation of <b>Target</b>. The object behind it is an adapter." },
+      { from: "adapter", to: "adaptee", label: "specificRequest()", note: "translated", text: "<b>Translated: another name, other arguments.</b> The adapter calls the adaptee operation (or several) that does the real work." },
+      { from: "adaptee", to: "adapter", kind: "return", label: "result", tone: "state", text: "The adaptee answers in <b>its</b> terms." },
+      { from: "adapter", to: "client", kind: "return", label: "result, converted", note: "other units, other type", tone: "state", text: "The adapter turns the answer into what the client asked for." },
+    ],
+    doneTitle: "The whole exchange",
+    done: "This is the <b>object</b> adapter. In a <b>class</b> adapter ② is a call to itself (an inherited method): there is no second object.",
+  });
+
+  /* ── ② consequence 1: how much adapting ── */
+  const WORK = [
+    { key: "rename", label: "rename", value: "<code>isEmpty()</code> → <code>isEmpty()</code>; <code>value</code> → <code>width</code> (PluggableAdaptor)" },
+    { key: "repack", label: "repackage arguments", value: "<code>notify(user, text, urgency)</code> → <code>transmit(phone, Payload)</code>" },
+    { key: "convert", label: "convert values", value: "origin + extent → two corners; urgency → priority number; error code → <code>bool</code>" },
+    { key: "extra", label: "add missing behavior", value: "<code>createManipulator()</code>: the adaptee has nothing like it" },
+    { key: "emulate", label: "emulate a protocol", value: "callbacks → a <code>Promise</code> (<code>util.promisify</code>)" },
+  ];
+  const WORK_ALL = { rename: 1, repack: 1, convert: 1, extra: 1, emulate: 1 };
+  GofLab.explain($("adapting-spectrum"), {
+    says: "An adapter does as much work as the two interfaces are apart: sometimes one renamed call, sometimes a different protocol.",
+    parts: [
+      { key: "work", means: "what the adapter class itself has to do", fig: "rename repack convert extra emulate" },
+      { key: "target", means: "the interface the client expects" },
+      { key: "adaptee", means: "the interface the existing class has" },
+    ],
+    figureTitle: "From little work to a lot", open: true,
+    figure: { kind: "html", label: "Five kinds of adapting work, from renaming to emulating a protocol, each with an example from this lesson", digits: 0,
+      data: () => ({ ...WORK_ALL, who: "every example in this lesson" }),
+      stages: WORK.map((w) => w.key),
+      render: (S, shown, h) => WORK.map((w, i) => h.row({ fig: w.key, at: i + 1, n: i + 1, label: w.label, value: w.value, min: "10.5em",
+        state: i >= shown ? "off" : S[w.key] ? "win" : "skip" })).join(""),
+      values: (S) => ({ count: WORK.filter((w) => S[w.key]).length }),
+      results: (S) => [{ label: "kinds of work", kind: "message", value: WORK.filter((w) => S[w.key]).length }] },
+    steps: [
+      { title: "Rename", html: "The thinnest adapter: the same operation under the name the client expects.", stage: "rename" },
+      { title: "Repackage the arguments", html: "Same information, other shape: three arguments become a phone number and a <code>Payload</code>.", stage: "repack" },
+      { title: "Convert values", html: "Other units or another representation. This is where slips hide: test with unequal values.", stage: "convert" },
+      { title: "Add missing behavior", html: "The target demands an operation the adaptee does not have. The adapter implements it.", stage: "extra" },
+      { title: "Emulate a different protocol", html: "The thickest adapter: a different way of talking altogether. Lit rows: <b>{count}</b> of 5, for {who}.", stage: "emulate" },
+    ],
+    start: "last",
+    whatIf: [
+      { label: "TextShape", set: { rename: 1, repack: 0, convert: 1, extra: 1, emulate: 0, who: "TextShape" }, step: 4,
+        html: "<b>{count}</b> kinds of work: it passes <code>isEmpty()</code> on, converts the box, and adds the manipulator. A medium adapter." },
+      { label: "SmsNotifier (the refactor)", set: { rename: 0, repack: 1, convert: 1, extra: 0, emulate: 0, who: "SmsNotifier" }, step: 4,
+        html: "<b>{count}</b> kinds: it repackages the arguments and converts urgency and the error code. Two lines of code." },
+      { label: "Target = Adaptee, other names", set: { rename: 1, repack: 0, convert: 0, extra: 0, emulate: 0, who: "a pure renaming adapter" }, step: 4,
+        html: "<b>{count}</b> kind. The closer Target is to Adaptee, the thinner the adapter." },
+    ],
+    whatIfReset: "Back to all five",
+    why: ["The adapter is the one place that knows both interfaces, so all the distance between them ends up in it.",
+      "A thick adapter is a warning: maybe the two classes do not do the same job at all."],
+  });
+
+  /* ── ② consequence 3: a two-way adapter (values: examples/04-01/two-way) ── */
+  GofLab.classDiagram($("two-way-diagram"), {
+    id: "two-way", label: "ConstraintStateVariable inherits StateVariable, used by the editor, and ConstraintVariable, used by the solver",
+    classes: [
+      { id: "editor", name: "Unidraw", kind: "client", role: "<b>The graphical editor.</b> It knows only <code>StateVariable</code>." },
+      { id: "solver", name: "QOCA", kind: "client", role: "<b>The constraint solver.</b> It knows only <code>ConstraintVariable</code>." },
+      { id: "sv", name: "StateVariable", abstract: true, role: "The editor's view of a variable: a name and an integer state.",
+        methods: [{ sig: "name()", abstract: true }, { sig: "state(): int", abstract: true }, { sig: "setState(int)", abstract: true }] },
+      { id: "cv", name: "ConstraintVariable", abstract: true, role: "The solver's view of a variable: a real number it can read and assign.",
+        methods: [{ sig: "value(): double", abstract: true }, { sig: "assign(double)", abstract: true }] },
+      { id: "adapter", name: "ConstraintStateVariable", kind: "message", role: "<b>The two-way adapter.</b> One object, two interfaces: each side calls it in its own terms.",
+        fields: ["state_: int"],
+        methods: ["state(): int", "setState(int)", { sig: "value(): double", note: "<code>state_</code> as a <code>double</code>" }, { sig: "assign(double)", note: "rounds the value into <code>state_</code>" }] },
+    ],
+    relations: [
+      { from: "editor", to: "sv", type: "associates" },
+      { from: "solver", to: "cv", type: "associates" },
+      { from: "adapter", to: "sv", type: "inherits" },
+      { from: "adapter", to: "cv", type: "inherits" },
+    ],
+    layout: { rows: [["editor", "solver"], ["sv", "cv"], ["adapter"]], grid: true, gapX: 60 },
+    compact: [["editor", "solver"], ["sv", "cv"], ["adapter"]],
+    steps: [
+      { title: "The editor's view", text: "Unidraw reads and writes variables as <code>StateVariable</code>s. The program: <b>editor sets width = 4</b>.", highlight: ["editor", "sv"], relations: [0] },
+      { title: "The solver's view", text: "QOCA reads <code>value()</code> and writes <code>assign()</code>. It keeps width + margin = 10, so it assigns margin 10 − 4.", highlight: ["solver", "cv"], relations: [1] },
+      { title: "One class inherits both", text: "<code>ConstraintStateVariable</code> stores one integer and translates each interface into the other (notes ⓐ ⓑ). The editor reads the answer: <b>editor shows margin = 6</b>.", highlight: ["sv", "cv", "adapter"], relations: [2, 3] },
+      { title: "One object, two interfaces", text: "Neither system changed. Each sees the same object through its own interface." },
+    ],
+  });
+
+  /* ── ④ implementation issue 2: three pluggable designs (examples/04-01/tree-display) ── */
+  GofLab.compare($("pluggable-compare"), {
+    id: "pluggable-compare", title: "One TreeDisplay, three ways to plug in a hierarchy",
+    cards: [
+      { title: "a. Abstract operations", sub: "a subclass adapts", tone: "abstract", icon: "tree",
+        mini: mini([{ id: "t", label: "TreeDisplay", sub: "label() children()", tone: "abstract", x: 0, y: 0 }, { id: "d", label: "Directory TreeDisplay", tone: "concrete", x: 0, y: 1 }, { id: "x", label: "Directory", tone: "plumbing", x: 1, y: 1 }],
+          [{ from: "d", to: "t", style: "dashed" }, { from: "d", to: "x" }]),
+        rows: [
+          { label: "Narrow interface", items: ["<code>label(node)</code> and <code>children(node)</code>, as two <b>abstract operations</b> of <code>TreeDisplay</code>"] },
+          { label: "Who adapts", items: ["A <b>subclass</b>: <code>DirectoryTreeDisplay</code> answers with <code>name + \"/\"</code> and <code>getSubdirectories()</code>"] },
+          { label: "Use when", items: ["One subclass per kind of tree is fine"] },
+          { label: "Watch out", items: ["A new subclass for every hierarchy"] },
+          { label: "Prints", items: ["<code>project/</code>, <code>src/</code>, <code>editor/</code> …"] },
+        ] },
+      { title: "b. A delegate object", sub: "another object adapts", tone: "message", icon: "chat",
+        mini: mini([{ id: "t", label: "TreeDisplay", tone: "concrete", x: 0, y: 0 }, { id: "g", label: "TreeAccessor Delegate", sub: "label() children()", tone: "abstract", x: 1, y: 0 }, { id: "b", label: "ClassBrowser", tone: "concrete", x: 1, y: 1 }],
+          [{ from: "t", to: "g" }, { from: "b", to: "g", style: "dashed" }]),
+        rows: [
+          { label: "Narrow interface", items: ["<code>label(node)</code> and <code>children(node)</code>, as an interface, <code>TreeAccessorDelegate</code>"] },
+          { label: "Who adapts", items: ["A <b>delegate</b>: <code>TreeDisplay</code> forwards both requests to it. Here <code>ClassBrowser</code>, a class the application already has"] },
+          { label: "Use when", items: ["An object in the application already knows the data (the book: a <code>DirectoryBrowser</code>)"] },
+          { label: "Watch out", items: ["C++ and Java need the delegate interface declared; Smalltalk, Objective-C and JavaScript only register the delegate"] },
+          { label: "Prints", items: ["<code>Shape</code>, <code>LineShape</code>, <code>PolygonShape</code> …"] },
+        ] },
+      { title: "c. Parameterized", sub: "two functions adapt", tone: "state", icon: "code",
+        mini: mini([{ id: "t", label: "TreeDisplay", tone: "concrete", x: 0, y: 0.5 }, { id: "l", label: "label", sub: "node → string", tone: "state", x: 1, y: 0 }, { id: "c", label: "children", sub: "node → list", tone: "state", x: 1, y: 1 }],
+          [{ from: "t", to: "l" }, { from: "t", to: "c" }]),
+        rows: [
+          { label: "Narrow interface", items: ["<code>label(node)</code> and <code>children(node)</code>, as two <b>functions</b> the display stores"] },
+          { label: "Who adapts", items: ["Nobody's class: two lambdas, given to the constructor (Smalltalk: two blocks)"] },
+          { label: "Use when", items: ["The adaptation is a line or two"] },
+          { label: "Watch out", items: ["Functions cannot be extended or share state as easily as an object"] },
+          { label: "Prints", items: ["<code>[project]</code>, <code>[src]</code>, <code>[editor]</code> …"] },
+        ] },
+    ],
+  });
+
+  /* ── ④ refactor: vendor calls everywhere → one adapter (the code is examples/04-01/vendor-refactor/cpp/main.cpp) ── */
+  GofLab.refactor($("vendor-refactor-steps"), {
+    id: "vendor", lang: "cpp",
+    before: { title: "Every feature speaks the vendor's language", code: `
+      void orderShipped(vendor::SmsGatewayClient& gateway, const std::string& user, int order) {
+          const vendor::Payload payload{"Order " + std::to_string(order) + " shipped", 2};
+          if (gateway.transmit(phoneBook.at(user), payload) != 0) std::cout << "  failed\\n";
+      }
+
+      void passwordReset(vendor::SmsGatewayClient& gateway, const std::string& user, int code) {
+          const vendor::Payload payload{"Reset code " + std::to_string(code), 1};
+          if (gateway.transmit(phoneBook.at(user), payload) != 0) std::cout << "  failed\\n";
+      }
+
+      void dailyDigest(vendor::SmsGatewayClient& gateway, const std::string& user, int comments) {
+          const vendor::Payload payload{std::to_string(comments) + " new comments", 3};
+          if (gateway.transmit(phoneBook.at(user), payload) != 0) std::cout << "  failed\\n";
+      }` },
+    after: { title: "One adapter behind your own interface", code: `
+      enum class Urgency { now, normal, whenever };
+
+      class Notifier {   // Target
+      public:
+          virtual ~Notifier() = default;
+          virtual bool notify(const std::string& user, const std::string& text, Urgency urgency) = 0;
+      };
+
+      class SmsNotifier : public Notifier {   // Adapter
+      public:
+          explicit SmsNotifier(vendor::SmsGatewayClient& gateway) : gateway_(gateway) {}
+          bool notify(const std::string& user, const std::string& text, Urgency urgency) override {
+              const vendor::Payload payload{text, static_cast<int>(urgency) + 1};   // our words -> the vendor's
+              return gateway_.transmit(phoneBook.at(user), payload) == 0;           // its error code -> our bool
+          }
+
+      private:
+          vendor::SmsGatewayClient& gateway_;   // the Adaptee
+      };
+
+      void orderShipped(Notifier& notifier, const std::string& user, int order) {
+          notifier.notify(user, "Order " + std::to_string(order) + " shipped", Urgency::normal);
+      }
+
+      void passwordReset(Notifier& notifier, const std::string& user, int code) {
+          notifier.notify(user, "Reset code " + std::to_string(code), Urgency::now);
+      }
+
+      void dailyDigest(Notifier& notifier, const std::string& user, int comments) {
+          notifier.notify(user, std::to_string(comments) + " new comments", Urgency::whenever);
+      }
+
+      // The payoff: a test needs no gateway at all.
+      class RecordingNotifier : public Notifier {
+      public:
+          bool notify(const std::string& user, const std::string& text, Urgency) override {
+              sent.push_back(user + ": " + text);
+              return true;
+          }
+          std::vector<std::string> sent;
+      };` },
+    moved: [
+      { from: null, to: [1, 7], label: "Name the interface you want", text: "<code>Notifier</code> says what the application needs, in its own words: a user, a text, an urgency. No phone numbers, no payloads, no error codes.", kind: "abstract" },
+      { from: [2, 3], to: [9, 19], label: "One class translates", text: "The two vendor lines of <code>orderShipped</code> move into <code>SmsNotifier</code>: the <code>Payload</code> is built once, and the error code becomes a <code>bool</code>.", kind: "message" },
+      { from: [7, 8], to: null, label: "The second copy is gone", text: "<code>passwordReset</code> held the same translation, with another priority number.", kind: "state" },
+      { from: [12, 13], to: null, label: "…and the third", text: "And <code>dailyDigest</code>. Three copies of the vendor's rules became one.", kind: "state" },
+      { from: 1, to: [21, 23], label: "Features speak your language", text: "<code>orderShipped</code> takes a <code>Notifier</code> and says <code>Urgency::normal</code>. It no longer knows that 2 means \"normal\" to this vendor.", kind: "client" },
+      { from: 6, to: [25, 27], label: "…the password reset too", text: "<code>Urgency::now</code>, not the number 1.", kind: "client" },
+      { from: 11, to: [29, 31], label: "…and the digest", text: "<code>Urgency::whenever</code>, not 3. The three features are one line each.", kind: "client" },
+      { from: null, to: [33, 41], label: "The payoff: a fake in tests", text: "A second <code>Notifier</code> that only records. The features run in a test without any gateway.", kind: "concrete" },
+    ],
+    note: "Same output before and after: three <code>gateway &lt;-</code> lines each. A second SMS vendor is now one more adapter class; the three features do not change.",
+  });
+
+  /* ── ④ Related patterns ── */
+  GofLab.compare($("related-compare"), {
+    id: "related-compare", title: "Adapter · Bridge · Decorator · Proxy", cols: 4,
+    cards: [
+      { title: "Adapter", sub: "this lesson", tone: "message", icon: "plug", picked: "This lesson",
+        mini: mini([{ id: "t", label: "Target", tone: "abstract", x: 0, y: 0 }, { id: "a", label: "Adapter", tone: "message", x: 0, y: 1 }, { id: "e", label: "Adaptee", tone: "plumbing", x: 1, y: 1 }], [{ from: "a", to: "e" }]),
+        rows: [
+          { label: "Purpose", items: ["Make an existing class fit the interface a client expects"] },
+          { label: "The interface", items: ["<b>Changes</b>: Target is not the Adaptee's interface"] },
+          { label: "Use when", items: ["After the fact: both classes already exist"] },
+          { label: "Watch out", items: ["Conversions leak: units, missing operations, error codes"] },
+        ], link: { href: "#structure", label: "Structure" } },
+      { title: "Bridge", sub: "04-02", tone: "abstract", icon: "layers",
+        mini: mini([{ id: "a", label: "Window", tone: "abstract", x: 0, y: 0 }, { id: "i", label: "WindowImp", tone: "abstract", x: 1, y: 0 }, { id: "c", label: "XWindowImp", tone: "concrete", x: 1, y: 1 }], [{ from: "a", to: "i" }]),
+        rows: [
+          { label: "Purpose", items: ["Separate an abstraction from its implementation so both can vary"] },
+          { label: "The interface", items: ["<b>Two, by design</b>: the same shape as an object adapter, planned"] },
+          { label: "Use when", items: ["Up front: you know there will be several implementations"] },
+          { label: "Watch out", items: ["An implementor interface every platform must fit"] },
+        ], link: { href: "04-02-bridge.html", label: "04-02 Bridge" } },
+      { title: "Decorator", sub: "04-04", tone: "instance", icon: "gift",
+        mini: mini([{ id: "c", label: "Component", tone: "abstract", x: 0, y: 0 }, { id: "d", label: "Decorator", tone: "instance", x: 0, y: 1 }, { id: "x", label: "Component", tone: "concrete", x: 1, y: 1 }], [{ from: "d", to: "x" }]),
+        rows: [
+          { label: "Purpose", items: ["Add responsibilities to an object"] },
+          { label: "The interface", items: ["<b>Stays the same</b> in and out, so decorators can nest"] },
+          { label: "Use when", items: ["Features should combine freely at run time"] },
+          { label: "Watch out", items: ["Identity: the wrapper is not the object it wraps"] },
+        ], link: { href: "04-04-decorator.html", label: "04-04 Decorator" } },
+      { title: "Proxy", sub: "04-07", tone: "creation", icon: "shield",
+        mini: mini([{ id: "s", label: "Subject", tone: "abstract", x: 0, y: 0 }, { id: "p", label: "Proxy", tone: "creation", x: 0, y: 1 }, { id: "r", label: "real subject", tone: "concrete", x: 1, y: 1 }], [{ from: "p", to: "r" }]),
+        rows: [
+          { label: "Purpose", items: ["Stand in for another object and control access to it"] },
+          { label: "The interface", items: ["<b>Stays the same</b>: the proxy looks like its subject"] },
+          { label: "Use when", items: ["The real object is remote, expensive or protected"] },
+          { label: "Watch out", items: ["A call that looks cheap may not be"] },
+        ], link: { href: "04-07-proxy.html", label: "04-07 Proxy" } },
+    ],
+  });
+
+  /* ── one picture ── */
+  GofLab.onePicture($("one-picture-figure"), "04-01");
+  /* visual-pass:end */
+
+  /* ── ③ the quiz ── */
+  /* In the data the right option is written first. PLACES[k] = where question k shows it (0 = A, 1 = B, 2 = C). */
+  const PLACES = [1, 0, 2, 1, 2, 0, 2, 1, 0, 1];
+  const placed = (questions) => { let k = 0; return questions.map((q) => { if (!q.options) return q; const [right, ...rest] = q.options; const at = PLACES[k++ % PLACES.length]; rest.splice(at, 0, right); return { ...q, options: rest }; }); };
+  GofLab.quiz($("adapter-quiz"), placed([
+    { tag: "what", prompt: "What does an adapter change?", options: [
+      { text: "The interface through which a client reaches an existing class.", correct: true, explain: "The adaptee keeps doing the work. The client gets the interface it expects." },
+      { text: "The adaptee's code, so it implements the client's interface.", explain: "That is the option the pattern avoids: you often cannot, and a toolkit should not learn one application's interface." },
+      { text: "The client, so it can call the adaptee directly.", explain: "Then every client depends on the adaptee. The adapter keeps that knowledge in one class." }] },
+    { tag: "what", prompt: "In a C++ class adapter, how does <code>ClassTextShape</code> inherit?", options: [
+      { text: "Publicly from <code>Shape</code>, privately from <code>TextView</code>.", correct: true, explain: "A subtype of Target, not of Adaptee: clients cannot reach the TextView interface through it." },
+      { text: "Publicly from both.", explain: "It compiles, but every client can now bypass the adapter and call <code>origin()</code> directly." },
+      { text: "Privately from <code>Shape</code>, publicly from <code>TextView</code>.", explain: "Backwards: then it could not be passed where a <code>Shape</code> is expected." }] },
+    { tag: "why", prompt: "Why is the object adapter usually the better default?", options: [
+      { text: "One adapter class works for the adaptee and every subclass of it.", correct: true, explain: "In the sample, <code>ObjectTextShape</code> takes a <code>HeadingView</code> with no new code." },
+      { text: "It needs no pointer to the adaptee.", explain: "It is the one that does need a pointer. The class adapter is a single object." },
+      { text: "It can override the adaptee's methods more easily.", explain: "The opposite: overriding is easy for the class adapter, which is a subclass." }] },
+    { tag: "why", prompt: "Why should a toolkit's <code>TextView</code> not simply implement your editor's <code>Shape</code> interface?", options: [
+      { text: "A general toolkit should not depend on one application's domain interface.", correct: true, explain: "It would then drag a drawing-editor concept into every other program that uses the toolkit. Often you lack the source anyway." },
+      { text: "Because C++ forbids implementing two interfaces.", explain: "C++ allows multiple inheritance. The reason is about dependencies, not the language." },
+      { text: "Because <code>Shape</code> has too many methods.", explain: "Size is not the issue; the direction of the dependency is." }] },
+    { tag: "where", prompt: "Which of these is an adapter you may already use?", options: [
+      { text: "<code>Arrays.asList(array)</code> in Java.", correct: true, explain: "It gives an array the <code>List</code> interface, backed by the array: <code>set</code> writes through, <code>add</code> throws." },
+      { text: "<code>new BufferedInputStream(in)</code> in Java.", explain: "Same interface in and out, plus buffering: that is a Decorator (04-04)." },
+      { text: "A connection pool.", explain: "It shares and reuses connections; it does not change any interface." }] },
+    { tag: "where", prompt: "In the sample code, where does the object adapter's extra flexibility show?", options: [
+      { text: "It adapts a <code>HeadingView</code>, a <code>TextView</code> subclass, without a new class.", correct: true, explain: "The class adapter is welded to <code>TextView</code>; a heading would need a second class adapter." },
+      { text: "It overrides <code>isEmpty()</code> to ignore spaces.", explain: "That was a class adapter (<code>TrimmingTextShape</code>): overriding is the class adapter's strength." },
+      { text: "It prints the box in a different format.", explain: "Both print the same box. The difference is which adaptees they accept." }] },
+    { tag: "how", prompt: "A <code>TextView</code> has origin (2,1), width 10 and height 2. What should <code>boundingBox()</code> return?", options: [
+      { text: "(2,1)-(12,3)", correct: true, explain: "Top-right = (x + width, y + height) = (2 + 10, 1 + 2)." },
+      { text: "(2,1)-(4,11)", explain: "That is the book's slip (S14): height added to x, width added to y." },
+      { text: "(0,0)-(10,2)", explain: "That forgets the origin: it is the extent, not a box." }] },
+    { tag: "how", prompt: "<code>TextView</code> has no drag support, but every <code>Shape</code> must create a manipulator. What does <code>TextShape</code> do?", options: [
+      { text: "Implements <code>createManipulator()</code> itself and returns a <code>TextManipulator</code>.", correct: true, explain: "Adapters may add behavior the adaptee lacks. The book notes this is a Factory Method." },
+      { text: "Forwards the call to <code>TextView</code>.", explain: "There is nothing to forward to: TextView has no such operation." },
+      { text: "Throws, because adapters may only forward.", explain: "Forwarding is one of three jobs: convert, forward, add." }] },
+    { tag: "how", prompt: "You build a pluggable <code>TreeDisplay</code>. What is the first step, whatever design you pick?", options: [
+      { text: "Find the narrow interface: the fewest operations needed, e.g. a node's label and its children.", correct: true, explain: "Two operations are easy to adapt with a subclass, a delegate or two functions. Dozens are not." },
+      { text: "Make every node class inherit from a <code>Tree</code> base class.", explain: "That is the assumption a reusable widget must not make: other code has its own trees." },
+      { text: "Write one <code>TreeDisplay</code> subclass per application.", explain: "That is only design (a), and still needs the narrow interface first." }] },
+    { tag: "notfor", prompt: "Which situation does <b>not</b> call for an adapter?", options: [
+      { text: "Both classes are yours and you can rename the method.", correct: true, explain: "Change the code. An adapter around your own class adds a layer and a name for nothing." },
+      { text: "A vendor SDK takes a phone number and a payload; your code wants <code>notify(user, text)</code>.", explain: "A textbook case: the refactor in this lesson." },
+      { text: "A Node.js callback API must be used from <code>async</code> code.", explain: "<code>util.promisify</code> is exactly this adapter." }] },
+    { tag: "scenario", prompt: "Your service uses a payments SDK in 14 places. Each call builds the SDK's request object and maps its error codes. The company may switch providers next year. What do you do, and what do you test?",
+      hint: "Which interface should the 14 places see? Where do the conversions live? What data hides conversion bugs?",
+      reveal: "<p>Define your own <code>PaymentGateway</code> interface in your domain's words (amount with currency, an order id, a result type of your own). Write one <b>object adapter</b> for the current SDK, and move every request-building and error-mapping line into it. The 14 call sites take a <code>PaymentGateway</code>.</p><p>Test the adapter's conversions with <b>unequal, awkward values</b> (non-round amounts, other currencies, each error code), and test the 14 features against a fake gateway. Switching providers is then one new adapter, run through the same conversion tests.</p>" },
+    { tag: "scenario", prompt: "A teammate wraps a library class in an adapter, then wraps that adapter in a second one \"to rename two more methods\", then a third to add logging. What do you say?",
+      hint: "Count the conversions. Which of the three wrappers is not an adapter at all?",
+      reveal: "<p>Merge the first two: one adapter per boundary, so every conversion lives in one place (each extra layer is one more place for a slip like the book's corner math). The logging wrapper keeps the interface and adds a responsibility: that is a <b>Decorator</b> (04-04), which is fine to stack on top, as long as it is named and placed as one.</p>" },
+  ]));
+</script>
+</body>
+</html>

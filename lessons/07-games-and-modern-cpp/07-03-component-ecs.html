@@ -1,0 +1,1601 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>07-03 Component and ECS · GoF Lab</title>
+  <link rel="stylesheet" href="../../assets/style.css">
+  <style>
+    /* page-local: the step badge in a section title, the memory hook, issue numbers, then/now cards */
+    h2 .step { display: inline-block; margin-right: 8px; padding: 1px 9px; border-radius: 99px; font: 700 12px var(--mono); letter-spacing: .06em;
+      text-transform: uppercase; vertical-align: 3px; color: var(--accent); border: 1px solid var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
+    .hook { margin: 18px 0; padding: 16px 20px; border: 1px solid var(--abstract); border-radius: var(--radius); text-align: center;
+      background: color-mix(in srgb, var(--abstract) 8%, var(--bg-raised)); }
+    .hook b { display: block; font-size: 1.25rem; line-height: 1.35; }
+    .hook span { color: var(--text-dim); font-size: 14.5px; }
+    .cd-roles ul { margin: 4px 0 2px; padding-left: 1.15em; }
+    .fields.plain td:first-child { font-family: var(--sans); font-size: 14px; font-weight: 600; }
+    .issue-n { display: inline-block; min-width: 1.7em; margin-right: 6px; padding: 0 6px; border-radius: 6px; text-align: center; font: 700 13px/1.6 var(--mono);
+      color: var(--on-color); background: var(--plumbing); vertical-align: 1px; }
+    .then-now { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); }
+    .then-now > .card { margin: 0; }
+    .card h4 .chip { margin-left: 6px; vertical-align: 1px; }
+    /* the ECS explainer: packed arrays as rows of cells */
+    .ecs-sys { margin: 2px 0 10px; padding: 6px 10px; border-left: 3px solid var(--client); border-radius: 6px; font-size: 13.5px; background: color-mix(in srgb, var(--client) 9%, transparent); }
+    .ecs-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 6px 0; }
+    .ecs-name { flex: 0 0 5.6em; font: 700 12.5px var(--mono); color: var(--state); }
+    .ecs-cells { display: flex; flex-wrap: wrap; gap: 5px; min-width: 0; }
+    .ecs-cell { padding: 3px 8px; border: 1px solid var(--state); border-radius: 7px; font: 12.5px/1.5 var(--mono); white-space: nowrap;
+      background: color-mix(in srgb, var(--state) 10%, transparent); }
+    .ecs-cell b { font-weight: 700; }
+    .ecs-cell.hit { border-color: var(--client); background: color-mix(in srgb, var(--client) 20%, transparent); }
+    .ecs-cell.moved { border-color: var(--message); border-style: dashed; border-width: 2px; padding: 2px 7px; background: color-mix(in srgb, var(--message) 20%, transparent); }
+    .ecs-cell.bad { border-color: var(--fail); background: color-mix(in srgb, var(--fail) 20%, transparent); }
+    .ecs-cell.gone { opacity: .5; border-style: dotted; }
+    .ecs-key { margin: 8px 0 0; font-size: 12.5px; color: var(--text-dim); }
+    .ecs-key .ecs-cell { padding: 0 6px; font-size: 11.5px; }
+  </style>
+  <link rel="manifest" href="../../manifest.webmanifest">
+  <meta name="theme-color" content="#0f1419">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="GoF Lab">
+  <link rel="icon" type="image/svg+xml" href="../../assets/pwa/icon.svg">
+  <link rel="apple-touch-icon" href="../../assets/pwa/apple-touch-icon.png">
+  <link rel="stylesheet" href="../../assets/pwa/pwa.css">
+  <script defer src="../../assets/pwa/pwa.js"></script>
+</head>
+<body>
+<nav class="topbar">
+  <a class="brand" href="../../index.html">GoF Lab</a>
+  <a href="../../index.html#roadmap">Course map</a>
+  <a href="../glossary.html">Glossary</a>
+  <a href="../../index.html#m07">07 Games + modern C++</a>
+  <a href="07-03-component-ecs.html">07-03 Component and ECS</a>
+</nav>
+
+<main>
+  <span class="lesson-tag">Module 07 · Lesson 03 · ~60 min</span>
+  <h1>Component and ECS: objects built from parts, data kept in arrays</h1>
+  <p class="lede">A player character reads input, collides, animates, plays sounds. Put it all in one class and that class grows without end; build a class hierarchy and the combinations don't fit.
+    The <b>Component</b> pattern builds each object from parts, one part per domain: "favor object composition over class inheritance" (lesson 01-04) applied to a whole game.
+    Taken one step further, the <b>entity-component system</b> (ECS) keeps no objects at all: an entity is a number, its data sits in packed arrays, and <b>systems</b> walk those arrays.</p>
+
+  <div class="grid lesson-head">
+    <div class="card"><h4>Goals</h4><ul>
+      <li>Draw a game object as a container of input, physics and graphics parts, and an entity as an id with rows in component arrays</li>
+      <li>Explain why an inheritance tree of game objects breaks, and what composition buys</li>
+      <li>Choose how components talk: shared state, direct reference, or messages</li>
+      <li>Write a packed component store (a sparse set) and a system in C++</li>
+      <li>Map both onto Unreal: <code>UActorComponent</code> on actors, and Mass for ECS-style data</li>
+    </ul></div>
+    <div class="card"><h4>Needs</h4><ul>
+      <li><a href="../01-introduction/01-04-program-to-an-interface.html">01-04</a> favor composition over inheritance</li>
+      <li><a href="07-02-update-method.html">07-02</a> Update Method (each part gets its own update)</li>
+      <li><a href="../05-behavioral/05-09-strategy.html">05-09</a> Strategy (a swappable part)</li>
+      <li><a href="../03-creational/03-03-factory-method.html">03-03</a> Factory Method (a recipe that builds an object from parts)</li>
+    </ul></div>
+    <div class="card"><h4>New words</h4><ul>
+      <li><a href="../glossary.html#component-games">component</a> (games): one part of an object, covering one domain such as physics or graphics</li>
+      <li><a href="../glossary.html#domain-game-engine">domain</a>: one area of a game engine (input, physics, rendering, audio, AI)</li>
+      <li><a href="../glossary.html#entity-ecs">entity</a>: in ECS, just an id that components are attached to</li>
+      <li><a href="../glossary.html#system-ecs">system</a>: in ECS, a function that processes every entity having a given set of components</li>
+      <li><a href="../glossary.html#ecs-entity-component-system">ECS</a> (entity-component system): entities as ids, components as data in arrays, systems as the behavior</li>
+      <li><a href="../glossary.html#sparse-set">sparse set</a>: packed values plus an index from id to position, for O(1) add, find and remove</li>
+      <li><a href="../glossary.html#cache-line">cache line</a>: the block of memory (typically 64 bytes) the CPU loads at once</li>
+      <li><a href="../glossary.html#data-locality">data locality</a>: keeping data that is processed together next to each other in memory</li>
+    </ul></div>
+  </div>
+
+  <div class="colorkey">
+    <span class="chip c-client">the world / a system (it calls)</span>
+    <span class="chip c-abstract">interface: a part's contract</span>
+    <span class="chip c-concrete">a concrete part</span>
+    <span class="chip c-message">a call or message between parts</span>
+    <span class="chip c-instance">a live object or entity</span>
+    <span class="chip c-state">data: shared state, component arrays</span>
+    <span class="chip c-creation">a recipe that builds an object</span>
+    <span class="chip c-fail">what breaks (only in problem steps)</span>
+  </div>
+  <p class="muted small">Beyond the book: <i>Design Patterns</i> names no Component pattern for games (its "Component" is the abstract class in Composite, 04-03, a different thing). This lesson follows Nystrom's chapters "Component" and "Data Locality" in <i>Game Programming Patterns</i>, EnTT's documentation and Epic's pages on components and Mass (sources at the end), in our own words and examples.
+    Order: <b>① See it → ② Why → ③ Check it → ④ Do it</b>.</p>
+
+  <!-- ═══════════════════════════════ ① SEE IT -->
+  <h2 id="problem"><span class="step">① See it</span>The problem: one class that does everything, or a tree that can't</h2>
+  <p>Our player first lives in one class: its <code>update</code> reads the keys, checks for the boulder, moves, and draws itself. That is fine for one object. Now add a boulder that rolls toward the player (it is driven by gravity, not keys, and it blocks) and a bat that flutters past (it moves and is drawn, but blocks nothing and is blocked by nothing).
+    Each wants <b>some</b> of the player's code. Copy it, and you have three versions of "move". Put it in base classes, and the tree tangles: a class that both collides and draws must inherit from both branches.</p>
+  <div id="problem-picture"></div>
+  <div class="grid">
+    <div class="card comp c-fail"><h4>Domains tangled</h4><p>Whoever edits the drawing code reads past the physics code, and a change to one breaks the other. Different domains often run on different threads too.</p></div>
+    <div class="card comp c-fail"><h4>Combinations don't fit a tree</h4><p>Inheritance gives each class one place in a tree; "collides and draws but has no input" is a mix, not a branch.</p></div>
+    <div class="card comp c-fail"><h4>Fixed at compile time</h4><p>A player who picks up a ghost power should stop colliding <b>now</b>. A class can't change its parent while the game runs.</p></div>
+  </div>
+
+  <h2 id="solution"><span class="step">① See it</span>The solution: a container of parts</h2>
+  <p>Split the object by domain. An <b>input part</b> decides the velocity; a <b>physics part</b> moves the object and blocks others; a <b>graphics part</b> draws it. The game object keeps the little state they share (position, velocity) and holds one part per domain, or none.
+    Every kind of object is now a <b>recipe</b>: the player, the boulder and the bat each fill all three sockets, each with a different input part, and the bat with a different body. A socket may also stay empty, and a part can be replaced while the game runs.</p>
+  <div id="solution-picture"></div>
+  <div class="grid">
+    <div class="card comp c-abstract"><h4>1. One part per domain</h4><p>Physics code lives in physics parts only; the graphics part never sees collision code.</p></div>
+    <div class="card comp c-creation"><h4>2. Objects are recipes</h4><p>A factory function picks the parts (Factory Method, <a href="../03-creational/03-03-factory-method.html">03-03</a>, as a plain function). In engines the recipe is often data: a prefab, a Blueprint.</p></div>
+    <div class="card comp c-message"><h4>3. Parts are swappable</h4><p>Change a part and the object behaves differently, while the game runs: the same move as Strategy (<a href="../05-behavioral/05-09-strategy.html">05-09</a>).</p></div>
+  </div>
+
+  <h2 id="analogy"><span class="step">① See it</span>Real-world analogy: a modular backpack</h2>
+  <p>A hiking backpack with attachment straps: a water bottle holder, a rain cover, a solar panel, a first-aid pouch. Nobody manufactures a "backpack with bottle and rain cover but no panel" model; you clip on what this trip needs.
+    Every module does one job; the backpack only carries them and gives them a common place to hang. Before a different trip you swap a module, not the backpack.</p>
+  <div id="analogy-picture"></div>
+  <div class="table-scroll">
+    <table class="fields plain stack">
+      <tr><th>The backpack</th><th>In the code</th><th>Role</th></tr>
+      <tr><td>The backpack frame</td><td><code>GameObject</code> (Unreal: <code>AActor</code>)</td><td><b class="s-instance">container</b></td></tr>
+      <tr><td>A module with one job</td><td><code>SolidBody</code>, <code>Sprite</code>, <code>Roll</code></td><td><b class="s-concrete">component</b></td></tr>
+      <tr><td>The loop it clips onto</td><td><code>Component::update(owner, world)</code></td><td><b class="s-abstract">the part's interface</b></td></tr>
+      <tr><td>What the modules share (the frame's straps)</td><td><code>x</code>, <code>vx</code>, <code>solid</code></td><td><b class="s-state">shared state</b></td></tr>
+      <tr><td>The packing list for a trip</td><td><code>makePlayer()</code>, <code>makeBoulder()</code></td><td><b class="s-creation">recipe</b></td></tr>
+    </table>
+  </div>
+  <p class="muted small"><b>Where the analogy stops.</b> Backpack modules don't talk to each other; game parts must (the graphics part needs the position physics wrote), which is <a href="#impl-2">issue 2</a>.</p>
+
+  <h2 id="motivation"><span class="step">① See it</span>Three objects from the same parts</h2>
+  <p>Our world is a strip of 10 cells. <code>@</code> is the player, <code>O</code> a boulder that rolls left, <code>^</code> a bat that flutters two cells forward and one back. In frames 1–3 the player and the boulder meet and block each other.
+    Then the player picks up a ghost power: only its <b>physics part</b> is replaced (by the same kind of part the bat already uses), and the player and the boulder pass through each other.</p>
+  <pre class="out" data-example="07-03/components">@ player (keys + solid body + sprite)  O boulder (roll + solid body + sprite)
+^ bat (flutter + ghost body + sprite)
+frame 1  .^.@..O...
+frame 2  ..^.@O....
+frame 3  .^..@O....  boulder blocked by player  player blocked by boulder
+the player picks up a ghost power: its physics part is swapped
+frame 4  ..^..@....  boulder blocked by player
+frame 5  ...^O.@...
+frame 6  ..^O...@..</pre>
+  <p class="muted small">Frame 4: the player moves onto the boulder's cell and is drawn on top (it renders after the boulder). The boulder is still blocked in frame 4: it updates <b>before</b> the player, so it still sees the <code>solid</code> flag the player's old body set in frame 3; only from frame 5 does it see the ghost. The <b>order</b> of updates matters (<a href="#impl-2">issue 2</a>). The code is in <a href="#sample-code">④ Sample code</a>.</p>
+
+  <h2 id="structure"><span class="step">① See it</span>The structure: a container and its parts</h2>
+  <p>Our class diagram (ours, not from Nystrom's chapter). The numbers are the roles in the list below.</p>
+  <div id="structure-diagram"></div>
+
+  <h3 id="participants">Participants</h3>
+  <ol class="cd-roles" data-for="structure">
+    <li><b>Container</b> <code>GameObject</code> · Unreal's <code>AActor</code>
+      <ul><li>holds the parts and the state they share; forwards <code>update</code> to its parts in a fixed order.</li></ul></li>
+    <li><b>Component</b> <code>Component</code> · Unreal's <code>UActorComponent</code>
+      <ul><li>the interface every part implements: one update over its owner.</li></ul></li>
+    <li><b>ConcreteComponent</b> <code>ScriptedKeys</code>, <code>Roll</code>, <code>Flutter</code>, <code>SolidBody</code>, <code>GhostBody</code>, <code>Sprite</code>
+      <ul><li>one domain each; may keep its own state (the keys' position in the script, the bat's step count) or none (a stateless part can be shared, as the JavaScript version does).</li></ul></li>
+    <li><b>Recipe</b> (ours) <code>makePlayer()</code> … · Unreal: an actor class's constructor with <code>CreateDefaultSubobject</code>, or a Blueprint
+      <ul><li>decides which parts an object gets. <span class="muted small">(<code>CreateDefaultSubobject</code> is not on Epic's components page we read; named from general Unreal knowledge.)</span></li></ul></li>
+    <li><b>Shared state</b> <code>x</code>, <code>vx</code>, <code>solid</code>
+      <ul><li>the little data the parts read and write on their owner, so they need not know each other.</li></ul></li>
+  </ol>
+
+  <h2 id="collaborations"><span class="step">① See it</span>Collaborations: one frame, part by part</h2>
+  <p>The world updates each object; each object updates its parts in order (input, then physics); then the world renders, and each graphics part draws. The parts never call each other here: they talk through the owner's shared state.</p>
+  <div id="frame-lanes"></div>
+
+  <h2 id="ecs"><span class="step">① See it</span>One step further: entity-component systems</h2>
+  <p>In our components example each part still lives inside its object, and the objects sit wherever the heap put them. An <b>ECS</b> turns this inside out. An <b>entity</b> is only an id. Each kind of component lives in its own <b>packed array</b>, positions with positions, velocities with velocities.
+    Behavior moves out of the components into <b>systems</b>: "for every entity that has a Position and a Velocity, add one to the other". A knight, a slime and an arrow are just ids with different rows.</p>
+  <p>The two rules of our tiny ECS, as a picture you can step through. Press <b>👁 See it</b>; the what-ifs change the arrays.</p>
+  <div class="formula wrap" id="ecs-picture">
+    <span class="eq">movement <span class="s-client" data-sym="system">system</span>: for every entity with a <span class="s-state" data-sym="pos">Position</span> and a <span class="s-state" data-sym="vel">Velocity</span>: position += velocity</span>
+    <span class="eq"><span class="s-message" data-sym="remove">remove</span>(e): the last value moves into e's slot; <span class="s-state" data-sym="where">where</span>[last] = that slot</span>
+  </div>
+  <pre class="out" data-example="07-03/mini-ecs">start (lava from x = 8)
+  positions  [knight(0,0) slime(6,0) tree(3,1) arrow(0,1)]
+  velocities [knight slime arrow]
+  healths    [knight 10 slime 5]
+tick 1
+  positions  [knight(2,0) slime(7,0) tree(3,1) arrow(4,1)]
+  velocities [knight slime arrow]
+  healths    [knight 10 slime 5]
+tick 2
+  lava: slime takes 5 (hp 0)
+  slime is destroyed
+  positions  [knight(4,0) arrow(8,1) tree(3,1)]
+  velocities [knight arrow]
+  healths    [knight 10]</pre>
+  <p class="muted small">The tree has no velocity, so movement skips it; the arrow has no health, so lava ignores it at x = 8. When the slime is destroyed, the last position (the arrow's) fills its slot: the order inside an array changes, the arrays never have holes.</p>
+
+  <div class="hook" id="hook">
+    <b>An object is the sum of its parts. In ECS, it's only the name on the rows.</b>
+    <span>Components: composition per object. ECS: data in arrays, behavior in systems.</span>
+  </div>
+
+  <!-- ═══════════════════════════════ ② WHY -->
+  <h2 id="intent"><span class="step">② Why</span>Intent, and when to use it</h2>
+  <div class="callout why">
+    <strong>Intent (our summary)</strong>
+    Let one game object take part in <b>several domains</b> (input, physics, graphics, audio…) while the code of each domain stays <b>separate</b> and doesn't depend on the others.
+  </div>
+  <p class="muted small">Nystrom's intent has the same two halves (one entity in many domains; the domains not coupled to each other); ours words them in its own sentence. ECS adds a second goal the chapter "Data Locality" is about: lay the data out so the CPU can walk it fast.</p>
+  <div class="grid">
+    <div class="card"><h4>The problem before</h4><p>Game object classes grew into thousands of lines, and inheritance trees couldn't express "collides and draws but has no input" without copying or multiple inheritance.</p></div>
+    <div class="card"><h4>Why it was built this way</h4><p>The book's second principle: favor object composition over class inheritance (lesson <a href="../01-introduction/01-04-program-to-an-interface.html">01-04</a>). Parts behind an interface can be combined and replaced at run time.</p></div>
+    <div class="card"><h4>Also known as</h4><p>"Entity-component" or "component-based architecture"; ECS = entity-component-<b>system</b>. Unreal's form is <b>actor components</b>; its ECS-style framework is <b>Mass</b>.</p></div>
+  </div>
+
+  <h3 id="applicability">Use it when</h3>
+  <div class="pair">
+    <div class="card"><h4>✅ Components, when</h4>
+      <ul>
+        <li>One class touches <b>several domains</b> you want to keep apart.</li>
+        <li>A class has grown <b>too big</b> to work with.</li>
+        <li>You need <b>combinations</b> that inheritance can't express, or parts that change while the game runs.</li>
+      </ul></div>
+    <div class="card"><h4>✅ ECS on top, when</h4>
+      <ul>
+        <li>There are <b>many</b> similar entities (thousands of units, particles, crowd agents) and the per-frame update is the bottleneck.</li>
+        <li>Behavior is naturally "for all X with A and B" rather than "this object does…".</li>
+        <li>You want systems to run in a clear order, or in parallel over disjoint components.</li>
+      </ul></div>
+  </div>
+  <div class="card" id="not-for"><h4>🚫 Not for</h4>
+    <ul>
+      <li><b>Small games with few kinds of objects.</b> A handful of classes is simpler than a container, parts and wiring.</li>
+      <li><b>Data with no domains to split.</b> An inventory item is a record, not a container of parts.</li>
+      <li><b>ECS for its own sake.</b> Without many entities or a measured cache problem, ECS trades readable objects for ids and queries and buys nothing.</li>
+      <li><b>Confusing it with Composite.</b> The book's "Component" (04-03) is the abstract class of a tree of parts and wholes; game components are flat parts of one object.</li>
+    </ul></div>
+
+  <h2 id="known-uses"><span class="step">② Why</span>Where it is used</h2>
+  <div class="book-vs"><b>No book; today</b> Epic and EnTT pages checked 2026-12-14; other cards say when they are not re-checked.</div>
+  <div class="then-now">
+    <div class="card"><h4>Actor components <span class="chip c-instance">Unreal</span></h4><p>An <code>AActor</code> is a container of components. <code>UActorComponent</code> is the base: behavior with no place in the world. <code>USceneComponent</code> adds a transform and can attach to other scene components; <code>UPrimitiveComponent</code> adds geometry for rendering or collision.
+      Epic: components are the only way to render meshes, collide and play audio. They tick with <code>TickComponent</code> (off unless <code>PrimaryComponentTick.bCanEverTick</code> is set).</p></div>
+    <div class="card"><h4>Mass <span class="chip c-instance">Unreal</span></h4><p>Unreal's data-oriented framework: <b>fragments</b> are the data (e.g. transform, velocity), <b>archetypes</b> group entities with the same set of fragments, and stateless <b>processors</b> hold the logic and pick their data with entity queries; the <code>FMassEntityManager</code> hosts it all. That is ECS with Epic's names.</p></div>
+    <div class="card"><h4>EnTT <span class="chip c-plumbing">C++ library</span></h4><p>A header-only C++ library: <code>entt::registry</code>, <code>registry.create()</code>, <code>registry.emplace&lt;position&gt;(entity, …)</code>, and <code>registry.view&lt;const position, velocity&gt;()</code> to walk every entity with both. Our lab's <code>movementSystem</code> is a hand-written view.</p></div>
+    <div class="card"><h4>Unity <span class="chip c-plumbing">C#</span></h4><p>A <code>GameObject</code> is a container of components (<code>Transform</code>, <code>Rigidbody</code>, your <code>MonoBehaviour</code>s); Unity's separate DOTS/Entities package is its ECS. <span class="muted small">Named from general knowledge, not re-checked for this lesson.</span></p></div>
+  </div>
+
+  <h2 id="consequences"><span class="step">② Why</span>What you get, and what it costs</h2>
+  <div class="grid">
+    <div class="card comp c-concrete"><h4>✅ Domains decoupled</h4><p>The graphics part compiles without the physics code. Teams and threads can own domains.</p></div>
+    <div class="card comp c-concrete"><h4>✅ New kinds from old parts</h4><p>A boulder and a bat cost two recipes and two small input parts, no new object classes. Designers can build recipes in data.</p></div>
+    <div class="card comp c-message"><h4>↔️ Parts must communicate</h4><p>The sprite needs the position physics wrote. Every way of sharing has a price (<a href="#impl-2">issue 2</a>).</p></div>
+    <div class="card comp c-fail"><h4>⚠️ More pieces, more wiring</h4><p>Objects become clusters that must be created, connected and destroyed together. Debugging "who changed vx?" crosses files.</p></div>
+    <div class="card comp c-fail"><h4>⚠️ Indirection costs in hot loops</h4><p>A pointer to an object to a part: every hop can be a cache miss. That is the problem ECS solves with packed arrays (<a href="#data-locality">data locality</a>).</p></div>
+  </div>
+
+  <h3 id="data-locality">Data locality: why ECS packs arrays</h3>
+  <p>The CPU doesn't read single bytes from memory; it loads a whole <b>cache line</b> (typically 64 bytes) and keeps recently used lines in small, fast caches. Walking an array in order uses every byte of each line it loads; following pointers to objects scattered on the heap loads a new line per object and waits for each.
+    We measured the same update (<code>x += vx · dt</code>, <code>y += vy · dt</code>) over 1,000,000 bodies three ways:</p>
+  <div class="table-scroll">
+    <table class="fields plain stack">
+      <tr><th>Layout</th><th>Time per pass</th><th>Why</th></tr>
+      <tr><td>Pointers to scattered 64-byte objects</td><td>≈ 7.7 ms</td><td>a cache miss per object (the list order is not the memory order)</td></tr>
+      <tr><td>Contiguous 64-byte objects</td><td>≈ 3.4 ms</td><td>in order, but 48 of every 64 bytes loaded are data the update never reads</td></tr>
+      <tr><td>Contiguous 16-byte hot data only</td><td>≈ 0.63 ms</td><td>only what the system needs, packed: four bodies per cache line</td></tr>
+    </table>
+  </div>
+  <p class="muted small">Measured with our program <code>examples/07-03/data-locality-bench</code> (one C++ file with a README; not a checked course example, because its output is timing) on the course's reference machine, an x86-64 desktop CPU, 2026-12-14: <code>g++ -std=c++20 -O2</code>, best of 5 passes, three runs (7.56–7.93, 3.35–3.63, 0.60–0.66 ms).
+    How the objects are scattered: each body is allocated on its own with <code>std::make_unique</code>, and the pointers are then visited in a shuffled order (a fixed-seed shuffle), so the visiting order is not the memory order. Your numbers will differ; the order of the three will not, on ordinary desktop hardware.
+    Splitting rarely used ("cold") fields away from often used ("hot") ones, as in row 3, is called <b>hot/cold splitting</b>.</p>
+
+  <h3 id="overuse">🚫 Over-use and pitfalls</h3>
+  <ul>
+    <li><b>A component per field.</b> <code>HealthComponent</code>, <code>MaxHealthComponent</code>, <code>HealthRegenComponent</code>… Split by domain, not by variable.</li>
+    <li><b>Hidden order dependence.</b> Our boulder is blocked one frame too long only because it updates before the player. Make the order explicit (an update order per domain, Unreal's tick groups).</li>
+    <li><b>Parts that know each other's classes.</b> A graphics part that casts its owner's physics part to <code>SolidBody</code> to read a field couples them again; read shared state or ask through an interface.</li>
+    <li><b>ECS without measuring.</b> Rewriting a game around ECS for speed you never measured. Profile first (cache misses can be counted by tools such as Linux <code>perf</code> or Valgrind's Cachegrind).</li>
+  </ul>
+
+  <!-- ═══════════════════════════════ ③ CHECK IT -->
+  <h2 id="check"><span class="step">③ Check it</span>Twelve questions</h2>
+  <p>Ten to choose, two to think through. No score. Every option explains itself after you choose.</p>
+  <div id="component-quiz"></div>
+
+  <!-- ═══════════════════════════════ ④ DO IT -->
+  <h2 id="how-to-implement"><span class="step">④ Do it</span>How to implement it: 6 steps</h2>
+  <ol class="howto">
+    <li class="c-fail"><b>List the domains in your big class</b>
+      <p>Input, physics, graphics, audio, AI: mark which lines of <code>update</code> belong to which. (<a href="#problem">the problem</a>)</p></li>
+    <li class="c-abstract"><b>Give parts a common interface</b>
+      <p><code>update(owner, world)</code>, or one interface per domain (<code>InputComponent</code>, …) when you want typed slots.</p></li>
+    <li class="c-state"><b>Decide what the container shares</b>
+      <p>Only what several domains need: position, velocity. Everything else stays inside its part. (<a href="#impl-2">issue 2</a>)</p></li>
+    <li class="c-concrete"><b>Move each domain into its part</b>
+      <p>One domain at a time; run the game after each move (our <a href="#refactor">refactor</a>).</p></li>
+    <li class="c-creation"><b>Write recipes</b>
+      <p>Factory functions or data files that pick the parts for each kind of object. (<a href="#impl-1">issue 1</a>)</p></li>
+    <li class="c-client"><b>Fix the update order</b>
+      <p>Input before physics before graphics, within an object or across all objects per domain. Many objects and a hot loop? Store parts by type in arrays: that is the ECS step. (<a href="#impl-3">issue 3</a>)</p></li>
+  </ol>
+
+  <h2 id="implementation"><span class="step">④ Do it</span>Four design questions</h2>
+  <p class="muted small">Questions 1 and 2 are the two design decisions of Nystrom's chapter, with his options (the object or outside code supplies the parts; parts talk through the container's state, direct references or messages), retold with our examples. Questions 3 and 4 are ours.</p>
+
+  <h3 id="impl-1"><span class="issue-n">1</span>Who gives the object its parts?</h3>
+  <p><b>The object creates its own</b> (Unreal: an actor's constructor creates its default subobjects): it can never miss a required part, but changing the mix means changing the class.
+    <b>Outside code provides them</b> (our recipes, a prefab, a level file): any mix without new classes, and the object depends only on the part interfaces, at the cost of objects that may be assembled wrongly.</p>
+
+  <h3 id="impl-2"><span class="issue-n">2</span>How do parts talk?</h3>
+  <div class="grid">
+    <div class="card"><h4>Shared state in the container</h4><p>Our <code>x</code>, <code>vx</code>, <code>solid</code>. Parts stay ignorant of each other, but the container fills up with everybody's data, and the result depends on the order (graphics before physics draws last frame's position).</p></div>
+    <div class="card"><h4>Direct references</h4><p>A graphics part keeps a pointer to the physics part to ask "on the ground?". Fast and plain, but those two are coupled. Good for tight pairs (animation and rendering).</p></div>
+    <div class="card"><h4>Messages</h4><p>The container broadcasts a message to all its parts ("hit", "landed"); who cares, reacts. Fully decoupled (the container is a small Mediator, <a href="../05-behavioral/05-05-mediator.html">05-05</a>), but harder to follow; a queue makes it asynchronous (lesson <a href="07-05-event-queue.html">07-05</a>).</p></div>
+  </div>
+  <p>Real engines mix all three: shared state for the transform everyone needs, references for close pairs, messages (in Unreal: delegates, lesson <a href="07-09-delegates-and-signals.html">07-09</a>) for occasional events.</p>
+
+  <h3 id="impl-3"><span class="issue-n">3</span>Objects with parts, or ids with arrays?</h3>
+  <p>Components in objects keep the object as the unit you think about; ECS makes the <b>system</b> the unit. The middle ground is common: objects keep pointers or ids into per-type arrays of components, which systems walk in order.
+    An ECS also needs a way to find "all entities with A and B": walk the smaller store and check the other (our lab), or group entities by their exact set of components into <b>archetypes</b>, as Mass does, so each system walks tables that already contain only matching entities.</p>
+
+  <h3 id="impl-4"><span class="issue-n">4</span>Ids that come back</h3>
+  <p>When entity 4 is destroyed and a new entity later gets id 4, an old reference to "4" silently means the new one. ECS libraries pair an id with a <b>version</b> (generation) counter that changes on reuse, so a stale id can be detected. Lesson <a href="07-04-object-pool.html">07-04</a> (Object Pool) builds that handle.
+    <span class="muted small">EnTT documents versioned entity identifiers; detail not re-checked for this lesson.</span></p>
+
+  <h2 id="sample-code"><span class="step">④ Do it</span>Sample code</h2>
+  <h3 id="code-components">Components</h3>
+  <p>The program behind <a href="#motivation">three objects from the same parts</a>. In C++ the container owns its parts through <code>std::unique_ptr</code> (an empty pointer = no part). The JavaScript parts are plain objects; the stateless ones (<code>solidBody</code>, <code>roll</code>) are shared by every object that uses them, like a flyweight (<a href="../04-structural/04-06-flyweight.html">04-06</a>).</p>
+  <div class="code-tabs" data-example="07-03/components">
+<pre data-lang="cpp">// Component: a game object is a container of parts, one per domain (input, physics, graphics).
+// Different objects are different combinations of the same parts, and a part can be swapped while the game runs.
+#include &lt;iostream&gt;
+#include &lt;memory&gt;
+#include &lt;string&gt;
+#include &lt;utility&gt;
+#include &lt;vector&gt;
+
+class GameObject;
+class World;
+
+// One part, one domain. update() is the Update Method (07-02) moved from the object into its parts.
+class Component {
+public:
+    virtual ~Component() = default;
+    virtual void update(GameObject&amp; owner, World&amp; world) = 0;
+};
+
+// The container: shared state every part may read or write, and up to three parts.
+class GameObject {
+public:
+    GameObject(std::string name, int startX) : x(startX), name_(std::move(name)) {}
+
+    const std::string&amp; name() const { return name_; }
+    void setInput(std::unique_ptr&lt;Component&gt; part) { input_ = std::move(part); }
+    void setPhysics(std::unique_ptr&lt;Component&gt; part) { physics_ = std::move(part); }
+    void setGraphics(std::unique_ptr&lt;Component&gt; part) { graphics_ = std::move(part); }
+
+    void update(World&amp; world) {                      // a missing part simply does nothing
+        if (input_) input_-&gt;update(*this, world);
+        if (physics_) physics_-&gt;update(*this, world);
+    }
+    void render(World&amp; world) { if (graphics_) graphics_-&gt;update(*this, world); }
+
+    int x;                                           // shared state: position on a 10-cell strip
+    int vx = 0;                                      // shared state: velocity chosen by the input part
+    bool solid = false;                              // shared state: set by a physics part that blocks others
+
+private:
+    std::string name_;
+    std::unique_ptr&lt;Component&gt; input_, physics_, graphics_;
+};
+
+class World {
+public:
+    GameObject&amp; add(std::unique_ptr&lt;GameObject&gt; object) { objects_.push_back(std::move(object)); return *objects_.back(); }
+
+    const GameObject* solidAt(int x, const GameObject&amp; except) const {
+        for (const auto&amp; object : objects_)
+            if (object.get() != &amp;except &amp;&amp; object-&gt;solid &amp;&amp; object-&gt;x == x) return object.get();
+        return nullptr;
+    }
+
+    void frame(int number) {
+        strip_ = std::string(10, '.');
+        for (const auto&amp; object : objects_) object-&gt;update(*this);
+        for (const auto&amp; object : objects_) object-&gt;render(*this);
+        std::cout &lt;&lt; "frame " &lt;&lt; number &lt;&lt; "  " &lt;&lt; strip_ &lt;&lt; notes_ &lt;&lt; '\n';
+        notes_.clear();
+    }
+    void draw(int x, char glyph) { if (x &gt;= 0 &amp;&amp; x &lt; 10) strip_[static_cast&lt;std::size_t&gt;(x)] = glyph; }
+    void note(const std::string&amp; text) { notes_ += "  " + text; }
+
+private:
+    std::vector&lt;std::unique_ptr&lt;GameObject&gt;&gt; objects_;
+    std::string strip_;
+    std::string notes_;
+};
+
+// ── input parts
+class ScriptedKeys : public Component {          // stands in for the keyboard: one key per frame
+public:
+    explicit ScriptedKeys(std::string keys) : keys_(std::move(keys)) {}
+    void update(GameObject&amp; owner, World&amp;) override {
+        const char key = next_ &lt; keys_.size() ? keys_[next_++] : '.';
+        owner.vx = key == 'R' ? 1 : key == 'L' ? -1 : 0;
+    }
+private:
+    std::string keys_;
+    std::size_t next_ = 0;
+};
+
+class Roll : public Component {                   // input for a boulder: always rolls left
+public:
+    void update(GameObject&amp; owner, World&amp;) override { owner.vx = -1; }
+};
+
+class Flutter : public Component {                // input for a bat: two cells forward, one back
+public:
+    void update(GameObject&amp; owner, World&amp;) override { owner.vx = (step_++ % 3 == 2) ? -1 : 1; }
+private:
+    int step_ = 0;
+};
+
+// ── physics parts
+class SolidBody : public Component {              // moves, but stops in front of other solid objects
+public:
+    void update(GameObject&amp; owner, World&amp; world) override {
+        owner.solid = true;
+        if (owner.vx == 0) return;
+        if (const GameObject* wall = world.solidAt(owner.x + owner.vx, owner)) {
+            world.note(owner.name() + " blocked by " + wall-&gt;name());
+            return;
+        }
+        owner.x += owner.vx;
+    }
+};
+
+class GhostBody : public Component {              // moves through everything, blocks nothing
+public:
+    void update(GameObject&amp; owner, World&amp;) override { owner.solid = false; owner.x += owner.vx; }
+};
+
+// ── graphics part
+class Sprite : public Component {
+public:
+    explicit Sprite(char glyph) : glyph_(glyph) {}
+    void update(GameObject&amp; owner, World&amp; world) override { world.draw(owner.x, glyph_); }
+private:
+    char glyph_;
+};
+
+// ── factories: each kind of object is a recipe of parts (Factory Method, 03-03, as plain functions)
+std::unique_ptr&lt;GameObject&gt; makePlayer() {
+    auto player = std::make_unique&lt;GameObject&gt;("player", 2);
+    player-&gt;solid = true;
+    player-&gt;setInput(std::make_unique&lt;ScriptedKeys&gt;("RRRRRR"));
+    player-&gt;setPhysics(std::make_unique&lt;SolidBody&gt;());
+    player-&gt;setGraphics(std::make_unique&lt;Sprite&gt;('@'));
+    return player;
+}
+std::unique_ptr&lt;GameObject&gt; makeBoulder() {
+    auto boulder = std::make_unique&lt;GameObject&gt;("boulder", 7);
+    boulder-&gt;solid = true;
+    boulder-&gt;setInput(std::make_unique&lt;Roll&gt;());
+    boulder-&gt;setPhysics(std::make_unique&lt;SolidBody&gt;());
+    boulder-&gt;setGraphics(std::make_unique&lt;Sprite&gt;('O'));
+    return boulder;
+}
+std::unique_ptr&lt;GameObject&gt; makeBat() {
+    auto bat = std::make_unique&lt;GameObject&gt;("bat", 0);
+    bat-&gt;setInput(std::make_unique&lt;Flutter&gt;());
+    bat-&gt;setPhysics(std::make_unique&lt;GhostBody&gt;());     // the same part the ghost power hands the player later
+    bat-&gt;setGraphics(std::make_unique&lt;Sprite&gt;('^'));
+    return bat;
+}
+
+int main() {
+    World world;                                     // updated and drawn in this order: the bat flies behind the others
+    world.add(makeBat());
+    world.add(makeBoulder());                        // before the player: it sees the player's state of the last frame
+    GameObject&amp; player = world.add(makePlayer());
+    std::cout &lt;&lt; "@ player (keys + solid body + sprite)  O boulder (roll + solid body + sprite)\n"
+                 "^ bat (flutter + ghost body + sprite)\n";
+    for (int number = 1; number &lt;= 3; ++number) world.frame(number);
+    std::cout &lt;&lt; "the player picks up a ghost power: its physics part is swapped\n";
+    player.setPhysics(std::make_unique&lt;GhostBody&gt;());
+    for (int number = 4; number &lt;= 6; ++number) world.frame(number);
+}</pre>
+<pre data-lang="java">// Component: a game object is a container of parts, one per domain (input, physics, graphics).
+// Different objects are different combinations of the same parts, and a part can be swapped while the game runs.
+import java.util.ArrayList;
+import java.util.List;
+
+public final class Main {
+    // One part, one domain. update() is the Update Method (07-02) moved from the object into its parts.
+    interface Component {
+        void update(GameObject owner, World world);
+    }
+
+    // The container: shared state every part may read or write, and up to three parts.
+    static final class GameObject {
+        private final String name;
+        private Component input, physics, graphics;
+        int x;                                         // shared state: position on a 10-cell strip
+        int vx = 0;                                    // shared state: velocity chosen by the input part
+        boolean solid = false;                         // shared state: set by a physics part that blocks others
+
+        GameObject(String name, int startX) { this.name = name; this.x = startX; }
+
+        String name() { return name; }
+
+        void setInput(Component part) { input = part; }
+
+        void setPhysics(Component part) { physics = part; }
+
+        void setGraphics(Component part) { graphics = part; }
+
+        void update(World world) {                     // a missing part simply does nothing
+            if (input != null) input.update(this, world);
+            if (physics != null) physics.update(this, world);
+        }
+
+        void render(World world) { if (graphics != null) graphics.update(this, world); }
+    }
+
+    static final class World {
+        private final List&lt;GameObject&gt; objects = new ArrayList&lt;&gt;();
+        private char[] strip;
+        private final StringBuilder notes = new StringBuilder();
+
+        GameObject add(GameObject object) { objects.add(object); return object; }
+
+        GameObject solidAt(int x, GameObject except) {
+            for (GameObject object : objects)
+                if (object != except &amp;&amp; object.solid &amp;&amp; object.x == x) return object;
+            return null;
+        }
+
+        void frame(int number) {
+            strip = ".".repeat(10).toCharArray();
+            for (GameObject object : objects) object.update(this);
+            for (GameObject object : objects) object.render(this);
+            System.out.println("frame " + number + "  " + new String(strip) + notes);
+            notes.setLength(0);
+        }
+
+        void draw(int x, char glyph) { if (x &gt;= 0 &amp;&amp; x &lt; 10) strip[x] = glyph; }
+
+        void note(String text) { notes.append("  ").append(text); }
+    }
+
+    // ── input parts
+    static final class ScriptedKeys implements Component {   // stands in for the keyboard: one key per frame
+        private final String keys;
+        private int next = 0;
+
+        ScriptedKeys(String keys) { this.keys = keys; }
+
+        @Override public void update(GameObject owner, World world) {
+            char key = next &lt; keys.length() ? keys.charAt(next++) : '.';
+            owner.vx = key == 'R' ? 1 : key == 'L' ? -1 : 0;
+        }
+    }
+
+    static final class Roll implements Component {    // input for a boulder: always rolls left
+        @Override public void update(GameObject owner, World world) { owner.vx = -1; }
+    }
+
+    static final class Flutter implements Component { // input for a bat: two cells forward, one back
+        private int step = 0;
+
+        @Override public void update(GameObject owner, World world) { owner.vx = (step++ % 3 == 2) ? -1 : 1; }
+    }
+
+    // ── physics parts
+    static final class SolidBody implements Component {   // moves, but stops in front of other solid objects
+        @Override public void update(GameObject owner, World world) {
+            owner.solid = true;
+            if (owner.vx == 0) return;
+            GameObject wall = world.solidAt(owner.x + owner.vx, owner);
+            if (wall != null) {
+                world.note(owner.name() + " blocked by " + wall.name());
+                return;
+            }
+            owner.x += owner.vx;
+        }
+    }
+
+    static final class GhostBody implements Component {   // moves through everything, blocks nothing
+        @Override public void update(GameObject owner, World world) { owner.solid = false; owner.x += owner.vx; }
+    }
+
+    // ── graphics part
+    record Sprite(char glyph) implements Component {
+        @Override public void update(GameObject owner, World world) { world.draw(owner.x, glyph); }
+    }
+
+    // ── factories: each kind of object is a recipe of parts (Factory Method, 03-03, as plain functions)
+    static GameObject makePlayer() {
+        GameObject player = new GameObject("player", 2);
+        player.solid = true;
+        player.setInput(new ScriptedKeys("RRRRRR"));
+        player.setPhysics(new SolidBody());
+        player.setGraphics(new Sprite('@'));
+        return player;
+    }
+
+    static GameObject makeBoulder() {
+        GameObject boulder = new GameObject("boulder", 7);
+        boulder.solid = true;
+        boulder.setInput(new Roll());
+        boulder.setPhysics(new SolidBody());
+        boulder.setGraphics(new Sprite('O'));
+        return boulder;
+    }
+
+    static GameObject makeBat() {
+        GameObject bat = new GameObject("bat", 0);
+        bat.setInput(new Flutter());
+        bat.setPhysics(new GhostBody());                // the same part the ghost power hands the player later
+        bat.setGraphics(new Sprite('^'));
+        return bat;
+    }
+
+    public static void main(String[] args) {
+        World world = new World();                     // updated and drawn in this order: the bat flies behind the others
+        world.add(makeBat());
+        world.add(makeBoulder());                      // before the player: it sees the player's state of the last frame
+        GameObject player = world.add(makePlayer());
+        System.out.println("@ player (keys + solid body + sprite)  O boulder (roll + solid body + sprite)");
+        System.out.println("^ bat (flutter + ghost body + sprite)");
+        for (int number = 1; number &lt;= 3; number++) world.frame(number);
+        System.out.println("the player picks up a ghost power: its physics part is swapped");
+        player.setPhysics(new GhostBody());
+        for (int number = 4; number &lt;= 6; number++) world.frame(number);
+    }
+}</pre>
+<pre data-lang="js">// Component: a game object is a container of parts, one per domain (input, physics, graphics).
+// Different objects are different combinations of the same parts, and a part can be swapped while the game runs.
+// A part is any object with update(owner, world): JavaScript needs no Component base class.
+
+// The container: shared state every part may read or write, and up to three parts.
+class GameObject {
+  input = null;
+  physics = null;
+  graphics = null;
+  vx = 0;                                            // shared state: velocity chosen by the input part
+  solid = false;                                     // shared state: set by a physics part that blocks others
+  constructor(name, startX) { this.name = name; this.x = startX; }   // x: position on a 10-cell strip
+
+  update(world) {                                    // a missing part simply does nothing
+    this.input?.update(this, world);
+    this.physics?.update(this, world);
+  }
+  render(world) { this.graphics?.update(this, world); }
+}
+
+class World {
+  #objects = [];
+  #strip = [];
+  #notes = "";
+
+  add(object) { this.#objects.push(object); return object; }
+  solidAt(x, except) { return this.#objects.find((o) =&gt; o !== except &amp;&amp; o.solid &amp;&amp; o.x === x) ?? null; }
+
+  frame(number) {
+    this.#strip = Array(10).fill(".");
+    for (const object of this.#objects) object.update(this);
+    for (const object of this.#objects) object.render(this);
+    console.log(`frame ${number}  ${this.#strip.join("")}${this.#notes}`);
+    this.#notes = "";
+  }
+  draw(x, glyph) { if (x &gt;= 0 &amp;&amp; x &lt; 10) this.#strip[x] = glyph; }
+  note(text) { this.#notes += `  ${text}`; }
+}
+
+// ── input parts
+class ScriptedKeys {                                 // stands in for the keyboard: one key per frame
+  #next = 0;
+  constructor(keys) { this.keys = keys; }
+  update(owner) {
+    const key = this.#next &lt; this.keys.length ? this.keys[this.#next++] : ".";
+    owner.vx = key === "R" ? 1 : key === "L" ? -1 : 0;
+  }
+}
+const roll = { update(owner) { owner.vx = -1; } };  // input for a boulder: always rolls left
+class Flutter {                                      // input for a bat: two cells forward, one back
+  #step = 0;
+  update(owner) { owner.vx = this.#step++ % 3 === 2 ? -1 : 1; }
+}
+
+// ── physics parts
+const solidBody = {                                  // moves, but stops in front of other solid objects
+  update(owner, world) {
+    owner.solid = true;
+    if (owner.vx === 0) return;
+    const wall = world.solidAt(owner.x + owner.vx, owner);
+    if (wall) {
+      world.note(`${owner.name} blocked by ${wall.name}`);
+      return;
+    }
+    owner.x += owner.vx;
+  },
+};
+const ghostBody = { update(owner) { owner.solid = false; owner.x += owner.vx; } };   // moves through everything
+
+// ── graphics part
+const sprite = (glyph) =&gt; ({ update(owner, world) { world.draw(owner.x, glyph); } });
+
+// ── factories: each kind of object is a recipe of parts (Factory Method, 03-03, as plain functions)
+function makePlayer() {
+  const player = new GameObject("player", 2);
+  player.solid = true;
+  player.input = new ScriptedKeys("RRRRRR");
+  player.physics = solidBody;
+  player.graphics = sprite("@");
+  return player;
+}
+function makeBoulder() {
+  const boulder = new GameObject("boulder", 7);
+  boulder.solid = true;
+  boulder.input = roll;
+  boulder.physics = solidBody;
+  boulder.graphics = sprite("O");
+  return boulder;
+}
+function makeBat() {
+  const bat = new GameObject("bat", 0);
+  bat.input = new Flutter();
+  bat.physics = ghostBody;                           // the same part the ghost power hands the player later
+  bat.graphics = sprite("^");
+  return bat;
+}
+
+const world = new World();                           // updated and drawn in this order: the bat flies behind the others
+world.add(makeBat());
+world.add(makeBoulder());                            // before the player: it sees the player's state of the last frame
+const player = world.add(makePlayer());
+console.log("@ player (keys + solid body + sprite)  O boulder (roll + solid body + sprite)");
+console.log("^ bat (flutter + ghost body + sprite)");
+for (let number = 1; number &lt;= 3; number++) world.frame(number);
+console.log("the player picks up a ghost power: its physics part is swapped");
+player.physics = ghostBody;
+for (let number = 4; number &lt;= 6; number++) world.frame(number);</pre>
+</div>
+
+  <h3 id="code-ecs">A tiny ECS</h3>
+  <p>The program behind <a href="#ecs">the arrays above</a>: <code>ComponentStore&lt;T&gt;</code> is a sparse set; the systems are free functions. The lab asks you to write the store's <code>add</code>, <code>has</code> and <code>remove</code>, the registry's <code>destroy</code> and the movement system.
+    One rule the store does not check: <code>add</code> expects an entity that has no value of this type yet (<code>!has(entity)</code>). A second <code>add</code> would leave an orphan row that systems visit twice; EnTT asserts on it in debug builds.</p>
+  <div class="code-tabs" data-example="07-03/mini-ecs">
+<pre data-lang="cpp">// A tiny entity-component system: an entity is only an id; each kind of component lives in its own packed array;
+// systems are plain functions that walk the arrays. Removing keeps the arrays packed (swap the last one into the hole).
+#include &lt;cstddef&gt;
+#include &lt;cstdint&gt;
+#include &lt;iostream&gt;
+#include &lt;limits&gt;
+#include &lt;string&gt;
+#include &lt;utility&gt;
+#include &lt;vector&gt;
+
+using Entity = std::uint32_t;
+
+// A sparse set: values packed densely (good for the cache), plus "where is entity e?" for O(1) lookups.
+template &lt;class T&gt;
+class ComponentStore {
+public:
+    // Precondition: !has(entity). One value per entity; a second add would leave an orphan row (EnTT asserts on it).
+    void add(Entity entity, T value) {
+        if (entity &gt;= where_.size()) where_.resize(entity + 1, kNone);
+        where_[entity] = values_.size();
+        owners_.push_back(entity);
+        values_.push_back(std::move(value));
+    }
+    bool has(Entity entity) const { return entity &lt; where_.size() &amp;&amp; where_[entity] != kNone; }
+    T&amp; get(Entity entity) { return values_[where_[entity]]; }
+
+    void remove(Entity entity) {
+        if (!has(entity)) return;
+        const std::size_t hole = where_[entity];
+        const Entity last = owners_.back();
+        values_[hole] = std::move(values_.back());   // the last one fills the hole: the array stays packed
+        owners_[hole] = last;
+        where_[last] = hole;
+        values_.pop_back();
+        owners_.pop_back();
+        where_[entity] = kNone;
+    }
+
+    const std::vector&lt;Entity&gt;&amp; owners() const { return owners_; }
+    std::vector&lt;T&gt;&amp; values() { return values_; }
+
+private:
+    static constexpr std::size_t kNone = std::numeric_limits&lt;std::size_t&gt;::max();
+    std::vector&lt;T&gt; values_;                          // packed: values_[i] belongs to owners_[i]
+    std::vector&lt;Entity&gt; owners_;
+    std::vector&lt;std::size_t&gt; where_;                 // indexed by entity id
+};
+
+struct Position { int x; int y; };
+struct Velocity { int dx; int dy; };
+struct Health { int hp; };
+
+struct Registry {
+    std::vector&lt;std::string&gt; names;                  // only for printing
+    ComponentStore&lt;Position&gt; positions;
+    ComponentStore&lt;Velocity&gt; velocities;
+    ComponentStore&lt;Health&gt; healths;
+
+    Entity create(std::string name) { names.push_back(std::move(name)); return static_cast&lt;Entity&gt;(names.size() - 1); }
+    void destroy(Entity entity) { positions.remove(entity); velocities.remove(entity); healths.remove(entity); }
+};
+
+// ── systems: each one needs a set of components and ignores every entity that lacks one
+void movementSystem(Registry&amp; registry) {           // needs Position + Velocity
+    const auto&amp; movers = registry.velocities.owners();
+    for (std::size_t i = 0; i &lt; movers.size(); ++i) {
+        const Entity entity = movers[i];
+        if (!registry.positions.has(entity)) continue;
+        Position&amp; position = registry.positions.get(entity);
+        const Velocity&amp; velocity = registry.velocities.values()[i];
+        position.x += velocity.dx;
+        position.y += velocity.dy;
+    }
+}
+
+void lavaSystem(Registry&amp; registry, int lavaFromX) { // needs Position + Health
+    std::vector&lt;Entity&gt; fallen;
+    const auto&amp; living = registry.healths.owners();
+    for (std::size_t i = 0; i &lt; living.size(); ++i) {
+        const Entity entity = living[i];
+        if (!registry.positions.has(entity) || registry.positions.get(entity).x &lt; lavaFromX) continue;
+        Health&amp; health = registry.healths.values()[i];
+        health.hp -= 5;
+        std::cout &lt;&lt; "  lava: " &lt;&lt; registry.names[entity] &lt;&lt; " takes 5 (hp " &lt;&lt; health.hp &lt;&lt; ")\n";
+        if (health.hp &lt;= 0) fallen.push_back(entity);
+    }
+    for (Entity entity : fallen) {                  // deferred, as in 07-02: don't remove while walking the array
+        std::cout &lt;&lt; "  " &lt;&lt; registry.names[entity] &lt;&lt; " is destroyed\n";
+        registry.destroy(entity);
+    }
+}
+
+void printStores(Registry&amp; registry) {
+    std::cout &lt;&lt; "  positions  [";
+    for (std::size_t i = 0; i &lt; registry.positions.owners().size(); ++i) {
+        const Position&amp; p = registry.positions.values()[i];
+        std::cout &lt;&lt; (i ? " " : "") &lt;&lt; registry.names[registry.positions.owners()[i]] &lt;&lt; '(' &lt;&lt; p.x &lt;&lt; ',' &lt;&lt; p.y &lt;&lt; ')';
+    }
+    std::cout &lt;&lt; "]\n  velocities [";
+    for (std::size_t i = 0; i &lt; registry.velocities.owners().size(); ++i)
+        std::cout &lt;&lt; (i ? " " : "") &lt;&lt; registry.names[registry.velocities.owners()[i]];
+    std::cout &lt;&lt; "]\n  healths    [";
+    for (std::size_t i = 0; i &lt; registry.healths.owners().size(); ++i)
+        std::cout &lt;&lt; (i ? " " : "") &lt;&lt; registry.names[registry.healths.owners()[i]] &lt;&lt; ' ' &lt;&lt; registry.healths.values()[i].hp;
+    std::cout &lt;&lt; "]\n";
+}
+
+int main() {
+    Registry registry;
+    const Entity knight = registry.create("knight");
+    registry.positions.add(knight, {0, 0});
+    registry.velocities.add(knight, {2, 0});
+    registry.healths.add(knight, {10});
+    const Entity slime = registry.create("slime");
+    registry.positions.add(slime, {6, 0});
+    registry.velocities.add(slime, {1, 0});
+    registry.healths.add(slime, {5});
+    const Entity tree = registry.create("tree");      // a position only: nothing moves it, nothing hurts it
+    registry.positions.add(tree, {3, 1});
+    const Entity arrow = registry.create("arrow");    // moves, but has no health: lava ignores it
+    registry.positions.add(arrow, {0, 1});
+    registry.velocities.add(arrow, {4, 0});
+
+    std::cout &lt;&lt; "start (lava from x = 8)\n";
+    printStores(registry);
+    for (int tick = 1; tick &lt;= 2; ++tick) {
+        std::cout &lt;&lt; "tick " &lt;&lt; tick &lt;&lt; '\n';
+        movementSystem(registry);
+        lavaSystem(registry, 8);
+        printStores(registry);
+    }
+}</pre>
+<pre data-lang="java">// A tiny entity-component system: an entity is only an id; each kind of component lives in its own packed array;
+// systems are plain functions that walk the arrays. Removing keeps the arrays packed (swap the last one into the hole).
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+
+public final class Main {
+    // A sparse set: values packed densely, plus "where is entity e?" for O(1) lookups.
+    // (In Java the list holds references; a real Java ECS packs plain numbers into primitive arrays.)
+    static final class ComponentStore&lt;T&gt; {
+        private static final int NONE = -1;
+        private final List&lt;T&gt; values = new ArrayList&lt;&gt;();     // packed: values.get(i) belongs to owners.get(i)
+        private final List&lt;Integer&gt; owners = new ArrayList&lt;&gt;();
+        private int[] where = new int[0];                       // indexed by entity id
+
+        // Precondition: !has(entity). One value per entity; a second add would leave an orphan row (EnTT asserts on it).
+        void add(int entity, T value) {
+            if (entity &gt;= where.length) {
+                int oldLength = where.length;
+                where = Arrays.copyOf(where, entity + 1);
+                Arrays.fill(where, oldLength, where.length, NONE);
+            }
+            where[entity] = values.size();
+            owners.add(entity);
+            values.add(value);
+        }
+
+        boolean has(int entity) { return entity &lt; where.length &amp;&amp; where[entity] != NONE; }
+
+        T get(int entity) { return values.get(where[entity]); }
+
+        void remove(int entity) {
+            if (!has(entity)) return;
+            int hole = where[entity];
+            int last = owners.get(owners.size() - 1);
+            values.set(hole, values.get(values.size() - 1));   // the last one fills the hole: the list stays packed
+            owners.set(hole, last);
+            where[last] = hole;
+            values.remove(values.size() - 1);
+            owners.remove(owners.size() - 1);
+            where[entity] = NONE;
+        }
+
+        List&lt;Integer&gt; owners() { return owners; }
+
+        List&lt;T&gt; values() { return values; }
+    }
+
+    static final class Position { int x, y; Position(int x, int y) { this.x = x; this.y = y; } }
+
+    record Velocity(int dx, int dy) {}
+
+    static final class Health { int hp; Health(int hp) { this.hp = hp; } }
+
+    static final class Registry {
+        final List&lt;String&gt; names = new ArrayList&lt;&gt;();          // only for printing
+        final ComponentStore&lt;Position&gt; positions = new ComponentStore&lt;&gt;();
+        final ComponentStore&lt;Velocity&gt; velocities = new ComponentStore&lt;&gt;();
+        final ComponentStore&lt;Health&gt; healths = new ComponentStore&lt;&gt;();
+
+        int create(String name) { names.add(name); return names.size() - 1; }
+
+        void destroy(int entity) { positions.remove(entity); velocities.remove(entity); healths.remove(entity); }
+    }
+
+    // ── systems: each one needs a set of components and ignores every entity that lacks one
+    static void movementSystem(Registry registry) {             // needs Position + Velocity
+        List&lt;Integer&gt; movers = registry.velocities.owners();
+        for (int i = 0; i &lt; movers.size(); i++) {
+            int entity = movers.get(i);
+            if (!registry.positions.has(entity)) continue;
+            Position position = registry.positions.get(entity);
+            Velocity velocity = registry.velocities.values().get(i);
+            position.x += velocity.dx();
+            position.y += velocity.dy();
+        }
+    }
+
+    static void lavaSystem(Registry registry, int lavaFromX) {  // needs Position + Health
+        List&lt;Integer&gt; fallen = new ArrayList&lt;&gt;();
+        List&lt;Integer&gt; living = registry.healths.owners();
+        for (int i = 0; i &lt; living.size(); i++) {
+            int entity = living.get(i);
+            if (!registry.positions.has(entity) || registry.positions.get(entity).x &lt; lavaFromX) continue;
+            Health health = registry.healths.values().get(i);
+            health.hp -= 5;
+            System.out.println("  lava: " + registry.names.get(entity) + " takes 5 (hp " + health.hp + ")");
+            if (health.hp &lt;= 0) fallen.add(entity);
+        }
+        for (int entity : fallen) {                             // deferred, as in 07-02: don't remove while walking the list
+            System.out.println("  " + registry.names.get(entity) + " is destroyed");
+            registry.destroy(entity);
+        }
+    }
+
+    static void printStores(Registry registry) {
+        List&lt;String&gt; parts = new ArrayList&lt;&gt;();
+        for (int i = 0; i &lt; registry.positions.owners().size(); i++) {
+            Position p = registry.positions.values().get(i);
+            parts.add(registry.names.get(registry.positions.owners().get(i)) + "(" + p.x + "," + p.y + ")");
+        }
+        System.out.println("  positions  [" + String.join(" ", parts) + "]");
+        parts.clear();
+        for (int owner : registry.velocities.owners()) parts.add(registry.names.get(owner));
+        System.out.println("  velocities [" + String.join(" ", parts) + "]");
+        parts.clear();
+        for (int i = 0; i &lt; registry.healths.owners().size(); i++)
+            parts.add(registry.names.get(registry.healths.owners().get(i)) + " " + registry.healths.values().get(i).hp);
+        System.out.println("  healths    [" + String.join(" ", parts) + "]");
+    }
+
+    public static void main(String[] args) {
+        Registry registry = new Registry();
+        int knight = registry.create("knight");
+        registry.positions.add(knight, new Position(0, 0));
+        registry.velocities.add(knight, new Velocity(2, 0));
+        registry.healths.add(knight, new Health(10));
+        int slime = registry.create("slime");
+        registry.positions.add(slime, new Position(6, 0));
+        registry.velocities.add(slime, new Velocity(1, 0));
+        registry.healths.add(slime, new Health(5));
+        int tree = registry.create("tree");                     // a position only: nothing moves it, nothing hurts it
+        registry.positions.add(tree, new Position(3, 1));
+        int arrow = registry.create("arrow");                   // moves, but has no health: lava ignores it
+        registry.positions.add(arrow, new Position(0, 1));
+        registry.velocities.add(arrow, new Velocity(4, 0));
+
+        System.out.println("start (lava from x = 8)");
+        printStores(registry);
+        for (int tick = 1; tick &lt;= 2; tick++) {
+            System.out.println("tick " + tick);
+            movementSystem(registry);
+            lavaSystem(registry, 8);
+            printStores(registry);
+        }
+    }
+}</pre>
+<pre data-lang="js">// A tiny entity-component system: an entity is only an id; each kind of component lives in its own packed array;
+// systems are plain functions that walk the arrays. Removing keeps the arrays packed (swap the last one into the hole).
+
+// A sparse set: values packed densely, plus "where is entity e?" for O(1) lookups.
+class ComponentStore {
+  values = [];                                       // packed: values[i] belongs to owners[i]
+  owners = [];
+  #where = [];                                       // indexed by entity id (undefined = none)
+
+  // Precondition: !has(entity). One value per entity; a second add would leave an orphan row (EnTT asserts on it).
+  add(entity, value) {
+    this.#where[entity] = this.values.length;
+    this.owners.push(entity);
+    this.values.push(value);
+  }
+  has(entity) { return this.#where[entity] !== undefined; }
+  get(entity) { return this.values[this.#where[entity]]; }
+
+  remove(entity) {
+    if (!this.has(entity)) return;
+    const hole = this.#where[entity];
+    const last = this.owners.at(-1);
+    this.values[hole] = this.values.at(-1);          // the last one fills the hole: the array stays packed
+    this.owners[hole] = last;
+    this.#where[last] = hole;
+    this.values.pop();
+    this.owners.pop();
+    this.#where[entity] = undefined;
+  }
+}
+
+class Registry {
+  names = [];                                        // only for printing
+  positions = new ComponentStore();
+  velocities = new ComponentStore();
+  healths = new ComponentStore();
+
+  create(name) { this.names.push(name); return this.names.length - 1; }
+  destroy(entity) { this.positions.remove(entity); this.velocities.remove(entity); this.healths.remove(entity); }
+}
+
+// ── systems: each one needs a set of components and ignores every entity that lacks one
+function movementSystem(registry) {                 // needs Position + Velocity
+  registry.velocities.owners.forEach((entity, i) =&gt; {
+    if (!registry.positions.has(entity)) return;
+    const position = registry.positions.get(entity);
+    const velocity = registry.velocities.values[i];
+    position.x += velocity.dx;
+    position.y += velocity.dy;
+  });
+}
+
+function lavaSystem(registry, lavaFromX) {          // needs Position + Health
+  const fallen = [];
+  registry.healths.owners.forEach((entity, i) =&gt; {
+    if (!registry.positions.has(entity) || registry.positions.get(entity).x &lt; lavaFromX) return;
+    const health = registry.healths.values[i];
+    health.hp -= 5;
+    console.log(`  lava: ${registry.names[entity]} takes 5 (hp ${health.hp})`);
+    if (health.hp &lt;= 0) fallen.push(entity);
+  });
+  for (const entity of fallen) {                     // deferred, as in 07-02: don't remove while walking the array
+    console.log(`  ${registry.names[entity]} is destroyed`);
+    registry.destroy(entity);
+  }
+}
+
+function printStores(registry) {
+  const name = (entity) =&gt; registry.names[entity];
+  const { positions, velocities, healths } = registry;
+  console.log(`  positions  [${positions.owners.map((e, i) =&gt; `${name(e)}(${positions.values[i].x},${positions.values[i].y})`).join(" ")}]`);
+  console.log(`  velocities [${velocities.owners.map(name).join(" ")}]`);
+  console.log(`  healths    [${healths.owners.map((e, i) =&gt; `${name(e)} ${healths.values[i].hp}`).join(" ")}]`);
+}
+
+const registry = new Registry();
+const knight = registry.create("knight");
+registry.positions.add(knight, { x: 0, y: 0 });
+registry.velocities.add(knight, { dx: 2, dy: 0 });
+registry.healths.add(knight, { hp: 10 });
+const slime = registry.create("slime");
+registry.positions.add(slime, { x: 6, y: 0 });
+registry.velocities.add(slime, { dx: 1, dy: 0 });
+registry.healths.add(slime, { hp: 5 });
+const tree = registry.create("tree");               // a position only: nothing moves it, nothing hurts it
+registry.positions.add(tree, { x: 3, y: 1 });
+const arrow = registry.create("arrow");             // moves, but has no health: lava ignores it
+registry.positions.add(arrow, { x: 0, y: 1 });
+registry.velocities.add(arrow, { dx: 4, dy: 0 });
+
+console.log("start (lava from x = 8)");
+printStores(registry);
+for (let tick = 1; tick &lt;= 2; tick++) {
+  console.log(`tick ${tick}`);
+  movementSystem(registry);
+  lavaSystem(registry, 8);
+  printStores(registry);
+}</pre>
+</div>
+
+  <h2 id="across-languages"><span class="step">④ Do it</span>🔀 Across languages</h2>
+  <div class="table-scroll">
+    <table class="fields plain stack" style="min-width: 720px">
+      <tr><th></th><th>C++20</th><th>Java 21+</th><th>JavaScript</th></tr>
+      <tr><td>A part's interface</td><td>abstract class with a pure virtual <code>update</code></td><td><code>interface Component</code> (a record can implement it: our <code>Sprite</code>)</td><td>any object with <code>update(owner, world)</code>: duck typing</td></tr>
+      <tr><td>Owning the parts</td><td><code>std::unique_ptr</code> per slot</td><td>references; the GC frees them</td><td>references; the GC frees them</td></tr>
+      <tr><td>Packed component data</td><td><code>std::vector&lt;Position&gt;</code>: the values themselves, contiguous</td><td><code>List&lt;Position&gt;</code> holds references to scattered objects; pack with parallel <code>int[]</code> arrays</td><td>arrays of objects are references too; pack with typed arrays (<code>Int32Array</code>, <code>Float32Array</code>)</td></tr>
+      <tr><td>Libraries</td><td>EnTT; Unreal's Mass</td><td>(several community ECS libraries; none in the JDK)</td><td>(several on npm; none built in)</td></tr>
+    </table>
+  </div>
+  <p class="muted small">So the data-locality benefit is a C++ (and C#-struct) story first. In Java and JavaScript, ECS still gives you the structure (systems over sets of components) but needs primitive or typed arrays to get the packing.</p>
+
+  <h2 id="refactor"><span class="step">④ Do it</span>Refactor: one class → a container of parts</h2>
+  <div id="parts-refactor"></div>
+  <p>The monolith prints the player's first three frames (from <code>examples/07-03/monolith</code>); the component version prints the same positions for the player and the boulder, with the bat added:</p>
+  <pre class="out" data-example="07-03/monolith">frame 1  ...@..O...
+frame 2  ....@O....
+frame 3  ....@O....  player blocked by boulder</pre>
+
+  <h2 id="related"><span class="step">④ Do it</span>Related patterns</h2>
+  <div id="related-compare"></div>
+  <div class="grid">
+    <div class="card"><h4>Favor composition <span class="muted small"><a href="../01-introduction/01-04-program-to-an-interface.html">01-04</a></span></h4><p>The principle this lesson applies at scale: assemble behavior from objects behind interfaces instead of inheriting it.</p></div>
+    <div class="card"><h4>Strategy <span class="muted small"><a href="../05-behavioral/05-09-strategy.html">05-09</a></span></h4><p>Both delegate to a swappable object. A strategy usually holds no state and decides <b>how</b>; a component often holds state and decides <b>what</b> the object is. A stateless component is a strategy.</p></div>
+    <div class="card"><h4>Composite <span class="muted small"><a href="../04-structural/04-03-composite.html">04-03</a></span></h4><p>Same word, different idea: the book's Component is the shared interface of a tree. Unreal's scene components do form a tree (attachment), so both meanings meet there.</p></div>
+    <div class="card"><h4>Mediator <span class="muted small"><a href="../05-behavioral/05-05-mediator.html">05-05</a></span></h4><p>A container that passes messages between its parts so they don't know each other.</p></div>
+    <div class="card"><h4>Update Method and Object Pool <span class="muted small"><a href="07-02-update-method.html">07-02</a> · <a href="07-04-object-pool.html">07-04</a></span></h4><p>Each part gets its own update; component arrays need fast add and remove, which a pool's free list gives.</p></div>
+  </div>
+
+  <!-- ═══════════════════════════════ one picture -->
+  <h2 id="one-picture">One picture</h2>
+  <div id="one-picture-figure"></div>
+
+  <div class="recap">
+    <h2>Recap</h2>
+    <ul>
+      <li><b>Component</b> = one object spanning several domains, with each domain's code in its own part, so the domains stay decoupled.</li>
+      <li><b>Recipes, not subclasses:</b> player, boulder and bat are different sets of the same kinds of parts; a part can be swapped while the game runs.</li>
+      <li><b>Parts talk</b> through shared state (simple, order-dependent), direct references (fast, coupled) or messages (decoupled, harder to follow).</li>
+      <li><b>ECS:</b> entities are ids; each component type is a packed array (a sparse set); systems process every entity with a given set of components.</li>
+      <li><b>Data locality:</b> packed hot data beat scattered objects by about 12× in our measurement; profile before you restructure.</li>
+      <li><b>Unreal:</b> actors are containers of <code>UActorComponent</code>s (scene and primitive components add a transform and geometry); Mass is its ECS-style framework.</li>
+    </ul>
+  </div>
+
+  <div class="callout">
+    <strong>🧪 Lab: <code>labs/07-03_component_ecs/</code></strong>
+    You write a packed component store in C++20 (<code>add</code>, <code>has</code>, <code>remove</code> that keeps the array packed), the registry's <code>destroy</code>, and a movement system over "Position and Velocity".
+    Break it → fix it: forget to re-point the moved entity after a removal, and watch it read someone else's data only once its old slot is reused.
+    Finished Java and JavaScript versions sit next to yours. Check it with <code>node tools/check-code.mjs labs --only 07-03</code>: ⏳ until done, ✓ when right.
+    <p class="muted small lab-private">The labs and the runnable example projects are part of the private course repo and aren't included on this site. Every example's code is on the page.</p>
+  </div>
+
+  <div class="callout book">
+    <strong>Sources: beyond the book</strong>
+    <i>Design Patterns</i> has no game Component pattern; this lesson builds on its principle "favor object composition over class inheritance" (lesson 01-04) and retells the sources below in our own words, with our own examples and code.
+    Added here: the three recipes (player, rolling boulder, bat; Nystrom's chapter uses other objects) and the ghost-power swap, the mini ECS with a sparse set, the data-locality measurement, the quiz and the lab.
+    <p class="small"><b>Sources.</b> Robert Nystrom, <i>Game Programming Patterns</i> (2014), chapters <a href="https://gameprogrammingpatterns.com/component.html">"Component"</a> and <a href="https://gameprogrammingpatterns.com/data-locality.html">"Data Locality"</a> (read 2026-12-14) ·
+      Epic Games, <a href="https://dev.epicgames.com/documentation/en-us/unreal-engine/components-in-unreal-engine">Components</a>, <a href="https://dev.epicgames.com/documentation/unreal-engine/overview-of-mass-entity-in-unreal-engine">Mass Entity: basic concepts</a> (via Epic's search results), <a href="https://dev.epicgames.com/documentation/en-us/unreal-engine/actor-ticking-in-unreal-engine">Actor Ticking</a> ·
+      <a href="https://github.com/skypjack/entt">EnTT</a> (README) ·
+      cppreference, <a href="https://en.cppreference.com/w/cpp/container/vector">std::vector</a> ·
+      MDN, <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/TypedArray">TypedArray</a>.</p>
+  </div>
+  <div class="next-prev">
+    <a href="07-02-update-method.html"><small>◀ Back</small>07-02 · Update Method and lifecycle hooks</a>
+    <a class="next" href="07-04-object-pool.html"><small>Next ▶</small>07-04 · Object Pool</a>
+  </div>
+</main>
+
+<script src="../../assets/lab.js"></script>
+<script src="07-03-picture.js"></script>
+<script>
+  GofLab.markCurrentNav();
+  const { $ } = GofLab;
+
+  /* ── ① the problem: one class with three domains, or a tree that can't hold the combinations ── */
+  GofLab.infographic($("problem-picture"), {
+    id: "problem-picture", title: "The problem: every kind is a different mix of the same parts", sub: "one class mixes three domains · a class tree gives every class only one place",
+    label: "Left: a Player class whose one update does input, physics and graphics. Right: a tree with GameObject on top and the branches Collider and Drawable; a Boulder needs both branches at once",
+    items: [
+      { id: "player", icon: "person", label: "Player", sub: "one update(), three jobs", tone: "fail", x: 0, y: 1, compact: { x: 0, y: 1 } },
+      { id: "in", label: "input", sub: "read the keys", tone: "plumbing", x: 1, y: 0, compact: { x: 1, y: 0 } },
+      { id: "ph", label: "physics", sub: "blocked by the boulder?", tone: "plumbing", x: 1, y: 1, compact: { x: 1, y: 1 } },
+      { id: "gr", label: "graphics", sub: "draw @", tone: "plumbing", x: 1, y: 2, compact: { x: 1, y: 2 } },
+      { id: "go", label: "GameObject", tone: "abstract", x: 2.9, y: 0, compact: { x: 0.5, y: 3.2 } },
+      { id: "col", label: "Collider", sub: "physics", tone: "abstract", x: 2.4, y: 1, compact: { x: 0, y: 4.2 } },
+      { id: "dr", label: "Drawable", sub: "graphics", tone: "abstract", x: 3.4, y: 1, compact: { x: 1, y: 4.2 } },
+      { id: "boulder", icon: "box", label: "Boulder", sub: "needs both", tone: "fail", x: 2.9, y: 2, compact: { x: 0.5, y: 5.2 } },
+    ],
+    frames: [
+      { id: "mono", label: "One class", tone: "plumbing", items: ["player", "in", "ph", "gr"] },
+      { id: "tree", label: "An inheritance tree", tone: "plumbing", items: ["go", "col", "dr", "boulder"] },
+    ],
+    arrows: [
+      { from: "player", to: "in", n: 1, route: "fan", tone: "fail", note: "<b>Domains tangled.</b> <code>Player::update</code> reads the keys, checks for the boulder, moves and draws: three domains in one function (<code>examples/07-03/monolith</code>)." },
+      { from: "player", to: "ph", n: 1, route: "fan", tone: "fail" },
+      { from: "player", to: "gr", n: 1, route: "fan", tone: "fail" },
+      { from: "col", to: "go", n: 2, bend: "vh", tone: "plumbing", note: "<b>A tree of kinds.</b> Put the shared code in base classes: one branch for things that collide, one for things that are drawn." },
+      { from: "dr", to: "go", n: 2, bend: "vh", tone: "plumbing" },
+      { from: "boulder", to: "col", n: 3, bend: "vh", style: "blocked", note: "<b>The boulder needs two branches.</b> It collides <b>and</b> is drawn, and rolls without keys. A bat moves and is drawn but collides with nothing, the player needs keys too: mixes, not branches." },
+      { from: "boulder", to: "dr", n: 3, bend: "vh", style: "blocked" },
+    ],
+    steps: [
+      { title: "One class mixes three domains", text: "Whoever edits the drawing code reads past the physics code, and a change to one can break the other.", highlight: ["mono", 1] },
+      { title: "The boulder wants two of the three", text: "Physics and graphics, but its own input (it rolls). Copy the lines and “move” exists twice; with the bat, three times.", highlight: ["ph", "gr", "boulder"] },
+      { title: "A tree gives each class one place", text: "<code>Boulder</code> under <code>Collider</code> <b>and</b> under <code>Drawable</code> is a diamond. And a class can't change its parent while the game runs.", highlight: ["tree", 2, 3] },
+      { title: "The whole problem", text: "Each kind of object is a different combination of the same few parts. Neither one big class nor a tree can say that." },
+    ],
+  });
+
+  /* ── ① the solution: three sockets and a tray of parts. The recipes are examples/07-03/components ── */
+  GofLab.infographic($("solution-picture"), {
+    id: "solution-picture", title: "The solution: a container with three sockets, and a tray of parts", sub: "every kind of object is a recipe · parts from <code>examples/07-03/components</code>",
+    label: "A GameObject with an input, a physics and a graphics socket and a little shared state; input parts ScriptedKeys, Roll and Flutter, physics parts SolidBody and GhostBody, graphics part Sprite",
+    items: [
+      { id: "sIn", label: "input", sub: "sets vx", tone: "abstract", x: 0, y: 0, compact: { x: 0, y: 0.5 } },
+      { id: "sPh", label: "physics", sub: "moves x", tone: "abstract", x: 0, y: 1, compact: { x: 0, y: 3.4 } },
+      { id: "sGr", label: "graphics", sub: "draws at x", tone: "abstract", x: 0, y: 2, compact: { x: 0, y: 5.8 } },
+      { id: "state", label: "Shared state", sub: "x, vx, solid", tone: "state", x: 0, y: 3, compact: { x: 0, y: 6.8 } },
+      { id: "keys", label: "ScriptedKeys", sub: "vx from a key script", tone: "concrete", x: 1.4, y: 0, compact: { x: 1, y: 0 } },
+      { id: "roll", label: "Roll", sub: "vx = -1, always", tone: "concrete", x: 2.4, y: 0, compact: { x: 1, y: 1 } },
+      { id: "flutter", label: "Flutter", sub: "+1, +1, -1, again", tone: "concrete", x: 3.4, y: 0, compact: { x: 1, y: 2 } },
+      { id: "solid", label: "SolidBody", sub: "moves, blocks others", tone: "concrete", x: 1.4, y: 1, compact: { x: 1, y: 3.4 } },
+      { id: "ghost", label: "GhostBody", sub: "moves through everything", tone: "concrete", x: 2.4, y: 1, compact: { x: 1, y: 4.4 } },
+      { id: "sprite", label: "Sprite", sub: "draws one glyph", tone: "concrete", x: 1.4, y: 2, compact: { x: 1, y: 5.8 } },
+    ],
+    frames: [
+      { id: "obj", label: "GameObject", tone: "instance", items: ["sIn", "sPh", "sGr", "state"] },
+      { id: "pIn", label: "Input parts", tone: "concrete", items: ["keys", "roll", "flutter"] },
+      { id: "pPh", label: "Physics parts", tone: "concrete", items: ["solid", "ghost"] },
+      { id: "pGr", label: "Graphics part", tone: "concrete", items: ["sprite"] },
+    ],
+    arrows: [
+      { from: "pIn", to: "sIn", n: 1, tone: "creation", note: "<b>One part per socket, or none.</b> A recipe (a factory function) picks the parts: <code>makePlayer()</code>, <code>makeBoulder()</code>, <code>makeBat()</code>." },
+      { from: "pPh", to: "sPh", n: 1, tone: "creation" },
+      { from: "pGr", to: "sGr", n: 1, tone: "creation" },
+    ],
+    steps: [
+      { title: "player = ScriptedKeys + SolidBody + Sprite('@')", text: "All three sockets filled. The keys part writes <code>vx</code>, the body moves <code>x</code>, the sprite draws at <code>x</code>.", highlight: ["obj", "keys", "solid", "sprite", 1] },
+      { title: "boulder = Roll + SolidBody + Sprite('O')", text: "The same body and sprite as the player; only the input differs. <code>Roll</code> writes <code>vx = -1</code> every frame, no keys involved.", highlight: ["obj", "roll", "solid", "sprite"] },
+      { title: "bat = Flutter + GhostBody + Sprite('^')", text: "Another input, another body: two cells forward, one back, and it neither blocks nor is blocked. A socket could also stay empty: an empty socket simply does nothing.", highlight: ["obj", "flutter", "ghost", "sprite"] },
+      { title: "Ghost power: one part swapped while the game runs", text: "The player's <code>SolidBody</code> is replaced by a <code>GhostBody</code>, the bat's kind of body. Nothing else changes, and the player and the boulder pass through each other.", highlight: ["sPh", "solid", "ghost"] },
+      { title: "The whole solution", text: "Six parts, three sockets, three kinds of object and no class tree. Parts talk through the shared state, not to each other." },
+    ],
+  });
+
+  /* ── ① analogy: a modular backpack ── */
+  GofLab.infographic($("analogy-picture"), {
+    id: "analogy-picture", title: "Real-world analogy: a modular backpack", sub: "the backpack carries · each module does one job",
+    label: "A backpack with loops and four clip-on modules: a bottle holder, a rain cover, a solar panel and a first-aid pouch; different trips use different sets, and the cover is swapped for the panel mid-trip",
+    items: [
+      { id: "pack", icon: "gift", label: "Backpack", sub: "a frame with loops", tone: "instance", x: 0, y: 1.5, compact: { x: 0, y: 1.5 } },
+      { id: "bottle", label: "Bottle holder", sub: "carries water", tone: "concrete", x: 1.5, y: 0, compact: { x: 1, y: 0 } },
+      { id: "cover", icon: "cloud", label: "Rain cover", sub: "keeps it dry", tone: "concrete", x: 1.5, y: 1, compact: { x: 1, y: 1 } },
+      { id: "panel", icon: "bolt", label: "Solar panel", sub: "charges a phone", tone: "concrete", x: 1.5, y: 2, compact: { x: 1, y: 2 } },
+      { id: "pouch", icon: "shield", label: "First-aid pouch", sub: "for emergencies", tone: "concrete", x: 1.5, y: 3, compact: { x: 1, y: 3 } },
+    ],
+    arrows: [
+      { from: "pack", to: "bottle", n: 1, route: "fan", note: "<b>Clip on what this trip needs.</b> The backpack only carries the modules and gives them a common place to hang." },
+      { from: "pack", to: "cover", n: 1, route: "fan" }, { from: "pack", to: "panel", n: 1, route: "fan" }, { from: "pack", to: "pouch", n: 1, route: "fan" },
+      { from: "cover", to: "panel", n: 2, both: true, tone: "message", note: "<b>Swap a module, not the backpack.</b> The sun comes out: the cover comes off, the panel goes on the same loop." },
+    ],
+    steps: [
+      { title: "The backpack is a frame with loops", text: "It does no job of its own. It is the container.", highlight: ["pack"] },
+      { title: "A day hike: the bottle only", text: "One module, three empty loops: an object may leave sockets empty.", highlight: ["pack", "bottle"] },
+      { title: "A rainy week: bottle + cover + pouch", text: "Another trip, another set. Like the player: most sockets filled.", highlight: ["pack", "bottle", "cover", "pouch"] },
+      { title: "The sun comes out: swap the cover for the panel", text: "A change in the middle of the trip, without a new backpack.", highlight: ["pack", "cover", "panel", 2] },
+      { title: "The whole backpack", text: "Nobody manufactures a model for every combination. Four modules give sixteen backpacks." },
+    ],
+  });
+
+  /* ── ① the structure (our diagram): examples/07-03/components ── */
+  GofLab.classDiagram($("structure-diagram"), {
+    id: "structure", label: "World owns GameObjects; a GameObject owns up to three Components and the state they share; ScriptedKeys, Roll, Flutter, SolidBody, GhostBody and Sprite implement Component; a recipe function creates a GameObject",
+    classes: [
+      { id: "Recipe", name: "makePlayer()", stereotype: "function, ours", kind: "creation", role: "<b>A recipe.</b> A factory function that decides which parts an object gets: <code>makePlayer()</code>, <code>makeBoulder()</code>, <code>makeBat()</code>." },
+      { id: "World", name: "World", kind: "client", role: "<b>The world.</b> Owns the objects; each frame it updates all of them, then renders all of them. Parts ask it questions (<code>solidAt</code>).",
+        methods: ["frame(number)", "solidAt(x, except)", "note(text)"] },
+      { id: "GameObject", name: "GameObject", kind: "instance", role: "<b>The container.</b> Holds up to three parts and the little state they share. Forwards <code>update</code> to input, then physics; <code>render</code> to graphics.",
+        fields: ["x: int", "vx: int", "solid: bool"], methods: ["update(world)", "render(world)", "setInput(part)", "setPhysics(part)", "setGraphics(part)"] },
+      { id: "Component", name: "Component", abstract: true, kind: "abstract", role: "<b>A part's contract.</b> One update over its owner.", methods: [{ sig: "update(owner, world)", abstract: true }] },
+      { id: "ScriptedKeys", name: "ScriptedKeys", role: "Input: one key per frame from a script; writes <code>owner.vx</code>." },
+      { id: "Roll", name: "Roll", role: "Input for a boulder: <code>vx = -1</code>, always." },
+      { id: "Flutter", name: "Flutter", role: "Input for a bat: two cells forward, one back; counts its steps." },
+      { id: "SolidBody", name: "SolidBody", role: "Physics: moves the owner unless another solid object is in the way." },
+      { id: "GhostBody", name: "GhostBody", role: "Physics: moves through everything, blocks nothing." },
+      { id: "Sprite", name: "Sprite", role: "Graphics: draws one glyph at <code>owner.x</code>." },
+    ],
+    relations: [
+      { from: "World", to: "GameObject", type: "composes", label: "objects", many: true },
+      { from: "GameObject", to: "Component", type: "composes", label: "parts", many: "0..3" },
+      { from: "Recipe", to: "GameObject", type: "creates" },
+      { from: "ScriptedKeys", to: "Component", type: "inherits" },
+      { from: "Roll", to: "Component", type: "inherits" },
+      { from: "Flutter", to: "Component", type: "inherits" },
+      { from: "SolidBody", to: "Component", type: "inherits" },
+      { from: "GhostBody", to: "Component", type: "inherits" },
+      { from: "Sprite", to: "Component", type: "inherits" },
+    ],
+    layout: { rows: [["World", "GameObject", "Component"], ["Recipe", null, null], ["ScriptedKeys", "Roll", "Flutter", "SolidBody", "GhostBody", "Sprite"]], gapX: 12 },
+    compact: [["World"], ["Recipe", "GameObject"], ["Component"], ["ScriptedKeys", "Roll"], ["Flutter", "SolidBody"], ["GhostBody", "Sprite"]],
+    callouts: [{ on: "GameObject", n: 1 }, { on: "Component", n: 2 }, { on: "SolidBody", n: 3 }, { on: "Recipe", n: 4 }, { on: "GameObject.x", n: 5 }],
+    steps: [
+      { title: "The world", text: "It owns the objects and runs the frame: update everyone, then render everyone.", highlight: ["World", "GameObject"], relations: [0] },
+      { title: "The container", text: "<code>GameObject</code> has three sockets and forwards to whatever is plugged in. A missing part does nothing.", highlight: ["GameObject"] },
+      { title: "The part's contract", text: "<code>update(owner, world)</code>: a part gets its owner, so it can read and write the shared state. The filled diamond: the object owns its parts (<code>unique_ptr</code>).", highlight: ["GameObject", "Component"] },
+      { title: "The concrete parts", text: "Three for input, two for physics, one for graphics. Each knows one domain.", highlight: ["Component", "ScriptedKeys", "Roll", "Flutter", "SolidBody", "GhostBody", "Sprite"] },
+      { title: "The shared state", text: "<code>x</code>, <code>vx</code>, <code>solid</code>: the input part writes <code>vx</code>, the physics part reads it and writes <code>x</code>, the graphics part reads <code>x</code>.", highlight: ["GameObject", "GameObject.x", "GameObject.vx", "GameObject.solid"] },
+      { title: "The recipes", text: "A plain function builds each kind: create the object, plug in the parts (Factory Method, <a href=\"../03-creational/03-03-factory-method.html\">03-03</a>, without a class).", highlight: ["Recipe", "GameObject", "GameObject.setInput", "GameObject.setPhysics", "GameObject.setGraphics"] },
+      { title: "The whole structure", text: "A new kind of object is a new recipe. A new behavior is a new part." },
+    ],
+  });
+
+  /* ── ① collaborations: frame 3 of examples/07-03/components (the player is blocked by the boulder) ── */
+  GofLab.lanes($("frame-lanes"), {
+    id: "frame-lanes", title: "Collaborations: frame 3, part by part", sub: "the player stands at cell 4, the boulder at cell 5 · <code>examples/07-03/components</code>",
+    label: "The world updates the player; the player updates its keys part, which writes vx = 1, then its body, which asks the world what is at cell 5, gets the boulder and does not move; then the world renders and the sprite draws @ at cell 4",
+    lanes: [
+      { id: "world", label: "world", sub: ": World", kind: "client", icon: "list" },
+      { id: "player", label: "player", sub: ": GameObject", kind: "object", icon: "person" },
+      { id: "keys", label: "keys", sub: ": ScriptedKeys", kind: "concrete", icon: "key" },
+      { id: "body", label: "body", sub: ": SolidBody", kind: "concrete", icon: "shield" },
+      { id: "sprite", label: "sprite", sub: ": Sprite", kind: "concrete", icon: "picture" },
+    ],
+    messages: [
+      { from: "world", to: "player", label: "update(world)", text: "The world's first pass: every object updates. The player forwards to its parts, in a fixed order." },
+      { from: "player", to: "keys", label: "update(owner, …)", note: "vx = 1", text: "<b>Input.</b> The next key in the script is <code>R</code>: the part writes <code>owner.vx = 1</code> into the shared state and returns." },
+      { from: "player", to: "body", label: "update(owner, …)", text: "<b>Physics.</b> The body reads <code>vx</code>, which the keys part just wrote. The two parts never call each other." },
+      { from: "body", to: "world", label: "solidAt(5)", text: "Before moving to cell 4 + 1 it asks the world: is something solid there?" },
+      { from: "world", to: "body", kind: "return", label: "boulder", text: "The boulder stands on cell 5 (it was blocked by the player a moment earlier in this pass). The body adds the note <code>player blocked by boulder</code> and returns without moving: <code>x</code> stays 4." },
+      { from: "world", to: "player", label: "render(world)", text: "The world's second pass: every object renders, after all updates." },
+      { from: "player", to: "sprite", label: "update(owner, …)", text: "<b>Graphics.</b> The sprite is a <code>Component</code> like the others; the object calls it from <code>render</code>." },
+      { from: "sprite", to: "world", label: "draw(4, '@')", text: "It reads <code>owner.x</code> and draws its glyph. The world prints <code>frame 3  .^..@O....  boulder blocked by player  player blocked by boulder</code>." },
+    ],
+    doneTitle: "The whole frame",
+    done: "Input ②, physics ③–⑤, graphics ⑦ ⑧. The parts talk through the owner's state (<code>vx</code>, <code>x</code>), not to each other.",
+  });
+
+  /* ── ① ECS, step by step: a small sparse-set simulation that replays examples/07-03/mini-ecs (same entities, same order of calls) ── */
+  const ECS_NAMES = ["knight", "slime", "tree", "arrow"];
+  const ECS_STAGES = ["start", "move1", "lava1", "sweep1", "move2", "lava2", "sweep2", "where"];
+  /* S.lava = where the lava starts, S.bug = 1: remove() forgets where[last] = hole, S.shift = 1: erase and shift instead of swap,
+     S.treeV = 1: the tree gets a velocity. Returns one snapshot per stage (the last stage shows the last snapshot + the where index). */
+  const ecsRun = (S) => {
+    const store = () => ({ owners: [], values: [], where: {} });
+    const R = { positions: store(), velocities: store(), healths: store() };
+    const add = (st, e, v) => { st.where[e] = st.values.length; st.owners.push(e); st.values.push(v); };
+    const has = (st, e) => st.where[e] !== undefined;
+    let moved = [];
+    const remove = (key, e) => {
+      const st = R[key]; if (!has(st, e)) return;
+      const hole = st.where[e], lastAt = st.values.length - 1, last = st.owners[lastAt];
+      if (S.shift) { st.values.splice(hole, 1); st.owners.splice(hole, 1); for (let i = hole; i < st.owners.length; i++) { st.where[st.owners[i]] = i; moved.push(`${key}:${i}`); } }
+      else { st.values[hole] = st.values[lastAt]; st.owners[hole] = last; if (!S.bug) st.where[last] = hole; st.values.pop(); st.owners.pop(); if (last !== e) moved.push(`${key}:${hole}`); }
+      delete st.where[e];
+    };
+    const [knight, slime, tree, arrow] = [0, 1, 2, 3];
+    add(R.positions, knight, [0, 0]); add(R.velocities, knight, [2, 0]); add(R.healths, knight, 10);
+    add(R.positions, slime, [6, 0]); add(R.velocities, slime, [1, 0]); add(R.healths, slime, 5);
+    add(R.positions, tree, [3, 1]); if (S.treeV) add(R.velocities, tree, [1, 0]);
+    add(R.positions, arrow, [0, 1]); add(R.velocities, arrow, [4, 0]);
+    const snaps = [];
+    const snap = (extra) => snaps.push({ hit: [], bad: [], moved: [], text: "", ...extra,
+      stores: Object.fromEntries(Object.entries(R).map(([key, st]) => [key, { owners: [...st.owners], values: st.values.map((v) => (Array.isArray(v) ? [...v] : v)), where: { ...st.where } }])) });
+    snap({ text: "Four entities are four ids: 0 knight, 1 slime, 2 tree, 3 arrow. No objects, only rows." });
+    for (let tick = 1; tick <= 2; tick++) {
+      const hit = [], visited = [];
+      R.velocities.owners.forEach((e, i) => { if (!has(R.positions, e)) return; const at = R.positions.where[e], p = R.positions.values[at], v = R.velocities.values[i];
+        if (!p) return; p[0] += v[0]; p[1] += v[1]; hit.push(`positions:${at}`, `velocities:${i}`); visited.push(ECS_NAMES[e]); });
+      const skipped = R.positions.owners.filter((e) => !has(R.velocities, e)).map((e) => ECS_NAMES[e]);
+      snap({ hit, visited, skipped, text: `<b>movementSystem</b> (needs Position + Velocity), tick ${tick}: moves ${visited.join(", ")}${skipped.length ? ` · never visits ${skipped.join(", ")}` : ""}.` });
+      const fallen = [], log = [], hurt = [], dead = [];
+      R.healths.owners.forEach((e, i) => { if (!has(R.positions, e)) return; const p = R.positions.values[R.positions.where[e]]; if (!p || p[0] < S.lava) return;
+        R.healths.values[i] -= 5; hurt.push(`healths:${i}`); log.push(`${ECS_NAMES[e]} takes 5 (hp ${R.healths.values[i]})`); if (R.healths.values[i] <= 0) { fallen.push(e); dead.push(`healths:${i}`); } });
+      snap({ hit: hurt, bad: dead, log, text: `<b>lavaSystem</b> (needs Position + Health, lava from x = ${S.lava}), tick ${tick}: ${log.length ? log.join("; ") : "nobody with health stands in the lava"}.` });
+      moved = [];
+      fallen.forEach((e) => { remove("positions", e); remove("velocities", e); remove("healths", e); });
+      snap({ moved: [...moved], destroyed: fallen.map((e) => ECS_NAMES[e]), text: fallen.length
+        ? `<b>destroy ${fallen.map((e) => ECS_NAMES[e]).join(", ")}</b>, after the walk: ${S.shift ? "everything behind it shifts one slot left" : "in each array the last entry fills the hole"} (${moved.length} value${moved.length === 1 ? "" : "s"} moved).`
+        : `Tick ${tick}: nothing to destroy.` });
+    }
+    return snaps;
+  };
+  const ecsCell = (key, st, i) => key === "positions" ? `<b>${ECS_NAMES[st.owners[i]]}</b>(${st.values[i].join(",")})` : key === "healths" ? `<b>${ECS_NAMES[st.owners[i]]}</b> ${st.values[i]}` : `<b>${ECS_NAMES[st.owners[i]]}</b>`;
+  const ecsLine = (key, st) => `[${st.owners.map((e, i) => ecsCell(key, st, i).replace(/<\/?b>/g, "")).join(" ")}]`;
+  const ecsDangling = (st) => Object.keys(st.where).filter((e) => st.owners[st.where[e]] !== Number(e));
+  GofLab.explain($("ecs-picture"), {
+    says: "An entity is only an id. Its data are rows in packed arrays, one array per kind of component; a system walks the arrays it needs.",
+    readAloud: [
+      [{ say: "the movement system", key: "system" }, "visits every entity that has", { say: "a position", key: "pos" }, "and", { say: "a velocity", key: "vel" }, "and adds one to the other"],
+      [{ say: "to remove an entity", key: "remove" }, "the last value moves into its slot, and", { say: "the where index", key: "where" }, "of that last entity is set to the slot"],
+    ],
+    parts: [
+      { key: "system", means: "behavior lives in a function over arrays, not in the entities", fig: "sys" },
+      { key: "pos", means: "one packed array of positions, each with its owner's id", fig: "positions" },
+      { key: "vel", means: "one packed array of velocities: only three of the four entities have one", fig: "velocities" },
+      { key: "remove", means: "swap the last one into the hole, then pop: the array never has a gap", fig: "positions velocities healths" },
+      { key: "where", means: "per array: entity id → slot, so has, get and remove are O(1). Together with the packed values this is a sparse set", fig: "where" },
+    ],
+    figureTitle: "Two ticks of the tiny ECS",
+    figure: { kind: "html", label: "Three packed arrays, positions, velocities and healths, after each system has run, and the where index of the positions array", digits: 0,
+      data: () => ({ lava: 8, bug: 0, shift: 0, treeV: 0 }),
+      stages: ECS_STAGES,
+      render: (S, shown) => {
+        const snaps = ecsRun(S), s = snaps[Math.min(Math.max(shown, 1), snaps.length) - 1];
+        const row = (key) => { const st = s.stores[key];
+          return `<div class="ecs-row" data-fig="${key}"><span class="ecs-name">${key}</span><span class="ecs-cells">${st.owners.map((e, i) => { const id = `${key}:${i}`;
+            return `<span class="ecs-cell${s.bad.includes(id) ? " bad" : s.moved.includes(id) ? " moved" : s.hit.includes(id) ? " hit" : ""}">${ecsCell(key, st, i)}</span>`; }).join("") || `<span class="muted">empty</span>`}</span></div>`; };
+        let html = `<div class="ecs-sys" data-fig="sys">${shown >= ECS_STAGES.length ? "<b>where</b> for the positions array: entity → slot. It is how <code>get(entity)</code> finds a value without searching." : s.text}</div>` + row("positions") + row("velocities") + row("healths");
+        if (shown >= ECS_STAGES.length) { const st = s.stores.positions, bad = ecsDangling(st);
+          html += `<div class="ecs-row" data-fig="where"><span class="ecs-name">where</span><span class="ecs-cells">${ECS_NAMES.map((name, e) => st.where[e] === undefined ? `<span class="ecs-cell gone"><b>${name}</b> → none</span>`
+            : `<span class="ecs-cell${bad.includes(String(e)) ? " bad" : ""}"><b>${name}</b> → slot ${st.where[e]}${bad.includes(String(e)) ? (st.where[e] >= st.owners.length ? " (popped!)" : " (not its own!)") : ""}</span>`).join("")}</span></div>`; }
+        return html + `<div class="ecs-key"><span class="ecs-cell hit">visited by the system</span> <span class="ecs-cell moved">moved by a remove</span> <span class="ecs-cell bad">what breaks</span></div>`;
+      },
+      values: (S, base) => {
+        const of = (T) => { const snaps = ecsRun(T), end = snaps[snaps.length - 1].stores, sweeps = [snaps[3], snaps[6]];
+          return { p1: ecsLine("positions", snaps[3].stores.positions), p2: ecsLine("positions", end.positions), v2: ecsLine("velocities", end.velocities), h2: ecsLine("healths", end.healths),
+            pm1: ecsLine("positions", snaps[1].stores.positions), visited: snaps[1].visited.join(", "), skipped: snaps[1].skipped.length ? `it never looks at ${snaps[1].skipped.join(", ")}` : "no entity with a position is left out",
+            lava1: snaps[2].log.join("; ") || "nobody is hurt", lava2: snaps[5].log.join("; ") || "nobody is hurt",
+            destroyed: sweeps.flatMap((s) => s.destroyed).join(", ") || "nobody", movedCount: sweeps.reduce((n, s) => n + s.moved.length, 0), dangling: ecsDangling(end.positions).length + ecsDangling(end.velocities).length,
+            whereLine: ECS_NAMES.map((name, e) => `${name} → ${end.positions.where[e] === undefined ? "none" : end.positions.where[e]}`).join(", ") }; };
+        const now = of(S), was = of(base || S);
+        return { ...now, p2Was: was.p2, movedWas: was.movedCount };
+      },
+      results: (S, base) => {
+        const of = (T) => { const snaps = ecsRun(T), end = snaps[snaps.length - 1].stores; return [snaps[3].moved.length + snaps[6].moved.length, ecsDangling(end.positions).length + ecsDangling(end.velocities).length, snaps[1].visited.length]; };
+        const now = of(S), was = base ? of(base) : null;
+        const out = [{ label: "values moved by the destroy", kind: "message", value: now[0] }, { label: "where entries that point wrong", kind: now[1] ? "fail" : "concrete", value: now[1] }, { label: "entities the movement system visits", kind: "client", value: now[2] }];
+        if (was) out.forEach((r, i) => { r.before = was[i]; });
+        return out;
+      } },
+    steps: [
+      { title: "The arrays at the start", html: "Positions with positions, velocities with velocities, healths with healths. The tree has only a position; the arrow has no health.", stage: "start" },
+      { title: "Tick 1: the movement system", html: "It walks the velocities array and visits <b>{visited}</b>; {skipped}. Positions: <code>{pm1}</code>. Then the lava system: {lava1}.", stage: "move1" },
+      { title: "Tick 2: movement, then lava", html: "The lava system walks the healths array and checks each owner's position: <b>{lava2}</b>. The arrow may stand in the lava too: without a Health row the system never sees it.", stage: "lava2" },
+      { title: "Destroy: the arrays stay packed", html: "Destroyed: <b>{destroyed}</b>. Its row leaves all three arrays; {movedCount} value(s) moved to close the gaps. Positions: <code>{p2}</code>, velocities <code>{v2}</code>, healths <code>{h2}</code>.", stage: "sweep2" },
+      { title: "The where index", html: "For positions: {whereLine}. A destroyed entity maps to nothing; an entity whose value moved must get its new slot.", stage: "where" },
+    ],
+    start: "last",
+    whatIf: [
+      { label: "Bug: forget where[last] = hole", set: { bug: 1 }, step: 4,
+        html: "The arrays look right, but the index is not: {whereLine}. The arrow's value moved to slot 1 and <code>where</code> still says 3, a slot that was popped. The next <code>get(arrow)</code> reads past the end: <b>{dangling}</b> entries point wrong (positions and velocities)." },
+      { label: "Erase and shift instead of swap", set: { shift: 1 }, step: 3,
+        html: "The order is kept (<code>{p2}</code> instead of <code>{p2Was}</code>), but every value behind the hole moves: <b>{movedCount}</b> here instead of {movedWas}, and with a million entities up to a million." },
+      { label: "Give the tree a velocity", set: { treeV: 1 }, step: 1,
+        html: "One more row in the velocities array, and the movement system visits <b>{visited}</b>: the tree walks. No class changed; an entity is what its rows say. Positions after tick 1: <code>{pm1}</code>." },
+      { label: "Lava from x = 4", set: { lava: 4 }, step: 2,
+        html: "Tick 1: {lava1}, so the slime is destroyed one tick earlier. Tick 2: <b>{lava2}</b>. The arrow stands at x = 8 and is still ignored. Positions at the end: <code>{p2}</code>." },
+    ],
+    whatIfReset: "Back to the example's run",
+    why: ["A system touches only the arrays it needs, in memory order: that is what the CPU's cache is good at (<a href=\"#data-locality\">data locality</a>).",
+      "Swap-and-pop removes in O(1) and leaves no holes; the price is that the order inside an array changes."],
+  });
+
+  /* ── ④ refactor: before = examples/07-03/monolith, after = examples/07-03/components (both C++, verbatim) ── */
+  GofLab.refactor($("parts-refactor"), {
+    id: "parts-refactor", lang: "cpp",
+    before: { title: "One update, three domains", code: `
+      class Player {
+      public:
+          void update(int boulderX, std::string& strip) {
+              const char key = next_ < keys_.size() ? keys_[next_++] : '.';   // input
+              const int vx = key == 'R' ? 1 : key == 'L' ? -1 : 0;
+              if (vx != 0 && x_ + vx == boulderX) blocked_ = true;              // physics
+              else { x_ += vx; blocked_ = false; }
+              strip[static_cast<std::size_t>(x_)] = '@';                      // graphics
+          }
+          bool blocked() const { return blocked_; }` },
+    after: { title: "The player is a recipe of three parts", code: `
+      std::unique_ptr<GameObject> makePlayer() {
+          auto player = std::make_unique<GameObject>("player", 2);
+          player->solid = true;
+          player->setInput(std::make_unique<ScriptedKeys>("RRRRRR"));
+          player->setPhysics(std::make_unique<SolidBody>());
+          player->setGraphics(std::make_unique<Sprite>('@'));
+          return player;
+      }` },
+    moved: [
+      { from: [4, 5], to: 4, kind: "client", label: "Input → ScriptedKeys", text: "Reading the key and turning it into a velocity moves into its own part. It writes <code>owner.vx</code> and knows nothing else." },
+      { from: [6, 7], to: 5, kind: "state", label: "Physics → SolidBody", text: "The blocked check and the move become a part that asks the world <code>solidAt(x + vx)</code>. It no longer needs to be told where the one boulder is, and the boulder uses the same part." },
+      { from: 8, to: 6, kind: "message", label: "Graphics → Sprite", text: "Writing the glyph into the strip becomes a part that calls <code>world.draw(owner.x, glyph)</code>." },
+      { from: [1, 3], to: [1, 3], kind: "creation", label: "The class becomes a recipe", text: "No <code>Player</code> class is left. A function creates a plain <code>GameObject</code> and plugs in three parts." },
+      { from: 10, to: null, kind: "instance", label: "No special case for “blocked”", text: "The body reports it to the world as a note. Any object with a <code>SolidBody</code> can be blocked now." },
+    ],
+    note: "The same first three frames for the player and the boulder (the output below), and the boulder and the bat as two more recipes, no new object class.",
+  });
+
+  /* ── ④ related patterns ── */
+  const mini = (items, arrows) => ({ compact: "same", items, arrows });
+  GofLab.compare($("related-compare"), {
+    id: "related-compare", title: "Component · Strategy · Composite · Mediator", cols: 2,
+    cards: [
+      { title: "Component", sub: "this lesson: one object, many domains", tone: "instance", icon: "shapes", picked: "This lesson",
+        mini: mini([{ id: "g", label: "GameObject", tone: "instance", x: 0, y: 0 }, { id: "p", label: "physics part", tone: "concrete", x: 1, y: 0 }, { id: "s", label: "graphics part", tone: "concrete", x: 1, y: 1 }], [{ from: "g", to: "p" }, { from: "g", to: "s", bend: "vh" }]),
+        rows: [
+          { label: "Purpose", items: ["One object spans several domains; each domain's code stays apart"] },
+          { label: "The part", items: ["Often holds state; says <b>what</b> the object is", "Several per object, one per domain"] },
+          { label: "Watch out", items: ["How parts communicate", "The order of updates"] },
+        ], link: { href: "#structure", label: "Structure" } },
+      { title: "Strategy", sub: "05-09: swap how it is done", tone: "creation", icon: "branch",
+        mini: mini([{ id: "x", label: "Context", tone: "client", x: 0, y: 0 }, { id: "s", label: "Strategy", tone: "abstract", x: 1, y: 0 }, { id: "c", label: "Concrete", tone: "concrete", x: 1, y: 1 }], [{ from: "x", to: "s" }]),
+        rows: [
+          { label: "Purpose", items: ["Make a family of algorithms interchangeable"] },
+          { label: "The part", items: ["Usually stateless; says <b>how</b> one thing is done", "A stateless component is a strategy"] },
+          { label: "Watch out", items: ["Clients must know the strategies to pick one"] },
+        ], link: { href: "../05-behavioral/05-09-strategy.html", label: "05-09 Strategy" } },
+      { title: "Composite", sub: "04-03: the same word, a tree", tone: "abstract", icon: "tree",
+        mini: mini([{ id: "c", label: "Component", tone: "abstract", x: 0.5, y: 0 }, { id: "l", label: "Leaf", tone: "concrete", x: 0, y: 1 }, { id: "k", label: "Composite", tone: "concrete", x: 1, y: 1 }], [{ from: "k", to: "c", bend: "vh" }]),
+        rows: [
+          { label: "Purpose", items: ["Treat single objects and groups of objects the same way"] },
+          { label: "The part", items: ["The book's “Component” is the shared interface of a <b>tree</b> of parts and wholes", "Game components are flat parts of one object"] },
+          { label: "Watch out", items: ["Unreal's scene components attach in a tree: both meanings meet there"] },
+        ], link: { href: "../04-structural/04-03-composite.html", label: "04-03 Composite" } },
+      { title: "Mediator", sub: "05-05: parts that don't know each other", tone: "message", icon: "chat",
+        mini: mini([{ id: "a", label: "part", tone: "concrete", x: 0, y: 0 }, { id: "m", label: "container", tone: "message", x: 1, y: 0 }, { id: "b", label: "part", tone: "concrete", x: 2, y: 0 }], [{ from: "a", to: "m" }, { from: "m", to: "b" }]),
+        rows: [
+          { label: "Purpose", items: ["Keep objects from referring to each other; one object routes between them"] },
+          { label: "The part", items: ["A container that broadcasts messages (“hit”, “landed”) to its parts is a small mediator"] },
+          { label: "Watch out", items: ["Harder to follow than a direct call"] },
+        ], link: { href: "../05-behavioral/05-05-mediator.html", label: "05-05 Mediator" } },
+    ],
+  });
+
+  /* ── one picture ── */
+  GofLab.onePicture($("one-picture-figure"), "07-03");
+
+  /* ── ③ the quiz ── */
+  /* In the data the right option is written first. PLACES[k] = where question k shows it (0 = A, 1 = B, 2 = C). */
+  const PLACES = [0, 2, 1, 0, 1, 2, 2, 0, 1, 2];
+  const placed = (questions) => { let k = 0; return questions.map((q) => { if (!q.options) return q; const [right, ...rest] = q.options; const at = PLACES[k++ % PLACES.length]; rest.splice(at, 0, right); return { ...q, options: rest }; }); };
+  GofLab.quiz($("component-quiz"), placed([
+    { tag: "what", prompt: "In the components example, what IS a boulder?", options: [
+      { text: "A game object with a Roll input part, a SolidBody physics part and a Sprite('O') graphics part.", correct: true, explain: "makeBoulder() is the recipe; there is no Boulder class." },
+      { text: "A subclass of GameObject that overrides update().", explain: "That is the inheritance design the lesson moves away from." },
+      { text: "An entity id with rows in three arrays.", explain: "That would be the ECS version (mini-ecs), not the components example." }] },
+    { tag: "what", prompt: "In an ECS, where does the behavior live?", options: [
+      { text: "In systems: functions that process every entity having a given set of components.", correct: true, explain: "Components are data; entities are ids; systems are the code." },
+      { text: "In the entity's methods.", explain: "An entity is only an id; it has no methods." },
+      { text: "In each component's update().", explain: "That is the components-in-objects form; ECS moves update out of the data." }] },
+    { tag: "why", prompt: "Why does the ghost power need only one line?", options: [
+      { text: "Physics is a separate part, so replacing that part changes how the player collides and nothing else.", correct: true, explain: "player.setPhysics(GhostBody): the input and graphics parts don't change." },
+      { text: "Because GhostBody inherits from Player.", explain: "No inheritance is involved." },
+      { text: "Because the boulder is removed.", explain: "The boulder stays; the player just stops colliding with it." }] },
+    { tag: "why", prompt: "Why were contiguous 16-byte records about 12× faster than scattered 64-byte objects in our measurement?", options: [
+      { text: "The CPU loads memory a cache line at a time; packed hot data uses every byte loaded and the next line is predictable.", correct: true, explain: "Scattered objects cost a miss each; 64-byte objects carry 48 unread bytes per line." },
+      { text: "Because the 16-byte version does less arithmetic.", explain: "The same two additions per body in all three runs." },
+      { text: "Because std::unique_ptr is slow to dereference.", explain: "The dereference is cheap; waiting for the memory it points to is not." }] },
+    { tag: "where", prompt: "In Unreal, which class adds a transform (location, rotation) to a component?", options: [
+      { text: "<code>USceneComponent</code>.", correct: true, explain: "UActorComponent has no transform; UPrimitiveComponent adds geometry on top of USceneComponent." },
+      { text: "<code>UActorComponent</code>.", explain: "That's the base for behavior with no place in the world." },
+      { text: "<code>AActor</code>.", explain: "An actor's transform comes from its root scene component." }] },
+    { tag: "where", prompt: "What are Mass's names for ECS's components and systems?", options: [
+      { text: "Fragments and processors (with archetypes grouping entities by their set of fragments).", correct: true, explain: "Processors are stateless and select fragments with entity queries." },
+      { text: "Actor components and Blueprints.", explain: "Those belong to the actor framework, not Mass." },
+      { text: "Traits and subsystems.", explain: "Traits configure entity templates; subsystems are lesson 07-08." }] },
+    { tag: "how", prompt: "Removing an entity from a packed store: what keeps the array without holes?", options: [
+      { text: "Move the last value (and its owner) into the hole, update that owner's index, then pop the last slot.", correct: true, explain: "O(1), but the order inside the array changes: the arrow took the slime's slot." },
+      { text: "Shift every later value one slot left.", explain: "That works but is O(n) and changes every later index." },
+      { text: "Mark the slot empty and leave it.", explain: "Then the array has holes and systems must skip them." }] },
+    { tag: "how", prompt: "The movement system walks the velocity store by index <code>i</code>. How must it find the same entity's position?", options: [
+      { text: "<code>positions.get(entity)</code>: look it up by entity id.", correct: true, explain: "The position store has its own order; index i there is usually someone else (the lab tests this)." },
+      { text: "<code>positions.values()[i]</code>.", explain: "Only right if both stores happen to be in the same order." },
+      { text: "Search the position store linearly.", explain: "Correct but O(n) per entity; the sparse set gives O(1)." }] },
+    { tag: "notfor", prompt: "When is the Component pattern NOT worth it?", options: [
+      { text: "A puzzle game with three kinds of tiles and no shared domains to separate.", correct: true, explain: "A few small classes are simpler than containers, parts and wiring." },
+      { text: "A class that mixes input, physics, rendering and audio in 4,000 lines.", explain: "That's the pattern's home." },
+      { text: "Objects that need parts swapped at run time.", explain: "Also a reason to use it." }] },
+    { tag: "notfor", prompt: "Which statement about Java and ECS is NOT right?", options: [
+      { text: "A <code>List&lt;Position&gt;</code> stores the positions next to each other in memory, like a C++ vector.", correct: true, explain: "It stores references; the objects are wherever the heap put them. Pack with primitive arrays." },
+      { text: "The structure (systems over sets of components) still works in Java.", explain: "True; the lab's Java version is the same algorithm." },
+      { text: "Parallel int arrays can give Java the packing.", explain: "True: x[], y[], vx[], vy[]." }] },
+    { tag: "scenario", prompt: "Your <code>AEnemy</code> class has 3,000 lines: AI, weapons, animation, loot. A designer wants a turret: no movement, same weapons and loot. How do you refactor?",
+      hint: "Domains → parts; recipes; where do they live in Unreal?",
+      reveal: "<p>Split by domain into components: a weapon component, a loot component, an AI component, a movement component (Unreal: subclasses of <code>UActorComponent</code>; anything with a transform or a mesh is a <code>USceneComponent</code> / <code>UPrimitiveComponent</code>). Move one domain at a time and keep the game running after each move. Then the enemy is a recipe (an actor with all four), and the turret is a new recipe with weapons, loot and AI but no movement. Shared state (health, team) stays on the actor or in its own component; occasional events (died, fired) go through delegates (lesson 07-09).</p>" },
+    { tag: "scenario", prompt: "Your strategy game updates 50,000 units, each an object with eight components behind pointers; profiling shows the update loop waiting on memory. What changes would you try, in order?",
+      hint: "Data locality; hot/cold; ECS.",
+      reveal: "<p>1. Confirm it with a profiler (cache misses, not arithmetic). 2. Store each component type in its own contiguous array, so one system walks one array in order (no pointer per unit). 3. Split hot fields (position, velocity) from cold ones (name, loot table), so each cache line carries only data the loop reads. 4. If many systems need \"all units with A and B\", move to an ECS (in Unreal, Mass) where archetypes keep matching entities together. Measure after each step; keep the object-style components for the few complex actors that need them.</p>" },
+  ]));
+</script>
+</body>
+</html>

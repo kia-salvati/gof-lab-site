@@ -1,0 +1,1814 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>05-08 State · GoF Lab</title>
+  <link rel="stylesheet" href="../../assets/style.css">
+  <style>
+    /* page-local: the step badge in a section title, the memory hook, issue numbers, then/now cards */
+    h2 .step { display: inline-block; margin-right: 8px; padding: 1px 9px; border-radius: 99px; font: 700 12px var(--mono); letter-spacing: .06em;
+      text-transform: uppercase; vertical-align: 3px; color: var(--accent); border: 1px solid var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
+    .hook { margin: 18px 0; padding: 16px 20px; border: 1px solid var(--abstract); border-radius: var(--radius); text-align: center;
+      background: color-mix(in srgb, var(--abstract) 8%, var(--bg-raised)); }
+    .hook b { display: block; font-size: 1.25rem; line-height: 1.35; }
+    .hook span { color: var(--text-dim); font-size: 14.5px; }
+    .cd-roles ul { margin: 4px 0 2px; padding-left: 1.15em; }
+    .fields.plain td:first-child { font-family: var(--sans); font-size: 14px; font-weight: 600; }
+    .issue-n { display: inline-block; min-width: 1.7em; margin-right: 6px; padding: 0 6px; border-radius: 6px; text-align: center; font: 700 13px/1.6 var(--mono);
+      color: var(--on-color); background: var(--plumbing); vertical-align: 1px; }
+    .then-now { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); }
+    .then-now > .card { margin: 0; }
+    .card h4 .chip { margin-left: 6px; vertical-align: 1px; }
+  </style>
+  <link rel="manifest" href="../../manifest.webmanifest">
+  <meta name="theme-color" content="#0f1419">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="GoF Lab">
+  <link rel="icon" type="image/svg+xml" href="../../assets/pwa/icon.svg">
+  <link rel="apple-touch-icon" href="../../assets/pwa/apple-touch-icon.png">
+  <link rel="stylesheet" href="../../assets/pwa/pwa.css">
+  <script defer src="../../assets/pwa/pwa.js"></script>
+</head>
+<body>
+<nav class="topbar">
+  <a class="brand" href="../../index.html">GoF Lab</a>
+  <a href="../../index.html#roadmap">Course map</a>
+  <a href="../glossary.html">Glossary</a>
+  <a href="../../index.html#m05">05 Behavioral patterns</a>
+  <a href="05-08-state.html">05-08 State</a>
+</nav>
+
+<main>
+  <span class="lesson-tag">Module 05 · Lesson 08 · ~60 min</span>
+  <h1>State: an object whose behavior follows its state, one class per state</h1>
+  <p class="lede">A network connection that answers "open" one way when closed and another way when established. An order that can be paid only while pending. A game enemy that patrols, chases and attacks.
+    <b>State</b> moves each state's behavior into its own object; the object you talk to <b>delegates</b> to the current one and <b>swaps</b> it when the state changes, so it seems to change its class.</p>
+
+  <div class="grid lesson-head">
+    <div class="card"><h4>Goals</h4><ul>
+      <li>Draw the State structure (Context, State, ConcreteStates) and the TCP connection's transitions</li>
+      <li>Rewrite a <code>switch</code>-on-status class as state objects, and say when the <code>switch</code> is the better choice</li>
+      <li>Choose who defines transitions (context or states) and when state objects are created</li>
+      <li>Explain when state objects can be shared (Flyweight, Singleton) and when they cannot</li>
+      <li>Compare State objects with a transition table and with <code>std::variant</code> / sealed types</li>
+    </ul></div>
+    <div class="card"><h4>Needs</h4><ul>
+      <li><a href="../00-oo-foundations/00-04-composition-and-delegation.html">00-04</a> composition and delegation</li>
+      <li><a href="../03-creational/03-05-singleton.html">03-05</a> Singleton</li>
+      <li><a href="../04-structural/04-06-flyweight.html">04-06</a> Flyweight (shared objects without per-use data)</li>
+    </ul></div>
+    <div class="card"><h4>New words</h4><ul>
+      <li><a href="../glossary.html#state">state</a> (the pattern): objects for states, one class per state</li>
+      <li><a href="../glossary.html#context-state">context</a>: the object clients use; it holds the current state object and delegates to it</li>
+      <li><a href="../glossary.html#transition">transition</a>: replacing the current state object with the next one</li>
+      <li><a href="../glossary.html#state-machine">state machine</a>: a set of states, the inputs, and the rule that picks the next state</li>
+      <li><a href="../glossary.html#table-driven-state-machine">table-driven state machine</a>: transitions stored as data, (state, input) → next state</li>
+      <li><a href="../glossary.html#entry-action">entry action</a>: work done whenever a state is entered</li>
+      <li><a href="../glossary.html#dynamic-inheritance">dynamic inheritance</a>: changing what an object inherits from while it runs</li>
+    </ul></div>
+  </div>
+
+  <div class="colorkey">
+    <span class="chip c-client">client code: the caller</span>
+    <span class="chip c-abstract">abstract type: State</span>
+    <span class="chip c-concrete">concrete class: the context, each ConcreteState</span>
+    <span class="chip c-message">a delegated request</span>
+    <span class="chip c-instance">a live object, a shared state instance</span>
+    <span class="chip c-state">data: the current state, per-state data</span>
+    <span class="chip c-creation">a state object created on demand</span>
+    <span class="chip c-fail">what breaks (only in problem steps)</span>
+  </div>
+  <p class="muted small">Replaces the book's State chapter (pages 338–347): every section of it is here, in the order <b>① See it → ② Why → ③ Check it → ④ Do it</b>.
+    Code is in C++, Java and JavaScript: pick a tab once and every listing on the page follows.</p>
+
+  <!-- ═══════════════════════════════ ① SEE IT -->
+  <h2 id="problem"><span class="step">① See it</span>The problem: the same <code>switch</code> in every operation</h2>
+  <p>A <code>TCPConnection</code> can be <b>Established</b>, <b>Listening</b> or <b>Closed</b>, and it answers requests from other objects differently in each. An "open" means one thing on a closed connection and another on an established one.
+    The obvious code stores the state in a variable (an enumeration) and asks it in every operation: <code>open</code> has a <code>switch</code> on the state, so does <code>close</code>, so does <code>acknowledge</code>.</p>
+  <div id="problem-picture"></div>
+  <p>Three things hurt. The behavior of <b>one</b> state is spread over every operation. Adding a state means finding and editing every <code>switch</code>. And a transition has no shape of its own: it is an assignment somewhere inside a branch.
+    You will see this code for real in the <a href="#refactor">refactor</a> (an order that is pending, paid, shipped or cancelled).</p>
+
+  <h2 id="solution"><span class="step">① See it</span>The solution: one object per state, and the connection delegates</h2>
+  <p>Introduce an abstract class <code>TCPState</code> with one operation per request. Each state gets a subclass (<code>TCPEstablished</code>, <code>TCPListen</code>, <code>TCPClosed</code>) that implements the behavior of that state only.
+    The connection keeps a <b>state object</b> and passes every state-specific request to it. When the connection changes state, it <b>replaces the state object</b>: established to closed means swapping a <code>TCPEstablished</code> for a <code>TCPClosed</code>.</p>
+  <div id="solution-picture"></div>
+  <div class="grid">
+    <div class="card comp c-abstract"><h4>1. One interface for all states</h4><p><code>TCPState</code> declares every request the connection forwards. The connection only sees this type.</p></div>
+    <div class="card comp c-concrete"><h4>2. One class per state</h4><p>Everything "Closed" does is in <code>TCPClosed</code>. A new state is a new class.</p></div>
+    <div class="card comp c-state"><h4>3. A transition is one assignment</h4><p>Changing state = pointing the connection's <code>state</code> member at another object.</p></div>
+  </div>
+
+  <h2 id="analogy"><span class="step">① See it</span>Real-world analogy: a vending machine's modes</h2>
+  <p>Press the same button on a vending machine and you get different answers. Without credit: "insert coins". With credit: it drops your snack. Sold out: "choose another". During maintenance: nothing at all.
+    Inside, think of one small rule card per mode. The machine reads only the card for its current mode, and finishing an action can swap the card ("credit used up: back to waiting").</p>
+  <div id="analogy-picture"></div>
+  <div class="table-scroll">
+    <table class="fields plain stack">
+      <tr><th>In the machine</th><th>In the code</th><th>Role</th></tr>
+      <tr><td>The machine you press</td><td><code>TCPConnection</code></td><td><b class="s-concrete">Context</b></td></tr>
+      <tr><td>"A rule card"</td><td><code>TCPState</code></td><td><b class="s-abstract">State</b></td></tr>
+      <tr><td>The card for one mode</td><td><code>TCPClosed</code>, <code>TCPListen</code>, <code>TCPEstablished</code></td><td><b class="s-concrete">ConcreteState</b></td></tr>
+      <tr><td>Swapping the card</td><td><code>changeState</code></td><td>a transition</td></tr>
+    </table>
+  </div>
+  <p class="muted small"><b>Where the analogy stops.</b> A real machine has one card per mode for every machine in the building only if the cards hold no data; a card that remembers "credit: 1.50" belongs to one machine.
+    That is exactly the question of when state objects can be shared (<a href="#consequences">consequence 3</a>).</p>
+
+  <h2 id="motivation"><span class="step">① See it</span>Watch it run: two TCP connections</h2>
+  <p>The book's Motivation (pp. 338–339) and Sample Code: a connection starts <b>Closed</b>; a passive open makes it <b>Listen</b>; a send makes it <b>Established</b>, where transmitted data is processed. Below, connection a opens passively,
+    connection b actively, and both end up pointing at the <b>same</b> <code>TCPEstablished</code> object. Requests a state does not handle are ignored.</p>
+  <div id="tcp-lanes"></div>
+  <p>One concrete state in each language: <code>TCPClosed</code> knows the two requests that make sense when closed, and the successor state for each.</p>
+  <div class="code-tabs" data-example="05-08/tcp-connection">
+<pre data-lang="cpp">class TCPClosed : public TCPState {
+public:
+    static TCPState&amp; instance() {
+        static TCPClosed theInstance;
+        return theInstance;
+    }
+    std::string_view name() const override { return "Closed"; }
+    void activeOpen(TCPConnection&amp; connection) override { changeState(connection, TCPEstablished::instance()); }   // send SYN, receive SYN, ACK
+    void passiveOpen(TCPConnection&amp; connection) override { changeState(connection, TCPListen::instance()); }
+
+private:
+    TCPClosed() = default;
+};</pre>
+<pre data-lang="java">final class TCPClosed extends TCPState {
+    static final TCPClosed INSTANCE = new TCPClosed();
+    private TCPClosed() {}
+    @Override String name() { return "Closed"; }
+    @Override void activeOpen(TCPConnection connection) { changeState(connection, TCPEstablished.INSTANCE); }   // send SYN, receive SYN, ACK
+    @Override void passiveOpen(TCPConnection connection) { changeState(connection, TCPListen.INSTANCE); }
+}</pre>
+<pre data-lang="js">class TCPClosedState extends TCPState {
+  name = "Closed";
+  activeOpen(connection) { this.changeState(connection, TCPEstablished); }   // send SYN, receive SYN, ACK
+  passiveOpen(connection) { this.changeState(connection, TCPListen); }
+}</pre>
+  </div>
+  <pre class="out" data-example="05-08/tcp-connection">a: passiveOpen
+  Closed -&gt; Listen
+a: send
+  Listen -&gt; Established
+a: transmit
+  processOctet: 5 octets
+b: activeOpen
+  Closed -&gt; Established
+a and b share one TCPEstablished object: yes
+a: close
+  Established -&gt; Listen
+a: transmit
+  transmit ignored in Listen
+b: acknowledge
+  acknowledge ignored in Established
+a: activeOpen
+  activeOpen ignored in Listen</pre>
+  <p class="muted small">The printing ("a: passiveOpen", "Closed -> Listen", "ignored in …") is ours, added so you can watch; the book's states do their work silently and its defaults do nothing.</p>
+
+  <h2 id="structure"><span class="step">① See it</span>The structure: a context and a family of states</h2>
+  <p>The book's Structure (p. 339), redrawn in UML. The numbers are the roles in the list below.</p>
+  <div id="structure-diagram"></div>
+  <p class="muted small">The book draws an aggregation diamond at Context. Ours is a plain association, because the context only refers to its state, and state objects are often shared. The dashed box ("more states") is ours.</p>
+  <p id="tcp-classes">The same shape with the TCP names: the book's Motivation figure (p. 338), redrawn.</p>
+  <div id="tcp-diagram"></div>
+
+  <h3 id="participants">Participants</h3>
+  <p class="muted small">In <code>code</code>: who plays the role in the TCP example.</p>
+  <ol class="cd-roles" data-for="structure">
+    <li><b>Context</b> <code>TCPConnection</code>
+      <ul><li>defines the interface clients care about;</li><li>keeps an instance of a ConcreteState subclass that stands for the current state.</li></ul></li>
+    <li><b>State</b> <code>TCPState</code>
+      <ul><li>declares an interface that wraps the behavior tied to one of the Context's states.</li></ul></li>
+    <li><b>ConcreteState subclasses</b> <code>TCPEstablished</code>, <code>TCPListen</code>, <code>TCPClosed</code>
+      <ul><li>each one implements the behavior that goes with one state of the Context.</li></ul></li>
+  </ol>
+
+  <h2 id="collaborations"><span class="step">① See it</span>Collaborations: delegate, pass yourself, let someone switch</h2>
+  <div class="grid">
+    <div class="card comp c-message"><h4>1. Delegation</h4><p>The context passes each state-specific request to its current ConcreteState object.</p></div>
+    <div class="card comp c-message"><h4>2. The context goes along</h4><p>The context may pass <b>itself</b> as an argument, so the state can reach it when it needs to (every <code>TCPState</code> operation takes the connection).</p></div>
+    <div class="card comp c-client"><h4>3. Clients talk to the context</h4><p>It is the main interface for clients. Clients may configure it with state objects once; after that they never deal with states directly.</p></div>
+    <div class="card comp c-state"><h4>4. Someone picks the successor</h4><p>Either the Context or the ConcreteState subclasses decide which state follows which, and when. The TCP states do it here; <a href="#impl-1">issue 1</a> weighs both.</p></div>
+  </div>
+  <div id="collab-lanes"></div>
+
+  <div class="hook" id="hook">
+    <b>Same request, different object answers.</b>
+    <span>The context forwards; the current state answers; a transition swaps who answers next.</span>
+  </div>
+
+  <!-- ═══════════════════════════════ ② WHY -->
+  <h2 id="intent"><span class="step">② Why</span>Intent, and when to use it</h2>
+  <div class="callout why">
+    <strong>Intent</strong>
+    When an object's <b>internal state</b> changes, let its <b>behavior</b> change with it, so completely that, seen from outside, the object seems to have <b>switched to a different class</b>.
+  </div>
+  <div class="grid">
+    <div class="card"><h4>The problem before</h4><p>State lived in data fields, and every operation re-tested them in large conditionals that looked alike.</p></div>
+    <div class="card"><h4>Why it was built this way</h4><p>Most languages cannot change an object's class at run time. Delegating to a replaceable state object gets the same effect with ordinary composition.</p></div>
+    <div class="card"><h4>Also known as</h4><p><b>Objects for States</b>. Today usually "state machine" (finite-state machine, FSM), or "state object".</p></div>
+  </div>
+
+  <h3 id="applicability">Use it when</h3>
+  <div class="grid">
+    <div class="card comp c-state"><h4>1. Behavior follows a changing state</h4><p>The object behaves differently depending on its state, and must switch that behavior at run time as the state changes.</p></div>
+    <div class="card comp c-fail"><h4>2. Big conditionals on the state</h4><p>Operations contain large, multi-part conditionals on the object's state, usually one or more enumerated constants, and several operations repeat the same structure.
+      State puts each branch in its own class, so the state becomes an object that can vary independently of other objects.</p></div>
+  </div>
+
+  <div class="pair">
+    <div class="card"><h4 id="not-for">🚫 Not for</h4>
+      <ul>
+        <li><b>Two or three states, one operation.</b> A small <code>switch</code> (or a Java <code>switch</code> over an enum) is shorter and just as clear.</li>
+        <li><b>Choosing an algorithm from outside.</b> If the client picks the behavior and it never changes by itself, that is Strategy (<a href="05-09-strategy.html">05-09</a>): same shape, different intent.</li>
+        <li><b>Transitions that are pure data.</b> Many states, few actions, rules that change often (a workflow editor, a protocol spec): a transition table may fit better (<a href="#impl-2">issue 2</a>).</li>
+        <li><b>A closed set with lots of data per state.</b> <code>std::variant</code> or sealed types may say it more directly (<a href="#uses-today">today</a>).</li>
+      </ul></div>
+    <div class="card"><h4>A sign you need one</h4>
+      <ul>
+        <li>The same <code>switch (status)</code> in three or more methods.</li>
+        <li>Flags that must agree with each other (<code>isOpen &amp;&amp; !isClosing &amp;&amp; …</code>).</li>
+        <li>Bug reports of the form "X works unless the object is in state Y".</li>
+      </ul></div>
+  </div>
+
+  <h2 id="known-uses"><span class="step">② Why</span>Where it is used</h2>
+  <h3 id="uses-then">Then: the book's Known Uses (pp. 346–347)</h3>
+  <div class="then-now">
+    <div class="card"><h4>TCP connections <span class="chip c-plumbing">protocols</span></h4><p>Johnson and Zweig [JZ91] describe the pattern and apply it to TCP connection protocols. The book's sample code follows Lynch and Rose's description of TCP [LR93] (footnote 8).</p></div>
+    <div class="card"><h4>Drawing tools <span class="chip c-plumbing">frameworks</span></h4><p>Drawing programs offer a palette of tools: a line tool creates lines by click-and-drag, a selection tool selects shapes. Users think they pick up a tool; really the editor's behavior changes with the current tool.
+      An abstract <code>Tool</code> with one subclass per tool; the editor keeps the current tool, forwards requests to it and swaps it when the user picks another. HotDraw [Joh92] (its <code>DrawingController</code> forwards to the current <code>Tool</code>) and Unidraw [VL90] (<code>Viewer</code> and <code>Tool</code>) do this, and clients can add new tools easily.</p></div>
+    <div class="card"><h4>Envelope-Letter <span class="chip c-plumbing">C++ idiom</span></h4><p>Coplien's Envelope-Letter idiom [Cop92] is related: a way to change which class an object has while the program runs. State is narrower: it is about an object whose <b>behavior depends on its state</b>.</p></div>
+  </div>
+  <div id="tool-diagram"></div>
+  <ol class="cd-roles" data-for="tool">
+    <li><b>Context</b> <code>DrawingController</code>: forwards mouse and keyboard requests to its current tool.</li>
+    <li><b>State</b> <code>Tool</code>: one operation per request the controller forwards.</li>
+    <li><b>ConcreteStates</b> <code>CreationTool</code>, <code>SelectionTool</code>, <code>TextTool</code>: what the editor does while that tool is picked.</li>
+  </ol>
+  <p class="muted small">Our UML of the book's figure on p. 347. The book draws an aggregation diamond at <code>DrawingController</code>; ours is an association, as in the structure diagram.</p>
+
+  <h3 id="uses-today">Today</h3>
+  <div class="book-vs"><b>The book; today</b> Drift D-K20. Checked on 2026-12-13 where a card says so; the others are labeled.</div>
+  <div class="then-now">
+    <div class="card"><h4>Game AI states <span class="chip c-instance">games</span></h4><p>Enemies that patrol, chase and attack; characters that stand, run, jump. Classic State classes, or the newer closed-set form below. <span class="muted small">General game-development practice; no single API.</span></p></div>
+    <div class="card"><h4>Unreal StateTree <span class="chip c-instance">Unreal</span></h4><p>Epic's docs call StateTree a general-purpose <b>hierarchical</b> state machine that mixes behavior-tree selectors with state-machine states and transitions; it shipped as experimental in Unreal Engine 5.0. Animation Blueprints have their own state machines too <span class="muted small">(the latter not checked today)</span>.</p></div>
+    <div class="card"><h4>Java <code>enum</code> with bodies <span class="chip c-plumbing">Java</span></h4><p>Each enum constant can override methods (constant-specific class bodies): a ready-made set of shared, stateless State objects. <code>examples/05-08/swap-behavior</code> uses one.</p></div>
+    <div class="card"><h4>Sealed types and <code>std::variant</code> <span class="chip c-plumbing">C++17, Java 21</span></h4><p>A closed set of states, each carrying its own data, handled by one exhaustive <code>switch</code> or <code>std::visit</code> (drift D-C5): the compiler checks every state is covered. Example below.</p></div>
+    <div class="card"><h4>Circuit breakers, workflows <span class="chip c-plumbing">backend</span></h4><p>A circuit breaker is a three-state machine (closed, open, half-open; lesson <a href="../08-backend/08-07-circuit-breaker.html">08-07</a>); order and document workflows, UI wizards and libraries such as XState in JavaScript. <span class="muted small">XState not checked against its docs today.</span></p></div>
+  </div>
+
+  <h3 id="uses-today-code">Today's closed-set states, running</h3>
+  <p>An enemy with three states that <b>carry data</b>: which waypoint it patrols to, how far the player is, how long until it can strike again. C++ uses <code>std::variant</code> with <code>std::visit</code>, Java a sealed interface of records with a pattern-matching <code>switch</code>,
+    JavaScript tagged objects with a <code>switch</code> (no compiler checks it is complete). All the transitions sit in one function, which is the opposite trade-off from State's "one class per state".</p>
+  <div class="code-tabs" data-example="05-08/enemy-ai">
+<pre data-lang="cpp">struct Patrol { int waypoint; };
+struct Chase { int distance; };
+struct Attack { int cooldown; };
+using EnemyState = std::variant&lt;Patrol, Chase, Attack&gt;;
+
+Step step(const EnemyState&amp; state, int playerDistance) {   // playerDistance &lt; 0: the player is not seen
+    const bool seen = playerDistance &gt;= 0;
+    return std::visit(overloaded{
+        [&amp;](const Patrol&amp; p) -&gt; Step {
+            if (!seen) return {Patrol{(p.waypoint + 1) % 3}, "walks on"};
+            return {Chase{playerDistance}, "spotted"};
+        },
+        [&amp;](const Chase&amp;) -&gt; Step {
+            if (!seen) return {Patrol{0}, "lost the player"};
+            if (playerDistance &lt;= 1) return {Attack{0}, "in reach"};
+            return {Chase{playerDistance}, "closing in"};
+        },
+        [&amp;](const Attack&amp; a) -&gt; Step {
+            if (!seen) return {Patrol{0}, "lost the player"};
+            if (playerDistance &gt; 1) return {Chase{playerDistance}, "player backed off"};
+            if (a.cooldown &gt; 0) return {Attack{a.cooldown - 1}, "recovering"};
+            return {Attack{2}, "strikes!"};
+        },
+    }, state);
+}</pre>
+<pre data-lang="java">sealed interface EnemyState permits Patrol, Chase, Attack {}
+record Patrol(int waypoint) implements EnemyState {}
+record Chase(int distance) implements EnemyState {}
+record Attack(int cooldown) implements EnemyState {}
+
+    static Step step(EnemyState state, int playerDistance) {   // playerDistance &lt; 0: the player is not seen
+        boolean seen = playerDistance &gt;= 0;
+        return switch (state) {
+            case Patrol p when !seen -&gt; new Step(new Patrol((p.waypoint() + 1) % 3), "walks on");
+            case Patrol p -&gt; new Step(new Chase(playerDistance), "spotted");
+            case Chase c when !seen -&gt; new Step(new Patrol(0), "lost the player");
+            case Chase c when playerDistance &lt;= 1 -&gt; new Step(new Attack(0), "in reach");
+            case Chase c -&gt; new Step(new Chase(playerDistance), "closing in");
+            case Attack a when !seen -&gt; new Step(new Patrol(0), "lost the player");
+            case Attack a when playerDistance &gt; 1 -&gt; new Step(new Chase(playerDistance), "player backed off");
+            case Attack a when a.cooldown() &gt; 0 -&gt; new Step(new Attack(a.cooldown() - 1), "recovering");
+            case Attack a -&gt; new Step(new Attack(2), "strikes!");
+        };</pre>
+<pre data-lang="js">function step(state, playerDistance) {
+  const seen = playerDistance &gt;= 0;
+  switch (state.kind) {
+    case "Patrol":
+      if (!seen) return { next: Patrol((state.waypoint + 1) % 3), why: "walks on" };
+      return { next: Chase(playerDistance), why: "spotted" };
+    case "Chase":
+      if (!seen) return { next: Patrol(0), why: "lost the player" };
+      if (playerDistance &lt;= 1) return { next: Attack(0), why: "in reach" };
+      return { next: Chase(playerDistance), why: "closing in" };
+    case "Attack":
+      if (!seen) return { next: Patrol(0), why: "lost the player" };
+      if (playerDistance &gt; 1) return { next: Chase(playerDistance), why: "player backed off" };
+      if (state.cooldown &gt; 0) return { next: Attack(state.cooldown - 1), why: "recovering" };
+      return { next: Attack(2), why: "strikes!" };
+    default:
+      throw new Error(`unknown state ${state.kind}`);
+  }
+}</pre>
+  </div>
+  <pre class="out" data-example="05-08/enemy-ai">tick 1 | player - | Patrol(0) -&gt; Patrol(1): walks on
+tick 2 | player - | Patrol(1) -&gt; Patrol(2): walks on
+tick 3 | player 5 | Patrol(2) -&gt; Chase(5): spotted
+tick 4 | player 3 | Chase(5) -&gt; Chase(3): closing in
+tick 5 | player 1 | Chase(3) -&gt; Attack(0): in reach
+tick 6 | player 1 | Attack(0) -&gt; Attack(2): strikes!
+tick 7 | player 1 | Attack(2) -&gt; Attack(1): recovering
+tick 8 | player 1 | Attack(1) -&gt; Attack(0): recovering
+tick 9 | player 4 | Attack(0) -&gt; Chase(4): player backed off
+tick 10 | player - | Chase(4) -&gt; Patrol(0): lost the player</pre>
+  <p class="muted small">When to prefer which: a closed set of states whose data matters and whose transitions you want to read in one place → variant / sealed. Many operations per state, states added by other teams or plug-ins → State classes (adding a variant alternative means touching every <code>visit</code>).</p>
+
+  <h2 id="consequences"><span class="step">② Why</span>What you get, and what it costs</h2>
+  <div class="grid">
+    <div class="card comp c-concrete"><h4>✅ 1. State-specific behavior is localized and partitioned</h4><p>Everything one state does lives in one object, so new states and transitions are new subclasses. The alternative, data values checked by Context operations, scatters look-alike conditionals through the class, and a new state can mean editing several operations.
+      The price: more classes, less compact than one class. With many states that is a good trade: large conditionals, like long procedures, are monolithic and hide intent. Making each state and transition an object gives the code structure and shows its intent.</p></div>
+    <div class="card comp c-concrete"><h4>✅ 2. Transitions become explicit</h4><p>With state kept only in data values, a transition is just assignments to some variables. Separate state objects make it visible. And it is <b>atomic</b> from the context's point of view: one variable is rebound, not several [dCLF93], so the context cannot be caught half-way between states.</p></div>
+    <div class="card comp c-instance"><h4>✅ 3. State objects can be shared</h4><p>If a state object has <b>no instance variables</b> (the state is entirely in its type), contexts can share it. Shared states are flyweights (<a href="../04-structural/04-06-flyweight.html">04-06</a>) with no intrinsic state, only behavior. The TCP run shows two connections in one <code>TCPEstablished</code>.</p></div>
+  </div>
+  <div id="sharing-compare"></div>
+
+  <h3 id="overuse">🚫 Over-use</h3>
+  <ul>
+    <li><b>Class explosion for a tiny machine.</b> Six files for an on/off switch. Start with an enum and a <code>switch</code>; refactor to State when the conditionals repeat.</li>
+    <li><b>States that know too much.</b> When every state names every other state, the transition logic is as tangled as the <code>switch</code> was, just spread over files. Consider a table or context-defined transitions.</li>
+    <li><b>Hidden data in "shared" states.</b> A singleton state with a counter field is a bug shared by every context.</li>
+    <li><b>State plus flags.</b> If the context still keeps <code>isPaid</code> next to its state object, the two will disagree one day.</li>
+  </ul>
+
+  <!-- ═══════════════════════════════ ③ CHECK IT -->
+  <h2 id="check"><span class="step">③ Check it</span>Twelve questions</h2>
+  <p>Ten to choose, two to think through. No score. Every option explains itself after you choose.</p>
+  <div id="state-quiz"></div>
+
+  <!-- ═══════════════════════════════ ④ DO IT -->
+  <h2 id="how-to-implement"><span class="step">④ Do it</span>How to implement it: 7 steps</h2>
+  <ol class="howto">
+    <li class="c-state"><b>List the states and the inputs</b>
+      <p>Draw the machine first: states as boxes, requests as arrows. Every <code>switch</code> case is a box. (<a href="#problem">problem</a>)</p></li>
+    <li class="c-abstract"><b>Declare the State interface</b>
+      <p>One operation per state-dependent request; give it the context as a parameter. Default bodies (ignore, or report an error) keep each subclass short. (<a href="#sample-state">sample code</a>)</p></li>
+    <li class="c-concrete"><b>Move each branch into its class</b>
+      <p>Cut the <code>case Paid:</code> code out of every method and paste it into <code>Paid</code>. (<a href="#refactor">the refactor</a>)</p></li>
+    <li class="c-message"><b>Make the context delegate</b>
+      <p>Each request becomes one line: <code>state-&gt;request(*this)</code>. No conditionals left.</p></li>
+    <li class="c-state"><b>Decide who transitions</b>
+      <p>States (flexible; they know their successors) or the context (fixed rules in one place). Give states a narrow way to switch the context. (<a href="#impl-1">issue 1</a>)</p></li>
+    <li class="c-creation"><b>Decide the lifetimes</b>
+      <p>No data → one shared instance. Data per context → a new object on entry. In C++, don't destroy a state while its own function runs. (<a href="#impl-3">issue 3</a>, the lab)</p></li>
+    <li class="c-fail"><b>Compare with the alternatives</b>
+      <p>A table if transitions are data (<a href="#impl-2">issue 2</a>); a variant or sealed type for a closed set with data (<a href="#uses-today-code">today</a>).</p></li>
+  </ol>
+
+  <h2 id="implementation"><span class="step">④ Do it</span>Four implementation questions</h2>
+  <p>The book's issues (pp. 341–342).</p>
+
+  <h3 id="impl-1"><span class="issue-n">1</span>Who defines the state transitions?</h3>
+  <p>The pattern does not say which participant decides when to change state. If the rules are <b>fixed</b>, the Context can hold them all. It is usually more flexible and fitting to let the <b>State subclasses</b> name their successor and the moment to switch;
+    that needs an interface on the Context through which states set its current state. Spreading the logic this way makes it easy to change or extend by adding subclasses. The cost: each State subclass knows at least one other, so the subclasses depend on each other.</p>
+  <div class="code-tabs" data-example="05-08/turnstile">
+<pre data-lang="cpp">class Turnstile {
+public:
+    Turnstile();
+    void coin() { std::cout &lt;&lt; "  coin: "; state_-&gt;coin(*this); swap(); }
+    void push() { std::cout &lt;&lt; "  push: "; state_-&gt;push(*this); swap(); }
+    // Called by states. The swap waits until the state's function has returned: replacing the state
+    // inside its own member function would destroy the object that is still running.
+    void setState(std::unique_ptr&lt;TurnstileState&gt; next) { next_ = std::move(next); }
+
+private:
+    void swap() {
+        if (next_) state_ = std::move(next_);
+    }
+    std::unique_ptr&lt;TurnstileState&gt; state_;
+    std::unique_ptr&lt;TurnstileState&gt; next_;
+};
+
+class Locked : public TurnstileState {
+public:
+    void coin(Turnstile&amp; turnstile) override;
+    void push(Turnstile&amp;) override { std::cout &lt;&lt; "Locked: alarm, pay first\n"; }
+};
+
+class Unlocked : public TurnstileState {
+public:
+    void coin(Turnstile&amp;) override { std::cout &lt;&lt; "Unlocked: already open, coin returned\n"; }
+    void push(Turnstile&amp; turnstile) override {
+        std::cout &lt;&lt; "Unlocked: pass, lock -&gt; Locked\n";
+        turnstile.setState(std::make_unique&lt;Locked&gt;());   // this state knows its successor class
+    }
+};
+
+void Locked::coin(Turnstile&amp; turnstile) {
+    std::cout &lt;&lt; "Locked: unlock -&gt; Unlocked\n";
+    turnstile.setState(std::make_unique&lt;Unlocked&gt;());
+}
+
+Turnstile::Turnstile() : state_(std::make_unique&lt;Locked&gt;()) {}
+
+class Turnstile {
+public:
+    void coin() {
+        std::cout &lt;&lt; "  coin: ";
+        state_-&gt;coin();
+        if (state_ == &amp;locked_) state_ = &amp;unlocked_;   // the transition rule lives here
+    }
+    void push() {
+        std::cout &lt;&lt; "  push: ";
+        state_-&gt;push();
+        if (state_ == &amp;unlocked_) state_ = &amp;locked_;
+    }
+
+private:
+    Locked locked_;
+    Unlocked unlocked_;
+    const TurnstileState* state_ = &amp;locked_;
+};</pre>
+<pre data-lang="java">final class StatesDecide implements Turnstile {
+    static int created = 0;
+
+    abstract static class State {
+        State() { created++; }
+        abstract void coin(StatesDecide turnstile);
+        abstract void push(StatesDecide turnstile);
+    }
+
+    static final class Locked extends State {
+        @Override void coin(StatesDecide turnstile) {
+            System.out.println("Locked: unlock -&gt; Unlocked");
+            turnstile.setState(new Unlocked());
+        }
+        @Override void push(StatesDecide turnstile) { System.out.println("Locked: alarm, pay first"); }
+    }
+
+    static final class Unlocked extends State {
+        @Override void coin(StatesDecide turnstile) { System.out.println("Unlocked: already open, coin returned"); }
+        @Override void push(StatesDecide turnstile) {
+            System.out.println("Unlocked: pass, lock -&gt; Locked");
+            turnstile.setState(new Locked());   // this state knows its successor class
+        }
+    }
+
+    private State state = new Locked();
+
+    @Override public void coin() { System.out.print("  coin: "); state.coin(this); }
+    @Override public void push() { System.out.print("  push: "); state.push(this); }
+    void setState(State next) { state = next; }   // safe in Java: the old state is collected later
+}
+
+final class ContextDecides implements Turnstile {
+    static int created = 0;
+
+    abstract static class State {
+        State() { created++; }
+        abstract void coin();
+        abstract void push();
+    }
+
+    private final State locked = new State() {
+        @Override void coin() { System.out.println("Locked: unlock -&gt; Unlocked"); }
+        @Override void push() { System.out.println("Locked: alarm, pay first"); }
+    };
+    private final State unlocked = new State() {
+        @Override void coin() { System.out.println("Unlocked: already open, coin returned"); }
+        @Override void push() { System.out.println("Unlocked: pass, lock -&gt; Locked"); }
+    };
+    private State state = locked;
+
+    @Override public void coin() {
+        System.out.print("  coin: ");
+        state.coin();
+        if (state == locked) state = unlocked;   // the transition rule lives here
+    }
+
+    @Override public void push() {
+        System.out.print("  push: ");
+        state.push();
+        if (state == unlocked) state = locked;
+    }
+}</pre>
+<pre data-lang="js">class StatesDecide {
+  static Locked = class {
+    constructor() { created++; }
+    coin(turnstile) { console.log("Locked: unlock -&gt; Unlocked"); turnstile.setState(new StatesDecide.Unlocked()); }
+    push() { console.log("Locked: alarm, pay first"); }
+  };
+
+  static Unlocked = class {
+    constructor() { created++; }
+    coin() { console.log("Unlocked: already open, coin returned"); }
+    push(turnstile) {
+      console.log("Unlocked: pass, lock -&gt; Locked");
+      turnstile.setState(new StatesDecide.Locked());   // this state knows its successor class
+    }
+  };
+
+  #state = new StatesDecide.Locked();
+  coin() { say("  coin: "); this.#state.coin(this); }
+  push() { say("  push: "); this.#state.push(this); }
+  setState(next) { this.#state = next; }
+}
+
+/** States only do the work; the context owns both, made up front, and holds the fixed rule. */
+class ContextDecides {
+  #locked = { coin() { console.log("Locked: unlock -&gt; Unlocked"); }, push() { console.log("Locked: alarm, pay first"); } };
+  #unlocked = { coin() { console.log("Unlocked: already open, coin returned"); }, push() { console.log("Unlocked: pass, lock -&gt; Locked"); } };
+  #state;
+  constructor() { created += 2; this.#state = this.#locked; }   // the two state objects above, made with the turnstile
+
+  coin() {
+    say("  coin: ");
+    this.#state.coin();
+    if (this.#state === this.#locked) this.#state = this.#unlocked;   // the transition rule lives here
+  }
+
+  push() {
+    say("  push: ");
+    this.#state.push();
+    if (this.#state === this.#unlocked) this.#state = this.#locked;
+  }
+}</pre>
+  </div>
+  <pre class="out" data-example="05-08/turnstile">-- states decide the successor; states created on demand
+  push: Locked: alarm, pay first
+  coin: Locked: unlock -&gt; Unlocked
+  coin: Unlocked: already open, coin returned
+  push: Unlocked: pass, lock -&gt; Locked
+  push: Locked: alarm, pay first
+  state objects created: 3
+-- the context decides; both states created up front
+  push: Locked: alarm, pay first
+  coin: Locked: unlock -&gt; Unlocked
+  coin: Unlocked: already open, coin returned
+  push: Unlocked: pass, lock -&gt; Locked
+  push: Locked: alarm, pay first
+  state objects created: 2</pre>
+  <p class="muted small">The same turnstile twice. In the first, <code>Locked</code> and <code>Unlocked</code> name each other; in the second, the turnstile holds the rule and the states only act. The last line of each run is issue 3.
+    The C++ context of the first run switches only after the state's function returns: replacing a <code>unique_ptr</code> state from inside its own member function would destroy the object that is still running.</p>
+
+  <h3 id="impl-2"><span class="issue-n">2</span>A table-based alternative</h3>
+  <p>Cargill (<i>C++ Programming Style</i> [Car92]) structures state-driven code another way: with <b>tables</b> that map inputs to state transitions. For every state, a table maps each possible input to the next state. The conditional code (and the virtual functions, with State) becomes a <b>table look-up</b>.
+    The main advantage is regularity: change the transition rules by changing <b>data</b>, not program code. The drawbacks:</p>
+  <ul>
+    <li>a table look-up is often slower than a (virtual) function call;</li>
+    <li>a uniform table makes the transition rules less explicit, so harder to understand;</li>
+    <li>adding <b>actions</b> to transitions is usually hard: the table holds states and transitions, and must be extended to run arbitrary code on a transition.</li>
+  </ul>
+  <p>In one line: State models <b>state-specific behavior</b>; the table-driven approach focuses on <b>defining transitions</b>. The book's toy TCP transitions as a table:</p>
+  <div class="code-tabs" data-example="05-08/table-driven">
+<pre data-lang="cpp">class TableConnection {
+public:
+    using Key = std::pair&lt;std::string, std::string&gt;;   // (state, input)
+
+    explicit TableConnection(std::map&lt;Key, std::string&gt; transitions) : transitions_(std::move(transitions)) {}
+
+    void handle(const std::string&amp; input) {
+        const auto entry = transitions_.find({state_, input});
+        if (entry == transitions_.end()) {
+            std::cout &lt;&lt; input &lt;&lt; ": no entry for (" &lt;&lt; state_ &lt;&lt; ", " &lt;&lt; input &lt;&lt; "): ignored\n";
+            return;
+        }
+        std::cout &lt;&lt; input &lt;&lt; ": " &lt;&lt; state_ &lt;&lt; " -&gt; " &lt;&lt; entry-&gt;second &lt;&lt; '\n';
+        state_ = entry-&gt;second;
+    }
+
+    // An action is not a transition: the table cannot say "process the octets", so it is code beside the table.
+    void transmit(const std::string&amp; octets) {
+        if (state_ == "Established") std::cout &lt;&lt; "transmit: no transition, an action: processOctet " &lt;&lt; octets.size() &lt;&lt; " octets\n";
+        else std::cout &lt;&lt; "transmit: ignored in " &lt;&lt; state_ &lt;&lt; '\n';
+    }
+
+    void addTransition(const std::string&amp; from, const std::string&amp; input, const std::string&amp; to) {
+        transitions_[{from, input}] = to;
+        std::cout &lt;&lt; "change the protocol by changing data: (" &lt;&lt; from &lt;&lt; ", " &lt;&lt; input &lt;&lt; ") -&gt; " &lt;&lt; to &lt;&lt; '\n';
+    }
+
+    std::size_t size() const { return transitions_.size(); }
+
+private:
+    std::map&lt;Key, std::string&gt; transitions_;
+    std::string state_ = "Closed";
+};
+
+int main() {
+    TableConnection connection({
+        {{"Closed", "activeOpen"}, "Established"},
+        {{"Closed", "passiveOpen"}, "Listen"},
+        {{"Established", "close"}, "Listen"},
+        {{"Listen", "send"}, "Established"},
+    });
+    std::cout &lt;&lt; "a table with " &lt;&lt; connection.size() &lt;&lt; " transitions\n";
+    connection.handle("passiveOpen");
+    connection.handle("send");
+    connection.transmit("hello");
+    connection.handle("close");
+    connection.handle("activeOpen");
+    connection.addTransition("Listen", "close", "Closed");
+    connection.handle("close");
+}</pre>
+<pre data-lang="java">final class TableConnection {
+    record Key(String state, String input) {}
+
+    private final Map&lt;Key, String&gt; transitions;
+    private String state = "Closed";
+
+    TableConnection(Map&lt;Key, String&gt; transitions) { this.transitions = new HashMap&lt;&gt;(transitions); }
+
+    void handle(String input) {
+        String next = transitions.get(new Key(state, input));
+        if (next == null) {
+            System.out.println(input + ": no entry for (" + state + ", " + input + "): ignored");
+            return;
+        }
+        System.out.println(input + ": " + state + " -&gt; " + next);
+        state = next;
+    }
+
+    /** An action is not a transition: the table cannot say "process the octets", so it is code beside the table. */
+    void transmit(String octets) {
+        if (state.equals("Established")) System.out.println("transmit: no transition, an action: processOctet " + octets.length() + " octets");
+        else System.out.println("transmit: ignored in " + state);
+    }
+
+    void addTransition(String from, String input, String to) {
+        transitions.put(new Key(from, input), to);
+        System.out.println("change the protocol by changing data: (" + from + ", " + input + ") -&gt; " + to);
+    }
+
+    int size() { return transitions.size(); }
+}
+
+public final class Main {
+    public static void main(String[] args) {
+        TableConnection connection = new TableConnection(Map.of(
+                new TableConnection.Key("Closed", "activeOpen"), "Established",
+                new TableConnection.Key("Closed", "passiveOpen"), "Listen",
+                new TableConnection.Key("Established", "close"), "Listen",
+                new TableConnection.Key("Listen", "send"), "Established"));
+        System.out.println("a table with " + connection.size() + " transitions");
+        connection.handle("passiveOpen");
+        connection.handle("send");
+        connection.transmit("hello");
+        connection.handle("close");
+        connection.handle("activeOpen");
+        connection.addTransition("Listen", "close", "Closed");
+        connection.handle("close");
+    }
+}</pre>
+<pre data-lang="js">class TableConnection {
+  #transitions;
+  #state = "Closed";
+
+  constructor(transitions) { this.#transitions = new Map(Object.entries(transitions)); }   // key: "state/input"
+
+  handle(input) {
+    const next = this.#transitions.get(`${this.#state}/${input}`);
+    if (next === undefined) {
+      console.log(`${input}: no entry for (${this.#state}, ${input}): ignored`);
+      return;
+    }
+    console.log(`${input}: ${this.#state} -&gt; ${next}`);
+    this.#state = next;
+  }
+
+  /** An action is not a transition: the table cannot say "process the octets", so it is code beside the table. */
+  transmit(octets) {
+    if (this.#state === "Established") console.log(`transmit: no transition, an action: processOctet ${octets.length} octets`);
+    else console.log(`transmit: ignored in ${this.#state}`);
+  }
+
+  addTransition(from, input, to) {
+    this.#transitions.set(`${from}/${input}`, to);
+    console.log(`change the protocol by changing data: (${from}, ${input}) -&gt; ${to}`);
+  }
+
+  get size() { return this.#transitions.size; }
+}
+
+const connection = new TableConnection({
+  "Closed/activeOpen": "Established",
+  "Closed/passiveOpen": "Listen",
+  "Established/close": "Listen",
+  "Listen/send": "Established",
+});
+console.log(`a table with ${connection.size} transitions`);
+connection.handle("passiveOpen");
+connection.handle("send");
+connection.transmit("hello");
+connection.handle("close");
+connection.handle("activeOpen");
+connection.addTransition("Listen", "close", "Closed");
+connection.handle("close");</pre>
+  </div>
+  <pre class="out" data-example="05-08/table-driven">a table with 4 transitions
+passiveOpen: Closed -&gt; Listen
+send: Listen -&gt; Established
+transmit: no transition, an action: processOctet 5 octets
+close: Established -&gt; Listen
+activeOpen: no entry for (Listen, activeOpen): ignored
+change the protocol by changing data: (Listen, close) -&gt; Closed
+close: Listen -&gt; Closed</pre>
+  <div class="book-vs"><b>The book; today</b> Both ideas are alive. Table- or data-driven machines are common where rules are configuration (workflow engines, protocol specs, statecharts written as data, as in XState); and a modern "table" can hold functions, so entry and transition actions fit after all.
+    Hierarchical machines (states inside states, as in Unreal's StateTree) go beyond both of the book's forms. <span class="muted small">General practice; XState not checked against its docs today.</span></div>
+
+  <h3 id="impl-3"><span class="issue-n">3</span>Creating and destroying State objects</h3>
+  <p>A common trade-off: (1) create state objects only when needed and destroy them afterwards, or (2) create them up front and never destroy them.</p>
+  <div class="grid">
+    <div class="card comp c-creation"><h4>On demand</h4><p>Better when you don't know at run time which states will be entered, and the context changes state <b>rarely</b>. You never build objects nobody uses, which matters when states hold a lot of information. The first turnstile run: 3 objects for 5 inputs.</p></div>
+    <div class="card comp c-instance"><h4>Ahead of time</h4><p>Better when state changes come <b>fast</b>: no destruction cost, and the objects are there when needed again. You pay for creating them once. The catch: the context must keep references to every state it might enter. The second run: 2 objects, ever.</p></div>
+  </div>
+  <div class="book-vs"><b>The book; today</b> In C++, "on demand" usually means a <code>std::unique_ptr</code> owned by the context, and "ahead of time" means either members of the context (as in the turnstile) or shared function-local statics (the TCP states, thread-safe since C++11; see 03-05). States that carry per-context data <b>must</b> be on demand or per context: the lab's break-it shares one by mistake.</div>
+
+  <h3 id="impl-4"><span class="issue-n">4</span>Using dynamic inheritance</h3>
+  <p>Changing an object's class at run time would change its behavior for a request directly, but most object-oriented languages can't do it. Exceptions are Self [US87] and other <b>delegation-based</b> languages, which support the State pattern directly:
+    a Self object delegates operations to other objects, and changing that delegation target at run time changes its inheritance structure, which lets it change behavior and amounts to changing its class.</p>
+  <div class="code-tabs" data-example="05-08/swap-behavior">
+<pre data-lang="cpp">class Hero {
+public:
+    explicit Hero(std::string name) : name_(std::move(name)) {}
+    std::string speak() const { return behavior_-&gt;speak(name_); }
+    std::string move() const { return behavior_-&gt;move(name_); }
+    std::string kind() const { return behavior_-&gt;kind(); }
+    void become(const Behavior&amp; next) { behavior_ = &amp;next; }   // the "class change": one pointer
+
+private:
+    std::string name_;
+    const Behavior* behavior_ = &amp;alive;
+};</pre>
+<pre data-lang="java">enum Form implements Behavior {
+    ALIVE {
+        @Override public String kind() { return "Alive"; }
+        @Override public String speak(String name) { return name + " says hello"; }
+        @Override public String move(String name) { return name + " walks to the door"; }
+    },
+    GHOST {
+        @Override public String kind() { return "Ghost"; }
+        @Override public String speak(String name) { return name + " says boo"; }
+        @Override public String move(String name) { return name + " floats through the wall"; }
+    }
+}
+
+final class Hero {
+    private final String name;
+    private Behavior behavior = Form.ALIVE;
+
+    Hero(String name) { this.name = name; }
+    String speak() { return behavior.speak(name); }
+    String move() { return behavior.move(name); }
+    String kind() { return behavior.kind(); }
+    void become(Behavior next) { behavior = next; }   // the "class change": one reference
+}</pre>
+<pre data-lang="js">const Alive = {
+  kind: "Alive",
+  speak() { return `${this.name} says hello`; },
+  move() { return `${this.name} walks to the door`; },
+};
+
+const Ghost = {
+  kind: "Ghost",
+  speak() { return `${this.name} says boo`; },
+  move() { return `${this.name} floats through the wall`; },
+};
+
+const hero = Object.create(Alive);   // hero's "class" is Alive
+hero.name = "Ada";
+
+const report = () =&gt; {
+  console.log(`  ${hero.speak()}`);
+  console.log(`  ${hero.move()}`);
+  console.log(`  what is it now? ${hero.kind}`);
+};
+
+console.log("alive");
+report();
+console.log("dies: the object's behavior is swapped at run time");
+Object.setPrototypeOf(hero, Ghost);   // the same object now inherits from Ghost
+console.log("ghost");
+report();</pre>
+  </div>
+  <pre class="out" data-example="05-08/swap-behavior">alive
+  Ada says hello
+  Ada walks to the door
+  what is it now? Alive
+dies: the object's behavior is swapped at run time
+ghost
+  Ada says boo
+  Ada floats through the wall
+  what is it now? Ghost</pre>
+  <div class="book-vs"><b>The book; today</b> Drift D-L5. JavaScript is a prototype-based language in Self's line: <code>Object.setPrototypeOf</code> really changes what an object inherits from (the JS tab). MDN warns that it is a very slow operation in every engine and that its effects reach any code holding the object;
+    it recommends creating a new object with <code>Object.create</code> instead. C++ and Java can't do it at all, so their tabs delegate to a replaceable behavior object: the State pattern itself. (In JavaScript, too, the state-object version is the one to ship.)</div>
+
+  <h2 id="sample-code"><span class="step">④ Do it</span>Sample code: a simplified TCP connection</h2>
+  <p>The book's sample (pp. 343–346) codes the Motivation. It is a simplified TCP and leaves out most of the protocol and its states (footnote 8).</p>
+  <div class="book-vs"><b>The book; here</b> The "C++98, as in the book" tab is <b>this course's code</b> in the book's style with the book's names. <b>Ours, not the book's:</b> the printing in <code>ChangeState</code> and <code>ProcessOctet</code>, the bodies of <code>TCPOctetStream</code>, <code>TCPConnection::Send</code>, <code>Transmit</code> and <code>ProcessOctet</code>, the default <code>Acknowledge</code> and <code>Send</code> of <code>TCPState</code>
+    (the book declares these but shows no bodies), the <code>Instance()</code> bodies and <code>main</code>. The modern tabs return a reference from <code>instance()</code>, use a function-local static, and make the defaults print "ignored".</div>
+  <div class="book-vs"><b>The book; here</b> Book slip S30 (p. 346): <code>TCPEstablished::Close</code> goes back to <b>Listen</b>. Real TCP's active close goes through FIN-WAIT states to CLOSED. Read the sample as a toy protocol, as the book's footnote says; our code keeps the book's transition.</div>
+
+  <h4 id="sample-context">1. The context: <code>TCPConnection</code></h4>
+  <p><code>TCPConnection</code> offers <code>ActiveOpen</code>, <code>PassiveOpen</code>, <code>Close</code>, <code>Send</code>, <code>Acknowledge</code>, <code>Synchronize</code> and <code>ProcessOctet</code>, keeps its state in <code>_state</code>, and has a <b>private</b> <code>ChangeState</code>; <code>TCPState</code> is its <b>friend</b>, so only states can call it.
+    The constructor starts in <code>TCPClosed::Instance()</code>; every request is one line, <code>_state-&gt;Request(this)</code>.</p>
+  <div class="code-tabs" data-example="05-08/tcp-connection">
+<pre data-lang="cpp">class TCPConnection {
+public:
+    explicit TCPConnection(std::string name);
+    void activeOpen() { request("activeOpen"); state_-&gt;activeOpen(*this); }
+    void passiveOpen() { request("passiveOpen"); state_-&gt;passiveOpen(*this); }
+    void close() { request("close"); state_-&gt;close(*this); }
+    void send() { request("send"); state_-&gt;send(*this); }
+    void acknowledge() { request("acknowledge"); state_-&gt;acknowledge(*this); }
+    void synchronize() { request("synchronize"); state_-&gt;synchronize(*this); }
+    void transmit(const TCPOctetStream&amp; stream) { request("transmit"); state_-&gt;transmit(*this, stream); }
+    void processOctet(const TCPOctetStream&amp; stream) { std::cout &lt;&lt; "  processOctet: " &lt;&lt; stream.size() &lt;&lt; " octets\n"; }
+    const TCPState&amp; state() const { return *state_; }
+
+private:
+    friend class TCPState;
+    void changeState(TCPState&amp; next) {
+        std::cout &lt;&lt; "  " &lt;&lt; state_-&gt;name() &lt;&lt; " -&gt; " &lt;&lt; next.name() &lt;&lt; '\n';
+        state_ = &amp;next;   // the whole transition: one pointer
+    }
+    void request(std::string_view what) const { std::cout &lt;&lt; name_ &lt;&lt; ": " &lt;&lt; what &lt;&lt; '\n'; }
+
+    std::string name_;
+    TCPState* state_;   // not owned: states are shared
+};</pre>
+<pre data-lang="java">final class TCPConnection {
+    private final String name;
+    private TCPState state = TCPClosed.INSTANCE;
+
+    TCPConnection(String name) { this.name = name; }
+
+    void activeOpen() { request("activeOpen"); state.activeOpen(this); }
+    void passiveOpen() { request("passiveOpen"); state.passiveOpen(this); }
+    void close() { request("close"); state.close(this); }
+    void send() { request("send"); state.send(this); }
+    void acknowledge() { request("acknowledge"); state.acknowledge(this); }
+    void synchronize() { request("synchronize"); state.synchronize(this); }
+    void transmit(TCPOctetStream stream) { request("transmit"); state.transmit(this, stream); }
+    void processOctet(TCPOctetStream stream) { System.out.println("  processOctet: " + stream.size() + " octets"); }
+    TCPState state() { return state; }
+
+    void changeState(TCPState next) {
+        System.out.println("  " + state.name() + " -&gt; " + next.name());
+        state = next;   // the whole transition: one reference
+    }
+
+    private void request(String what) { System.out.println(name + ": " + what); }
+}</pre>
+<pre data-lang="js">class TCPConnection {
+  #name;
+  #state = TCPClosed;
+  constructor(name) { this.#name = name; }
+
+  activeOpen() { this.#request("activeOpen"); this.#state.activeOpen(this); }
+  passiveOpen() { this.#request("passiveOpen"); this.#state.passiveOpen(this); }
+  close() { this.#request("close"); this.#state.close(this); }
+  send() { this.#request("send"); this.#state.send(this); }
+  acknowledge() { this.#request("acknowledge"); this.#state.acknowledge(this); }
+  synchronize() { this.#request("synchronize"); this.#state.synchronize(this); }
+  transmit(stream) { this.#request("transmit"); this.#state.transmit(this, stream); }
+  processOctet(stream) { console.log(`  processOctet: ${stream.size} octets`); }
+  get state() { return this.#state; }
+
+  /** For states only (JS has no friend classes; this is a convention). */
+  changeState(next) {
+    console.log(`  ${this.#state.name} -&gt; ${next.name}`);
+    this.#state = next;   // the whole transition: one reference
+  }
+
+  #request(what) { console.log(`${this.#name}: ${what}`); }
+}</pre>
+<pre data-lang="book-cpp" data-label="C++98, as in the book (pp. 343–344)">class TCPConnection {
+public:
+    TCPConnection();
+
+    void ActiveOpen();
+    void PassiveOpen();
+    void Close();
+
+    void Send();
+    void Acknowledge();
+    void Synchronize();
+
+    void Transmit(TCPOctetStream*);
+    void ProcessOctet(TCPOctetStream*);
+private:
+    friend class TCPState;
+    void ChangeState(TCPState*);
+private:
+    TCPState* _state;
+};
+
+TCPConnection::TCPConnection() {
+    _state = TCPClosed::Instance();
+}
+
+void TCPConnection::ChangeState(TCPState* s) {
+    std::printf("  %s -&gt; %s\n", _state-&gt;Name(), s-&gt;Name());
+    _state = s;
+}
+
+void TCPConnection::ActiveOpen() {
+    _state-&gt;ActiveOpen(this);
+}
+
+void TCPConnection::PassiveOpen() {
+    _state-&gt;PassiveOpen(this);
+}
+
+void TCPConnection::Close() {
+    _state-&gt;Close(this);
+}
+
+void TCPConnection::Acknowledge() {
+    _state-&gt;Acknowledge(this);
+}
+
+void TCPConnection::Synchronize() {
+    _state-&gt;Synchronize(this);
+}
+
+void TCPConnection::Send() {
+    _state-&gt;Send(this);
+}
+
+void TCPConnection::Transmit(TCPOctetStream* o) {
+    _state-&gt;Transmit(this, o);
+}
+
+void TCPConnection::ProcessOctet(TCPOctetStream* o) {
+    std::printf("  ProcessOctet: %lu octets\n", o-&gt;Size());
+}</pre>
+  </div>
+
+  <h4 id="sample-state">2. The State: <code>TCPState</code></h4>
+  <p><code>TCPState</code> repeats the connection's state-changing interface, with a <code>TCPConnection*</code> added to every operation so the state can read the connection's data and change its state. Its default bodies do nothing.
+    Its protected <code>ChangeState</code> just forwards to the connection's private one: that is the friend door.</p>
+  <div class="code-tabs" data-example="05-08/tcp-connection">
+<pre data-lang="cpp">class TCPState {
+public:
+    virtual ~TCPState() = default;
+    virtual std::string_view name() const = 0;
+    virtual void transmit(TCPConnection&amp;, const TCPOctetStream&amp;) { ignored("transmit"); }
+    virtual void activeOpen(TCPConnection&amp;) { ignored("activeOpen"); }
+    virtual void passiveOpen(TCPConnection&amp;) { ignored("passiveOpen"); }
+    virtual void close(TCPConnection&amp;) { ignored("close"); }
+    virtual void synchronize(TCPConnection&amp;) { ignored("synchronize"); }
+    virtual void acknowledge(TCPConnection&amp;) { ignored("acknowledge"); }
+    virtual void send(TCPConnection&amp;) { ignored("send"); }
+
+protected:
+    void changeState(TCPConnection&amp; connection, TCPState&amp; next);   // only states may switch the connection's state
+
+private:
+    void ignored(std::string_view request) const { std::cout &lt;&lt; "  " &lt;&lt; request &lt;&lt; " ignored in " &lt;&lt; name() &lt;&lt; '\n'; }
+};</pre>
+<pre data-lang="java">abstract class TCPState {
+    abstract String name();
+    void transmit(TCPConnection connection, TCPOctetStream stream) { ignored("transmit"); }
+    void activeOpen(TCPConnection connection) { ignored("activeOpen"); }
+    void passiveOpen(TCPConnection connection) { ignored("passiveOpen"); }
+    void close(TCPConnection connection) { ignored("close"); }
+    void synchronize(TCPConnection connection) { ignored("synchronize"); }
+    void acknowledge(TCPConnection connection) { ignored("acknowledge"); }
+    void send(TCPConnection connection) { ignored("send"); }
+
+    /** Package-private in the context: Java's nearest thing to the book's friend declaration. */
+    protected void changeState(TCPConnection connection, TCPState next) { connection.changeState(next); }
+
+    private void ignored(String request) { System.out.println("  " + request + " ignored in " + name()); }
+}</pre>
+<pre data-lang="js">class TCPState {
+  transmit() { this.#ignored("transmit"); }
+  activeOpen() { this.#ignored("activeOpen"); }
+  passiveOpen() { this.#ignored("passiveOpen"); }
+  close() { this.#ignored("close"); }
+  synchronize() { this.#ignored("synchronize"); }
+  acknowledge() { this.#ignored("acknowledge"); }
+  send() { this.#ignored("send"); }
+  changeState(connection, next) { connection.changeState(next); }
+  #ignored(request) { console.log(`  ${request} ignored in ${this.name}`); }
+}</pre>
+<pre data-lang="book-cpp" data-label="C++98, as in the book (pp. 343–345)">class TCPState {
+public:
+    virtual ~TCPState() {}
+    virtual const char* Name() const = 0;
+    virtual void Transmit(TCPConnection*, TCPOctetStream*);
+    virtual void ActiveOpen(TCPConnection*);
+    virtual void PassiveOpen(TCPConnection*);
+    virtual void Close(TCPConnection*);
+    virtual void Synchronize(TCPConnection*);
+    virtual void Acknowledge(TCPConnection*);
+    virtual void Send(TCPConnection*);
+protected:
+    void ChangeState(TCPConnection*, TCPState*);
+};
+
+void TCPState::Transmit(TCPConnection*, TCPOctetStream*) { }
+void TCPState::ActiveOpen(TCPConnection*) { }
+void TCPState::PassiveOpen(TCPConnection*) { }
+void TCPState::Close(TCPConnection*) { }
+void TCPState::Synchronize(TCPConnection*) { }
+void TCPState::Acknowledge(TCPConnection*) { }
+void TCPState::Send(TCPConnection*) { }
+
+void TCPState::ChangeState(TCPConnection* t, TCPState* s) {
+    t-&gt;ChangeState(s);
+}</pre>
+  </div>
+
+  <h4 id="sample-states">3. The ConcreteStates: <code>TCPEstablished</code>, <code>TCPListen</code>, <code>TCPClosed</code></h4>
+  <p>Each subclass overrides only the requests that are valid in its state. None keeps local data, so they can be shared and one instance of each is enough: the static <code>Instance</code> operation returns it, which makes each subclass a Singleton (footnote 9; <a href="../03-creational/03-05-singleton.html">03-05</a>).
+    After its state-specific work (the comments stand for sending SYN or FIN and waiting for the ACK), each operation calls <code>ChangeState</code>. <code>TCPEstablished::Transmit</code> hands the data to <code>ProcessOctet</code>.
+    The connection itself knows nothing about the TCP protocol: the subclasses define every transition and action.</p>
+  <div class="code-tabs" data-example="05-08/tcp-connection">
+<pre data-lang="cpp">class TCPEstablished : public TCPState {
+public:
+    static TCPState&amp; instance() {
+        static TCPEstablished theInstance;
+        return theInstance;
+    }
+    std::string_view name() const override { return "Established"; }
+    void transmit(TCPConnection&amp; connection, const TCPOctetStream&amp; stream) override { connection.processOctet(stream); }
+    void close(TCPConnection&amp; connection) override;   // send FIN, receive ACK of FIN
+
+private:
+    TCPEstablished() = default;
+};
+
+class TCPListen : public TCPState {
+public:
+    static TCPState&amp; instance() {
+        static TCPListen theInstance;
+        return theInstance;
+    }
+    std::string_view name() const override { return "Listen"; }
+    void send(TCPConnection&amp; connection) override { changeState(connection, TCPEstablished::instance()); }   // send SYN, receive SYN, ACK
+
+private:
+    TCPListen() = default;
+};
+
+class TCPClosed : public TCPState {
+public:
+    static TCPState&amp; instance() {
+        static TCPClosed theInstance;
+        return theInstance;
+    }
+    std::string_view name() const override { return "Closed"; }
+    void activeOpen(TCPConnection&amp; connection) override { changeState(connection, TCPEstablished::instance()); }   // send SYN, receive SYN, ACK
+    void passiveOpen(TCPConnection&amp; connection) override { changeState(connection, TCPListen::instance()); }
+
+private:
+    TCPClosed() = default;
+};
+
+void TCPEstablished::close(TCPConnection&amp; connection) { changeState(connection, TCPListen::instance()); }</pre>
+<pre data-lang="java">final class TCPEstablished extends TCPState {
+    static final TCPEstablished INSTANCE = new TCPEstablished();
+    private TCPEstablished() {}
+    @Override String name() { return "Established"; }
+    @Override void transmit(TCPConnection connection, TCPOctetStream stream) { connection.processOctet(stream); }
+    @Override void close(TCPConnection connection) { changeState(connection, TCPListen.INSTANCE); }   // send FIN, receive ACK of FIN
+}
+
+final class TCPListen extends TCPState {
+    static final TCPListen INSTANCE = new TCPListen();
+    private TCPListen() {}
+    @Override String name() { return "Listen"; }
+    @Override void send(TCPConnection connection) { changeState(connection, TCPEstablished.INSTANCE); }   // send SYN, receive SYN, ACK
+}
+
+final class TCPClosed extends TCPState {
+    static final TCPClosed INSTANCE = new TCPClosed();
+    private TCPClosed() {}
+    @Override String name() { return "Closed"; }
+    @Override void activeOpen(TCPConnection connection) { changeState(connection, TCPEstablished.INSTANCE); }   // send SYN, receive SYN, ACK
+    @Override void passiveOpen(TCPConnection connection) { changeState(connection, TCPListen.INSTANCE); }
+}</pre>
+<pre data-lang="js">class TCPEstablishedState extends TCPState {
+  name = "Established";
+  transmit(connection, stream) { connection.processOctet(stream); }
+  close(connection) { this.changeState(connection, TCPListen); }   // send FIN, receive ACK of FIN
+}
+
+class TCPListenState extends TCPState {
+  name = "Listen";
+  send(connection) { this.changeState(connection, TCPEstablished); }   // send SYN, receive SYN, ACK
+}
+
+class TCPClosedState extends TCPState {
+  name = "Closed";
+  activeOpen(connection) { this.changeState(connection, TCPEstablished); }   // send SYN, receive SYN, ACK
+  passiveOpen(connection) { this.changeState(connection, TCPListen); }
+}
+
+const TCPEstablished = Object.freeze(new TCPEstablishedState());
+const TCPListen = Object.freeze(new TCPListenState());
+const TCPClosed = Object.freeze(new TCPClosedState());</pre>
+<pre data-lang="book-cpp" data-label="C++98, as in the book (pp. 345–346)">class TCPEstablished : public TCPState {
+public:
+    static TCPState* Instance();
+    virtual const char* Name() const { return "Established"; }
+    virtual void Transmit(TCPConnection*, TCPOctetStream*);
+    virtual void Close(TCPConnection*);
+private:
+    static TCPState* _instance;
+};
+
+class TCPListen : public TCPState {
+public:
+    static TCPState* Instance();
+    virtual const char* Name() const { return "Listen"; }
+    virtual void Send(TCPConnection*);
+    // ...
+private:
+    static TCPState* _instance;
+};
+
+class TCPClosed : public TCPState {
+public:
+    static TCPState* Instance();
+    virtual const char* Name() const { return "Closed"; }
+    virtual void ActiveOpen(TCPConnection*);
+    virtual void PassiveOpen(TCPConnection*);
+    // ...
+private:
+    static TCPState* _instance;
+};
+
+TCPState* TCPEstablished::_instance = 0;
+TCPState* TCPListen::_instance = 0;
+TCPState* TCPClosed::_instance = 0;
+
+TCPState* TCPEstablished::Instance() {
+    if (_instance == 0) _instance = new TCPEstablished;
+    return _instance;
+}
+
+TCPState* TCPListen::Instance() {
+    if (_instance == 0) _instance = new TCPListen;
+    return _instance;
+}
+
+TCPState* TCPClosed::Instance() {
+    if (_instance == 0) _instance = new TCPClosed;
+    return _instance;
+}
+
+// ---- state-specific behavior for the valid requests ----------------------------------------
+void TCPClosed::ActiveOpen(TCPConnection* t) {
+    // send SYN, receive SYN, ACK, etc.
+
+    ChangeState(t, TCPEstablished::Instance());
+}
+
+void TCPClosed::PassiveOpen(TCPConnection* t) {
+    ChangeState(t, TCPListen::Instance());
+}
+
+void TCPEstablished::Close(TCPConnection* t) {
+    // send FIN, receive ACK of FIN
+
+    ChangeState(t, TCPListen::Instance());
+}
+
+void TCPEstablished::Transmit(TCPConnection* t, TCPOctetStream* o) {
+    t-&gt;ProcessOctet(o);
+}
+
+void TCPListen::Send(TCPConnection* t) {
+    // send SYN, receive SYN, ACK, etc.
+
+    ChangeState(t, TCPEstablished::Instance());
+}</pre>
+  </div>
+
+  <h4 id="sample-client">4. The client</h4>
+  <div class="code-tabs" data-example="05-08/tcp-connection">
+<pre data-lang="cpp">int main() {
+    TCPConnection a("a");
+    TCPConnection b("b");
+    a.passiveOpen();
+    a.send();
+    a.transmit(TCPOctetStream("hello"));
+    b.activeOpen();
+    std::cout &lt;&lt; "a and b share one TCPEstablished object: " &lt;&lt; (&amp;a.state() == &amp;b.state() ? "yes" : "no") &lt;&lt; '\n';
+    a.close();
+    a.transmit(TCPOctetStream("late"));
+    b.acknowledge();
+    a.activeOpen();
+}</pre>
+<pre data-lang="java">public final class Main {
+    public static void main(String[] args) {
+        TCPConnection a = new TCPConnection("a");
+        TCPConnection b = new TCPConnection("b");
+        a.passiveOpen();
+        a.send();
+        a.transmit(new TCPOctetStream("hello"));
+        b.activeOpen();
+        System.out.println("a and b share one TCPEstablished object: " + (a.state() == b.state() ? "yes" : "no"));
+        a.close();
+        a.transmit(new TCPOctetStream("late"));
+        b.acknowledge();
+        a.activeOpen();
+    }
+}</pre>
+<pre data-lang="js">const a = new TCPConnection("a");
+const b = new TCPConnection("b");
+a.passiveOpen();
+a.send();
+a.transmit(new TCPOctetStream("hello"));
+b.activeOpen();
+console.log(`a and b share one TCPEstablished object: ${a.state === b.state ? "yes" : "no"}`);
+a.close();
+a.transmit(new TCPOctetStream("late"));
+b.acknowledge();
+a.activeOpen();</pre>
+<pre data-lang="book-cpp" data-label="C++98, as in the book (our main)">int main() {
+    TCPConnection a;
+    TCPOctetStream hello("hello");
+    std::printf("PassiveOpen\n");
+    a.PassiveOpen();
+    std::printf("Send\n");
+    a.Send();
+    std::printf("Transmit\n");
+    a.Transmit(&amp;hello);
+    std::printf("Close\n");
+    a.Close();
+    std::printf("Transmit (nothing happens in Listen)\n");
+    a.Transmit(&amp;hello);
+    return 0;
+}</pre>
+  </div>
+  <p class="muted small">The modern tabs print the run shown in <a href="#motivation">Watch it run</a>. The C++98 tab prints a shorter one, and its ignored request prints nothing, as the book's empty defaults do:</p>
+  <pre class="out" data-example="05-08/tcp-connection/book-cpp">PassiveOpen
+  Closed -&gt; Listen
+Send
+  Listen -&gt; Established
+Transmit
+  ProcessOctet: 5 octets
+Close
+  Established -&gt; Listen
+Transmit (nothing happens in Listen)</pre>
+
+  <h2 id="across-languages"><span class="step">④ Do it</span>🔀 Across languages</h2>
+  <div class="table-scroll">
+    <table class="fields plain stack" style="min-width: 760px">
+      <tr><th>Question</th><th>C++20</th><th>Java 21+</th><th>JavaScript</th></tr>
+      <tr><td>State objects</td><td>classes with virtual functions</td><td>classes, or <code>enum</code> constants with bodies</td><td>classes, or plain objects with methods</td></tr>
+      <tr><td>Shared stateless states</td><td>function-local <code>static</code> (thread-safe init since C++11)</td><td><code>static final</code> instance, or enum constants</td><td>a module-level frozen object</td></tr>
+      <tr><td>Per-context states with data</td><td><code>std::unique_ptr</code> owned by the context; don't destroy it while it runs</td><td><code>new</code>; the GC frees the old one</td><td><code>new</code> or an object literal</td></tr>
+      <tr><td>Only states may switch the context</td><td><code>friend class</code> + private <code>changeState</code></td><td>package-private method</td><td>no access control for that: a documented convention, or <code>#private</code> plus a closure</td></tr>
+      <tr><td>Closed set, data per state</td><td><code>std::variant</code> + <code>std::visit</code> (C++17)</td><td>sealed interface + records + pattern-matching <code>switch</code> (Java 21)</td><td>tagged objects + <code>switch</code>; nothing checks completeness</td></tr>
+      <tr><td>Change the class at run time</td><td><b>not possible</b>: delegate</td><td><b>not possible</b>: delegate</td><td><code>Object.setPrototypeOf</code> (possible, slow, discouraged by MDN)</td></tr>
+    </table>
+  </div>
+  <div class="callout">
+    <strong>Heading to Unreal C++?</strong>
+    Expect state machines everywhere: StateTree for AI and gameplay logic, state machines in animation, and hand-written State classes or enums in gameplay code. The book's questions stay the same: who picks the next state, which states hold data,
+    and who owns the state objects (in Unreal, often <code>UObject</code>s managed by the engine rather than <code>unique_ptr</code>). <span class="chip c-instance">Unreal</span> <span class="muted small">Module 07 (<a href="../07-games-and-modern-cpp/07-01-game-loop.html">07-01</a> Game Loop) builds on this.</span>
+  </div>
+
+  <h2 id="refactor"><span class="step">④ Do it</span>Refactor: a <code>switch</code> on status → state objects</h2>
+  <p>The smell: an order whose <code>pay</code>, <code>ship</code> and <code>cancel</code> each switch on the same status. Move each case into a class for its status; the order delegates.</p>
+  <div id="state-refactor"></div>
+  <pre class="out" data-example="05-08/switch-to-state">before: one enum, the same switch in every operation
+  ship: not paid yet (Pending)
+  pay: Pending -&gt; Paid
+  cancel: Paid -&gt; Cancelled
+  refund issued
+  ship: cannot ship (Cancelled)
+  pay: Pending -&gt; Paid
+  ship: Paid -&gt; Shipped
+  cancel: too late (Shipped)
+after: one class per state
+  ship: not paid yet (Pending)
+  pay: Pending -&gt; Paid
+  cancel: Paid -&gt; Cancelled
+  refund issued
+  ship: cannot ship (Cancelled)
+  pay: Pending -&gt; Paid
+  ship: Paid -&gt; Shipped
+  cancel: too late (Shipped)</pre>
+
+  <h2 id="related"><span class="step">④ Do it</span>Related patterns</h2>
+  <p>State, Strategy and Command all put behavior into objects. They differ in <b>who changes</b> the object and <b>why</b>.</p>
+  <div id="related-compare"></div>
+
+  <h3 id="related-book">How the book connects them (p. 347)</h3>
+  <div class="grid">
+    <div class="card"><h4>Flyweight <span class="muted small"><a href="../04-structural/04-06-flyweight.html">04-06</a></span></h4><p>Tells you when state objects may be shared, and how (<a href="#consequences">consequence 3</a>).</p></div>
+    <div class="card"><h4>Singleton <span class="muted small"><a href="../03-creational/03-05-singleton.html">03-05</a></span></h4><p>The book: state objects are often Singletons, like the three TCP states and their <code>Instance()</code>.</p></div>
+    <div class="card"><h4>Also met in this lesson</h4><p><b>Strategy</b> (<a href="05-09-strategy.html">05-09</a>): the same structure, but the client chooses and the choice doesn't change by itself. <b>Observer</b> (<a href="05-07-observer.html">05-07</a>): a state change is often what a subject announces.
+      <b>Flyweight</b> again for the lab's shared <code>Idle</code>/<code>Running</code>. The circuit breaker (<a href="../08-backend/08-07-circuit-breaker.html">08-07</a>) and the game loop (<a href="../07-games-and-modern-cpp/07-01-game-loop.html">07-01</a>) are state machines too.</p></div>
+  </div>
+
+  <!-- ═══════════════════════════════ one picture -->
+  <h2 id="one-picture">One picture</h2>
+  <div id="one-picture-figure"></div>
+
+  <div class="recap">
+    <h2>Recap</h2>
+    <ul>
+      <li><b>State</b> (Objects for States) = an object's behavior changes with its internal state, as if it changed class: the context delegates to a state object and replaces it on each transition.</li>
+      <li><b>Roles:</b> Context (the client's interface, holds the current state), State (the interface for state-dependent behavior), ConcreteStates (one state's behavior each).</li>
+      <li><b>Collaborations:</b> the context delegates and may pass itself; clients configure it and then ignore states; the context or the states pick the successor.</li>
+      <li><b>Consequences:</b> state behavior localized and partitioned (more classes, no monolithic switch) · explicit, atomic transitions · stateless state objects can be shared (flyweights, often Singletons).</li>
+      <li><b>Issues:</b> context-defined vs state-defined transitions · tables (data, regular) vs State objects (behavior, explicit, easy actions) · create on demand vs ahead of time · dynamic inheritance (Self; JS <code>setPrototypeOf</code>, slow) vs delegation.</li>
+      <li><b>Sample:</b> <code>TCPConnection</code>, <code>TCPState</code> with a friend <code>ChangeState</code>, singleton <code>TCPEstablished</code>/<code>TCPListen</code>/<code>TCPClosed</code>; a toy protocol (slip S30).</li>
+      <li><b>Today:</b> game AI and StateTree, Java enum bodies, and for closed sets with data, <code>std::variant</code> or sealed types.</li>
+    </ul>
+  </div>
+
+  <div class="callout">
+    <strong>🧪 Lab: <code>labs/05-08_state/</code></strong>
+    You write a game character's four states in C++20 (Idle, Running, Jumping, Stunned) and the context's state switch with entry actions; Idle and Running are shared, Jumping and Stunned are one object per character.
+    Break it → fix it: share the Jumping state like Idle and watch two characters fight over one countdown.
+    Finished Java and JavaScript versions sit next to yours. Check it with <code>node tools/check-code.mjs labs --only 05-08</code>: ⏳ until done, ✓ when right.
+    <p class="muted small lab-private">The labs and the runnable example projects are part of the private course repo and aren't included on this site. Every example's code is on the page.</p>
+  </div>
+
+  <div class="callout book">
+    <strong>The book: State (pages 338–347)</strong>
+    This lesson covers every section: Intent, Also Known As (Objects for States), Motivation (<code>TCPConnection</code> and <code>TCPState</code>), Applicability, Structure, Participants, Collaborations, Consequences (localized behavior, explicit transitions, shared states),
+    the four Implementation issues (who defines transitions, Cargill's tables, creating and destroying states, dynamic inheritance in Self), Sample Code (<code>TCPConnection</code>, <code>TCPState</code>, <code>TCPEstablished</code>, <code>TCPListen</code>, <code>TCPClosed</code>, with footnotes 8 and 9),
+    Known Uses (TCP, HotDraw and Unidraw tools with the <code>Tool</code> diagram, Envelope-Letter) and Related Patterns.
+    Book slip S30 and drift D-K20, D-L5 and D-C5 are labeled.
+    Added here, beyond the book: the vending-machine analogy, running examples for issues 1–4, today's closed-set states, the across-languages table, the refactor, the over-use list.
+    <p class="small"><b>Sources.</b> Gamma, Helm, Johnson, Vlissides, <i>Design Patterns</i> (1994), pp. 338–347 ·
+      <a href="https://en.cppreference.com/w/cpp/utility/variant">cppreference: std::variant</a> ·
+      <a href="https://docs.oracle.com/en/java/javase/21/language/pattern-matching-switch.html">Oracle: pattern matching for switch</a> ·
+      <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Object/setPrototypeOf">MDN: Object.setPrototypeOf</a> ·
+      <a href="https://dev.epicgames.com/documentation/en-us/unreal-engine/state-tree-in-unreal-engine">Epic: State Tree</a>.</p>
+    <p class="small">Page numbers follow the electronic edition of the book; printed editions number pages differently.</p>
+  </div>
+  <div class="next-prev">
+    <a href="05-07-observer.html"><small>◀ Back</small>05-07 · Observer</a>
+    <a class="next" href="05-09-strategy.html"><small>Next ▶</small>05-09 · Strategy</a>
+  </div>
+</main>
+
+<script src="../../assets/lab.js"></script>
+<script src="05-08-picture.js"></script>
+<script>
+  GofLab.markCurrentNav();
+  const { $ } = GofLab;
+
+  /* ── ① the problem: the same switch in every operation (a sketch of the code, not compiled) ── */
+  {
+    const body = (closed) => [
+      "switch (state) {",
+      ["  ", { text: "case Established: …", id: "established" }],
+      ["  ", { text: "case Listen: …", id: "listen" }],
+      ["  ", { text: "case Closed: ", id: "closed" }, closed],
+      ["  ", { text: "case SynSent: ???", tone: "bad", id: "synsent" }],
+    ];
+    GofLab.infographic($("problem-picture"), {
+      id: "problem-picture", title: "The problem: three operations, one question asked three times", sub: "a sketch of TCPConnection with its state in a variable",
+      label: "A TCPConnection with a state variable and three operations, open, close and acknowledge, each with the same switch over Established, Listen and Closed",
+      items: [
+        { id: "state", icon: "flag", label: "state", sub: "= Closed", tone: "state", x: 0, y: 0, compact: { x: 0.5, y: 0 } },
+        { id: "open", label: "open()", tone: "plumbing", x: 1.3, y: 0, span: 2, compact: { x: 0, y: 1, span: 2 }, screen: body({ text: "state = Listen;", id: "assign" }) },
+        { id: "close", label: "close()", tone: "plumbing", x: 1.3, y: 1, span: 2, compact: { x: 0, y: 2, span: 2 }, screen: body("…") },
+        { id: "ack", label: "acknowledge()", tone: "plumbing", x: 1.3, y: 2, span: 2, compact: { x: 0, y: 3, span: 2 }, screen: body("…") },
+      ],
+      frames: [{ id: "conn", label: "TCPConnection", tone: "concrete", items: ["state", "open", "close", "ack"] }],
+      arrows: [
+        { id: "r1", from: "state", to: "open", n: 1, tone: "state", note: "<b>Every operation reads the same variable</b> and branches on it: the same three-way <code>switch</code>, three times (the arrow is drawn once, for <code>open</code>)." },
+      ],
+      steps: [
+        { title: "Every operation asks the same question", text: "\"Which state am I in?\" <code>open</code>, <code>close</code> and <code>acknowledge</code> each start with the same <code>switch</code>.", highlight: ["state", "open", "close", "ack", 1], screen: { open: 4, close: 4, ack: 4 } },
+        { title: "What Closed does is in three places", text: "The behavior of one state is the three highlighted lines, one per function, each between the cases of other states.", highlight: ["open.closed", "close.closed", "ack.closed"], screen: { open: 4, close: 4, ack: 4 } },
+        { title: "A new state, SynSent: edit every switch", text: "Each function gets a new case. Miss one, and that operation silently does the wrong thing in the new state.", highlight: ["open.synsent", "close.synsent", "ack.synsent"] },
+        { title: "A transition is an assignment in a branch", text: "Closed becomes Listen where <code>open</code> happens to say <code>state = Listen;</code>. Nothing marks it as a transition; you find it by reading every case.", highlight: ["open.assign", "state"] },
+        { title: "The whole problem", text: "One state's behavior is spread over every operation, a new state edits them all, and transitions hide inside the branches." },
+      ],
+    });
+  }
+
+  /* ── ① the solution: transitions from examples/05-08/tcp-connection ── */
+  GofLab.infographic($("solution-picture"), {
+    id: "solution-picture", title: "The solution: the connection forwards, the state object answers", sub: "the pink arrows are one member, state, at three moments",
+    label: "A TCPConnection points at one of three state objects, forwards each request to it, and is pointed at the next state by the state itself",
+    items: [
+      { id: "conn", icon: "plug", label: "TCPConnection", sub: "no if, no switch", tone: "concrete", x: 0, y: 1, compact: { x: 0, y: 1 } },
+      { id: "closed", label: "TCPClosed", sub: "a state object", tone: "instance", x: 2, y: 0, compact: { x: 1.1, y: 0 } },
+      { id: "listen", label: "TCPListen", sub: "a state object", tone: "instance", x: 2, y: 1, compact: { x: 1.1, y: 1 } },
+      { id: "est", label: "TCPEstablished", sub: "a state object", tone: "instance", x: 2, y: 2, compact: { x: 1.1, y: 2 } },
+    ],
+    arrows: [
+      { id: "s1", from: "conn", to: "closed", n: 1, tone: "state", style: "dashed", route: "fan", note: "<b>The connection holds one state object.</b> It starts with <code>TCPClosed</code>." },
+      { id: "s3", from: "conn", to: "listen", n: 3, tone: "state", style: "dashed", route: "fan", note: "<b>The state replaces itself:</b> <code>TCPClosed</code> points the connection at <code>TCPListen</code>. The run prints \"Closed -> Listen\"." },
+      { id: "s4", from: "conn", to: "est", n: 4, tone: "state", style: "dashed", route: "fan", note: "<b>send()</b> goes to <code>TCPListen</code>, which switches again: \"Listen -> Established\"." },
+    ],
+    badges: [{ on: "conn", mark: "ok" }],
+    steps: [
+      { title: "The connection holds one state object", text: "Its <code>state</code> member points at <code>TCPClosed</code>. The other two objects exist, but this connection does not use them yet.", highlight: ["conn", "closed", "s1"], hide: ["s3", "s4"] },
+      { title: "passiveOpen() goes to the state", text: "The connection does not look at what state it is in. It forwards the request along the arrow: <code>state-&gt;passiveOpen(*this)</code>, and passes itself.", highlight: ["conn", "closed", "s1"], hide: ["s3", "s4"] },
+      { title: "The state replaces itself: Closed -> Listen", text: "<code>TCPClosed</code> knows what a passive open means for a closed connection: start listening. It points the connection at <code>TCPListen</code>.", highlight: ["conn", "listen", "s3"], hide: ["s1", "s4"] },
+      { title: "send(): Listen -> Established", text: "The same call path, another object answering. <code>TCPListen</code> handles <code>send</code> and swings the arrow again.", highlight: ["conn", "est", "s4"], hide: ["s1", "s3"] },
+      { title: "The whole solution", text: "Three moments of one pointer. The connection's code has no <code>if</code> and no <code>switch</code>: who answers a request is decided by which object the pointer holds." },
+    ],
+  });
+
+  /* ── ① analogy ── */
+  GofLab.infographic($("analogy-picture"), {
+    id: "analogy-picture", title: "Real-world analogy: one button, four answers", sub: "the machine reads only the rule card of its current mode",
+    label: "A person presses select on a vending machine; the machine reads one of four rule cards, Waiting, HasCredit, SoldOut or Maintenance, and actions swap the card",
+    items: [
+      { id: "you", icon: "person", label: "You", sub: "press select", tone: "client", x: 0, y: 0, compact: { x: 0, y: 0 } },
+      { id: "machine", icon: "cabinet", label: "Vending machine", sub: "reads one card", tone: "concrete", x: 0, y: 1.5, compact: { x: 0, y: 1.5 } },
+      { id: "waiting", label: "Waiting", sub: "\"insert coins\"", tone: "instance", x: 2, y: 0, compact: { x: 1.5, y: 0 } },
+      { id: "credit", label: "HasCredit", sub: "drops the snack", tone: "instance", x: 2, y: 1, compact: { x: 1.5, y: 1 } },
+      { id: "soldout", label: "SoldOut", sub: "\"choose another\"", tone: "instance", x: 2, y: 2, compact: { x: 1.5, y: 2 } },
+      { id: "maint", label: "Maintenance", sub: "nothing at all", tone: "instance", x: 2, y: 3, compact: { x: 1.5, y: 3 } },
+    ],
+    frames: [{ id: "cards", label: "Rule cards", tone: "instance", items: ["waiting", "credit", "soldout", "maint"] }],
+    arrows: [
+      { id: "press", from: "you", to: "machine", tone: "client", label: "select", compact: { label: "" } },
+      { id: "read", from: "machine", to: "cards", n: 1, note: "<b>The machine reads the card in its slot,</b> and only that one. With the Waiting card: \"insert coins\"." },
+      { id: "coin", from: "waiting", to: "credit", n: 2, tone: "creation", note: "<b>Insert a coin:</b> the card is swapped to HasCredit." },
+      { id: "used", from: "credit", to: "waiting", n: 3, tone: "creation", note: "<b>Select:</b> the snack drops, the credit is used up, and the card is swapped back to Waiting." },
+    ],
+    steps: [
+      { title: "Waiting: \"insert coins\"", text: "You press select. The Waiting card is in the slot, so that is the answer you get.", highlight: ["you", "machine", "waiting", "press", "read"] },
+      { title: "A coin swaps the card", text: "Inserting a coin changes nothing in the machine's wiring. It swaps the card: HasCredit is in the slot now.", highlight: ["machine", "waiting", "credit", "coin"] },
+      { title: "The same button, another answer", text: "Select again: the snack drops. The credit is used up, so the HasCredit card puts Waiting back.", highlight: ["you", "machine", "credit", "waiting", "press", "read", "used"] },
+      { title: "The same button, four answers", text: "Waiting, HasCredit, SoldOut, Maintenance: one card per mode, each with its own answer to select. The machine reads one card at a time." },
+    ],
+  });
+
+  /* ── ① the Motivation as a run: examples/05-08/tcp-connection ── */
+  GofLab.lanes($("tcp-lanes"), {
+    id: "tcp-lanes", title: "Watch it run: connections a and b, and three shared state objects",
+    label: "Connection a forwards passiveOpen to TCPClosed, which switches it to TCPListen; send switches it to TCPEstablished; transmit is processed; connection b opens actively and reaches the same TCPEstablished object; close and two ignored requests follow",
+    lanes: [
+      { id: "a", label: "a", sub: ": TCPConnection", kind: "concrete", icon: "plug" },
+      { id: "b", label: "b", sub: ": TCPConnection", kind: "concrete", icon: "plug" },
+      { id: "closed", label: "TCPClosed", sub: "shared", kind: "object", short: "Closed" },
+      { id: "listen", label: "TCPListen", sub: "shared", kind: "object", short: "Listen" },
+      { id: "est", label: "Established", sub: "shared", kind: "object", short: "Establ." },
+    ],
+    activateCaller: false,
+    messages: [
+      { from: "a", to: "closed", label: "passiveOpen(a)", text: "The client called <code>a.passiveOpen()</code>. The connection forwards it to its current state and passes itself." },
+      { from: "closed", to: "a", label: "changeState", note: "Closed -> Listen", tone: "state", text: "<code>TCPClosed</code> decides the successor and asks the connection to switch: \"Closed -> Listen\"." },
+      { from: "a", to: "listen", label: "send(a)", text: "<code>a.send()</code>: the same forwarding line in the connection, but another object receives it now." },
+      { from: "listen", to: "a", label: "changeState", note: "Listen -> Established", tone: "state", text: "\"Listen -> Established\"." },
+      { from: "a", to: "est", label: "transmit(a, …)", text: "<code>a.transmit(\"hello\")</code> reaches <code>TCPEstablished</code>, the only state that handles data." },
+      { from: "est", to: "a", label: "processOctet", note: "5 octets", text: "The state hands the data back to the connection: \"processOctet: 5 octets\"." },
+      { from: "b", to: "closed", label: "activeOpen(b)", text: "A second connection, the <b>same</b> <code>TCPClosed</code> object: the state has no data, so it can serve both." },
+      { from: "closed", to: "b", label: "changeState", note: "Closed -> Established", tone: "state", text: "An active open goes straight to Established: \"Closed -> Established\"." },
+      { from: "a", to: "est", label: "close(a)", text: "<code>a.close()</code> goes to <code>TCPEstablished</code>." },
+      { from: "est", to: "a", label: "changeState", note: "Established -> Listen", tone: "state", text: "\"Established -> Listen\": the book's transition (a toy protocol, <a href=\"#sample-code\">slip S30</a>)." },
+      { from: "a", to: "listen", label: "transmit(a, …)", note: "ignored in Listen", tone: "plumbing", text: "<code>TCPListen</code> does not override <code>transmit</code>, so the default in <code>TCPState</code> runs: \"transmit ignored in Listen\"." },
+      { from: "b", to: "est", label: "acknowledge(b)", note: "ignored in Established", tone: "plumbing", text: "b's request lands in the very object a used: \"acknowledge ignored in Established\"." },
+    ],
+    steps: [
+      { title: "① a: passiveOpen", text: "The connection forwards to <code>TCPClosed</code>, which switches it: <b>Closed -> Listen</b>.", upto: 2, highlight: [1, 2] },
+      { title: "② a: send", text: "Now <code>TCPListen</code> answers: <b>Listen -> Established</b>.", upto: 4, highlight: [3, 4] },
+      { title: "③ a: transmit", text: "<code>TCPEstablished</code> passes the data to the connection: <b>processOctet: 5 octets</b>.", upto: 6, highlight: [5, 6] },
+      { title: "④ b: activeOpen", text: "The second connection uses the same <code>TCPClosed</code> object and goes <b>Closed -> Established</b>.", upto: 8, highlight: [7, 8] },
+      { title: "⑤ a: close", text: "<b>Established -> Listen</b>, as in the book's sample: a toy protocol (slip S30).", upto: 10, highlight: [9, 10] },
+      { title: "⑥ a: transmit, too late", text: "<b>transmit ignored in Listen</b>: the default operation of <code>TCPState</code>.", upto: 11 },
+      { title: "⑦ a and b share one TCPEstablished object: yes", text: "Messages 5, 9 and 12 end in the same lane: requests of a and of b, one object. It has no instance variables, so nothing can leak from a to b.", upto: 12, highlight: [5, 9, 12] },
+      { all: true, title: "The whole run", text: "Every request takes two hops: connection, then its current state. Every transition is one <code>changeState</code> back. Requests a state does not handle fall through to the ignoring defaults." },
+    ],
+  });
+
+  /* ── ① Structure (p. 339) ── */
+  GofLab.classDiagram($("structure-diagram"), {
+    id: "structure", label: "State structure: a Context refers to an abstract State and calls its handle operation; ConcreteStateA and ConcreteStateB implement it",
+    classes: [
+      { id: "Context", name: "Context", role: "<b>Context.</b> The interface clients use; it keeps one ConcreteState object as its current state.", methods: [{ sig: "request()", note: "<code>state.handle()</code>" }] },
+      { id: "State", name: "State", abstract: true, role: "<b>State.</b> The interface for the behavior tied to one state of the Context.", methods: [{ sig: "handle()", abstract: true }] },
+      { id: "ConcreteStateA", name: "ConcreteStateA", role: "<b>ConcreteState.</b> Implements the behavior of one state.", methods: ["handle()"] },
+      { id: "ConcreteStateB", name: "ConcreteStateB", role: "<b>Another ConcreteState:</b> the same request, another answer.", methods: ["handle()"] },
+      { id: "MoreStates", name: "more states", external: true, role: "<b>Ours, not in the book's figure:</b> a new state is one more subclass." },
+    ],
+    relations: [
+      { from: "Context", to: "State", type: "associates", label: "state" },
+      { from: "ConcreteStateA", to: "State", type: "inherits" },
+      { from: "ConcreteStateB", to: "State", type: "inherits" },
+      { from: "MoreStates", to: "State", type: "inherits" },
+    ],
+    layout: { rows: [["Context", "State"], ["ConcreteStateA", "ConcreteStateB", "MoreStates"]] },
+    compact: [["Context", "State"], ["ConcreteStateA", "ConcreteStateB"], ["MoreStates"]],
+    callouts: [{ on: "Context", n: 1 }, { on: "State", n: 2 }, { on: "ConcreteStateA", n: 3 }],
+    steps: [
+      { title: "The context delegates", text: "<b>Context</b> holds a reference named <code>state</code>. Note ⓐ: <code>request()</code> is one line, <code>state.handle()</code>.", highlight: ["Context", "State"] },
+      { title: "A family of states", text: "<b>State</b> declares the operation. Each <b>ConcreteState</b> implements it for one state. Adding a state adds a box to this row and changes no other box.", highlight: ["State", "ConcreteStateA", "ConcreteStateB", "MoreStates"] },
+      { title: "The whole pattern", text: "One reference and one inheritance tree. The diagram does not show the moving part: at run time the reference is re-pointed from one ConcreteState object to another." },
+    ],
+  });
+
+  /* ── ① the book's Motivation figure (p. 338) ── */
+  {
+    const OPS = ["open()", "close()", "acknowledge()"];
+    GofLab.classDiagram($("tcp-diagram"), {
+      id: "tcp", label: "TCPConnection refers to an abstract TCPState and forwards open, close and acknowledge to it; TCPEstablished, TCPListen and TCPClosed implement them",
+      classes: [
+        { id: "TCPConnection", name: "TCPConnection", role: "<b>The context.</b> Each operation forwards to the state object.", methods: [{ sig: "open()", note: "<code>state.open()</code>" }, "close()", "acknowledge()"] },
+        { id: "TCPState", name: "TCPState", abstract: true, role: "<b>The state interface:</b> one operation per request the connection forwards.", methods: OPS.map((sig) => ({ sig, abstract: true })) },
+        { id: "TCPEstablished", name: "TCPEstablished", role: "<b>A ConcreteState:</b> what an established connection does.", methods: OPS },
+        { id: "TCPListen", name: "TCPListen", role: "<b>A ConcreteState:</b> what a listening connection does.", methods: OPS },
+        { id: "TCPClosed", name: "TCPClosed", role: "<b>A ConcreteState:</b> what a closed connection does.", methods: OPS },
+      ],
+      relations: [
+        { from: "TCPConnection", to: "TCPState", type: "associates", label: "state" },
+        { from: "TCPEstablished", to: "TCPState", type: "inherits" },
+        { from: "TCPListen", to: "TCPState", type: "inherits" },
+        { from: "TCPClosed", to: "TCPState", type: "inherits" },
+      ],
+      layout: { rows: [["TCPConnection", "TCPState"], ["TCPEstablished", "TCPListen", "TCPClosed"]] },
+      compact: [["TCPConnection", "TCPState"], ["TCPEstablished", "TCPListen"], ["TCPClosed"]],
+      steps: [
+        { title: "The connection forwards", text: "Note ⓐ: <code>open()</code> is <code>state.open()</code>; <code>close</code> and <code>acknowledge</code> look the same.", highlight: ["TCPConnection", "TCPState"] },
+        { title: "One class per state", text: "Everything a closed connection does is in <code>TCPClosed</code>, and so on. Three operations, three states, nine small functions with one job each.", highlight: ["TCPState", "TCPEstablished", "TCPListen", "TCPClosed"] },
+        { title: "The same shape", text: "Context = <code>TCPConnection</code>, State = <code>TCPState</code>, ConcreteStates = the three subclasses." },
+      ],
+    });
+  }
+
+  /* ── ① Collaborations: send() on a listening connection ── */
+  GofLab.lanes($("collab-lanes"), {
+    id: "collab-lanes", title: "Collaborations: one request, one transition",
+    label: "A client calls send on the connection; the connection passes the request and itself to TCPListen, which asks the connection to switch to TCPEstablished; the next request goes there",
+    lanes: [
+      { id: "client", label: "Client", kind: "client", icon: "laptop" },
+      { id: "conn", label: "connection", sub: ": TCPConnection", kind: "concrete", icon: "plug", short: "conn" },
+      { id: "listen", label: "TCPListen", sub: "current state", kind: "object", short: "Listen" },
+      { id: "est", label: "Established", sub: "the next state", kind: "object", short: "Establ." },
+    ],
+    messages: [
+      { from: "client", to: "conn", label: "send()", tone: "client", text: "Clients talk to the context only. They do not know which state object is behind it." },
+      { from: "conn", to: "listen", label: "send(this)", text: "<b>Delegation.</b> The connection passes the request to its current state, and passes <b>itself</b> along so the state can reach it." },
+      { from: "listen", to: "listen", kind: "self", label: "its work", note: "SYN / SYN, ACK", tone: "plumbing", text: "The state does what this request means in this state. (In the sample that work is a comment: send SYN, receive SYN and ACK.)" },
+      { from: "listen", to: "conn", label: "changeState", note: "(TCPEstablished)", text: "<b>The state picks the successor.</b> It goes through the protected <code>TCPState::changeState</code>: the connection's own <code>changeState</code> is private, and <code>TCPState</code> is its friend." },
+      { from: "conn", to: "conn", kind: "self", label: "state = …", note: "TCPEstablished", tone: "state", text: "The whole transition: one assignment to one member." },
+      { from: "client", to: "conn", label: "next request", tone: "client", text: "The client calls the connection again, exactly as before." },
+      { from: "conn", to: "est", label: "…(this)", text: "The same forwarding line now reaches <code>TCPEstablished</code>. The connection seems to have changed its class." },
+    ],
+    doneTitle: "The whole exchange",
+    done: "Forward with <code>this</code>, let the state work, let it ask for the switch, rebind one member. The next request is answered by another object.",
+  });
+
+  /* ── ② Known use: HotDraw's tools (p. 347) ── */
+  GofLab.classDiagram($("tool-diagram"), {
+    id: "tool", label: "HotDraw: DrawingController keeps a current Tool; CreationTool, SelectionTool and TextTool are the tools",
+    classes: [
+      { id: "DrawingController", name: "DrawingController", role: "<b>Context.</b> Forwards requests to the current tool and swaps tools when the user picks one.", methods: ["mousePressed()", "processKeyboard()", "initialize()"] },
+      { id: "Tool", name: "Tool", abstract: true, role: "<b>State.</b> What the editor can be asked while a tool is active.",
+        methods: ["handleMousePress()", "handleMouseRelease()", "handleCharacter()", "getCursor()", "activate()"].map((sig) => ({ sig, abstract: true })) },
+      { id: "CreationTool", name: "CreationTool", role: "<b>ConcreteState:</b> click and drag creates a shape." },
+      { id: "SelectionTool", name: "SelectionTool", role: "<b>ConcreteState:</b> click selects shapes." },
+      { id: "TextTool", name: "TextTool", role: "<b>ConcreteState:</b> typing edits text." },
+    ],
+    relations: [
+      { from: "DrawingController", to: "Tool", type: "associates", label: "currentTool", compact: { label: "" } },
+      { from: "CreationTool", to: "Tool", type: "inherits" },
+      { from: "SelectionTool", to: "Tool", type: "inherits" },
+      { from: "TextTool", to: "Tool", type: "inherits" },
+    ],
+    layout: { rows: [["DrawingController", "Tool"], ["CreationTool", "SelectionTool", "TextTool"]] },
+    compact: [["DrawingController"], ["Tool"], ["CreationTool", "SelectionTool"], ["TextTool"]],
+    callouts: [{ on: "DrawingController", n: 1 }, { on: "Tool", n: 2 }, { on: "CreationTool", n: 3 }],
+    steps: [
+      { title: "The controller has a current tool", text: "<code>DrawingController</code> forwards mouse and keyboard requests to <code>currentTool</code>.", highlight: ["DrawingController", "Tool"] },
+      { title: "One subclass per tool", text: "The user thinks they picked up another tool. In the program, the editor's behavior changed because the controller points at another <code>Tool</code> object.", highlight: ["Tool", "CreationTool", "SelectionTool", "TextTool"] },
+      { title: "State, with drawing names", text: "The same structure as above. A new tool is a new subclass, and the controller does not change." },
+    ],
+  });
+
+  /* ── ② consequence 3: when can a state object be shared? ── */
+  {
+    const mini = (items, arrows) => ({ compact: "same", items, arrows });
+    GofLab.compare($("sharing-compare"), {
+      id: "sharing-compare", title: "Share a state object, or one per context?", cols: 2,
+      cards: [
+        { title: "Shareable: no data", sub: "the state is entirely in its type", tone: "instance", icon: "copy",
+          mini: mini([{ id: "a", label: "a", tone: "concrete", x: 0, y: 0 }, { id: "b", label: "b", tone: "concrete", x: 0, y: 1 }, { id: "s", label: "TCPEstablished", tone: "instance", x: 1, y: 0 }], [{ from: "a", to: "s" }, { from: "b", to: "s", bend: "hv" }]),
+          rows: [
+            { label: "Instance variables", items: ["<b>None</b>"] },
+            { label: "Objects", items: ["One instance for every context (Singleton, Flyweight)"] },
+            { label: "In this lesson", items: ["The three TCP states: \"a and b share one TCPEstablished object: yes\"", "The lab's <code>Idle</code> and <code>Running</code>"] },
+            { label: "Watch out", items: ["Add a field later, and every context shares it"] },
+          ], link: { href: "#motivation", label: "The TCP run" } },
+        { title: "Not shareable: per-context data", sub: "the state object remembers something", tone: "creation", icon: "clock",
+          mini: mini([{ id: "a", label: "hero 1", tone: "concrete", x: 0, y: 0 }, { id: "b", label: "hero 2", tone: "concrete", x: 0, y: 1 }, { id: "s", label: "Jumping", tone: "creation", x: 1, y: 0 }, { id: "t", label: "Jumping", tone: "creation", x: 1, y: 1 }], [{ from: "a", to: "s" }, { from: "b", to: "t" }]),
+          rows: [
+            { label: "Instance variables", items: ["<b>Some:</b> <code>Jumping</code> counts its <code>airTicks</code>"] },
+            { label: "Objects", items: ["One per context, created when the state is entered"] },
+            { label: "In this lesson", items: ["The lab's <code>Jumping</code> and <code>Stunned</code>"] },
+            { label: "Watch out", items: ["Share it, and both characters count down one <code>airTicks</code>: the lab's break-it, \"✗ two characters jump independently\""] },
+          ], link: { href: "#impl-3", label: "Creating and destroying state objects" } },
+      ],
+    });
+  }
+
+  /* ── ④ refactor: the code is examples/05-08/switch-to-state (C++) ── */
+  GofLab.refactor($("state-refactor"), {
+    id: "state-refactor", lang: "cpp", start: 0,
+    before: { title: "One enum, the same switch in every operation", code: `
+class Order {
+public:
+    void pay() {
+        switch (status_) {
+            case Status::Pending: moveTo("pay", Status::Paid); break;
+            default: std::cout << "  pay: nothing to pay (" << name(status_) << ")\\n";
+        }
+    }
+    void ship() {
+        switch (status_) {
+            case Status::Paid: moveTo("ship", Status::Shipped); break;
+            case Status::Pending: std::cout << "  ship: not paid yet (Pending)\\n"; break;
+            default: std::cout << "  ship: cannot ship (" << name(status_) << ")\\n";
+        }
+    }
+    void cancel() {
+        switch (status_) {
+            case Status::Pending: moveTo("cancel", Status::Cancelled); break;
+            case Status::Paid: moveTo("cancel", Status::Cancelled); std::cout << "  refund issued\\n"; break;
+            default: std::cout << "  cancel: too late (" << name(status_) << ")\\n";
+        }
+    }
+
+private:
+    void moveTo(const std::string& request, Status next) {
+        std::cout << "  " << request << ": " << name(status_) << " -> " << name(next) << '\\n';
+        status_ = next;
+    }
+    Status status_ = Status::Pending;
+};` },
+    after: { title: "One class per state", code: `
+class OrderState {
+public:
+    virtual ~OrderState() = default;
+    virtual std::string name() const = 0;
+    virtual void pay(Order&) const;
+    virtual void ship(Order&) const;
+    virtual void cancel(Order&) const;
+};
+
+// Context: no conditionals left; it delegates and lets states switch it.
+class Order {
+public:
+    Order();
+    void pay() { state_->pay(*this); }
+    void ship() { state_->ship(*this); }
+    void cancel() { state_->cancel(*this); }
+    void moveTo(const std::string& request, const OrderState& next) {
+        std::cout << "  " << request << ": " << state_->name() << " -> " << next.name() << '\\n';
+        state_ = &next;
+    }
+    const OrderState& state() const { return *state_; }
+
+private:
+    const OrderState* state_;
+};
+
+class Paid : public OrderState {
+public:
+    std::string name() const override { return "Paid"; }
+    void ship(Order& order) const override { order.moveTo("ship", shipped); }
+    void cancel(Order& order) const override {
+        order.moveTo("cancel", cancelled);
+        std::cout << "  refund issued\\n";
+    }
+};` },
+    moved: [
+      { from: [3, 8], to: [14, 16], label: "The same switch in pay, ship and cancel", text: "Each operation opened with <code>switch (status_)</code>; <code>pay</code> is marked, <code>ship</code> and <code>cancel</code> repeat it. After: the order only delegates, three one-line forwards.", kind: "message" },
+      { from: 11, to: 30, label: "What Paid does on ship…", text: "One case inside <code>ship()</code> becomes one function of the class <code>Paid</code>.", kind: "concrete" },
+      { from: 19, to: [31, 34], label: "…and what Paid does on cancel", text: "The other half of a paid order's behavior was a case in another function. Both halves are now in one class, and nothing else is.", kind: "instance" },
+      { from: null, to: [1, 8], label: "One class per status, one function per request", text: "<code>OrderState</code> declares the three requests. <code>Pending</code>, <code>Paid</code>, <code>Shipped</code> and <code>Cancelled</code> override what they handle.", kind: "abstract" },
+      { from: [25, 28], to: [17, 20], label: "A transition is moveTo(next state object)", text: "It used to take an enum value; now it takes the next state object and rebinds one pointer.", kind: "state" },
+      { from: 29, to: 24, label: "The enum member becomes a pointer", text: "<code>Status status_</code> is replaced by <code>const OrderState* state_</code>: the current state is an object.", kind: "creation" },
+    ],
+    note: "The program prints the same eight lines before and after (the output below). What changed is where you look: everything about a paid order is in <code>Paid</code>, and a new status is a new class.",
+  });
+
+  /* ── ④ Related patterns ── */
+  {
+    const mini = (items, arrows) => ({ compact: "same", items, arrows });
+    GofLab.compare($("related-compare"), {
+      id: "related-compare", title: "State · Strategy · Flyweight · Singleton", cols: 2,
+      cards: [
+        { title: "State", sub: "this lesson: behavior follows the state", tone: "concrete", icon: "flag", picked: "This lesson",
+          mini: mini([{ id: "c", label: "Context", tone: "concrete", x: 0, y: 0 }, { id: "a", label: "State A", tone: "instance", x: 1, y: 0 }, { id: "b", label: "State B", tone: "instance", x: 1, y: 1 }], [{ from: "c", to: "a" }, { from: "a", to: "b", tone: "state" }]),
+          rows: [
+            { label: "Purpose", items: ["Behavior follows internal state"] },
+            { label: "Who changes the object", items: ["<b>The object itself:</b> a state or the context swaps it"] },
+            { label: "Per-context data", items: ["Sometimes; then one state object per context"] },
+            { label: "Use when", items: ["The same conditionals on a status are everywhere"] },
+            { label: "Watch out", items: ["States that know every other state"] },
+          ], link: { href: "#structure", label: "Structure (this lesson)" } },
+        { title: "Strategy", sub: "05-09: the client picks an algorithm", tone: "message", icon: "branch",
+          mini: mini([{ id: "u", label: "Client", tone: "client", x: 0, y: 0 }, { id: "c", label: "Context", tone: "concrete", x: 1, y: 0 }, { id: "s", label: "Strategy", tone: "abstract", x: 1, y: 1 }], [{ from: "u", to: "c" }, { from: "c", to: "s" }]),
+          rows: [
+            { label: "Purpose", items: ["Interchangeable algorithms"] },
+            { label: "Who changes the object", items: ["<b>The client</b> picks; nothing changes by itself"] },
+            { label: "Per-context data", items: ["Sometimes: the algorithm's parameters"] },
+            { label: "Use when", items: ["Several variants of one algorithm"] },
+            { label: "Watch out", items: ["The same class diagram as State: the intent differs"] },
+          ], link: { href: "05-09-strategy.html", label: "05-09 Strategy" } },
+        { title: "Flyweight", sub: "04-06: share stateless states", tone: "instance", icon: "copy",
+          mini: mini([{ id: "a", label: "Context a", tone: "concrete", x: 0, y: 0 }, { id: "b", label: "Context b", tone: "concrete", x: 0, y: 1 }, { id: "s", label: "Shared state", tone: "instance", x: 1, y: 0 }], [{ from: "a", to: "s" }, { from: "b", to: "s", bend: "hv" }]),
+          rows: [
+            { label: "Purpose", items: ["Share stateless state objects among many contexts"] },
+            { label: "Who changes the object", items: ["<b>Nobody:</b> a shared object must not change"] },
+            { label: "Per-context data", items: ["None: that is what makes sharing safe"] },
+            { label: "Use when", items: ["State objects have no instance variables"] },
+            { label: "Watch out", items: ["A field added to a shared state"] },
+          ], link: { href: "../04-structural/04-06-flyweight.html", label: "04-06 Flyweight" } },
+        { title: "Singleton", sub: "03-05: one instance of each", tone: "creation", icon: "star",
+          mini: mini([{ id: "c", label: "State class", tone: "concrete", x: 0, y: 0 }, { id: "i", label: "One instance", tone: "instance", x: 1, y: 0 }], [{ from: "c", to: "i", tone: "creation" }]),
+          rows: [
+            { label: "Purpose", items: ["One instance per stateless state class"] },
+            { label: "Who changes the object", items: ["<b>Nobody:</b> a shared object must not change"] },
+            { label: "Per-context data", items: ["None: that is what makes sharing safe"] },
+            { label: "Use when", items: ["State objects have no instance variables"] },
+            { label: "Watch out", items: ["A field added to a shared state"] },
+          ], link: { href: "../03-creational/03-05-singleton.html", label: "03-05 Singleton" } },
+      ],
+    });
+  }
+
+  /* ── one picture ── */
+  GofLab.onePicture($("one-picture-figure"), "05-08");
+
+  /* ── ③ the quiz ── */
+  /* In the data the right option is written first. PLACES[k] = where question k shows it (0 = A, 1 = B, 2 = C). */
+  const PLACES = [2, 0, 1, 1, 0, 2, 0, 1, 2, 1];
+  const placed = (questions) => { let k = 0; return questions.map((q) => { if (!q.options) return q; const [right, ...rest] = q.options; const at = PLACES[k++ % PLACES.length]; rest.splice(at, 0, right); return { ...q, options: rest }; }); };
+  GofLab.quiz($("state-quiz"), placed([
+    { tag: "what", prompt: "What does the context do with a state-specific request?", options: [
+      { text: "Forwards it to its current state object, often passing itself along.", correct: true, explain: "<code>state-&gt;activeOpen(*this)</code>: the connection has no conditionals." },
+      { text: "Checks an enum and runs the matching branch.", explain: "That is the code State replaces." },
+      { text: "Asks every state object and takes the first answer.", explain: "That would be Chain of Responsibility; only the current state is asked." }] },
+    { tag: "what", prompt: "What is a transition in the State pattern?", options: [
+      { text: "Rebinding one variable: the context's reference to its state object.", correct: true, explain: "That is why the book calls transitions atomic from the context's view." },
+      { text: "Copying all fields from one state object to the next.", explain: "Nothing is copied; the reference changes." },
+      { text: "Creating a new context.", explain: "The context stays the same object; that is the point." }] },
+    { tag: "why", prompt: "Why can all TCP connections share one <code>TCPEstablished</code> object?", options: [
+      { text: "It has no instance variables: the state is entirely in its type.", correct: true, explain: "Consequence 3: such states are flyweights without intrinsic state. The connection's own data stays in the connection." },
+      { text: "Because TCP allows only one established connection.", explain: "The run has two." },
+      { text: "Because C++ makes static objects thread-safe.", explain: "Thread-safe initialization is a C++11 detail; sharing works because there is no data." }] },
+    { tag: "why", prompt: "Why might you let the <b>context</b>, not the states, define the transitions?", options: [
+      { text: "When the rules are fixed: they sit in one place and states don't depend on each other.", correct: true, explain: "Issue 1. State-defined transitions are more flexible but make subclasses know their successors." },
+      { text: "Because states cannot call the context.", explain: "They can, through an interface the context provides (<code>changeState</code>)." },
+      { text: "It is required by the pattern.", explain: "The book says the pattern does not specify it." }] },
+    { tag: "where", prompt: "In HotDraw, what plays the Context and what plays the State?", options: [
+      { text: "<code>DrawingController</code> is the context; the current <code>Tool</code> is the state.", correct: true, explain: "The controller forwards mouse and keyboard requests to the current tool and swaps tools when the user picks one." },
+      { text: "The drawing is the context; each shape is a state.", explain: "Shapes are the data being edited, not modes of the editor." },
+      { text: "The tool palette is a Singleton state.", explain: "The palette chooses the tool; the tool is the state." }] },
+    { tag: "where", prompt: "Which of these is closest to a State machine you will meet in backend work?", options: [
+      { text: "A circuit breaker: closed, open, half-open, each handling calls differently.", correct: true, explain: "Lesson 08-07. Requests behave differently per state, and failures or timers cause transitions." },
+      { text: "A logging decorator around a service.", explain: "Decorator adds behavior; it has no states." },
+      { text: "A repository class.", explain: "Data access, no modes." }] },
+    { tag: "how", prompt: "In C++, a state owned by the context through <code>unique_ptr</code> calls <code>context.setState(std::make_unique&lt;Next&gt;())</code>, and <code>setState</code> replaces the pointer at once. What is the danger?", options: [
+      { text: "The running state object is destroyed while its own member function is still executing.", correct: true, explain: "Touching any member after that call is a use-after-free. The turnstile and the lab switch only after the handler returns." },
+      { text: "<code>unique_ptr</code> cannot be reassigned.", explain: "It can be move-assigned." },
+      { text: "Nothing: C++ keeps the object alive until the function returns.", explain: "It does not; the destructor runs at the assignment." }] },
+    { tag: "how", prompt: "Cargill's table-driven machine maps (state, input) to the next state. What is hard to add?", options: [
+      { text: "Actions that should run on a transition (like processing the octets).", correct: true, explain: "The table captures states and transitions; arbitrary computation needs extra machinery. The example's <code>transmit</code> lives beside the table." },
+      { text: "A new transition.", explain: "That is the easy part: add a row (the example adds Listen + close)." },
+      { text: "A new input.", explain: "Also just data." }] },
+    { tag: "notfor", prompt: "A <code>Light</code> has on and off and a single <code>toggle()</code>. A colleague proposes State. Your answer?", options: [
+      { text: "Overkill: two states, one operation; a boolean or a tiny switch is clearer.", correct: true, explain: "State pays off when several operations repeat the same conditional or states have real behavior." },
+      { text: "Yes, every boolean should be a State.", explain: "That is the class explosion listed under over-use." },
+      { text: "Use a transition table instead.", explain: "Even a table is more than this needs." }] },
+    { tag: "notfor", prompt: "Users choose between three shipping-cost algorithms in a settings page; the order never changes it by itself. State?", options: [
+      { text: "No: that is Strategy (05-09); the client picks, nothing transitions.", correct: true, explain: "Same class diagram, different intent. State changes itself as the object's state changes." },
+      { text: "Yes: three algorithms are three states.", explain: "Without self-driven transitions there is no state machine." },
+      { text: "Yes, if the states are Singletons.", explain: "Sharing doesn't decide the pattern; intent does." }] },
+    { tag: "scenario", prompt: "A media player has Stopped, Playing, Paused and Buffering, and operations play, pause, stop and dataArrived. Sketch a State design and its lifetimes.",
+      hint: "Which states have data? Who picks the successor?",
+      reveal: "<p>A <code>Player</code> context with <code>PlayerState</code> (play, pause, stop, dataArrived, plus an <code>enter</code> action to show the right icon). Stopped, Playing and Paused have no data: one shared instance each. Buffering remembers where to resume (Playing or Paused) and how much is buffered: create it on entry, owned by the player. Let the states pick successors (Stopped.play → Buffering; Buffering.dataArrived → the remembered state). In C++ switch after the handler returns. If product people want to edit the rules often, a table of (state, input) → next plus entry actions is worth considering.</p>" },
+    { tag: "scenario", prompt: "An enemy AI has 3 states today, each with data (target, cooldown). Designers will add more states every sprint. Variant/sealed or State classes?",
+      hint: "What changes often: the states, or the operations?",
+      reveal: "<p>New <b>states</b> every sprint favor State classes: adding a class touches nothing else, while a new variant alternative or sealed record means updating every <code>visit</code>/<code>switch</code> (the compiler will at least list them). If instead the states are stable and you keep adding <b>operations</b> (debug drawing, save/load, network sync), the closed variant/sealed form with exhaustive switches is the better fit. In Unreal, consider StateTree when designers should edit the machine without code.</p>" },
+  ]));
+</script>
+</body>
+</html>

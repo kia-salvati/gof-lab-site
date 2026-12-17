@@ -1,0 +1,1045 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>09-02 Pattern hunt in a real codebase · GoF Lab</title>
+  <link rel="stylesheet" href="../../assets/style.css">
+  <style>
+    /* page-local: the step badge in a section title, the memory hook, find numbers, source links and excerpts */
+    h2 .step { display: inline-block; margin-right: 8px; padding: 1px 9px; border-radius: 99px; font: 700 12px var(--mono); letter-spacing: .06em;
+      text-transform: uppercase; vertical-align: 3px; color: var(--accent); border: 1px solid var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
+    .hook { margin: 18px 0; padding: 16px 20px; border: 1px solid var(--abstract); border-radius: var(--radius); text-align: center;
+      background: color-mix(in srgb, var(--abstract) 8%, var(--bg-raised)); }
+    .hook b { display: block; font-size: 1.25rem; line-height: 1.35; }
+    .hook span { color: var(--text-dim); font-size: 14.5px; }
+    .fields.plain td:first-child { font-family: var(--sans); font-size: 14px; font-weight: 600; }
+    .issue-n { display: inline-block; min-width: 1.7em; margin-right: 6px; padding: 0 6px; border-radius: 6px; text-align: center; font: 700 13px/1.6 var(--mono);
+      color: var(--on-color); background: var(--plumbing); vertical-align: 1px; }
+    h3 .chip { margin-left: 6px; vertical-align: 2px; }
+    .where { color: var(--text-dim); font-size: 14px; overflow-wrap: anywhere; }
+    a.src { font-family: var(--mono); font-size: .88em; overflow-wrap: anywhere; }
+    .excerpt-cap { margin: 14px 0 4px; font-size: 13.5px; color: var(--text-dim); overflow-wrap: anywhere; }
+    pre.excerpt { white-space: pre; overflow-x: auto; max-width: 100%; tab-size: 4; margin-top: 0; }
+    @media (max-width: 600px) { pre.excerpt { tab-size: 2; } }
+  </style>
+  <link rel="manifest" href="../../manifest.webmanifest">
+  <meta name="theme-color" content="#0f1419">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="GoF Lab">
+  <link rel="icon" type="image/svg+xml" href="../../assets/pwa/icon.svg">
+  <link rel="apple-touch-icon" href="../../assets/pwa/apple-touch-icon.png">
+  <link rel="stylesheet" href="../../assets/pwa/pwa.css">
+  <script defer src="../../assets/pwa/pwa.js"></script>
+</head>
+<body>
+<nav class="topbar">
+  <a class="brand" href="../../index.html">GoF Lab</a>
+  <a href="../../index.html#roadmap">Course map</a>
+  <a href="../glossary.html">Glossary</a>
+  <a href="../../index.html#m09">09 Capstone</a>
+  <a href="09-02-pattern-hunt.html">09-02 Pattern hunt</a>
+</nav>
+
+<main>
+  <span class="lesson-tag">Module 09 · Lesson 02 · ~120 min · the last lesson</span>
+  <h1>Pattern hunt: find the patterns in Godot and Spring, and prove it</h1>
+  <p class="lede">You know 23 patterns from clean examples. Real code is not clean: classes have other names, roles are merged, and some names lie. In this last lesson you read two famous open-source projects, the <b>Godot</b> game engine (C++) and the <b>Spring Framework</b> (Java),
+    and learn to say "this is a Proxy" the way an engineer should: with a file, a line number and a reason. Then you hunt alone.</p>
+
+  <div class="grid lesson-head">
+    <div class="card"><h4>Goals</h4><ul>
+      <li>Hunt for patterns with a five-step method instead of by luck</li>
+      <li>Test a suspicion against the book's structure, and label it textbook, adapted or "only resembles it"</li>
+      <li>Explain 15 finds in two codebases, each with its evidence</li>
+      <li>Spot false friends: code whose name or shape promises a pattern it does not contain</li>
+      <li>Write one find up in the book's template</li>
+    </ul></div>
+    <div class="card"><h4>Needs</h4><ul>
+      <li><a href="../01-introduction/01-03-template-and-catalog.html">01-03</a> the pattern template, <a href="../01-introduction/01-06-select-and-use.html">01-06</a> selecting patterns</li>
+      <li>Modules 03–05: the 23 patterns (each find links its lesson)</li>
+      <li><a href="../06-conclusion/06-02-history-and-community.html#write-one">06-02</a> writing a pattern down</li>
+      <li>To read C++ and Java slowly. You do not need to know either project</li>
+    </ul></div>
+    <div class="card"><h4>New words</h4><ul>
+      <li><a href="../glossary.html#evidence">evidence</a>: a file, a line range and the role that line plays</li>
+      <li><a href="../glossary.html#verdict">verdict</a>: textbook (the book's roles and relations), adapted (same intent, changed structure), only resembles it (the structure or the intent is another one)</li>
+      <li><a href="../glossary.html#false-friend">false friend</a>: a name or shape that suggests a pattern the code does not contain</li>
+      <li><a href="../glossary.html#interning">interning</a>: keeping one shared copy of each distinct value</li>
+      <li><a href="../glossary.html#permalink">permalink</a>: a link to a file at a fixed release, so its line numbers never move</li>
+    </ul></div>
+  </div>
+
+  <div class="colorkey">
+    <span class="chip c-client">the caller, the hunter (you)</span>
+    <span class="chip c-abstract">an interface, a role in the book</span>
+    <span class="chip c-concrete">a concrete class · verdict "textbook"</span>
+    <span class="chip c-message">a delegated call</span>
+    <span class="chip c-state">a difference · verdict "adapted"</span>
+    <span class="chip c-plumbing">surroundings · verdict "only resembles it"</span>
+  </div>
+  <p class="muted small">Beyond the book, built on its last invitation: look for patterns and write them down (pp. 395–396). All line numbers are from two fixed releases, <b>Godot 4.8-stable</b> and <b>Spring Framework 7.0.11</b>, and every source link opens that release on GitHub, so you can follow along in the browser. We read these sources; we did not build or run them.
+    Excerpts are word for word, with only the common leading indentation removed, and are not compiled by this course. Order: <b>① See it → ② Why → ③ Check it → ④ Do it</b>.</p>
+
+  <!-- ═══════════════════════════════ ① SEE IT -->
+  <h2 id="problem"><span class="step">① See it</span>The problem: thousands of files and no labels</h2>
+  <p>Godot 4.8 has about 3,700 C++ source and header files, not counting bundled third-party code. Spring 7.0.11 has about 5,400 Java files in its main sources. Nobody reads that. And searching for pattern names goes wrong in both directions:</p>
+
+  <div class="grid">
+    <div class="card comp c-fail"><h4>Names that are missing</h4><p>Godot's undo history is a Command design, but no class there is called Command. Spring's <code>createBean</code> is a Factory Method, and nothing on that line says so.</p></div>
+    <div class="card comp c-fail"><h4>Names that mislead</h4><p><code>BeanDefinitionVisitor</code> is not the Visitor pattern. <code>JavaScriptBridge</code> is not Bridge. See <a href="#false-friends">false friends</a>.</p></div>
+    <div class="card comp c-fail"><h4>Wishful thinking</h4><p>After a pattern course, everything that holds an interface looks like Strategy. Without a test, you find whatever you were looking for.</p></div>
+  </div>
+
+  <h2 id="how-to-hunt"><span class="step">① See it</span>How to hunt: five steps</h2>
+  <p>Start from behavior, not from names. Each step produces something you can write down.</p>
+  <ol class="howto">
+    <li><b>Start from a problem.</b> "How does the editor undo?" "How does a bean get a transaction?" A problem leads to one folder; a pattern name leads everywhere.</li>
+    <li><b>Use names as clues, not proof.</b> Search for words such as <code>create</code>, <code>add…Listener</code>, <code>wrap</code>, <code>handle</code>, <code>undo</code>, <code>next</code>. Note the candidates.</li>
+    <li><b>Ask who holds a reference to whom.</b> Open the header or the fields of the class. One object of its own type? A list of them? An interface? This is the structure diagram.</li>
+    <li><b>Ask what varies.</b> Which part can be swapped without touching the rest: an algorithm, a product, a receiver, a step? That is what the pattern encapsulates.</li>
+    <li><b>Follow one call.</b> Find the line where the work is passed on, and the type it is passed to. That single line is usually your best evidence.</li>
+  </ol>
+  <div id="hunt-flow"></div>
+
+  <h2 id="test-it"><span class="step">① See it</span>Test the suspicion: the book is the checklist</h2>
+  <p>A suspicion is "this might be Command". To test it, open the pattern's lesson and fill in its participants, one by one, with classes from the code. Then compare.</p>
+  <ol class="howto">
+    <li><b>Intent first.</b> Does the code solve that pattern's problem? Two patterns can share a structure (State and Strategy) and differ only here.</li>
+    <li><b>Every participant has a class.</b> Write "role → class → line". An empty row is a finding, not a failure.</li>
+    <li><b>The relations match.</b> Inherits, holds, creates, calls: in the same direction as the book's diagram.</li>
+    <li><b>The variation is real.</b> At least two concrete versions exist, or the code is open to them.</li>
+    <li><b>Look for the opposite.</b> Which line would prove you wrong? Read that one too.</li>
+  </ol>
+  <p>Then give a verdict. It is about the structure, not the quality: "adapted" is often the better engineering.</p>
+  <div class="grid">
+    <div class="card comp c-concrete"><h4>Textbook</h4><p>The intent matches, and each important role has its own class or method, related as in the book.</p></div>
+    <div class="card comp c-state"><h4>Adapted</h4><p>The intent matches, but roles are merged, missing or done with another mechanism. Say which.</p></div>
+    <div class="card comp c-plumbing"><h4>Only resembles it</h4><p>It looks like the pattern, but the structure or the intent belongs to something else. Say to what.</p></div>
+  </div>
+
+  <h2 id="tour"><span class="step">① See it</span>The tour: 15 finds in a handful of folders</h2>
+  <p>We stay in a few folders per project. Eleven different patterns appear, which is no surprise: the book says that well-designed systems carry many patterns at once, whether or not their designers thought in these terms (p. 387).</p>
+  <div id="tour-map"></div>
+  <div class="colorkey" id="verdict-key">
+    <span class="chip c-concrete">textbook · 3 finds</span>
+    <span class="chip c-state">adapted · 11 finds</span>
+    <span class="chip c-plumbing">only resembles it · 1 find</span>
+    <span class="chip c-message">one find hands its work to the next</span>
+  </div>
+
+  <h2 id="godot"><span class="step">① See it</span>Godot 4.8: eight finds in C++</h2>
+  <p>Three words help you read it. <code>Object</code> is the base class of nearly everything. <code>Variant</code> is a value of any type. A <code>Callable</code> is "this object, this method", stored as data.</p>
+
+  <h3 id="find-signals"><span class="issue-n">G1</span>Signals: Observer without an Observer class <span class="chip c-state">adapted</span></h3>
+  <p>Every <code>Object</code> can announce named events ("signals"). Whoever is interested connects a <code>Callable</code>: an object plus one of its methods. The sender keeps the connections in its own map and, when it emits, calls each of them.</p>
+  <p class="where"><b>Files:</b> <code>core/object/object.h</code> · <code>core/object/object.cpp</code> · <b>Taught in:</b> <a href="../05-behavioral/05-07-observer.html">05-07</a> Observer, <a href="../07-games-and-modern-cpp/07-09-delegates-and-signals.html">07-09</a> Delegates and signals</p>
+  <p class="excerpt-cap"><b>Excerpt from Godot 4.8, MIT</b> · <a href="https://github.com/godotengine/godot/blob/4.8-stable/core/object/object.h#L413-L426"><code>core/object/object.h</code>, lines 413–426</a></p>
+  <pre class="excerpt" data-sketch>struct SignalData {
+	struct Slot {
+		int reference_count = 0;
+		Connection conn;
+		List&lt;Connection&gt;::Element *cE = nullptr;
+	};
+
+	MethodInfo user;
+	HashMap&lt;Callable, Slot&gt; slot_map;
+	bool removable = false;
+};
+mutable Mutex *signal_mutex = nullptr;
+HashMap&lt;StringName, SignalData&gt; signal_map;
+List&lt;Connection&gt; connections;</pre>
+  <div class="table-scroll">
+    <table class="fields plain stack">
+      <tr><th>Role in the book</th><th>Here</th><th>Evidence</th></tr>
+      <tr><td>Subject</td><td><code>Object</code>, in its own base class: <code>connect</code> is Attach, <code>emit_signalp</code> is Notify</td><td><a class="src" href="https://github.com/godotengine/godot/blob/4.8-stable/core/object/object.cpp#L1585">object.cpp:1585</a> · <a class="src" href="https://github.com/godotengine/godot/blob/4.8-stable/core/object/object.cpp#L1256">object.cpp:1256</a></td></tr>
+      <tr><td>Subject's list of observers</td><td><code>signal_map</code>: signal name → slots</td><td><a class="src" href="https://github.com/godotengine/godot/blob/4.8-stable/core/object/object.h#L425">object.h:425</a> · <a class="src" href="https://github.com/godotengine/godot/blob/4.8-stable/core/object/object.cpp#L1649">object.cpp:1649</a></td></tr>
+      <tr><td>Observer</td><td>any valid <code>Callable</code>; there is no Observer base class</td><td><a class="src" href="https://github.com/godotengine/godot/blob/4.8-stable/core/object/object.cpp#L1324-L1331">object.cpp:1324–1331</a></td></tr>
+      <tr><td>Update</td><td><code>callable.callp(args, …)</code>: the values are pushed</td><td><a class="src" href="https://github.com/godotengine/godot/blob/4.8-stable/core/object/object.cpp#L1367">object.cpp:1367</a></td></tr>
+    </table>
+  </div>
+  <div class="grid">
+    <div class="card comp c-state"><h4>No Observer type</h4><p>The book needs a class with <code>Update</code> (p. 328). Here any method can be the update, so one object can watch ten signals with ten methods.</p></div>
+    <div class="card comp c-state"><h4>Delivery is chosen per connection</h4><p><code>CONNECT_DEFERRED</code> puts the call on a message queue; <code>CONNECT_ONE_SHOT</code> disconnects before the call (<a class="src" href="https://github.com/godotengine/godot/blob/4.8-stable/core/object/object.cpp#L1361-L1363">object.cpp:1361–1363</a>, <a class="src" href="https://github.com/godotengine/godot/blob/4.8-stable/core/object/object.cpp#L1301-L1313">object.cpp:1301–1313</a>).</p></div>
+    <div class="card comp c-state"><h4>Lifetimes are handled</h4><p>Emitting works on a copy of the slots and skips dead targets (<a class="src" href="https://github.com/godotengine/godot/blob/4.8-stable/core/object/object.cpp#L1290-L1296">object.cpp:1290–1296</a>); the destructor cuts connections in both directions (<a class="src" href="https://github.com/godotengine/godot/blob/4.8-stable/core/object/object.cpp#L2402-L2427">object.cpp:2402–2427</a>). That answers the book's issue of deleted subjects (p. 331) and also covers deleted observers.</p></div>
+  </div>
+
+  <h3 id="find-undo"><span class="issue-n">G2</span><code>UndoRedo</code>: Command as data <span class="chip c-state">adapted</span></h3>
+  <p>The editor's undo history is a list of actions. Each action holds two lists of small recorded operations: what to do, and what to do to take it back. The history walks them without knowing what the recorded calls do.</p>
+  <p class="where"><b>Files:</b> <code>core/object/undo_redo.h</code> · <code>core/object/undo_redo.cpp</code> · <b>Taught in:</b> <a href="../05-behavioral/05-02-command.html">05-02</a> Command</p>
+  <p class="excerpt-cap"><b>Excerpt from Godot 4.8, MIT</b> · <a href="https://github.com/godotengine/godot/blob/4.8-stable/core/object/undo_redo.cpp#L428-L439"><code>core/object/undo_redo.cpp</code>, lines 428–439</a></p>
+  <pre class="excerpt" data-sketch>bool UndoRedo::undo() {
+	ERR_FAIL_COND_V(action_level &gt; 0, false);
+	if (current_action &lt; 0) {
+		return false; //nothing to redo
+	}
+	_process_operation_list(actions.write[current_action].undo_ops.front(), true);
+	current_action--;
+	version--;
+	emit_signal(SNAME("version_changed"));
+
+	return true;
+}</pre>
+  <div class="table-scroll">
+    <table class="fields plain stack">
+      <tr><th>Role in the book</th><th>Here</th><th>Evidence</th></tr>
+      <tr><td>Command</td><td><code>Operation</code>, a tagged record, mostly "call this method" or "set this property"</td><td><a class="src" href="https://github.com/godotengine/godot/blob/4.8-stable/core/object/undo_redo.h#L53-L68">undo_redo.h:53–68</a></td></tr>
+      <tr><td>MacroCommand</td><td><code>Action</code>: a name plus <code>do_ops</code> and <code>undo_ops</code></td><td><a class="src" href="https://github.com/godotengine/godot/blob/4.8-stable/core/object/undo_redo.h#L70-L76">undo_redo.h:70–76</a></td></tr>
+      <tr><td>Invoker and history list</td><td><code>UndoRedo</code> with <code>actions</code> and the index <code>current_action</code></td><td><a class="src" href="https://github.com/godotengine/godot/blob/4.8-stable/core/object/undo_redo.h#L78-L79">undo_redo.h:78–79</a></td></tr>
+      <tr><td>Client</td><td>the code that records: <code>add_do_method</code>, <code>add_undo_property</code>, …</td><td><a class="src" href="https://github.com/godotengine/godot/blob/4.8-stable/core/object/undo_redo.cpp#L146">undo_redo.cpp:146</a> · <a class="src" href="https://github.com/godotengine/godot/blob/4.8-stable/core/object/undo_redo.cpp#L218">undo_redo.cpp:218</a></td></tr>
+      <tr><td>Receiver</td><td>any <code>Object</code>, stored as an ID</td><td><a class="src" href="https://github.com/godotengine/godot/blob/4.8-stable/core/object/undo_redo.cpp#L156-L157">undo_redo.cpp:156–157</a></td></tr>
+    </table>
+  </div>
+  <div class="grid">
+    <div class="card comp c-state"><h4>A switch, not a class hierarchy</h4><p>The book gives each request a class with <code>Execute</code>. Here one function switches on the operation's type (<a class="src" href="https://github.com/godotengine/godot/blob/4.8-stable/core/object/undo_redo.cpp#L356-L357">undo_redo.cpp:356–357</a>), so new kinds of operation mean editing it. There are only three: call a method, set a property, and keep an object alive, which does nothing when it runs (<a class="src" href="https://github.com/godotengine/godot/blob/4.8-stable/core/object/undo_redo.cpp#L417-L419">undo_redo.cpp:417–419</a>).</p></div>
+    <div class="card comp c-state"><h4>Undo is recorded, not computed</h4><p>The book's command knows how to reverse itself (p. 266). Here the client supplies the undo operations next to the do operations.</p></div>
+    <div class="card comp c-state"><h4>Merging</h4><p>Two actions with the same name within 800 ms can become one undo step (<a class="src" href="https://github.com/godotengine/godot/blob/4.8-stable/core/object/undo_redo.cpp#L95">undo_redo.cpp:95</a>): dragging a slider is one undo, not a hundred.</p></div>
+  </div>
+
+  <h3 id="find-stringname"><span class="issue-n">G3</span><code>StringName</code>: Flyweight for names <span class="chip c-state">adapted</span></h3>
+  <p>Signal, method, property and node names repeat everywhere. <code>StringName</code> stores each distinct text once, in a global table, and hands out pointers to that one copy. This is <b>interning</b>: the constructor looks for an existing entry before it creates one.</p>
+  <p class="where"><b>Files:</b> <code>core/string/string_name.h</code> · <code>core/string/string_name.cpp</code> · <b>Taught in:</b> <a href="../04-structural/04-06-flyweight.html">04-06</a> Flyweight</p>
+  <p class="excerpt-cap"><b>Excerpt from Godot 4.8, MIT</b> · <a href="https://github.com/godotengine/godot/blob/4.8-stable/core/string/string_name.cpp#L235-L247"><code>core/string/string_name.cpp</code>, lines 235–247</a></p>
+  <pre class="excerpt" data-sketch>MutexLock lock(Table::mutex);
+_data = Table::table[idx];
+
+while (_data) {
+	// compare hash first
+	if (_data-&gt;hash == hash &amp;&amp; _data-&gt;name == p_name) {
+		break;
+	}
+	_data = _data-&gt;next;
+}
+
+if (_data &amp;&amp; _data-&gt;refcount.ref()) {
+	// exists</pre>
+  <div class="table-scroll">
+    <table class="fields plain stack">
+      <tr><th>Role in the book</th><th>Here</th><th>Evidence</th></tr>
+      <tr><td>ConcreteFlyweight</td><td>the private struct <code>_Data</code>: the text, its hash, a reference count</td><td><a class="src" href="https://github.com/godotengine/godot/blob/4.8-stable/core/string/string_name.h#L52-L63">string_name.h:52–63</a></td></tr>
+      <tr><td>FlyweightFactory</td><td>the <code>StringName</code> constructor plus <code>Table</code></td><td><a class="src" href="https://github.com/godotengine/godot/blob/4.8-stable/core/string/string_name.cpp#L40-L49">string_name.cpp:40–49</a> · <a class="src" href="https://github.com/godotengine/godot/blob/4.8-stable/core/string/string_name.cpp#L259-L261">string_name.cpp:259–261</a></td></tr>
+      <tr><td>Client</td><td>any code holding a <code>StringName</code></td><td><a class="src" href="https://github.com/godotengine/godot/blob/4.8-stable/core/string/string_name.h#L65">string_name.h:65</a></td></tr>
+    </table>
+  </div>
+  <div class="grid">
+    <div class="card comp c-state"><h4>No extrinsic state</h4><p>The book's flyweight receives its context in each call (p. 222), and one of the conditions for using the pattern is that most state can be moved out like this (p. 221). A name has nothing to move out, so only the sharing half is here.</p></div>
+    <div class="card comp c-state"><h4>Shared identity is the goal</h4><p>Another condition is that the program does not depend on object identity (p. 221). Godot <b>does</b>, on purpose: equal names are equal pointers, so a comparison is one pointer test (<a class="src" href="https://github.com/godotengine/godot/blob/4.8-stable/core/string/string_name.h#L119-L123">string_name.h:119–123</a>).</p></div>
+    <div class="card comp c-plumbing"><h4>At the edge of the pattern</h4><p>The book wants all five of its conditions met (p. 221); two of them fail here. We keep "adapted" because the intent holds: many small equal objects, replaced by few shared ones from a factory. "Interning" is the more exact name.</p></div>
+    <div class="card comp c-concrete"><h4>As in the book: unused entries go</h4><p>When the last user lets go, the entry is removed (<a class="src" href="https://github.com/godotengine/godot/blob/4.8-stable/core/string/string_name.cpp#L131-L147">string_name.cpp:131–147</a>). The book expects reference counting or garbage collection when flyweights are shared (p. 224).</p></div>
+  </div>
+
+  <h3 id="find-node"><span class="issue-n">G4</span>The <code>Node</code> tree: Composite without leaves <span class="chip c-state">adapted</span></h3>
+  <p>A Godot scene is a tree of nodes. A node knows its parent and its children, and whole-tree operations such as "you are ready" run recursively: children first, then the node itself.</p>
+  <p class="where"><b>Files:</b> <code>scene/main/node.h</code> · <code>scene/main/node.cpp</code> · <b>Taught in:</b> <a href="../04-structural/04-03-composite.html">04-03</a> Composite</p>
+  <p class="excerpt-cap"><b>Excerpt from Godot 4.8, MIT</b> · <a href="https://github.com/godotengine/godot/blob/4.8-stable/scene/main/node.cpp#L323-L332"><code>scene/main/node.cpp</code>, lines 323–332</a></p>
+  <pre class="excerpt" data-sketch>void Node::_propagate_ready() {
+	data.ready_notified = true;
+	data.blocked++;
+	for (KeyValue&lt;StringName, Node *&gt; &amp;K : data.children) {
+		K.value-&gt;_propagate_ready();
+	}
+
+	data.blocked--;
+
+	notification(NOTIFICATION_POST_ENTER_TREE);</pre>
+  <div class="table-scroll">
+    <table class="fields plain stack">
+      <tr><th>Role in the book</th><th>Here</th><th>Evidence</th></tr>
+      <tr><td>Component and Composite</td><td><code>Node</code>, both at once</td><td><a class="src" href="https://github.com/godotengine/godot/blob/4.8-stable/scene/main/node.h#L54">node.h:54</a></td></tr>
+      <tr><td>Children and parent link</td><td><code>data.children</code>, <code>data.parent</code></td><td><a class="src" href="https://github.com/godotengine/godot/blob/4.8-stable/scene/main/node.h#L204-L206">node.h:204–206</a></td></tr>
+      <tr><td>Add</td><td><code>add_child</code>, declared on every node</td><td><a class="src" href="https://github.com/godotengine/godot/blob/4.8-stable/scene/main/node.cpp#L1711">node.cpp:1711</a></td></tr>
+      <tr><td>Operation</td><td><code>_propagate_ready</code>, <code>_propagate_enter_tree</code></td><td><a class="src" href="https://github.com/godotengine/godot/blob/4.8-stable/scene/main/node.cpp#L326-L328">node.cpp:326–328</a> · <a class="src" href="https://github.com/godotengine/godot/blob/4.8-stable/scene/main/node.cpp#L377-L381">node.cpp:377–381</a></td></tr>
+    </table>
+  </div>
+  <div class="grid">
+    <div class="card comp c-state"><h4>No Leaf class</h4><p>Any node may have children, even a sound player. That is the book's transparent choice (p. 188) taken to its end: nothing to test for, nothing to refuse.</p></div>
+    <div class="card comp c-state"><h4>One parent, enforced</h4><p><code>add_child</code> refuses the node itself and a child that already has a parent (<a class="src" href="https://github.com/godotengine/godot/blob/4.8-stable/scene/main/node.cpp#L1716-L1717">node.cpp:1716–1717</a>). This is the book's advice to keep the parent link right in one place (p. 187).</p></div>
+    <div class="card comp c-state"><h4>A child list is locked while it is walked</h4><p>During the loop <code>data.blocked</code> is raised on <b>that node</b>, and <code>add_child</code> on it fails (<a class="src" href="https://github.com/godotengine/godot/blob/4.8-stable/scene/main/node.cpp#L1721">node.cpp:1721</a>). Other nodes can still change: a node may add children to itself when it enters the tree, and the walk expects that (<a class="src" href="https://github.com/godotengine/godot/blob/4.8-stable/scene/main/node.cpp#L378">node.cpp:378</a>).</p></div>
+  </div>
+
+  <h3 id="find-proxy"><span class="issue-n">G5</span><code>PhysicsServer2DWrapMT</code>: a Proxy that changes threads <span class="chip c-concrete">textbook</span></h3>
+  <p>Game code talks to a <code>PhysicsServer2D</code>. What it really holds is a wrapper with the same interface. If the caller is on the wrong thread, the wrapper queues the call for the physics thread; otherwise it forwards it. Macros write the methods: this one covers every method with two arguments and no result.</p>
+  <p class="where"><b>Files:</b> <code>servers/physics_2d/physics_server_2d.h</code> · <code>servers/physics_2d/physics_server_2d_wrap_mt.h</code> · <code>servers/server_wrap_mt_common.h</code> · <code>modules/godot_physics_2d/register_types.cpp</code> · <b>Taught in:</b> <a href="../04-structural/04-07-proxy.html">04-07</a> Proxy</p>
+  <p class="excerpt-cap"><b>Excerpt from Godot 4.8, MIT</b> · <a href="https://github.com/godotengine/godot/blob/4.8-stable/servers/server_wrap_mt_common.h#L267-L276"><code>servers/server_wrap_mt_common.h</code>, lines 267–276</a></p>
+  <pre class="excerpt" data-sketch>#define FUNC2(m_type, m_arg1, m_arg2) \
+	virtual void m_type(m_arg1 p1, m_arg2 p2) override { \
+		WRITE_ACTION \
+		if (ASYNC_COND_PUSH) { \
+			command_queue.push(server_name, &amp;ServerName::m_type, p1, p2); \
+		} else { \
+			command_queue.flush_if_pending(); \
+			server_name-&gt;m_type(p1, p2); \
+		} \
+	}</pre>
+  <div class="table-scroll">
+    <table class="fields plain stack">
+      <tr><th>Role in the book</th><th>Here</th><th>Evidence</th></tr>
+      <tr><td>Subject</td><td><code>PhysicsServer2D</code>, with pure virtual methods</td><td><a class="src" href="https://github.com/godotengine/godot/blob/4.8-stable/servers/physics_2d/physics_server_2d.h#L42">physics_server_2d.h:42</a> · <a class="src" href="https://github.com/godotengine/godot/blob/4.8-stable/servers/physics_2d/physics_server_2d.h#L76">physics_server_2d.h:76</a></td></tr>
+      <tr><td>RealSubject</td><td><code>GodotPhysicsServer2D</code></td><td><a class="src" href="https://github.com/godotengine/godot/blob/4.8-stable/modules/godot_physics_2d/godot_physics_server_2d.h#L41">godot_physics_server_2d.h:41</a></td></tr>
+      <tr><td>Proxy</td><td><code>PhysicsServer2DWrapMT</code>: same base class, and a pointer to the real server, typed as the interface</td><td><a class="src" href="https://github.com/godotengine/godot/blob/4.8-stable/servers/physics_2d/physics_server_2d_wrap_mt.h#L63-L66">physics_server_2d_wrap_mt.h:63–66</a></td></tr>
+      <tr><td>Who swaps it in</td><td>the creation callback wraps the real server before anyone sees it</td><td><a class="src" href="https://github.com/godotengine/godot/blob/4.8-stable/modules/godot_physics_2d/register_types.cpp#L48-L50">register_types.cpp:48–50</a></td></tr>
+    </table>
+  </div>
+  <div class="grid">
+    <div class="card comp c-concrete"><h4>Why textbook</h4><p>Same interface, a reference to the real subject, control over access, and the proxy even deletes the real one, as the book allows (p. 236): <a class="src" href="https://github.com/godotengine/godot/blob/4.8-stable/servers/physics_2d/physics_server_2d_wrap_mt.cpp#L121-L123">physics_server_2d_wrap_mt.cpp:121–123</a>.</p></div>
+    <div class="card comp c-state"><h4>Which kind of proxy?</h4><p>Closest to the book's remote proxy, which encodes a request and sends it to another address space (p. 236). Here it is another <b>thread</b> in the same process.</p></div>
+  </div>
+
+  <h3 id="find-queue"><span class="issue-n">G6</span><code>CommandQueueMT</code>: the Command behind that Proxy <span class="chip c-concrete">textbook</span></h3>
+  <p>What does the wrapper push? An object that stores the receiver, the method and the arguments, and can be called later by a thread that knows nothing about physics.</p>
+  <p class="where"><b>Files:</b> <code>core/templates/command_queue_mt.h</code> · <b>Taught in:</b> <a href="../05-behavioral/05-02-command.html">05-02</a> Command, <a href="../07-games-and-modern-cpp/07-05-event-queue.html">07-05</a> Event Queue</p>
+  <p class="excerpt-cap"><b>Excerpt from Godot 4.8, MIT</b> · <a href="https://github.com/godotengine/godot/blob/4.8-stable/core/templates/command_queue_mt.h#L43-L50"><code>core/templates/command_queue_mt.h</code>, lines 43–50</a></p>
+  <pre class="excerpt" data-sketch>struct CommandBase {
+	bool sync = false;
+	virtual void call() = 0;
+	virtual ~CommandBase() = default;
+
+	CommandBase(bool p_sync) :
+			sync(p_sync) {}
+};</pre>
+  <p class="excerpt-cap"><b>Excerpt from Godot 4.8, MIT</b> · <a href="https://github.com/godotengine/godot/blob/4.8-stable/core/templates/command_queue_mt.h#L52-L64"><code>core/templates/command_queue_mt.h</code>, lines 52–64</a></p>
+  <pre class="excerpt" data-sketch>template &lt;typename T, typename M, bool NeedsSync, typename... Args&gt;
+struct Command : public CommandBase {
+	T *instance;
+	M method;
+	Tuple&lt;std::decay_t&lt;Args&gt;...&gt; args;
+
+	template &lt;typename... FwdArgs&gt;
+	_FORCE_INLINE_ Command(T *p_instance, M p_method, FwdArgs &amp;&amp;...p_args) :
+			CommandBase(NeedsSync), instance(p_instance), method(p_method), args(std::forward&lt;FwdArgs&gt;(p_args)...) {}
+
+	void call() override {
+		call_impl(BuildIndexSequence&lt;sizeof...(Args)&gt;{});
+	}</pre>
+  <div class="table-scroll">
+    <table class="fields plain stack">
+      <tr><th>Role in the book</th><th>Here</th><th>Evidence</th></tr>
+      <tr><td>Command</td><td><code>CommandBase</code> with the pure virtual <code>call()</code></td><td><a class="src" href="https://github.com/godotengine/godot/blob/4.8-stable/core/templates/command_queue_mt.h#L43-L45">command_queue_mt.h:43–45</a></td></tr>
+      <tr><td>ConcreteCommand</td><td><code>Command&lt;T, M, …&gt;</code> and <code>CommandRet</code> (with a result)</td><td><a class="src" href="https://github.com/godotengine/godot/blob/4.8-stable/core/templates/command_queue_mt.h#L53">command_queue_mt.h:53</a> · <a class="src" href="https://github.com/godotengine/godot/blob/4.8-stable/core/templates/command_queue_mt.h#L80">command_queue_mt.h:80</a></td></tr>
+      <tr><td>Receiver</td><td><code>instance</code>: the real physics server</td><td><a class="src" href="https://github.com/godotengine/godot/blob/4.8-stable/core/templates/command_queue_mt.h#L54-L55">command_queue_mt.h:54–55</a></td></tr>
+      <tr><td>Invoker</td><td>the flush loop on the server's thread</td><td><a class="src" href="https://github.com/godotengine/godot/blob/4.8-stable/core/templates/command_queue_mt.h#L196">command_queue_mt.h:196</a></td></tr>
+      <tr><td>Client</td><td>the proxy method that pushes it</td><td><a class="src" href="https://github.com/godotengine/godot/blob/4.8-stable/servers/server_wrap_mt_common.h#L270-L271">server_wrap_mt_common.h:270–271</a></td></tr>
+    </table>
+  </div>
+  <div class="grid">
+    <div class="card comp c-concrete"><h4>Why textbook</h4><p>It is the book's <code>SimpleCommand</code> template (pp. 270–271), receiver plus member pointer, put to one of its listed uses: queue a request and run it at another time (p. 266).</p></div>
+    <div class="card comp c-state"><h4>One step further</h4><p>The book's template cannot hold arguments (p. 271). With variadic templates, this one can. It has no undo, because nobody needs one here.</p></div>
+  </div>
+
+  <h3 id="find-loaders"><span class="issue-n">G7</span>Resource loaders: Strategies in a line <span class="chip c-state">adapted</span></h3>
+  <p>Loading <code>player.tscn</code> and <code>icon.png</code> takes different algorithms. Each lives in its own <code>ResourceFormatLoader</code>. <code>ResourceLoader</code> asks them in order who recognizes the path.</p>
+  <p class="where"><b>Files:</b> <code>core/io/resource_loader.h</code> · <code>core/io/resource_loader.cpp</code> · <b>Taught in:</b> <a href="../05-behavioral/05-09-strategy.html">05-09</a> Strategy, with a touch of <a href="../05-behavioral/05-01-chain-of-responsibility.html">05-01</a> Chain of Responsibility</p>
+  <p class="excerpt-cap"><b>Excerpt from Godot 4.8, MIT</b> · <a href="https://github.com/godotengine/godot/blob/4.8-stable/core/io/resource_loader.cpp#L284-L293"><code>core/io/resource_loader.cpp</code>, lines 284–293</a></p>
+  <pre class="excerpt" data-sketch>for (int i = 0; i &lt; loader_count; i++) {
+	if (!loader[i]-&gt;recognize_path(p_path, p_type_hint)) {
+		continue;
+	}
+	found = true;
+	res = loader[i]-&gt;load(p_path, original_path, r_error, p_use_sub_threads, r_progress, p_cache_mode);
+	if (res.is_valid()) {
+		break;
+	}
+}</pre>
+  <div class="table-scroll">
+    <table class="fields plain stack">
+      <tr><th>Role in the book</th><th>Here</th><th>Evidence</th></tr>
+      <tr><td>Strategy</td><td><code>ResourceFormatLoader</code>: <code>recognize_path</code>, <code>load</code></td><td><a class="src" href="https://github.com/godotengine/godot/blob/4.8-stable/core/io/resource_loader.h#L48">resource_loader.h:48</a> · <a class="src" href="https://github.com/godotengine/godot/blob/4.8-stable/core/io/resource_loader.h#L76">resource_loader.h:76</a></td></tr>
+      <tr><td>ConcreteStrategy</td><td><code>ResourceFormatLoaderBinary</code>, <code>ResourceFormatLoaderText</code>, …</td><td><a class="src" href="https://github.com/godotengine/godot/blob/4.8-stable/core/io/resource_format_binary.h#L109">resource_format_binary.h:109</a> · <a class="src" href="https://github.com/godotengine/godot/blob/4.8-stable/scene/resources/resource_format_text.h#L148">resource_format_text.h:148</a></td></tr>
+      <tr><td>Context</td><td><code>ResourceLoader</code>, with a fixed array of up to 64 loaders</td><td><a class="src" href="https://github.com/godotengine/godot/blob/4.8-stable/core/io/resource_loader.cpp#L1270-L1283">resource_loader.cpp:1270–1283</a></td></tr>
+    </table>
+  </div>
+  <div class="grid">
+    <div class="card comp c-state"><h4>Nobody picks the strategy</h4><p>In the book a client usually hands the context one strategy (p. 351), and strategies are interchangeable (p. 349). Here the context holds many, the file path decides, and an image loader cannot replace a scene loader.</p></div>
+    <div class="card comp c-state"><h4>A close call: by intent, also a chain</h4><p>Several objects may handle the request, nobody knows in advance which one will, and the set can change at run time (<a class="src" href="https://github.com/godotengine/godot/blob/4.8-stable/core/io/resource_loader.cpp#L1270-L1283">resource_loader.cpp:1270–1283</a>). Those are the book's conditions for Chain of Responsibility (p. 253). If a loader recognizes the path but fails, the next one is tried.</p></div>
+    <div class="card comp c-plumbing"><h4>Why we still say Strategy</h4><p>The relations decide. A handler in the book can reach its successor and passes the request on by itself (p. 254). A loader only answers; the <b>loop</b> moves on. "Chain of Responsibility, adapted" would be a fair verdict too, if you name that missing link. Task 6 of the <a href="#worksheet">worksheet</a> has the same loop.</p></div>
+  </div>
+
+  <h3 id="find-singleton"><span class="issue-n">G8</span><code>RenderingServer</code>: a Singleton on trust <span class="chip c-state">adapted</span></h3>
+  <p>Anything that draws calls <code>RenderingServer::get_singleton()</code>. Read the accessor and the constructor together:</p>
+  <p class="where"><b>Files:</b> <code>servers/rendering/rendering_server.h</code> · <code>servers/rendering/rendering_server.cpp</code> · <code>main/main.cpp</code> · <b>Taught in:</b> <a href="../03-creational/03-05-singleton.html">03-05</a> Singleton</p>
+  <p class="excerpt-cap"><b>Excerpt from Godot 4.8, MIT</b> · <a href="https://github.com/godotengine/godot/blob/4.8-stable/servers/rendering/rendering_server.cpp#L3655-L3659"><code>servers/rendering/rendering_server.cpp</code>, lines 3655–3659</a></p>
+  <pre class="excerpt" data-sketch>RenderingServer::RenderingServer() {
+	//ERR_FAIL_COND(singleton);
+
+	singleton = this;
+}</pre>
+  <div class="table-scroll">
+    <table class="fields plain stack">
+      <tr><th>Role in the book</th><th>Here</th><th>Evidence</th></tr>
+      <tr><td>Singleton</td><td><code>RenderingServer</code>, with a static pointer to itself</td><td><a class="src" href="https://github.com/godotengine/godot/blob/4.8-stable/servers/rendering/rendering_server.h#L67">rendering_server.h:67</a></td></tr>
+      <tr><td>Instance()</td><td><code>get_singleton()</code>: returns the pointer, creates nothing</td><td><a class="src" href="https://github.com/godotengine/godot/blob/4.8-stable/servers/rendering/rendering_server.cpp#L47-L49">rendering_server.cpp:47–49</a></td></tr>
+      <tr><td>Creation</td><td><code>main.cpp</code> builds the subclass <code>RenderingServerDefault</code></td><td><a class="src" href="https://github.com/godotengine/godot/blob/4.8-stable/main/main.cpp#L3610">main.cpp:3610</a></td></tr>
+    </table>
+  </div>
+  <div class="grid">
+    <div class="card comp c-state"><h4>Almost nothing enforces "only one"</h4><p>The book hides the constructor (p. 146). Here it is public (<a class="src" href="https://github.com/godotengine/godot/blob/4.8-stable/servers/rendering/rendering_server.h#L1063">rendering_server.h:1063</a>) and the check inside it is commented out: a second object would silently replace the first. One guard exists, in <code>create()</code> (<a class="src" href="https://github.com/godotengine/godot/blob/4.8-stable/servers/rendering/rendering_server.cpp#L51-L52">rendering_server.cpp:51–52</a>), but the start-up code does not go through it.</p></div>
+    <div class="card comp c-state"><h4>The start-up code decides when</h4><p>No lazy creation. Before <code>main.cpp</code> has run that line, the accessor returns a null pointer. In exchange, the order of creation is written down in one place.</p></div>
+  </div>
+
+  <h2 id="spring"><span class="step">① See it</span>Spring Framework 7.0.11: seven finds in Java</h2>
+  <p>Two words help here. A <i>bean</i> is an object that Spring creates and wires for you. The <i>container</i> (<code>BeanFactory</code>, <code>ApplicationContext</code>) is the object that holds the beans.</p>
+
+  <h3 id="find-createbean"><span class="issue-n">S1</span><code>createBean</code>: Factory Method inside the container <span class="chip c-state">adapted</span></h3>
+  <p><code>getBean("orders")</code> ends up in <code>AbstractBeanFactory</code>. That class knows <b>when</b> a new object is needed (once, every time, or once per scope), but not <b>how</b> to build one. For that it calls a method it only declares.</p>
+  <p class="where"><b>Files:</b> <code>spring-beans/src/main/java/org/springframework/beans/factory/support/AbstractBeanFactory.java</code> · <code>spring-beans/src/main/java/org/springframework/beans/factory/support/AbstractAutowireCapableBeanFactory.java</code> · <b>Taught in:</b> <a href="../03-creational/03-03-factory-method.html">03-03</a> Factory Method, <a href="../08-backend/08-01-dependency-injection.html">08-01</a> Dependency Injection</p>
+  <p class="excerpt-cap"><b>Excerpt from Spring Framework 7.0.11, Apache-2.0</b> · <a href="https://github.com/spring-projects/spring-framework/blob/v7.0.11/spring-beans/src/main/java/org/springframework/beans/factory/support/AbstractBeanFactory.java#L346-L357"><code>spring-beans/src/main/java/org/springframework/beans/factory/support/AbstractBeanFactory.java</code>, lines 346–357</a></p>
+  <pre class="excerpt" data-sketch>else if (mbd.isPrototype()) {
+	// It's a prototype -&gt; create a new instance.
+	Object prototypeInstance = null;
+	try {
+		beforePrototypeCreation(beanName);
+		prototypeInstance = createBean(beanName, mbd, args);
+	}
+	finally {
+		afterPrototypeCreation(beanName);
+	}
+	beanInstance = getObjectForBeanInstance(prototypeInstance, requiredType, name, beanName, mbd);
+}</pre>
+  <div class="table-scroll">
+    <table class="fields plain stack">
+      <tr><th>Role in the book</th><th>Here</th><th>Evidence</th></tr>
+      <tr><td>Creator</td><td><code>AbstractBeanFactory</code>; <code>doGetBean</code> is the operation that needs a product</td><td><a class="src" href="https://github.com/spring-projects/spring-framework/blob/v7.0.11/spring-beans/src/main/java/org/springframework/beans/factory/support/AbstractBeanFactory.java#L116">AbstractBeanFactory.java:116</a> · <a class="src" href="https://github.com/spring-projects/spring-framework/blob/v7.0.11/spring-beans/src/main/java/org/springframework/beans/factory/support/AbstractBeanFactory.java#L236-L237">AbstractBeanFactory.java:236–237</a></td></tr>
+      <tr><td>FactoryMethod</td><td><code>createBean</code>, <code>protected abstract</code></td><td><a class="src" href="https://github.com/spring-projects/spring-framework/blob/v7.0.11/spring-beans/src/main/java/org/springframework/beans/factory/support/AbstractBeanFactory.java#L1997-L1998">AbstractBeanFactory.java:1997–1998</a></td></tr>
+      <tr><td>ConcreteCreator</td><td><code>AbstractAutowireCapableBeanFactory</code>; the class you normally run is its subclass <code>DefaultListableBeanFactory</code></td><td><a class="src" href="https://github.com/spring-projects/spring-framework/blob/v7.0.11/spring-beans/src/main/java/org/springframework/beans/factory/support/AbstractAutowireCapableBeanFactory.java#L486">AbstractAutowireCapableBeanFactory.java:486</a> · <a class="src" href="https://github.com/spring-projects/spring-framework/blob/v7.0.11/spring-beans/src/main/java/org/springframework/beans/factory/support/DefaultListableBeanFactory.java#L132">DefaultListableBeanFactory.java:132</a></td></tr>
+      <tr><td>Product</td><td><code>Object</code>: any class you register</td><td><a class="src" href="https://github.com/spring-projects/spring-framework/blob/v7.0.11/spring-beans/src/main/java/org/springframework/beans/factory/support/AbstractBeanFactory.java#L1997">AbstractBeanFactory.java:1997</a></td></tr>
+    </table>
+  </div>
+  <div class="grid">
+    <div class="card comp c-concrete"><h4>Still a Factory Method</h4><p>A superclass calls an abstract creation method and a subclass fills it in. The caller is a larger algorithm, which is where the book says factory methods usually sit (p. 132). Spring's documentation says "template methods" and lists <code>createBean</code> among them: <a class="src" href="https://github.com/spring-projects/spring-framework/blob/v7.0.11/spring-beans/src/main/java/org/springframework/beans/factory/support/AbstractBeanFactory.java#L98-L99">AbstractBeanFactory.java:98–99</a>.</p></div>
+    <div class="card comp c-state"><h4>The bean definition picks the class</h4><p>In the book's basic form, the subclass decides <b>which class</b> to create (p. 121). Here it decides only <b>how</b> to build. The class is read from the bean definition, an argument: <a class="src" href="https://github.com/spring-projects/spring-framework/blob/v7.0.11/spring-beans/src/main/java/org/springframework/beans/factory/support/AbstractAutowireCapableBeanFactory.java#L497">AbstractAutowireCapableBeanFactory.java:497</a>. The book's parameterized variation is closer (p. 125).</p></div>
+    <div class="card comp c-state"><h4>No product interface</h4><p>Even in that variation, all products share one interface (p. 125). Here the product type is just <code>Object</code>. And only one class in this release extends <code>AbstractBeanFactory</code> directly: the design is open to a second creator, but has none. So: adapted.</p></div>
+    <div class="card comp c-state"><h4>Not where the name points</h4><p><code>BeanFactory</code> sounds like the pattern, but <code>getBean</code> may just return an existing object. The factory method is two levels down, under a plain name.</p></div>
+  </div>
+
+  <h3 id="find-aop"><span class="issue-n">S2</span>AOP: one Proxy class for every interface <span class="chip c-state">adapted</span></h3>
+  <p>Put a transaction or a cache "around" a bean and the caller receives a stand-in. Its class is generated at run time, and every call on it lands in one method, <code>invoke</code>:</p>
+  <p class="where"><b>Files:</b> <code>spring-aop/src/main/java/org/springframework/aop/framework/JdkDynamicAopProxy.java</code> · <code>spring-aop/src/main/java/org/springframework/aop/framework/DefaultAopProxyFactory.java</code> · <b>Taught in:</b> <a href="../04-structural/04-07-proxy.html">04-07</a> Proxy</p>
+  <p class="excerpt-cap"><b>Excerpt from Spring Framework 7.0.11, Apache-2.0</b> · <a href="https://github.com/spring-projects/spring-framework/blob/v7.0.11/spring-aop/src/main/java/org/springframework/aop/framework/JdkDynamicAopProxy.java#L207-L220"><code>spring-aop/src/main/java/org/springframework/aop/framework/JdkDynamicAopProxy.java</code>, lines 207–220</a></p>
+  <pre class="excerpt" data-sketch>if (chain.isEmpty()) {
+	// We can skip creating a MethodInvocation: just invoke the target directly
+	// Note that the final invoker must be an InvokerInterceptor so we know it does
+	// nothing but a reflective operation on the target, and no hot swapping or fancy proxying.
+	@Nullable Object[] argsToUse = AopProxyUtils.adaptArgumentsIfNecessary(method, args);
+	retVal = AopUtils.invokeJoinpointUsingReflection(target, method, argsToUse);
+}
+else {
+	// We need to create a method invocation...
+	MethodInvocation invocation =
+			new ReflectiveMethodInvocation(proxy, target, method, args, targetClass, chain);
+	// Proceed to the joinpoint through the interceptor chain.
+	retVal = invocation.proceed();
+}</pre>
+  <div class="table-scroll">
+    <table class="fields plain stack">
+      <tr><th>Role in the book</th><th>Here</th><th>Evidence</th></tr>
+      <tr><td>Subject</td><td>the interfaces of your bean</td><td><a class="src" href="https://github.com/spring-projects/spring-framework/blob/v7.0.11/spring-aop/src/main/java/org/springframework/aop/framework/JdkDynamicAopProxy.java#L121">JdkDynamicAopProxy.java:121</a></td></tr>
+      <tr><td>Proxy</td><td>the object from <code>Proxy.newProxyInstance</code>; its behavior is <code>JdkDynamicAopProxy.invoke</code></td><td><a class="src" href="https://github.com/spring-projects/spring-framework/blob/v7.0.11/spring-aop/src/main/java/org/springframework/aop/framework/JdkDynamicAopProxy.java#L121">JdkDynamicAopProxy.java:121</a> · <a class="src" href="https://github.com/spring-projects/spring-framework/blob/v7.0.11/spring-aop/src/main/java/org/springframework/aop/framework/JdkDynamicAopProxy.java#L163">JdkDynamicAopProxy.java:163</a></td></tr>
+      <tr><td>RealSubject</td><td><code>target</code>, your object, fetched on each call</td><td><a class="src" href="https://github.com/spring-projects/spring-framework/blob/v7.0.11/spring-aop/src/main/java/org/springframework/aop/framework/JdkDynamicAopProxy.java#L199">JdkDynamicAopProxy.java:199</a></td></tr>
+    </table>
+  </div>
+  <div class="grid">
+    <div class="card comp c-state"><h4>Nobody writes the proxy class</h4><p>The book's proxy repeats each operation by hand. Here the class is generated, and reflection calls the real method.</p></div>
+    <div class="card comp c-state"><h4>Two ways to build it</h4><p>A factory chooses a JDK proxy (interfaces) or a CGLIB one (a generated subclass): <a class="src" href="https://github.com/spring-projects/spring-framework/blob/v7.0.11/spring-aop/src/main/java/org/springframework/aop/framework/DefaultAopProxyFactory.java#L60-L76">DefaultAopProxyFactory.java:60–76</a>.</p></div>
+    <div class="card comp c-state"><h4>Close to Decorator</h4><p>It adds responsibilities, like <a href="../04-structural/04-04-decorator.html">04-04</a> Decorator. We file it under Proxy because the caller does not assemble the wrappers and the stand-in controls whether the target is reached at all.</p></div>
+  </div>
+
+  <h3 id="find-proceed"><span class="issue-n">S3</span><code>proceed()</code>: a chain with the index outside <span class="chip c-state">adapted</span></h3>
+  <p>The proxy above hands the call to an <i>invocation</i> object. It holds the interceptors in a list and the position in that list. Each interceptor decides whether to go on by calling <code>proceed()</code>.</p>
+  <p class="where"><b>Files:</b> <code>spring-aop/src/main/java/org/springframework/aop/framework/ReflectiveMethodInvocation.java</code> · <code>spring-aop/src/main/java/org/springframework/aop/framework/adapter/MethodBeforeAdviceInterceptor.java</code> · <b>Taught in:</b> <a href="../05-behavioral/05-01-chain-of-responsibility.html">05-01</a> Chain of Responsibility, <a href="../08-backend/08-05-middleware-pipelines.html">08-05</a> Middleware</p>
+  <p class="excerpt-cap"><b>Excerpt from Spring Framework 7.0.11, Apache-2.0</b> · <a href="https://github.com/spring-projects/spring-framework/blob/v7.0.11/spring-aop/src/main/java/org/springframework/aop/framework/ReflectiveMethodInvocation.java#L154-L162"><code>spring-aop/src/main/java/org/springframework/aop/framework/ReflectiveMethodInvocation.java</code>, lines 154–162</a></p>
+  <pre class="excerpt" data-sketch>@Override
+public @Nullable Object proceed() throws Throwable {
+	// We start with an index of -1 and increment early.
+	if (this.currentInterceptorIndex == this.interceptorsAndDynamicMethodMatchers.size() - 1) {
+		return invokeJoinpoint();
+	}
+
+	Object interceptorOrInterceptionAdvice =
+			this.interceptorsAndDynamicMethodMatchers.get(++this.currentInterceptorIndex);</pre>
+  <p class="excerpt-cap"><b>Excerpt from Spring Framework 7.0.11, Apache-2.0</b> · <a href="https://github.com/spring-projects/spring-framework/blob/v7.0.11/spring-aop/src/main/java/org/springframework/aop/framework/adapter/MethodBeforeAdviceInterceptor.java#L54-L58"><code>spring-aop/src/main/java/org/springframework/aop/framework/adapter/MethodBeforeAdviceInterceptor.java</code>, lines 54–58</a></p>
+  <pre class="excerpt" data-sketch>@Override
+public @Nullable Object invoke(MethodInvocation mi) throws Throwable {
+	this.advice.before(mi.getMethod(), mi.getArguments(), mi.getThis());
+	return mi.proceed();
+}</pre>
+  <div class="table-scroll">
+    <table class="fields plain stack">
+      <tr><th>Role in the book</th><th>Here</th><th>Evidence</th></tr>
+      <tr><td>Handler</td><td><code>MethodInterceptor</code>, with one method, <code>invoke</code></td><td><a class="src" href="https://github.com/spring-projects/spring-framework/blob/v7.0.11/spring-aop/src/main/java/org/springframework/aop/framework/ReflectiveMethodInvocation.java#L179">ReflectiveMethodInvocation.java:179</a></td></tr>
+      <tr><td>ConcreteHandler</td><td>for example <code>MethodBeforeAdviceInterceptor</code>: do something, then go on</td><td><a class="src" href="https://github.com/spring-projects/spring-framework/blob/v7.0.11/spring-aop/src/main/java/org/springframework/aop/framework/adapter/MethodBeforeAdviceInterceptor.java#L55-L58">MethodBeforeAdviceInterceptor.java:55–58</a></td></tr>
+      <tr><td>Successor link</td><td>not in the handler: a list plus <code>currentInterceptorIndex</code> in the invocation</td><td><a class="src" href="https://github.com/spring-projects/spring-framework/blob/v7.0.11/spring-aop/src/main/java/org/springframework/aop/framework/ReflectiveMethodInvocation.java#L83">ReflectiveMethodInvocation.java:83</a> · <a class="src" href="https://github.com/spring-projects/spring-framework/blob/v7.0.11/spring-aop/src/main/java/org/springframework/aop/framework/ReflectiveMethodInvocation.java#L89">ReflectiveMethodInvocation.java:89</a></td></tr>
+      <tr><td>End of the chain</td><td>the real method</td><td><a class="src" href="https://github.com/spring-projects/spring-framework/blob/v7.0.11/spring-aop/src/main/java/org/springframework/aop/framework/ReflectiveMethodInvocation.java#L157-L159">ReflectiveMethodInvocation.java:157–159</a></td></tr>
+    </table>
+  </div>
+  <div class="grid">
+    <div class="card comp c-state"><h4>Handlers hold no successor</h4><p>In the book a handler keeps the link (p. 254). Here handlers are shared between calls and stay ignorant of each other; each call has its own index.</p></div>
+    <div class="card comp c-state"><h4>Passing on is the normal case</h4><p>The book's chain stops at the first object that handles the request. Here almost every interceptor acts <b>and</b> continues, which is the middleware shape of <a href="../08-backend/08-05-middleware-pipelines.html">08-05</a>. Not calling <code>proceed()</code> is still allowed, and then the target never runs.</p></div>
+  </div>
+
+  <h3 id="find-events"><span class="issue-n">S4</span>Application events: Observer with a ChangeManager <span class="chip c-state">adapted</span></h3>
+  <p>A bean publishes an event object. It does not know the listeners, and it does not keep a list either: a separate <i>multicaster</i> does both jobs for the whole application context.</p>
+  <p class="where"><b>Files:</b> <code>spring-context/src/main/java/org/springframework/context/ApplicationListener.java</code> · <code>spring-context/src/main/java/org/springframework/context/event/SimpleApplicationEventMulticaster.java</code> · <code>spring-context/src/main/java/org/springframework/context/support/AbstractApplicationContext.java</code> · <b>Taught in:</b> <a href="../05-behavioral/05-07-observer.html">05-07</a> Observer</p>
+  <p class="excerpt-cap"><b>Excerpt from Spring Framework 7.0.11, Apache-2.0</b> · <a href="https://github.com/spring-projects/spring-framework/blob/v7.0.11/spring-context/src/main/java/org/springframework/context/event/SimpleApplicationEventMulticaster.java#L140-L153"><code>spring-context/src/main/java/org/springframework/context/event/SimpleApplicationEventMulticaster.java</code>, lines 140–153</a></p>
+  <pre class="excerpt" data-sketch>for (ApplicationListener&lt;?&gt; listener : getApplicationListeners(event, type)) {
+	if (executor != null &amp;&amp; listener.supportsAsyncExecution()) {
+		try {
+			executor.execute(() -&gt; invokeListener(listener, event));
+		}
+		catch (RejectedExecutionException ex) {
+			// Probably on shutdown -&gt; invoke listener locally instead
+			invokeListener(listener, event);
+		}
+	}
+	else {
+		invokeListener(listener, event);
+	}
+}</pre>
+  <div class="table-scroll">
+    <table class="fields plain stack">
+      <tr><th>Role in the book</th><th>Here</th><th>Evidence</th></tr>
+      <tr><td>Observer</td><td><code>ApplicationListener&lt;E&gt;</code>; Update is <code>onApplicationEvent</code></td><td><a class="src" href="https://github.com/spring-projects/spring-framework/blob/v7.0.11/spring-context/src/main/java/org/springframework/context/ApplicationListener.java#L43-L49">ApplicationListener.java:43–49</a></td></tr>
+      <tr><td>Subject</td><td>whoever calls <code>publishEvent</code> on the context</td><td><a class="src" href="https://github.com/spring-projects/spring-framework/blob/v7.0.11/spring-context/src/main/java/org/springframework/context/support/AbstractApplicationContext.java#L393">AbstractApplicationContext.java:393</a></td></tr>
+      <tr><td>ChangeManager</td><td><code>ApplicationEventMulticaster</code>: keeps the listeners, filters, delivers</td><td><a class="src" href="https://github.com/spring-projects/spring-framework/blob/v7.0.11/spring-context/src/main/java/org/springframework/context/event/ApplicationEventMulticaster.java#L40-L48">ApplicationEventMulticaster.java:40–48</a> · <a class="src" href="https://github.com/spring-projects/spring-framework/blob/v7.0.11/spring-context/src/main/java/org/springframework/context/support/AbstractApplicationContext.java#L447-L448">AbstractApplicationContext.java:447–448</a></td></tr>
+      <tr><td>Aspect of interest</td><td>the event's type, taken from the listener's generic parameter</td><td><a class="src" href="https://github.com/spring-projects/spring-framework/blob/v7.0.11/spring-context/src/main/java/org/springframework/context/event/AbstractApplicationEventMulticaster.java#L249-L250">AbstractApplicationEventMulticaster.java:249–250</a></td></tr>
+    </table>
+  </div>
+  <div class="grid">
+    <div class="card comp c-state"><h4>Central list</h4><p>The book offers a ChangeManager for complicated cases (pp. 332–333). Spring makes it the normal case, so publishers need no base class.</p></div>
+    <div class="card comp c-state"><h4>The source names the pattern</h4><p>The interface's own documentation mentions the Observer design pattern (<a class="src" href="https://github.com/spring-projects/spring-framework/blob/v7.0.11/spring-context/src/main/java/org/springframework/context/ApplicationListener.java#L25-L26">ApplicationListener.java:25–26</a>). Nice to find, but check it anyway: names are claims.</p></div>
+  </div>
+
+  <h3 id="find-adapter"><span class="issue-n">S5</span><code>HandlerAdapter</code>: an Adapter that borrows its adaptee <span class="chip c-state">adapted</span></h3>
+  <p>Spring MVC accepts many kinds of request handler: annotated methods, <code>Controller</code> objects, plain servlets. <code>DispatcherServlet</code> calls all of them through one interface.</p>
+  <p class="where"><b>Files:</b> <code>spring-webmvc/src/main/java/org/springframework/web/servlet/HandlerAdapter.java</code> · <code>spring-webmvc/src/main/java/org/springframework/web/servlet/mvc/SimpleControllerHandlerAdapter.java</code> · <code>spring-webmvc/src/main/java/org/springframework/web/servlet/DispatcherServlet.java</code> · <b>Taught in:</b> <a href="../04-structural/04-01-adapter.html">04-01</a> Adapter</p>
+  <p class="excerpt-cap"><b>Excerpt from Spring Framework 7.0.11, Apache-2.0</b> · <a href="https://github.com/spring-projects/spring-framework/blob/v7.0.11/spring-webmvc/src/main/java/org/springframework/web/servlet/mvc/SimpleControllerHandlerAdapter.java#L38-L52"><code>spring-webmvc/src/main/java/org/springframework/web/servlet/mvc/SimpleControllerHandlerAdapter.java</code>, lines 38–52</a></p>
+  <pre class="excerpt" data-sketch>public class SimpleControllerHandlerAdapter implements HandlerAdapter {
+
+	@Override
+	public boolean supports(Object handler) {
+		return (handler instanceof Controller);
+	}
+
+	@Override
+	public @Nullable ModelAndView handle(HttpServletRequest request, HttpServletResponse response, Object handler)
+			throws Exception {
+
+		return ((Controller) handler).handleRequest(request, response);
+	}
+
+}</pre>
+  <div class="table-scroll">
+    <table class="fields plain stack">
+      <tr><th>Role in the book</th><th>Here</th><th>Evidence</th></tr>
+      <tr><td>Target</td><td><code>HandlerAdapter.handle</code></td><td><a class="src" href="https://github.com/spring-projects/spring-framework/blob/v7.0.11/spring-webmvc/src/main/java/org/springframework/web/servlet/HandlerAdapter.java#L49-L76">HandlerAdapter.java:49–76</a></td></tr>
+      <tr><td>Client</td><td><code>DispatcherServlet</code></td><td><a class="src" href="https://github.com/spring-projects/spring-framework/blob/v7.0.11/spring-webmvc/src/main/java/org/springframework/web/servlet/DispatcherServlet.java#L962-L963">DispatcherServlet.java:962–963</a></td></tr>
+      <tr><td>Adapter</td><td><code>SimpleControllerHandlerAdapter</code> and its siblings</td><td><a class="src" href="https://github.com/spring-projects/spring-framework/blob/v7.0.11/spring-webmvc/src/main/java/org/springframework/web/servlet/mvc/SimpleControllerHandlerAdapter.java#L38">SimpleControllerHandlerAdapter.java:38</a></td></tr>
+      <tr><td>Adaptee</td><td>the handler, here a <code>Controller</code></td><td><a class="src" href="https://github.com/spring-projects/spring-framework/blob/v7.0.11/spring-webmvc/src/main/java/org/springframework/web/servlet/mvc/SimpleControllerHandlerAdapter.java#L49">SimpleControllerHandlerAdapter.java:49</a></td></tr>
+    </table>
+  </div>
+  <div class="grid">
+    <div class="card comp c-state"><h4>The adaptee is an argument</h4><p>The book's object adapter <b>holds</b> its adaptee (p. 159). This one receives it in each call as an <code>Object</code> and casts. So one adapter serves every controller, at the price of a <code>supports</code> check first (<a class="src" href="https://github.com/spring-projects/spring-framework/blob/v7.0.11/spring-webmvc/src/main/java/org/springframework/web/servlet/DispatcherServlet.java#L1185-L1195">DispatcherServlet.java:1185–1195</a>).</p></div>
+    <div class="card comp c-concrete"><h4>The textbook version is next door</h4><p><code>WebRequestHandlerInterceptorAdapter</code> wraps one interceptor in a field and translates each call: <a class="src" href="https://github.com/spring-projects/spring-framework/blob/v7.0.11/spring-webmvc/src/main/java/org/springframework/web/servlet/handler/WebRequestHandlerInterceptorAdapter.java#L38-L50">WebRequestHandlerInterceptorAdapter.java:38–50</a>.</p></div>
+  </div>
+
+  <h3 id="find-template"><span class="issue-n">S6</span><code>AbstractHandlerMapping</code>: Template Method <span class="chip c-concrete">textbook</span></h3>
+  <p>Which handler serves this URL? The look-up differs between mappings, but the rest does not: use a default, resolve a bean name, attach the interceptors, apply the cross-origin rules.</p>
+  <p class="where"><b>Files:</b> <code>spring-webmvc/src/main/java/org/springframework/web/servlet/handler/AbstractHandlerMapping.java</code> · <code>spring-webmvc/src/main/java/org/springframework/web/servlet/handler/AbstractUrlHandlerMapping.java</code> · <b>Taught in:</b> <a href="../05-behavioral/05-10-template-method.html">05-10</a> Template Method</p>
+  <p class="excerpt-cap"><b>Excerpt from Spring Framework 7.0.11, Apache-2.0</b> · <a href="https://github.com/spring-projects/spring-framework/blob/v7.0.11/spring-webmvc/src/main/java/org/springframework/web/servlet/handler/AbstractHandlerMapping.java#L542-L550"><code>spring-webmvc/src/main/java/org/springframework/web/servlet/handler/AbstractHandlerMapping.java</code>, lines 542–550</a></p>
+  <pre class="excerpt" data-sketch>public final @Nullable HandlerExecutionChain getHandler(HttpServletRequest request) throws Exception {
+	ApiVersionHolder versionHolder = initApiVersion(request);
+	Object handler = getHandlerInternal(request);
+	if (handler == null) {
+		handler = getDefaultHandler();
+	}
+	if (handler == null) {
+		return null;
+	}</pre>
+  <div class="table-scroll">
+    <table class="fields plain stack">
+      <tr><th>Role in the book</th><th>Here</th><th>Evidence</th></tr>
+      <tr><td>AbstractClass</td><td><code>AbstractHandlerMapping</code></td><td><a class="src" href="https://github.com/spring-projects/spring-framework/blob/v7.0.11/spring-webmvc/src/main/java/org/springframework/web/servlet/handler/AbstractHandlerMapping.java#L82">AbstractHandlerMapping.java:82</a></td></tr>
+      <tr><td>TemplateMethod</td><td><code>getHandler</code>, marked <code>final</code></td><td><a class="src" href="https://github.com/spring-projects/spring-framework/blob/v7.0.11/spring-webmvc/src/main/java/org/springframework/web/servlet/handler/AbstractHandlerMapping.java#L542">AbstractHandlerMapping.java:542</a></td></tr>
+      <tr><td>PrimitiveOperation</td><td><code>getHandlerInternal</code>, <code>protected abstract</code></td><td><a class="src" href="https://github.com/spring-projects/spring-framework/blob/v7.0.11/spring-webmvc/src/main/java/org/springframework/web/servlet/handler/AbstractHandlerMapping.java#L627">AbstractHandlerMapping.java:627</a></td></tr>
+      <tr><td>ConcreteClass</td><td><code>AbstractUrlHandlerMapping</code>, <code>AbstractHandlerMethodMapping</code>: both implement the look-up</td><td><a class="src" href="https://github.com/spring-projects/spring-framework/blob/v7.0.11/spring-webmvc/src/main/java/org/springframework/web/servlet/handler/AbstractUrlHandlerMapping.java#L242">AbstractUrlHandlerMapping.java:242</a> · <a class="src" href="https://github.com/spring-projects/spring-framework/blob/v7.0.11/spring-webmvc/src/main/java/org/springframework/web/servlet/handler/AbstractHandlerMethodMapping.java#L372">AbstractHandlerMethodMapping.java:372</a></td></tr>
+    </table>
+  </div>
+  <div class="grid">
+    <div class="card comp c-concrete"><h4>Why textbook</h4><p>The fixed steps are in the superclass, the varying step in subclasses, and <code>final</code> enforces the book's advice that the template method itself is not overridden (p. 364).</p></div>
+    <div class="card comp c-state"><h4>A naming clue</h4><p>The book suggests a naming convention for the operations to override (p. 364). Spring's is the suffix <code>Internal</code>. Search for it and more template methods appear.</p></div>
+  </div>
+
+  <h3 id="find-jdbc"><span class="issue-n">S7</span><code>JdbcTemplate</code>: a template without the Template Method <span class="chip c-plumbing">only resembles it</span></h3>
+  <p>The goal is Template Method's: fix the steps (get a connection, run, translate errors, close) and let one step vary. But look at where the varying step comes from:</p>
+  <p class="where"><b>Files:</b> <code>spring-jdbc/src/main/java/org/springframework/jdbc/core/JdbcTemplate.java</code> · <code>spring-jdbc/src/main/java/org/springframework/jdbc/core/StatementCallback.java</code> · <b>Taught in:</b> <a href="../05-behavioral/05-10-template-method.html">05-10</a> Template Method against <a href="../05-behavioral/05-09-strategy.html">05-09</a> Strategy</p>
+  <p class="excerpt-cap"><b>Excerpt from Spring Framework 7.0.11, Apache-2.0</b> · <a href="https://github.com/spring-projects/spring-framework/blob/v7.0.11/spring-jdbc/src/main/java/org/springframework/jdbc/core/JdbcTemplate.java#L409-L415"><code>spring-jdbc/src/main/java/org/springframework/jdbc/core/JdbcTemplate.java</code>, lines 409–415</a></p>
+  <pre class="excerpt" data-sketch>try {
+	stmt = con.createStatement();
+	applyStatementSettings(stmt);
+	T result = action.doInStatement(stmt);
+	handleWarnings(stmt);
+	return result;
+}</pre>
+  <div class="table-scroll">
+    <table class="fields plain stack">
+      <tr><th>Role in the book</th><th>Here</th><th>Evidence</th></tr>
+      <tr><td>Fixed steps</td><td><code>execute(StatementCallback, boolean)</code></td><td><a class="src" href="https://github.com/spring-projects/spring-framework/blob/v7.0.11/spring-jdbc/src/main/java/org/springframework/jdbc/core/JdbcTemplate.java#L404-L435">JdbcTemplate.java:404–435</a></td></tr>
+      <tr><td>Varying step</td><td>not an overridden method: an object passed in, <code>action</code></td><td><a class="src" href="https://github.com/spring-projects/spring-framework/blob/v7.0.11/spring-jdbc/src/main/java/org/springframework/jdbc/core/JdbcTemplate.java#L412">JdbcTemplate.java:412</a></td></tr>
+      <tr><td>Its interface</td><td><code>StatementCallback</code>, a functional interface, so a lambda fits</td><td><a class="src" href="https://github.com/spring-projects/spring-framework/blob/v7.0.11/spring-jdbc/src/main/java/org/springframework/jdbc/core/StatementCallback.java#L39-L40">StatementCallback.java:39–40</a></td></tr>
+    </table>
+  </div>
+  <div class="grid">
+    <div class="card comp c-plumbing"><h4>Why "only resembles"</h4><p>Template Method varies steps by <b>inheritance</b> (p. 362). Here an object supplies the step, and the class's own documentation says that subclassing should not be needed (<a class="src" href="https://github.com/spring-projects/spring-framework/blob/v7.0.11/spring-jdbc/src/main/java/org/springframework/jdbc/core/JdbcTemplate.java#L88-L90">JdbcTemplate.java:88–90</a>). So the structure is Strategy's, with a strategy that lives for one call.</p></div>
+    <div class="card comp c-state"><h4>Why they did it</h4><p>With subclasses you would write a class per query. With a callback you write a lambda, and one <code>JdbcTemplate</code> serves them all.</p></div>
+  </div>
+
+  <h2 id="side-by-side"><span class="step">① See it</span>Side by side: the same problem in two languages</h2>
+  <p>Both projects need "tell whoever is interested". Both chose Observer (G1 and S4), and almost every detail came out differently.</p>
+  <div id="events-compare"></div>
+  <div class="table-scroll">
+    <table class="fields plain stack">
+      <tr><th>Question</th><th>Godot signals (C++)</th><th>Spring events (Java)</th></tr>
+      <tr><td>Who keeps the list?</td><td>every sender, in its own map: <a class="src" href="https://github.com/godotengine/godot/blob/4.8-stable/core/object/object.h#L425">object.h:425</a></td><td>one multicaster per application context: <a class="src" href="https://github.com/spring-projects/spring-framework/blob/v7.0.11/spring-context/src/main/java/org/springframework/context/support/AbstractApplicationContext.java#L232">AbstractApplicationContext.java:232</a></td></tr>
+      <tr><td>What is an observer?</td><td>any object + method: <a class="src" href="https://github.com/godotengine/godot/blob/4.8-stable/core/object/object.cpp#L1637">object.cpp:1637</a></td><td>an <code>ApplicationListener</code>, or an annotated method wrapped in an adapter: <a class="src" href="https://github.com/spring-projects/spring-framework/blob/v7.0.11/spring-context/src/main/java/org/springframework/context/event/ApplicationListenerMethodAdapter.java#L75">ApplicationListenerMethodAdapter.java:75</a></td></tr>
+      <tr><td>How are listeners chosen?</td><td>by signal name on one object: <a class="src" href="https://github.com/godotengine/godot/blob/4.8-stable/core/object/object.cpp#L1273">object.cpp:1273</a></td><td>by event type, from generics kept in the class file: <a class="src" href="https://github.com/spring-projects/spring-framework/blob/v7.0.11/spring-context/src/main/java/org/springframework/context/event/AbstractApplicationEventMulticaster.java#L376">AbstractApplicationEventMulticaster.java:376</a></td></tr>
+      <tr><td>In which order?</td><td>the order of connecting, because the map keeps insertion order: <a class="src" href="https://github.com/godotengine/godot/blob/4.8-stable/core/templates/hash_map.h#L55">hash_map.h:55</a></td><td>sorted by declared order: <a class="src" href="https://github.com/spring-projects/spring-framework/blob/v7.0.11/spring-context/src/main/java/org/springframework/context/event/AbstractApplicationEventMulticaster.java#L315">AbstractApplicationEventMulticaster.java:315</a></td></tr>
+      <tr><td>Now or later?</td><td>now, or queued with a flag on the connection: <a class="src" href="https://github.com/godotengine/godot/blob/4.8-stable/core/object/object.cpp#L1361-L1363">object.cpp:1361–1363</a></td><td>now, or on an executor set for the whole multicaster; a listener can opt out: <a class="src" href="https://github.com/spring-projects/spring-framework/blob/v7.0.11/spring-context/src/main/java/org/springframework/context/event/SimpleApplicationEventMulticaster.java#L141">SimpleApplicationEventMulticaster.java:141</a></td></tr>
+      <tr><td>A listener fails?</td><td>if the call cannot be made (missing method, wrong arguments), an error is printed and the loop goes on: <a class="src" href="https://github.com/godotengine/godot/blob/4.8-stable/core/object/object.cpp#L1384">object.cpp:1384</a>. Nothing can be thrown back to the sender: Godot's C++ code uses no exceptions (<a class="src" href="https://github.com/godotengine/godot/blob/4.8-stable/SConstruct#L936">SConstruct:936</a>)</td><td>if the listener runs and throws, the exception stops the loop and reaches the publisher, unless an error handler is set: <a class="src" href="https://github.com/spring-projects/spring-framework/blob/v7.0.11/spring-context/src/main/java/org/springframework/context/event/SimpleApplicationEventMulticaster.java#L162-L175">SimpleApplicationEventMulticaster.java:162–175</a></td></tr>
+      <tr><td>A listener is gone?</td><td>its ID no longer resolves, so it is skipped: <a class="src" href="https://github.com/godotengine/godot/blob/4.8-stable/core/variant/callable.cpp#L155-L165">callable.cpp:155–165</a></td><td>it stays until removed; the set holds normal references: <a class="src" href="https://github.com/spring-projects/spring-framework/blob/v7.0.11/spring-context/src/main/java/org/springframework/context/event/AbstractApplicationEventMulticaster.java#L498">AbstractApplicationEventMulticaster.java:498</a></td></tr>
+    </table>
+  </div>
+  <h3 id="language-effect">How the language changed the design</h3>
+  <div class="grid">
+    <div class="card comp c-concrete"><h4>C++: memory is your job</h4><p>A listener may be deleted while the sender still knows it. So Godot stores IDs instead of raw pointers, checks before each call and cleans up in the destructor. Java's garbage collector removes the crash, but not the forgotten listener: lesson 05-07's lapsed listener.</p></div>
+    <div class="card comp c-concrete"><h4>Java: types survive compilation</h4><p>Generic parameters in a class declaration can be read at run time, so Spring can ask "does this listener want this event?". C++ has no such run-time reflection. Godot builds its own: names (<code>StringName</code>), values (<code>Variant</code>) and a class registry.</p></div>
+    <div class="card comp c-concrete"><h4>The same split in the proxies</h4><p>G5 and S2 both run code around each call of an interface. Godot needs one macro line per method, more than a hundred in <a class="src" href="https://github.com/godotengine/godot/blob/4.8-stable/servers/physics_2d/physics_server_2d_wrap_mt.h#L92-L97">physics_server_2d_wrap_mt.h:92–97</a> and below. Java needs one <code>invoke</code> for all methods, and pays with reflection.</p></div>
+  </div>
+
+  <div class="hook" id="hook">
+    <b>Names are clues. References are evidence. The book is the checklist.</b>
+    <span>Say the role, the class and the line. If one is missing, say that too.</span>
+  </div>
+
+  <!-- ═══════════════════════════════ ② WHY -->
+  <h2 id="false-friends"><span class="step">② Why</span>False friends: five that are not what they seem</h2>
+  <p>A wrong label is worse than none: your reader will expect behavior that is not there. These five are not bad code. Only the label would be wrong.</p>
+  <div id="false-friends-compare"></div>
+  <h3 id="ff-jsbridge"><span class="issue-n">F1</span><code>JavaScriptBridge</code> (Godot) <span class="chip c-plumbing">not the pattern</span></h3>
+  <p class="where"><b>Files:</b> <code>platform/web/api/javascript_bridge_singleton.h</code> · <code>platform/web/javascript_bridge_singleton.cpp</code> · <code>platform/web/api/api.cpp</code></p>
+  <div class="grid">
+    <div class="card comp c-abstract"><h4>You expect</h4><p><a href="../04-structural/04-02-bridge.html">04-02</a> Bridge: an abstraction that holds an implementor, so that both can be subclassed independently (p. 173).</p></div>
+    <div class="card comp c-plumbing"><h4>You find</h4><p>One class with a list of services: run a script, wrap a JavaScript object, download a file (<a class="src" href="https://github.com/godotengine/godot/blob/4.8-stable/platform/web/api/javascript_bridge_singleton.h#L54-L64">javascript_bridge_singleton.h:54–64</a>). <code>eval</code> calls a JavaScript function directly (<a class="src" href="https://github.com/godotengine/godot/blob/4.8-stable/platform/web/javascript_bridge_singleton.cpp#L351-L356">javascript_bridge_singleton.cpp:351–356</a>). No implementor, no second hierarchy.</p></div>
+    <div class="card comp c-state"><h4>What it is</h4><p>"Bridge" in the everyday sense, between two languages. By pattern it is a Singleton whose constructor reports a second instance (<a class="src" href="https://github.com/godotengine/godot/blob/4.8-stable/platform/web/api/api.cpp#L57-L60">api.cpp:57–60</a>), acting as a simple front to the browser.</p></div>
+  </div>
+  <h3 id="ff-placeholder"><span class="issue-n">F2</span><code>InstancePlaceholder</code> (Godot) <span class="chip c-plumbing">not the pattern</span></h3>
+  <p class="where"><b>Files:</b> <code>scene/main/instance_placeholder.h</code> · <code>scene/main/instance_placeholder.cpp</code></p>
+  <div class="grid">
+    <div class="card comp c-abstract"><h4>You expect</h4><p><a href="../04-structural/04-07-proxy.html">04-07</a> Virtual Proxy: the same interface as the real object, which is created on first use while calls are forwarded (pp. 235–236).</p></div>
+    <div class="card comp c-plumbing"><h4>You find</h4><p>It is a <code>Node</code>, stores the path of a scene and remembers property values (<a class="src" href="https://github.com/godotengine/godot/blob/4.8-stable/scene/main/instance_placeholder.cpp#L37-L43">instance_placeholder.cpp:37–43</a>). But it creates nothing by itself: someone must call <code>create_instance</code> (<a class="src" href="https://github.com/godotengine/godot/blob/4.8-stable/scene/main/instance_placeholder.cpp#L74-L92">instance_placeholder.cpp:74–92</a>). Afterwards it does not forward either; the new node stands next to it or takes its place.</p></div>
+    <div class="card comp c-state"><h4>What it is</h4><p>A stand-in with the proxy's shape and half its intent (delay the cost). The client has to know it is a placeholder, and that is exactly what a proxy hides.</p></div>
+  </div>
+  <h3 id="ff-visitor"><span class="issue-n">F3</span><code>BeanDefinitionVisitor</code> (Spring) <span class="chip c-plumbing">not the pattern</span></h3>
+  <p class="where"><b>Files:</b> <code>spring-beans/src/main/java/org/springframework/beans/factory/config/BeanDefinitionVisitor.java</code> · <code>spring-beans/src/main/java/org/springframework/beans/factory/config/PlaceholderConfigurerSupport.java</code></p>
+  <div class="grid">
+    <div class="card comp c-abstract"><h4>You expect</h4><p><a href="../05-behavioral/05-11-visitor.html">05-11</a> Visitor: one Visit operation per element class, and elements that <b>accept</b> a visitor (pp. 369–370).</p></div>
+    <div class="card comp c-plumbing"><h4>You find</h4><p>The documentation says "Visitor class" (<a class="src" href="https://github.com/spring-projects/spring-framework/blob/v7.0.11/spring-beans/src/main/java/org/springframework/beans/factory/config/BeanDefinitionVisitor.java#L34">BeanDefinitionVisitor.java:34</a>). The code is a class that walks one bean definition and calls its own methods for each part (<a class="src" href="https://github.com/spring-projects/spring-framework/blob/v7.0.11/spring-beans/src/main/java/org/springframework/beans/factory/config/BeanDefinitionVisitor.java#L78-L92">BeanDefinitionVisitor.java:78–92</a>). The elements have no accept operation. Nested values are told apart with <code>instanceof</code> (<a class="src" href="https://github.com/spring-projects/spring-framework/blob/v7.0.11/spring-beans/src/main/java/org/springframework/beans/factory/config/BeanDefinitionVisitor.java#L173-L180">BeanDefinitionVisitor.java:173–180</a>).</p></div>
+    <div class="card comp c-state"><h4>What it is</h4><p>A traversal that replaces text. The part that varies is a <a href="../05-behavioral/05-09-strategy.html">05-09</a> Strategy, the <code>StringValueResolver</code> passed to its constructor (<a class="src" href="https://github.com/spring-projects/spring-framework/blob/v7.0.11/spring-beans/src/main/java/org/springframework/beans/factory/config/BeanDefinitionVisitor.java#L59-L62">BeanDefinitionVisitor.java:59–62</a>).</p></div>
+  </div>
+  <h3 id="ff-prototype"><span class="issue-n">F4</span>The "prototype" bean scope (Spring) <span class="chip c-plumbing">not the pattern</span></h3>
+  <p class="where"><b>Files:</b> <code>spring-beans/src/main/java/org/springframework/beans/factory/BeanFactory.java</code> · <code>spring-beans/src/main/java/org/springframework/beans/factory/support/AbstractBeanFactory.java</code></p>
+  <div class="grid">
+    <div class="card comp c-abstract"><h4>You expect</h4><p><a href="../03-creational/03-04-prototype.html">03-04</a> Prototype: new objects are made by asking an existing one to clone itself (p. 135).</p></div>
+    <div class="card comp c-plumbing"><h4>You find</h4><p>Each <code>getBean</code> runs <code>createBean</code> again (<a class="src" href="https://github.com/spring-projects/spring-framework/blob/v7.0.11/spring-beans/src/main/java/org/springframework/beans/factory/support/AbstractBeanFactory.java#L346-L351">AbstractBeanFactory.java:346–351</a>). Unless you register a supplier or a factory method, that ends in a constructor call (<a class="src" href="https://github.com/spring-projects/spring-framework/blob/v7.0.11/spring-beans/src/main/java/org/springframework/beans/factory/support/AbstractAutowireCapableBeanFactory.java#L1226-L1227">AbstractAutowireCapableBeanFactory.java:1226–1227</a>). No bean is copied.</p></div>
+    <div class="card comp c-state"><h4>What it is</h4><p>A lifetime: "a new one for every look-up". Here too the project's own documentation makes the claim: "Prototype design pattern" (<a class="src" href="https://github.com/spring-projects/spring-framework/blob/v7.0.11/spring-beans/src/main/java/org/springframework/beans/factory/BeanFactory.java#L35-L36">BeanFactory.java:35–36</a>). It is fair about the effect, independent instances, but the mechanism is not the book's.</p></div>
+  </div>
+  <h3 id="ff-singleton"><span class="issue-n">F5</span>The "singleton" bean scope (Spring) <span class="chip c-plumbing">not the pattern</span></h3>
+  <p class="where"><b>Files:</b> <code>spring-beans/src/main/java/org/springframework/beans/factory/BeanFactory.java</code> · <code>spring-beans/src/main/java/org/springframework/beans/factory/support/DefaultSingletonBeanRegistry.java</code></p>
+  <div class="grid">
+    <div class="card comp c-abstract"><h4>You expect</h4><p><a href="../03-creational/03-05-singleton.html">03-05</a> Singleton: a class that makes sure it has only one instance and gives global access to it.</p></div>
+    <div class="card comp c-plumbing"><h4>You find</h4><p>A map from bean name to object inside the container (<a class="src" href="https://github.com/spring-projects/spring-framework/blob/v7.0.11/spring-beans/src/main/java/org/springframework/beans/factory/support/DefaultSingletonBeanRegistry.java#L86">DefaultSingletonBeanRegistry.java:86</a>). Your class guards nothing: you can call its constructor, register it under two names, or start two containers.</p></div>
+    <div class="card comp c-state"><h4>What it is</h4><p>A shared instance per name and container. The documentation calls it a better alternative to the pattern (<a class="src" href="https://github.com/spring-projects/spring-framework/blob/v7.0.11/spring-beans/src/main/java/org/springframework/beans/factory/BeanFactory.java#L36-L38">BeanFactory.java:36–38</a>), which is a precise way to say "not the pattern".</p></div>
+  </div>
+
+  <h2 id="density"><span class="step">② Why</span>Why the patterns come in groups</h2>
+  <p>Look at the tour map again: the finds are not evenly spread. Where one object must hide something, several patterns meet, and each solves what the previous one left open. The book calls this composing at the level of patterns instead of classes (p. 387); lesson <a href="../06-conclusion/06-02-history-and-community.html#parting-thought">06-02</a> calls it a dense design.</p>
+  <div class="grid">
+    <div class="card comp c-message"><h4>Godot physics call</h4><p><b>Proxy</b> hides the thread (G5) → so it needs something to send: <b>Command</b> (G6) → which waits in a queue, the Event Queue of <a href="../07-games-and-modern-cpp/07-05-event-queue.html">07-05</a>.</p></div>
+    <div class="card comp c-message"><h4>Spring bean with a transaction</h4><p><b>Factory Method</b> creates the bean (S1) → the caller gets a <b>Proxy</b> (S2) → which starts a <b>chain</b> of interceptors (S3).</p></div>
+    <div class="card comp c-message"><h4>Spring web request</h4><p><b>Template Method</b> finds the handler (S6) → interceptors run → an <b>Adapter</b> calls it (S5).</p></div>
+  </div>
+
+  <h2 id="use-it"><span class="step">② Why</span>What a pattern hunt is good for, and what not</h2>
+  <div class="grid">
+    <div class="card comp c-concrete"><h4>Good for</h4><p><b>Reading faster:</b> once you know G5 is a Proxy, you can skip its macro lines. <b>Talking:</b> "add a handler to the chain" beats a page of text. <b>Changing safely:</b> the pattern tells you where the open end is.</p></div>
+    <div class="card comp c-plumbing"><h4>Not for: scoring</h4><p>More patterns do not mean better code. G8 works well although it skips half of Singleton.</p></div>
+    <div class="card comp c-plumbing"><h4>Not for: guessing intent</h4><p>You see what the code does, rarely why. Commit messages and discussions tell the why. Write "this has the structure of", unless the authors say more.</p></div>
+    <div class="card comp c-plumbing"><h4>Not for: refactoring others to the book</h4><p>"Adapted" is a description, not a bug report. See <a href="../06-conclusion/06-03-overuse-and-language-features.html">06-03</a> on over-use.</p></div>
+  </div>
+
+  <!-- ═══════════════════════════════ ③ CHECK IT -->
+  <h2 id="check"><span class="step">③ Check it</span>Eleven questions</h2>
+  <p>Answer before you click. Every option explains itself.</p>
+  <div id="hunt-quiz"></div>
+
+  <!-- ═══════════════════════════════ ④ DO IT -->
+  <h2 id="write-up"><span class="step">④ Do it</span>Write one up: the Queued Proxy</h2>
+  <p>Here is find G5 + G6, written in the book's template (lesson <a href="../01-introduction/01-03-template-and-catalog.html">01-03</a>) as if it were a catalog entry. The name is ours. Notice the order: the problem comes before the solution.</p>
+  <div id="writeup-diagram"></div>
+  <ol class="cd-roles" data-for="writeup-diagram">
+    <li><b>Subject</b> (<code>PhysicsServer2D</code>): the one interface that callers know.</li>
+    <li><b>Real subject</b> (<code>GodotPhysicsServer2D</code>): does the work and knows nothing about the queue.</li>
+    <li><b>Queued proxy</b> (<code>PhysicsServer2DWrapMT</code>): owns a server through the interface and decides per call: forward or queue.</li>
+    <li><b>Request queue</b> (<code>CommandQueueMT</code>): keeps the requests until the server's thread runs them.</li>
+    <li><b>Request</b> (<code>CommandQueueMT::Command</code>): holds the receiver (here a <code>PhysicsServer2D</code>), the method and copies of the arguments.</li>
+  </ol>
+  <div class="table-scroll">
+    <table class="fields plain stack">
+      <tr><th>Section</th><th>Queued Proxy</th></tr>
+      <tr><td>Name and classification</td><td><b>Queued Proxy</b>: object structural, with a behavioral half (Command).</td></tr>
+      <tr><td>Intent</td><td>Let any thread call an object that belongs to one thread, through the object's normal interface, by turning calls from other threads into queued requests.</td></tr>
+      <tr><td>Also Known As</td><td>Very close to <b>Active Object</b> (Lavender and Schmidt), which separates calling a method from executing it. One difference: an Active Object usually hands the caller a <i>future</i>, a ticket for the result; here the caller blocks until the result is there. Always check whether your pattern already has a name.</td></tr>
+      <tr><td>Motivation</td><td>A physics engine keeps large internal tables. If game scripts on several threads change them directly, they corrupt each other. Locks in every method are easy to forget and make callers wait. Godot can run physics on its own thread (<a class="src" href="https://github.com/godotengine/godot/blob/4.8-stable/modules/godot_physics_2d/register_types.cpp#L43">register_types.cpp:43</a>), and scripts must not need to know whether it does.</td></tr>
+      <tr><td>Applicability</td><td>Use it when an object must be touched by one thread only, its interface is large and stable, and most calls need no answer. Not when nearly every call returns a value: each one would make the caller wait.</td></tr>
+      <tr><td>Structure</td><td>The diagram above.</td></tr>
+      <tr><td>Participants</td><td>The five numbered roles under the diagram, plus the caller: any code, on any thread.</td></tr>
+      <tr><td>Collaborations</td><td>The proxy compares the caller's thread with the server's (<a class="src" href="https://github.com/godotengine/godot/blob/4.8-stable/servers/physics_2d/physics_server_2d_wrap_mt.h#L38">physics_server_2d_wrap_mt.h:38</a>). Same thread: run what is pending, then forward. Other thread: push a request and return. If a result is needed: push, then wait (<a class="src" href="https://github.com/godotengine/godot/blob/4.8-stable/core/templates/command_queue_mt.h#L252-L258">command_queue_mt.h:252–258</a>). The server's loop runs the requests (<a class="src" href="https://github.com/godotengine/godot/blob/4.8-stable/servers/physics_2d/physics_server_2d_wrap_mt.cpp#L44-L52">physics_server_2d_wrap_mt.cpp:44–52</a>).</td></tr>
+      <tr><td>Consequences</td><td>+ Callers need no locks and no special interface. + Threading can be switched off without changing a caller. + The real server stays free of queue code, though not of threading: it is told whether a thread is used, and then refuses some state queries outside the sync phase (<a class="src" href="https://github.com/godotengine/godot/blob/4.8-stable/modules/godot_physics_2d/godot_physics_server_2d.cpp#L281">godot_physics_server_2d.cpp:281</a>). − A setter returns before its effect exists. − Getters block; developer builds warn about it (<a class="src" href="https://github.com/godotengine/godot/blob/4.8-stable/servers/physics_2d/physics_server_2d_wrap_mt.h#L48-L53">physics_server_2d_wrap_mt.h:48–53</a>). − Every method needs a forwarding line.</td></tr>
+      <tr><td>Implementation</td><td><b>1.</b> Generate the forwarding methods, here with macros. <b>2.</b> Copy the arguments: the caller's variables may be gone when the request runs (<a class="src" href="https://github.com/godotengine/godot/blob/4.8-stable/core/templates/command_queue_mt.h#L56">command_queue_mt.h:56</a>). <b>3.</b> Know your exceptions: "create" calls go straight through, and the macro's comment asks you to make them thread-safe yourself (<a class="src" href="https://github.com/godotengine/godot/blob/4.8-stable/servers/server_wrap_mt_common.h#L69-L73">server_wrap_mt_common.h:69–73</a>); some queries are refused outside the main thread (<a class="src" href="https://github.com/godotengine/godot/blob/4.8-stable/servers/physics_2d/physics_server_2d_wrap_mt.h#L114-L118">physics_server_2d_wrap_mt.h:114–118</a>). <b>4.</b> Let the proxy refer to the interface, not to a concrete server (<a class="src" href="https://github.com/godotengine/godot/blob/4.8-stable/servers/physics_2d/physics_server_2d_wrap_mt.h#L66">physics_server_2d_wrap_mt.h:66</a>). The book allows this when both have the same interface (p. 235), and it is why one 3D wrapper class serves two different 3D servers.</td></tr>
+      <tr><td>Sample Code</td><td>The excerpts in <a href="#find-proxy">G5</a> and <a href="#find-queue">G6</a>.</td></tr>
+      <tr><td>Known Uses</td><td>In Godot, three times: around the 2D server (<a class="src" href="https://github.com/godotengine/godot/blob/4.8-stable/modules/godot_physics_2d/register_types.cpp#L50">register_types.cpp:50</a>), around Godot's own 3D server (<a class="src" href="https://github.com/godotengine/godot/blob/4.8-stable/modules/godot_physics_3d/register_types.cpp#L50">register_types.cpp:50</a>) and around the Jolt 3D server (<a class="src" href="https://github.com/godotengine/godot/blob/4.8-stable/modules/jolt_physics/register_types.cpp#L51">register_types.cpp:51</a>). All in one project: the book asks for at least two uses from different domains (p. 18), so the next step is to look elsewhere. Related, but not a fourth use: <code>RenderingServerDefault</code> has the same queue (<a class="src" href="https://github.com/godotengine/godot/blob/4.8-stable/servers/rendering/rendering_server_default.h#L80">rendering_server_default.h:80</a>) and uses the same macros, but forwards to several renderer parts with other interfaces (<a class="src" href="https://github.com/godotengine/godot/blob/4.8-stable/servers/rendering/rendering_server_default.h#L133-L134">rendering_server_default.h:133–134</a>), not to one real subject with its own.</td></tr>
+      <tr><td>Related Patterns</td><td><a href="../04-structural/04-07-proxy.html">04-07</a> Proxy gives the structure and <a href="../05-behavioral/05-02-command.html">05-02</a> Command the requests. <a href="../07-games-and-modern-cpp/07-05-event-queue.html">07-05</a> Event Queue also separates sending from handling, but its senders know that they are sending a message. <a href="../04-structural/04-04-decorator.html">04-04</a> Decorator has the same shape and another intent: it adds behavior, it does not move the call.</td></tr>
+    </table>
+  </div>
+
+  <h3 id="your-turn">Your turn: write one up</h3>
+  <p>Pick one find from the worksheet below, or from a project you use at work. One page is enough. Then check it:</p>
+  <ol class="howto" id="write-up-checklist">
+    <li><span>The <b>problem</b> is stated before any class name appears.</span></li>
+    <li><span>The <b>intent</b> is one sentence in your own words, with no word such as "flexible" or "clean".</span></li>
+    <li><span>Every <b>participant</b> has a class, a file and a line range at a <b>fixed release</b>. Missing roles are listed as missing.</span></li>
+    <li><span>You name <b>the line</b> where the work is delegated.</span></li>
+    <li><span>You give a <b>verdict</b> and at least one difference from the book's version.</span></li>
+    <li><span>You name the closest <b>look-alike</b> and say why it is not that one.</span></li>
+    <li><span>At least one <b>cost</b> is listed under consequences.</span></li>
+    <li><span>There are two <b>known uses</b>, or the sentence "I found only one".</span></li>
+    <li><span>Copied code is <b>short</b> and carries its source, version and license.</span></li>
+    <li><span>Someone who does not know the project has <b>read it</b> and can explain it back to you.</span></li>
+  </ol>
+
+  <h2 id="worksheet"><span class="step">④ Do it</span>The hunt worksheet: eight tasks with answers</h2>
+  <p>Each task is one file and one question. The links open the fixed release on GitHub; a local copy of the same release works just as well. Write down role, class and line first, then reveal. None of these patterns was in the tour in this form.</p>
+  <p class="muted small">Tip: on GitHub, press <kbd>t</kbd> to search for a file name and <kbd>l</kbd> to jump to a line.</p>
+  <div id="worksheet-tasks"></div>
+
+  <!-- ═══════════════════════════════ one picture -->
+  <h2 id="cheat-sheet">Module 09 cheat sheet</h2>
+  <div id="cheat-sheet-figure"></div>
+  <h2 id="one-picture">One picture</h2>
+  <div id="one-picture-figure"></div>
+
+  <div class="recap">
+    <h2>Recap</h2>
+    <ul>
+      <li><b>Hunt:</b> problem → names as clues → who holds whom → what varies → follow one call.</li>
+      <li><b>Test:</b> fill in the book's participants with classes and lines; then say textbook, adapted or only resembles it.</li>
+      <li><b>Godot:</b> Observer, Command (twice), Flyweight, Composite, Proxy, Strategy, Singleton. <b>Spring:</b> Factory Method, Proxy, Chain of Responsibility, Observer, Adapter, Template Method, and one template that is a Strategy.</li>
+      <li><b>Language matters:</b> C++ guards lifetimes and writes forwarding code; Java reads types at run time and generates proxies.</li>
+      <li><b>False friends:</b> Visitor without accept, Bridge without an implementor, prototype without clone. Names, and even documentation, are claims to check.</li>
+      <li><b>Write it up:</b> problem first, evidence for every role, at least one cost, two known uses.</li>
+    </ul>
+  </div>
+
+  <div class="callout">
+    <strong>🧪 Lab: <code>labs/09-02_pattern_hunt/</code>, a worksheet instead of code</strong>
+    This lab has no program to finish: the skill is reading, and the code to read is Godot's and Spring's. Its <code>README.md</code> is the printable form of the <a href="#worksheet">eight tasks</a>, with a table for role, class and line, search commands for a local copy, and a blank template for <a href="#your-turn">your own write-up</a>. The answers are on this page only.
+    For patterns you build yourself, see lesson <a href="09-01-finish-lexi.html">09-01</a>.
+    <p class="muted small lab-private">The labs and the runnable example projects are part of the private course repo and aren't included on this site. Every example's code is on the page.</p>
+  </div>
+  <div class="callout book">
+    <strong>Sources: the book's invitation, and two open-source projects</strong>
+    The idea comes from <i>Design Patterns</i>: look for patterns, use their names, write your own (pp. 395–396, lesson <a href="../06-conclusion/06-02-history-and-community.html">06-02</a>), and "patterns come in groups" (p. 387, lesson <a href="../05-behavioral/05-12-behavioral-discussion.html">05-12</a>). Roles and participants are checked against the book's pages given in each find.
+    Added here: the five-step method, the three verdicts, all 15 finds and five false friends with their evidence, the comparison, the Queued Proxy write-up, the quiz and the worksheet. The verdicts are our judgment, not the projects' own statements, except where we cite their documentation.
+    <p class="small"><b>Sources.</b> Gamma, Helm, Johnson, Vlissides, <i>Design Patterns</i> (1994), pages as cited; the pattern template is on pp. 16–18 ·
+      <a href="https://github.com/godotengine/godot/tree/4.8-stable">Godot Engine, release 4.8-stable</a>: Copyright (c) 2014-present Godot Engine contributors, Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur; <a href="https://github.com/godotengine/godot/blob/4.8-stable/LICENSE.txt">MIT license</a> ·
+      <a href="https://github.com/spring-projects/spring-framework/tree/v7.0.11">Spring Framework, release 7.0.11</a>: Copyright 2002-present the original author or authors; <a href="https://github.com/spring-projects/spring-framework/blob/v7.0.11/LICENSE.txt">Apache License 2.0</a> ·
+      R. Greg Lavender, Douglas C. Schmidt, <a href="https://www.dre.vanderbilt.edu/~schmidt/PDF/Act-Obj.pdf">"Active Object: An Object Behavioral Pattern for Concurrent Programming"</a> (seen through search results and <a href="https://en.wikipedia.org/wiki/Active_object">Wikipedia: Active object</a>, not read in full).
+      Sources read 2026-12-16. Neither project is connected with this course.</p>
+    <p class="small">Page numbers follow the electronic edition of the book; printed editions number pages differently.</p>
+  </div>
+  <div class="next-prev">
+    <a href="09-01-finish-lexi.html"><small>◀ Back</small>09-01 · Finish mini-Lexi</a>
+    <a class="next" href="../../index.html#roadmap"><small>The end ▶</small>Course map: you reached the last lesson</a>
+  </div>
+</main>
+<script src="../../assets/lab.js"></script>
+<script src="09-01-picture.js"></script>
+<script src="09-02-picture.js"></script>
+<script>
+  GofLab.markCurrentNav();
+  const { $ } = GofLab;
+
+  /* visual-pass:start */
+  const mini = (items, arrows, more = {}) => ({ compact: "same", items, arrows, ...more });
+
+  /* ── ① the five hunting steps, walked once on find G2 (UndoRedo). Every line number is one the find's own table cites ── */
+  GofLab.infographic($("hunt-flow"), {
+    id: "hunt-flow", title: "One hunt, five steps: how does the editor undo?", sub: "each arrow is one step; what you write down is on the card it points at",
+    label: "A hunter starts from a question, reaches one folder, reads names as clues, finds who holds whom, finds what varies, follows one call, and ends with a suspicion: Command",
+    cardW: 150, gapX: 70,
+    items: [
+      { id: "you", icon: "person", label: "You", sub: "“How does the editor undo?”", tone: "client", x: 0, y: 0, compact: { x: 0, y: 0 } },
+      { id: "folder", icon: "folder", label: "core/object/", sub: "one folder, not 3,700 files", tone: "plumbing", x: 1, y: 0, compact: { x: 1, y: 0 } },
+      { id: "names", icon: "file", label: "undo_redo.h", sub: "add_do_method · add_undo_method", tone: "plumbing", x: 2, y: 0, compact: { x: 1, y: 1 } },
+      { id: "holds", icon: "layers", label: "UndoRedo", sub: "actions → do_ops, undo_ops", tone: "concrete", x: 3, y: 0, compact: { x: 0, y: 1 } },
+      { id: "varies", icon: "branch", label: "Operation", sub: "call a method, or set a property", tone: "state", x: 3, y: 1, compact: { x: 0, y: 2 } },
+      { id: "call", icon: "undo", label: "undo()", sub: "hands undo_ops to one function", tone: "message", x: 2, y: 1, compact: { x: 1, y: 2 } },
+      { id: "suspect", icon: "flag", label: "Command?", sub: "a suspicion, not yet a find", tone: "abstract", x: 1, y: 1, compact: { x: 1, y: 3 } },
+    ],
+    arrows: [
+      { from: "you", to: "folder", n: 1, note: "<b>Start from a problem.</b> The question leads to one folder." },
+      { from: "folder", to: "names", n: 2, note: "<b>Names are clues.</b> <code>create_action</code>, <code>add_do_method</code>, <code>add_undo_method</code>, <code>commit_action</code>. No class is called Command." },
+      { from: "names", to: "holds", n: 3, note: "<b>Who holds whom?</b> <code>UndoRedo</code> → a list of <code>Action</code> → two lists of <code>Operation</code>." },
+      { from: "holds", to: "varies", n: 4, note: "<b>What varies?</b> The operation: a record with a type tag." },
+      { from: "varies", to: "call", n: 5, note: "<b>Follow one call.</b> <code>undo()</code> → <code>_process_operation_list(…undo_ops…)</code> → the stored callable." },
+      { from: "call", to: "suspect", style: "dashed", tone: "abstract" },
+    ],
+    steps: [
+      { title: "1 · Start from a problem", text: "Not “where is Command?” but “how does the editor undo?”. That question has an address: the folder <code>core/object/</code>.", highlight: ["you", "folder", 1] },
+      { title: "2 · Names are clues", text: "<code>undo_redo.h</code> offers <code>create_action</code>, <code>add_do_method</code>, <code>add_undo_method</code> and <code>commit_action</code>. Someone records things to do and things to take back. No class is called Command, so this is a clue and nothing more.", highlight: ["folder", "names", 2] },
+      { title: "3 · Who holds whom?", text: `Read the fields. <code>UndoRedo</code> holds <code>actions</code> and the index <code>current_action</code> (<a class="src" href="https://github.com/godotengine/godot/blob/4.8-stable/core/object/undo_redo.h#L78-L79">undo_redo.h:78–79</a>). Each <code>Action</code> holds two lists, <code>do_ops</code> and <code>undo_ops</code> (<a class="src" href="https://github.com/godotengine/godot/blob/4.8-stable/core/object/undo_redo.h#L70-L76">undo_redo.h:70–76</a>). This is the structure diagram.`, highlight: ["names", "holds", 3] },
+      { title: "4 · What varies?", text: `The entries of those lists. An <code>Operation</code> is a tagged record, mostly “call this method” or “set this property” (<a class="src" href="https://github.com/godotengine/godot/blob/4.8-stable/core/object/undo_redo.h#L53-L68">undo_redo.h:53–68</a>). The history knows these kinds of operation, but not what a recorded call does.`, highlight: ["holds", "varies", 4] },
+      { title: "5 · Follow one call", text: `<code>undo()</code> hands the current action's <code>undo_ops</code> to <code>_process_operation_list</code> (<a class="src" href="https://github.com/godotengine/godot/blob/4.8-stable/core/object/undo_redo.cpp#L428-L439">undo_redo.cpp:428–439</a>), and that function switches on each operation's type (<a class="src" href="https://github.com/godotengine/godot/blob/4.8-stable/core/object/undo_redo.cpp#L356-L357">undo_redo.cpp:356–357</a>) and runs it. One line passes the work on: your best evidence.`, highlight: ["varies", "call", 5] },
+      { title: "A suspicion: Command?", text: "Recorded requests, kept in a history, run later by code that does not know what the recorded calls do. That smells like Command. It is still only a suspicion: the next section tests it, and find <a href=\"#find-undo\">G2</a> gives the verdict." },
+    ],
+  });
+
+  /* ── ① the tour map: both codebases, every find in its folder, colored by verdict (the page's color key) ── */
+  const VERDICT = { textbook: "concrete", adapted: "state", resembles: "plumbing" };
+  const FINDS = [   /* id · pattern · where (short) · verdict · wide cell · folder */
+    ["G1", "Observer", "signals", "adapted", 0, 0, "g-object"], ["G2", "Command", "UndoRedo", "adapted", 1, 0, "g-object"],
+    ["G3", "Flyweight", "StringName", "adapted", 0, 1, "g-string"], ["G4", "Composite", "the Node tree", "adapted", 1, 1, "g-scene"],
+    ["G5", "Proxy", "physics server wrapper", "textbook", 0, 2, "g-servers"], ["G6", "Command", "CommandQueueMT", "textbook", 1, 2, "g-templates"],
+    ["G8", "Singleton", "RenderingServer", "adapted", 0, 3, "g-servers"], ["G7", "Strategy", "resource loaders", "adapted", 1, 3, "g-io"],
+    ["S1", "Factory Method", "createBean", "adapted", 2, 0, "s-beans"], ["S4", "Observer", "application events", "adapted", 3, 0, "s-context"],
+    ["S2", "Proxy", "AOP, made at run time", "adapted", 2, 1, "s-aop"], ["S3", "Chain of Resp.", "proceed()", "adapted", 3, 1, "s-aop"],
+    ["S5", "Adapter", "HandlerAdapter", "adapted", 2, 2, "s-webmvc"], ["S6", "Template Method", "handler mapping", "textbook", 3, 2, "s-webmvc"],
+    ["S7", "Template Method?", "JdbcTemplate: a Strategy", "resembles", 2, 3, "s-jdbc"],
+  ];
+  const FOLDERS = [["g-object", "core/object"], ["g-string", "core/string"], ["g-scene", "scene/main"], ["g-servers", "servers"], ["g-templates", "core/templates"], ["g-io", "core/io"],
+    ["s-beans", "spring-beans"], ["s-context", "spring-context"], ["s-aop", "spring-aop"], ["s-webmvc", "spring-webmvc"], ["s-jdbc", "spring-jdbc"]];
+  const findsOf = (test) => FINDS.filter(test).map((f) => f[0]);
+  GofLab.infographic($("tour-map"), {
+    id: "tour-map", title: "The tour map: 15 finds, each in its folder", sub: "card color = verdict: green textbook · pink adapted · gray only resembles it",
+    label: "Two maps. Godot 4.8: Observer and Command in core/object, Flyweight in core/string, Composite in scene/main, Proxy and Singleton in servers, Command in core/templates, Strategy in core/io. Spring 7.0.11: Factory Method in spring-beans, Observer in spring-context, Proxy and Chain of Responsibility in spring-aop, Adapter and Template Method in spring-webmvc, and JdbcTemplate in spring-jdbc, which only resembles Template Method",
+    cardW: 132, gapX: 56, dense: true,
+    items: FINDS.map(([id, pattern, where, verdict, x, y]) => ({ id, label: `${id} ${pattern}`, sub: where, tone: VERDICT[verdict], x, y, compact: { x: x % 2, y: x < 2 ? y : y + 4.6 } })),
+    frames: [
+      ...FOLDERS.map(([id, label]) => ({ id, label, tone: "plumbing", items: FINDS.filter((f) => f[6] === id).map((f) => f[0]) })),
+      { id: "godot", label: "Godot 4.8 · C++", tone: "neutral", items: FOLDERS.filter((f) => f[0][0] === "g").map((f) => f[0]) },
+      { id: "spring", label: "Spring 7.0.11 · Java", tone: "neutral", items: FOLDERS.filter((f) => f[0][0] === "s").map((f) => f[0]) },
+    ],
+    arrows: [
+      { from: "G5", to: "G6", n: 1, tone: "message", note: "<b>G5 → G6.</b> The proxy pushes commands: what it cannot run on this thread, it queues as an object." },
+      { from: "S2", to: "S3", n: 2, tone: "message", note: "<b>S2 → S3.</b> The proxy starts the chain: every call on it goes through the interceptors." },
+    ],
+    steps: [
+      { title: "Godot: eight finds in six folders", text: "<a href=\"#find-signals\">G1</a> and <a href=\"#find-undo\">G2</a> live in <code>core/object/</code>, next to the base class of nearly everything. <a href=\"#find-stringname\">G3</a>, <a href=\"#find-node\">G4</a>, <a href=\"#find-loaders\">G7</a> have a folder each. <a href=\"#find-proxy\">G5</a> and <a href=\"#find-singleton\">G8</a> are servers; G5 pushes into <a href=\"#find-queue\">G6</a>.", highlight: ["godot", 1] },
+      { title: "Spring: seven finds in five modules", text: "<a href=\"#find-createbean\">S1</a> is the container, <a href=\"#find-events\">S4</a> its events. <a href=\"#find-aop\">S2</a> and <a href=\"#find-proceed\">S3</a> are both in <code>spring-aop</code>, and one starts the other. <a href=\"#find-adapter\">S5</a> and <a href=\"#find-template\">S6</a> serve web requests; <a href=\"#find-jdbc\">S7</a> talks to the database.", highlight: ["spring", 2] },
+      { title: "Textbook: 3 of 15", text: "G5, G6 and S6: each important role of the book has its own class or method, related as in the book. Only three. Real code rarely copies the diagram.", highlight: findsOf((f) => f[3] === "textbook") },
+      { title: "Adapted: 11 of 15", text: "The intent is the pattern's, the structure was changed: roles merged, missing, or done by another mechanism. This is the normal case, and each find says what was changed. Two are close calls: <a href=\"#find-stringname\">G3</a> misses two of the book's conditions, and <a href=\"#find-loaders\">G7</a> could also be called a chain.", highlight: findsOf((f) => f[3] === "adapted") },
+      { title: "Only resembles it: 1 of 15", text: "S7 has “template” in its name and fixed steps around one varying step, but it passes the varying step in as an object. That is Strategy's structure, not Template Method's.", highlight: findsOf((f) => f[3] === "resembles") },
+      { title: "The whole map", text: "Eleven different patterns in eleven folders. Where an arrow joins two finds, one pattern hands its work to the next. A shared folder alone proves nothing. More under <a href=\"#density\">why the patterns come in groups</a>." },
+    ],
+  });
+
+  /* ── ① the same problem twice: Godot's signals (G1) and Spring's events (S4). Every row is a line of the table under the picture ── */
+  GofLab.compare($("events-compare"), {
+    id: "events-compare", title: "“Tell whoever is interested”: two answers", cols: 2,
+    cards: [
+      { title: "Godot signal (G1)", sub: "C++ · the list is inside the sender", tone: "concrete", icon: "bell",
+        mini: mini([
+          { id: "sender", label: "Object", sub: "the sender", tone: "client", x: 0, y: 0 },
+          { id: "map", label: "signal_map", sub: "its own slots", tone: "state", x: 1, y: 0 },
+          { id: "c1", label: "Callable", sub: "object + method", tone: "concrete", x: 0, y: 1 },
+          { id: "c2", label: "Callable", sub: "object + method", tone: "concrete", x: 1, y: 1 }],
+          [{ from: "sender", to: "map", tone: "plumbing" }, { from: "map", to: "c1", route: "fan", tone: "message" }, { from: "map", to: "c2", route: "fan", tone: "message" }]),
+        rows: [
+          { label: "Purpose", items: ["One object tells its listeners"] },
+          { label: "Who keeps the list", items: ["Every sender, in its own map"] },
+          { label: "Listeners are chosen", items: ["By signal name, on one object"] },
+          { label: "The call", items: ["<code>callable.callp(args)</code>"] },
+          { label: "Now or later", items: ["Now, or queued with a flag on the connection"] },
+          { label: "Both", items: ["Deliver synchronously unless told otherwise", "Visit the listeners one after another"] },
+          { label: "Use when", items: ["Whoever connects can reach the sender object and knows its signal name"] },
+          { label: "Watch out", items: ["Arguments are checked when the call happens: a wrong signature is a run-time error message"] },
+        ], link: { href: "#find-signals", label: "Find G1" } },
+      { title: "Spring event (S4)", sub: "Java · one list for the whole context", tone: "concrete", icon: "envelope",
+        mini: mini([
+          { id: "bean", label: "a bean", sub: "the publisher", tone: "client", x: 0, y: 0 },
+          { id: "ctx", label: "context", sub: "passes it on", tone: "plumbing", x: 1, y: 0 },
+          { id: "mc", label: "multicaster", sub: "all listeners", tone: "state", x: 1, y: 1 },
+          { id: "l1", label: "listener", sub: "other type", tone: "plumbing", x: 0, y: 2 },
+          { id: "l2", label: "listener", sub: "type matches", tone: "concrete", x: 1, y: 2 }],
+          [{ from: "bean", to: "ctx", tone: "plumbing" }, { from: "ctx", to: "mc", tone: "plumbing" }, { from: "mc", to: "l2", tone: "message" }]),
+        rows: [
+          { label: "Purpose", items: ["Any bean tells the whole application"] },
+          { label: "Who keeps the list", items: ["One multicaster per application context"] },
+          { label: "Listeners are chosen", items: ["By the event's type"] },
+          { label: "The call", items: ["<code>onApplicationEvent(event)</code>"] },
+          { label: "Now or later", items: ["Now, or on one executor set for the whole multicaster"] },
+          { label: "Both", items: ["Deliver synchronously unless told otherwise", "Visit the listeners one after another"] },
+          { label: "Use when", items: ["Publisher and listener must not know each other"] },
+          { label: "Watch out", items: ["Synchronous by default: a slow or throwing listener reaches the publisher"] },
+        ], link: { href: "#find-events", label: "Find S4" } },
+    ],
+  });
+
+  /* ── ② five false friends: what the name promises, what the code has (the details and the evidence are in F1 … F5 below) ── */
+  const friend = (n, name, where, promise, promiseSub, has, hasSub, expect, find, is, anchor) => ({
+    title: `F${n} · ${name}`, sub: where, tone: "plumbing",
+    mini: mini([{ id: "says", label: promise, sub: promiseSub, tone: "abstract", x: 0, y: 0 }, { id: "has", label: has, sub: hasSub, tone: "plumbing", x: 1, y: 0 }], [{ from: "says", to: "has", style: "dashed", tone: "plumbing" }]),
+    rows: [{ label: "You expect", items: [expect] }, { label: "You find", items: [find] }, { label: "What it is", items: [is] }],
+    link: { href: "#" + anchor, label: `F${n} with its evidence` } });
+  GofLab.compare($("false-friends-compare"), {
+    id: "false-friends-compare", title: "Five false friends: the name says one thing, the code has another", diff: false,
+    cards: [
+      friend(1, "<code>JavaScriptBridge</code>", "Godot", "Bridge", "two hierarchies", "one class", "calls JavaScript",
+        "An abstraction that holds an implementor", "One class whose methods call JavaScript functions", "A Singleton and a simple front to the browser", "ff-jsbridge"),
+      friend(2, "<code>InstancePlaceholder</code>", "Godot", "Proxy", "forwards calls", "a stored path", "replaced on request",
+        "A stand-in that forwards to the real object", "An object that stores a path and is replaced on request", "A stand-in without forwarding", "ff-placeholder"),
+      friend(3, "<code>BeanDefinitionVisitor</code>", "Spring", "Visitor", "accept + visit", "a tree walk", "no accept",
+        "Accept, and one Visit per element class", "A tree walk with no accept", "A traversal with a Strategy (<code>StringValueResolver</code>)", "ff-visitor"),
+      friend(4, "“prototype” scope", "Spring", "Prototype", "clone()", "a constructor", "called each time",
+        "New objects by cloning an existing one", "A constructor call for each look-up", "A lifetime managed by a registry", "ff-prototype"),
+      friend(5, "“singleton” scope", "Spring", "Singleton", "guards its instance", "a map entry", "per container",
+        "A class that guards its one instance", "A map entry per container", "A lifetime managed by a registry", "ff-singleton"),
+    ],
+  });
+
+  /* ── ④ the structure of the Queued Proxy write-up (finds G5 + G6) ── */
+  GofLab.classDiagram($("writeup-diagram"), {
+    id: "writeup-diagram", label: "Game code uses PhysicsServer2D. GodotPhysicsServer2D and PhysicsServer2DWrapMT both inherit it. The wrapper owns a server, known to it only as PhysicsServer2D, and a CommandQueueMT. The queue owns many CommandBase objects. Command inherits CommandBase and refers to a PhysicsServer2D as its instance",
+    classes: [
+      { id: "GameCode", name: "GameCode", stereotype: "any caller", kind: "client", role: "<b>Client</b>: any script or engine code, on any thread. It knows only the interface." },
+      { id: "PhysicsServer2D", name: "PhysicsServer2D", abstract: true, kind: "abstract", role: "<b>Subject</b>: the server's interface, with pure virtual methods.",
+        methods: [{ sig: "shape_set_data(shape, data)", abstract: true }, { sig: "shape_get_data(shape)", abstract: true }, { sig: "step(dt)", abstract: true }] },
+      { id: "GodotPhysicsServer2D", name: "GodotPhysicsServer2D", role: "<b>Real subject</b>: does the physics and knows nothing about the queue.", methods: ["shape_set_data(shape, data)", "step(dt)"] },
+      { id: "PhysicsServer2DWrapMT", name: "PhysicsServer2DWrapMT", role: "<b>Queued proxy</b>: the same interface, and a pointer to another object with that interface; decides per call: forward or queue.",
+        fields: ["physics_server_2d", "command_queue", "server_thread"], methods: ["shape_set_data(shape, data)"] },
+      { id: "CommandQueueMT", name: "CommandQueueMT", role: "<b>Request queue</b>: filled by any thread, emptied by the server's thread.", methods: ["push(instance, method, …)", "push_and_ret(…)", "flush_all()"] },
+      { id: "CommandBase", name: "CommandBase", abstract: true, kind: "abstract", role: "The abstract request: one pure virtual <code>call()</code>.", methods: [{ sig: "call()", abstract: true }] },
+      { id: "Command", name: "Command<T, M, Args>", role: "<b>Request</b>: holds the receiver, the method and copies of the arguments. For these calls <code>T</code> is <code>PhysicsServer2D</code>.", fields: ["instance: T*", "method: M", "args"], methods: ["call()"] },
+    ],
+    relations: [
+      { from: "GameCode", to: "PhysicsServer2D", type: "uses" },
+      { from: "GodotPhysicsServer2D", to: "PhysicsServer2D", type: "inherits" },
+      { from: "PhysicsServer2DWrapMT", to: "PhysicsServer2D", type: "inherits" },
+      { from: "PhysicsServer2DWrapMT", to: "PhysicsServer2D", type: "composes" },
+      { from: "PhysicsServer2DWrapMT", to: "CommandQueueMT", type: "composes" },
+      { from: "CommandQueueMT", to: "CommandBase", type: "composes", many: true },
+      { from: "Command", to: "CommandBase", type: "inherits" },
+      { from: "Command", to: "PhysicsServer2D", type: "associates", label: "instance" },
+    ],
+    layout: { rows: [["PhysicsServer2D", "GameCode"], ["PhysicsServer2DWrapMT", "GodotPhysicsServer2D"], ["CommandQueueMT", "CommandBase"], [null, "Command"]] },
+    compact: [["GameCode"], ["PhysicsServer2D"], ["GodotPhysicsServer2D"], ["PhysicsServer2DWrapMT"], ["CommandQueueMT"], ["CommandBase"], ["Command"]],
+    callouts: [{ on: "PhysicsServer2D", n: 1 }, { on: "GodotPhysicsServer2D", n: 2 }, { on: "PhysicsServer2DWrapMT", n: 3 }, { on: "CommandQueueMT", n: 4 }, { on: "Command", n: 5 }],
+    steps: [
+      { title: "The caller knows one interface", text: "Game code calls <code>shape_set_data</code> on a <code>PhysicsServer2D</code>. It cannot tell which class answers, and it never mentions threads.", highlight: ["GameCode", "PhysicsServer2D"] },
+      { title: "Two classes implement it", text: "The real server does the physics. The wrapper has the same base class, so it can stand wherever the real one is expected: the Proxy half of the pattern.", highlight: ["PhysicsServer2D", "GodotPhysicsServer2D", "PhysicsServer2DWrapMT"], relations: [1, 2] },
+      { title: "The proxy owns a server and a queue", text: `Its pointer has the interface's type (<a class="src" href="https://github.com/godotengine/godot/blob/4.8-stable/servers/physics_2d/physics_server_2d_wrap_mt.h#L66">physics_server_2d_wrap_mt.h:66</a>), so it can wrap any server. At run time it is the real one: the creation callback passes it in (<a class="src" href="https://github.com/godotengine/godot/blob/4.8-stable/modules/godot_physics_2d/register_types.cpp#L48-L50">register_types.cpp:48–50</a>), and the proxy deletes it at the end (<a class="src" href="https://github.com/godotengine/godot/blob/4.8-stable/servers/physics_2d/physics_server_2d_wrap_mt.cpp#L121-L123">physics_server_2d_wrap_mt.cpp:121–123</a>). Next to it: the queue, and the ID of the thread that may touch the server.`, highlight: ["PhysicsServer2DWrapMT", "PhysicsServer2D", "CommandQueueMT"], relations: [3, 4] },
+      { title: "A call becomes an object", text: "From another thread the proxy does not forward: it pushes. The queue owns the requests, each behind the one-method interface <code>CommandBase</code>: the Command half.", highlight: ["PhysicsServer2DWrapMT", "CommandQueueMT", "CommandBase", "Command"], relations: [4, 5, 6] },
+      { title: "Each request points at its receiver", text: "<code>instance</code> is the receiver, again known only by the interface; at run time it is the real server. When the server's thread flushes the queue, <code>call()</code> runs the stored method on it with the stored arguments.", highlight: ["Command", "PhysicsServer2D", "Command.instance", "CommandQueueMT.flush_all()"], relations: [7] },
+      { title: "Queued Proxy: the whole structure", text: "A Proxy on top, a Command queue below. The caller sees the interface only, and so do the proxy and its requests; the real server never sees the queue." },
+    ],
+  });
+
+  /* ── the module's cheat sheet, and the lesson in one picture ── */
+  const CHEAT_SHEET_PICTURES = ["09-01", "09-02"];
+  const sheetPictures = CHEAT_SHEET_PICTURES.filter((id) => GofLab.onePicture.get(id));
+  GofLab.onePicture.sheet($("cheat-sheet-figure"), {
+    title: "Module 09 · Capstone",
+    sub: "One picture per lesson. Each heading opens its lesson." + (sheetPictures.includes("09-01") ? " Build a design from patterns, then find them in code you did not write." : " The picture of lesson 09-01 joins this sheet with that lesson."),
+    pictures: sheetPictures, cols: Math.min(2, sheetPictures.length), flow: false,
+    legend: { concrete: "concrete class · in 09-02: verdict “textbook”", state: "state and data · in 09-02: verdict “adapted”", plumbing: "plumbing · in 09-02: “only resembles it”, not the pattern" },
+  });
+  GofLab.onePicture($("one-picture-figure"), "09-02");
+  /* visual-pass:end */
+
+  /* ── ③ the quiz ── */
+  /* In the data the right option is written first. PLACES[k] = where question k shows it (0 = A, 1 = B, 2 = C). */
+  const PLACES = [1, 2, 0, 2, 1, 0, 1, 2, 0];
+  const placed = (questions) => { let k = 0; return questions.map((q) => { if (!q.options) return q; const [right, ...rest] = q.options; const at = PLACES[k++ % PLACES.length]; rest.splice(at, 0, right); return { ...q, options: rest }; }); };
+  GofLab.quiz($("hunt-quiz"), placed([
+    { tag: "what", prompt: "What does the verdict \"adapted\" say about a find?", options: [
+      { text: "The pattern's intent is there, but its structure was changed, and you can say how.", correct: true, explain: "Example G1: Observer without an Observer class." },
+      { text: "The code is a weaker version that should be fixed.", explain: "The verdict describes structure, not quality. Adapting is normal." },
+      { text: "The name contains the pattern, but the code does not.", explain: "That is a false friend." }] },
+    { tag: "what", prompt: "In Godot's <code>UndoRedo</code>, what plays the role of the book's command classes?", options: [
+      { text: "<code>Operation</code> records with a type tag, run by one function with a switch.", correct: true, explain: "Command as data: no class per request." },
+      { text: "A subclass of <code>UndoRedo</code> for each editor action.", explain: "Nobody subclasses it; the editor records operations in it." },
+      { text: "The <code>version_changed</code> signal.", explain: "That tells others that the history moved. It is Observer, used by the invoker." }] },
+    { tag: "why", prompt: "Why is the line where a call is <b>delegated</b> such good evidence?", options: [
+      { text: "It shows the holder, the type it depends on and the direction of the relation, all at once.", correct: true, explain: "<code>action.doInStatement(stmt)</code> alone moved JdbcTemplate from Template Method to Strategy." },
+      { text: "Because delegation is used only in patterns.", explain: "It is everywhere. That is why you also check intent and participants." },
+      { text: "Because it contains the pattern's name.", explain: "It rarely does. <code>callable.callp(…)</code> does not say Observer." }] },
+    { tag: "why", prompt: "Why does Godot copy the list of slots before it emits a signal?", options: [
+      { text: "A listener may disconnect, or even delete the object, while the loop runs.", correct: true, explain: "The comment in the source says just that. Iterating over the live map would be unsafe." },
+      { text: "To sort the listeners by priority.", explain: "Nothing is sorted. Spring sorts its listeners, Godot keeps the order of connecting." },
+      { text: "To call the listeners in parallel.", explain: "They are called one after another; deferred ones are queued." }] },
+    { tag: "where", prompt: "Where is the Factory Method in Spring's container?", options: [
+      { text: "In <code>AbstractBeanFactory.createBean</code>, abstract there and implemented in a subclass.", correct: true, explain: "The creator declares it and a subclass implements it, as in the book. Adapted, because the bean definition, not the subclass, says which class to create." },
+      { text: "In <code>BeanFactory.getBean</code>: it has \"factory\" in its name.", explain: "<code>getBean</code> is a look-up that may return an existing object." },
+      { text: "In the bean classes.", explain: "They are the products and know nothing about the container." }] },
+    { tag: "where", prompt: "Who keeps the list of listeners?", options: [
+      { text: "Godot: every sender. Spring: one multicaster per application context.", correct: true, explain: "The book describes both: the subject itself (p. 328) or a ChangeManager (pp. 332–333)." },
+      { text: "Both: every sender.", explain: "True for Godot only. A Spring publisher keeps no list." },
+      { text: "Both: a global table.", explain: "Spring's list belongs to a context, not to the whole program, and Godot's is inside each object." }] },
+    { tag: "how", prompt: "You suspect that a class is a Decorator. What do you check in the code first?", options: [
+      { text: "That it has the same interface as the object it holds, and adds something around the forwarded call.", correct: true, explain: "Then check the intent against Proxy, which has the same shape." },
+      { text: "That its name ends in <code>Wrapper</code> or <code>Decorator</code>.", explain: "A clue, not evidence." },
+      { text: "That it has a subclass.", explain: "Decorators often have none, and many classes with subclasses are no decorators." }] },
+    { tag: "notfor", prompt: "Which label is <b>wrong</b>?", options: [
+      { text: "<code>BeanDefinitionVisitor</code> is a Visitor.", correct: true, explain: "The elements have no accept operation and there is no double dispatch. It is a tree walk with a Strategy." },
+      { text: "<code>PhysicsServer2DWrapMT</code> is a Proxy.", explain: "This one is right: same interface, holds the real server, controls access." },
+      { text: "<code>AbstractHandlerMapping.getHandler</code> is a Template Method.", explain: "Right as well: fixed steps in a final method, one abstract step." }] },
+    { tag: "notfor", prompt: "What can a pattern hunt <b>not</b> tell you?", options: [
+      { text: "Why the authors chose this design, unless they wrote it down.", correct: true, explain: "You see structure. Intent needs commits, discussions or documentation." },
+      { text: "Which class plays which role.", explain: "That is exactly what it tells you." },
+      { text: "Where the design can be extended.", explain: "The participants show it: a new loader, listener or interceptor." }] },
+    { tag: "scenario", prompt: "A colleague says: \"Our <code>PaymentStrategy</code> is the Strategy pattern.\" The code is one class with a <code>switch</code> over payment types. What do you answer, with which evidence, and do you suggest a change?",
+      hint: "Participants first. Then ask what varies, and how often.",
+      reveal: "<p>Fill in the roles. Context: the code that calls it. Strategy interface: missing. Concrete strategies: the branches of the switch. So the <b>problem</b> is Strategy's, but the pattern is not there; the book even shows such a switch as the code that Strategy replaces (p. 352). Verdict: a false friend by name.</p><p>That alone is no reason to change it. If there are three stable payment types, rename the class and keep the switch. If types are added often, or by other teams, extract an interface with one class or lambda per type.</p>" },
+    { tag: "scenario", prompt: "Suppose the next Godot release gave <code>UndoRedo</code> an abstract class <code>UndoStep</code> with <code>execute()</code> and <code>unexecute()</code>, and one subclass per kind of operation. Which verdict would you give then? What would get better, and what worse?",
+      hint: "Compare with the participants on p. 266 of the book, and with the number of kinds there are today.",
+      reveal: "<p>It would become <b>textbook</b>: an abstract Command, concrete commands that reverse themselves, and the history as invoker. Better: a new kind of step would no longer touch the switch. Worse: with only three kinds, this buys little; every step would be a separate heap object of its own class; and scripts could no longer record \"call this method\" as plain data without a class to wrap it. The present design keeps one small record for everything. \"More textbook\" is not the same as \"better\".</p>" },
+  ]));
+
+  /* ── ④ the worksheet: file, question, hidden answer ── */
+  GofLab.quiz($("worksheet-tasks"), [
+    { tag: "what", prompt: "<b>Task 1 · Godot.</b> Open <a href=\"https://github.com/godotengine/godot/blob/4.8-stable/servers/rendering/renderer_compositor.h#L52-L81\"><code>servers/rendering/renderer_compositor.h</code>, lines 52–81</a>. The class returns ten related objects through pure virtual functions. Which pattern's intent is that? Find two or more concrete versions (search for <code>public RendererCompositor</code>), and the line where one of them is selected.",
+      hint: "A family of related objects that must not be mixed.",
+      reveal: "<p><b>Abstract Factory, adapted</b> (<a href=\"../03-creational/03-01-abstract-factory.html\">03-01</a>). AbstractFactory: <code>RendererCompositor</code>. Products: canvas, scene, light storage, … (<a class=\"src\" href=\"https://github.com/godotengine/godot/blob/4.8-stable/servers/rendering/renderer_compositor.h#L65-L75\">renderer_compositor.h:65–75</a>). Concrete factories: <code>RendererCompositorRD</code> (<a class=\"src\" href=\"https://github.com/godotengine/godot/blob/4.8-stable/servers/rendering/renderer_rd/renderer_compositor_rd.h#L48\">renderer_compositor_rd.h:48</a>), <code>RasterizerGLES3</code> (<a class=\"src\" href=\"https://github.com/godotengine/godot/blob/4.8-stable/drivers/gles3/rasterizer_gles3.h#L53\">rasterizer_gles3.h:53</a>) and <code>RasterizerDummy</code> (<a class=\"src\" href=\"https://github.com/godotengine/godot/blob/4.8-stable/servers/rendering/dummy/rasterizer_dummy.h#L50\">rasterizer_dummy.h:50</a>). Selected by <code>make_current</code>, which stores a creation function (<a class=\"src\" href=\"https://github.com/godotengine/godot/blob/4.8-stable/servers/rendering/renderer_rd/renderer_compositor_rd.h#L161-L164\">renderer_compositor_rd.h:161–164</a>).</p><p>Difference: the methods are called <code>get_…</code>, not <code>create…</code>, and return parts the compositor already owns. You get the matching family, not a new product per call.</p>" },
+    { tag: "how", prompt: "<b>Task 2 · Godot.</b> Open <a href=\"https://github.com/godotengine/godot/blob/4.8-stable/scene/main/node.cpp#L2837-L2845\"><code>scene/main/node.cpp</code>, lines 2837–2845</a> and <a href=\"https://github.com/godotengine/godot/blob/4.8-stable/scene/main/node.cpp#L2923-L2938\"><code>scene/main/node.cpp</code>, lines 2923–2938</a>. Which pattern does <code>Node::duplicate</code> follow? How is the new object made: by a virtual clone function, a copy constructor, or something else? Is the copy deep or shallow for children?",
+      hint: "What does it ask for, to know which class to create?",
+      reveal: "<p><b>Prototype, adapted</b> (<a href=\"../03-creational/03-04-prototype.html\">03-04</a>): a client asks an existing node for a copy of itself. But there is no overridden clone per class. The normal branch asks the class registry for a new object with the same class name (<a class=\"src\" href=\"https://github.com/godotengine/godot/blob/4.8-stable/scene/main/node.cpp#L2838\">node.cpp:2838</a>); <code>duplicate</code> then copies the properties (<a class=\"src\" href=\"https://github.com/godotengine/godot/blob/4.8-stable/scene/main/node.cpp#L2973\">node.cpp:2973</a>). Children are duplicated recursively (<a class=\"src\" href=\"https://github.com/godotengine/godot/blob/4.8-stable/scene/main/node.cpp#L2928\">node.cpp:2928</a>), so the copy is <b>deep</b> for the tree, with flags for groups, signals and scripts. A resource that a node points to is normally shared, not copied (<a class=\"src\" href=\"https://github.com/godotengine/godot/blob/4.8-stable/scene/main/node.cpp#L3129-L3141\">node.cpp:3129–3141</a>).</p><p>The gain: node classes need no clone code. The price: by default, only state that is registered as a stored property is copied.</p>" },
+    { tag: "what", prompt: "<b>Task 3 · Godot.</b> Open <a href=\"https://github.com/godotengine/godot/blob/4.8-stable/scene/animation/animation_mixer.cpp#L2336-L2342\"><code>scene/animation/animation_mixer.cpp</code>, lines 2336–2342</a>. Command (G2) is at work here. Which <b>second</b> pattern hides in <code>backup_current</code>? Name the originator, the memento and the caretaker.",
+      hint: "Who creates the backup, who keeps it, and who can read it?",
+      reveal: "<p><b>Memento, adapted</b> (<a href=\"../05-behavioral/05-06-memento.html\">05-06</a>). Originator: <code>AnimationMixer</code>, which creates the backup (<a class=\"src\" href=\"https://github.com/godotengine/godot/blob/4.8-stable/scene/animation/animation_mixer.cpp#L2272\">animation_mixer.cpp:2272</a>) and restores from it (<a class=\"src\" href=\"https://github.com/godotengine/godot/blob/4.8-stable/scene/animation/animation_mixer.cpp#L2318-L2324\">animation_mixer.cpp:2318–2324</a>). Memento: <code>AnimatedValuesBackup</code>. Caretaker: the undo history, which keeps it as an argument of the recorded undo call (<a class=\"src\" href=\"https://github.com/godotengine/godot/blob/4.8-stable/scene/animation/animation_mixer.cpp#L2341\">animation_mixer.cpp:2341</a>).</p><p>Difference: the book wants a narrow interface for everybody except the originator (p. 318). Here <code>get_data</code> is public (<a class=\"src\" href=\"https://github.com/godotengine/godot/blob/4.8-stable/scene/animation/animation_mixer.h#L494-L496\">animation_mixer.h:494–496</a>), so privacy rests on good manners.</p>" },
+    { tag: "how", prompt: "<b>Task 4 · Godot.</b> Two loaders, one for binary and one for text resources: <a href=\"https://github.com/godotengine/godot/blob/4.8-stable/core/register_core_types.cpp#L169-L170\"><code>core/register_core_types.cpp</code>, lines 169–170</a> and <a href=\"https://github.com/godotengine/godot/blob/4.8-stable/scene/register_scene_types.cpp#L429-L430\"><code>scene/register_scene_types.cpp</code>, lines 429–430</a>. Which of the two does <code>ResourceLoader</code> ask first? Prove it with the code of <code>add_resource_format_loader</code>.",
+      hint: "Look at the second argument.",
+      reveal: "<p>The <b>text</b> loader. It is registered with <code>true</code> for <code>p_at_front</code> (<a class=\"src\" href=\"https://github.com/godotengine/godot/blob/4.8-stable/scene/register_scene_types.cpp#L430\">register_scene_types.cpp:430</a>), which moves all others back one place and puts it at index 0 (<a class=\"src\" href=\"https://github.com/godotengine/godot/blob/4.8-stable/core/io/resource_loader.cpp#L1274-L1279\">resource_loader.cpp:1274–1279</a>). The binary loader was appended (<a class=\"src\" href=\"https://github.com/godotengine/godot/blob/4.8-stable/core/register_core_types.cpp#L170\">register_core_types.cpp:170</a>). In practice it rarely matters between these two, because they recognize different files. But it shows why order is part of the design in find <a href=\"#find-loaders\">G7</a>.</p>" },
+    { tag: "why", prompt: "<b>Task 5 · Spring.</b> Open <a href=\"https://github.com/spring-projects/spring-framework/blob/v7.0.11/spring-webmvc/src/main/java/org/springframework/web/servlet/HandlerExecutionChain.java#L142-L152\"><code>spring-webmvc/src/main/java/org/springframework/web/servlet/HandlerExecutionChain.java</code>, lines 142–152</a>. The class has \"chain\" in its name. Who decides that the next interceptor runs, and what happens when <code>preHandle</code> returns <code>false</code>? Is this Chain of Responsibility?",
+      hint: "Compare with proceed() in find S3: who makes the call to the next one?",
+      reveal: "<p>Verdict: <b>only resembles it</b>. The <b>loop</b> in <code>HandlerExecutionChain</code> decides. An interceptor has no successor and cannot call the next one; it only answers yes or no. On <code>false</code>, the interceptors that already said yes get <code>afterCompletion</code>, in reverse order (<a class=\"src\" href=\"https://github.com/spring-projects/spring-framework/blob/v7.0.11/spring-webmvc/src/main/java/org/springframework/web/servlet/HandlerExecutionChain.java#L171-L181\">HandlerExecutionChain.java:171–181</a>), and the method returns <code>false</code>, so <code>DispatcherServlet</code> stops (<a class=\"src\" href=\"https://github.com/spring-projects/spring-framework/blob/v7.0.11/spring-webmvc/src/main/java/org/springframework/web/servlet/DispatcherServlet.java#L957-L959\">DispatcherServlet.java:957–959</a>).</p><p>What is shared with the pattern: an ordered list, and the right to stop the request. What is missing: the successor link and passing the request on. In S3 each interceptor wraps the rest of the call; here it cannot.</p>" },
+    { tag: "what", prompt: "<b>Task 6 · Spring.</b> Open <a href=\"https://github.com/spring-projects/spring-framework/blob/v7.0.11/spring-webmvc/src/main/java/org/springframework/web/servlet/handler/HandlerExceptionResolverComposite.java#L37-L85\"><code>spring-webmvc/src/main/java/org/springframework/web/servlet/handler/HandlerExceptionResolverComposite.java</code>, lines 37–85</a>. For once the name says it. Verify it: which class is Component, which is Composite, where are the children? Does the operation visit all children?",
+      hint: "What does the loop do with the first answer that is not null?",
+      reveal: "<p><b>Composite, close to textbook</b> (<a href=\"../04-structural/04-03-composite.html\">04-03</a>). Component: <code>HandlerExceptionResolver</code>. Composite: this class implements that interface and holds a list of it (<a class=\"src\" href=\"https://github.com/spring-projects/spring-framework/blob/v7.0.11/spring-webmvc/src/main/java/org/springframework/web/servlet/handler/HandlerExceptionResolverComposite.java#L37-L39\">HandlerExceptionResolverComposite.java:37–39</a>). Leaves: the ordinary resolvers. The caller cannot tell one from many.</p><p>It does <b>not</b> visit all children: the first answer that is not <code>null</code> wins (<a class=\"src\" href=\"https://github.com/spring-projects/spring-framework/blob/v7.0.11/spring-webmvc/src/main/java/org/springframework/web/servlet/handler/HandlerExceptionResolverComposite.java#L76-L84\">HandlerExceptionResolverComposite.java:76–84</a>). So the structure is Composite, and the behavior inside is that of a chain: the same loop as in find <a href=\"#find-loaders\">G7</a>, and here too no child can pass the request on by itself. Also, only the composite manages children (<code>setExceptionResolvers</code>), which is the book's safe variant (p. 188).</p>" },
+    { tag: "where", prompt: "<b>Task 7 · Spring.</b> Open <a href=\"https://github.com/spring-projects/spring-framework/blob/v7.0.11/spring-aop/src/main/java/org/springframework/aop/framework/DefaultAopProxyFactory.java#L60-L76\"><code>spring-aop/src/main/java/org/springframework/aop/framework/DefaultAopProxyFactory.java</code>, lines 60–76</a>. Which pattern is <code>createAopProxy</code>, and what are the products? Now a detail: <code>proxyTargetClass</code> is <code>true</code>, but the target class is an <b>interface</b>. Which product do you get?",
+      hint: "Read the inner if.",
+      reveal: "<p><b>Factory Method</b> in its parameterized form (<a href=\"../03-creational/03-03-factory-method.html\">03-03</a>): the method is declared in an interface (<a class=\"src\" href=\"https://github.com/spring-projects/spring-framework/blob/v7.0.11/spring-aop/src/main/java/org/springframework/aop/framework/AopProxyFactory.java#L44-L53\">AopProxyFactory.java:44–53</a>) and an argument decides the concrete class. Products: <code>JdkDynamicAopProxy</code> and <code>ObjenesisCglibAopProxy</code>, both used as <code>AopProxy</code>. Adapted: the creator is a separate object that others hold, not a superclass that calls its own method.</p><p>For an interface you get <code>JdkDynamicAopProxy</code>, in spite of the flag (<a class=\"src\" href=\"https://github.com/spring-projects/spring-framework/blob/v7.0.11/spring-aop/src/main/java/org/springframework/aop/framework/DefaultAopProxyFactory.java#L67-L70\">DefaultAopProxyFactory.java:67–70</a>).</p>" },
+    { tag: "notfor", prompt: "<b>Task 8 · Godot, a false friend.</b> Open <a href=\"https://github.com/godotengine/godot/blob/4.8-stable/scene/2d/line_builder.h#L35-L63\"><code>scene/2d/line_builder.h</code>, lines 35–63</a> and its use in <a href=\"https://github.com/godotengine/godot/blob/4.8-stable/scene/2d/line_2d.cpp#L283\"><code>scene/2d/line_2d.cpp</code>, line 283</a>. It is called <code>LineBuilder</code> and has a method <code>build()</code>. Is it the Builder pattern? Which participant is missing?",
+      hint: "Who directs, and could the same steps produce another kind of product?",
+      reveal: "<p><b>No.</b> In Builder, a director calls steps on an abstract builder, so the same process can produce different representations (p. 110; <a href=\"../03-creational/03-02-builder.html\">03-02</a>). Here there is neither a director nor an abstract builder. The caller fills in public input fields (<a class=\"src\" href=\"https://github.com/godotengine/godot/blob/4.8-stable/scene/2d/line_builder.h#L37-L40\">line_builder.h:37–40</a>), calls <code>build()</code> (<a class=\"src\" href=\"https://github.com/godotengine/godot/blob/4.8-stable/scene/2d/line_builder.h#L63\">line_builder.h:63</a>) and reads public output fields (<a class=\"src\" href=\"https://github.com/godotengine/godot/blob/4.8-stable/scene/2d/line_builder.h#L54-L59\">line_builder.h:54–59</a>).</p><p>It is an algorithm in an object: a function with many parameters and several results, given a class. That is a sensible design, only not this pattern.</p>" },
+  ]);
+</script>
+</body>
+</html>

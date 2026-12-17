@@ -1,0 +1,1490 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>05-10 Template Method · GoF Lab</title>
+  <link rel="stylesheet" href="../../assets/style.css">
+  <style>
+    /* page-local: the step badge in a section title, the memory hook, issue numbers, then/now cards */
+    h2 .step { display: inline-block; margin-right: 8px; padding: 1px 9px; border-radius: 99px; font: 700 12px var(--mono); letter-spacing: .06em;
+      text-transform: uppercase; vertical-align: 3px; color: var(--accent); border: 1px solid var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
+    .hook { margin: 18px 0; padding: 16px 20px; border: 1px solid var(--abstract); border-radius: var(--radius); text-align: center;
+      background: color-mix(in srgb, var(--abstract) 8%, var(--bg-raised)); }
+    .hook b { display: block; font-size: 1.25rem; line-height: 1.35; }
+    .hook span { color: var(--text-dim); font-size: 14.5px; }
+    .cd-roles ul { margin: 4px 0 2px; padding-left: 1.15em; }
+    .fields.plain td:first-child { font-family: var(--sans); font-size: 14px; font-weight: 600; }
+    .issue-n { display: inline-block; min-width: 1.7em; margin-right: 6px; padding: 0 6px; border-radius: 6px; text-align: center; font: 700 13px/1.6 var(--mono);
+      color: var(--on-color); background: var(--plumbing); vertical-align: 1px; }
+    .then-now { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); }
+    .then-now > .card { margin: 0; }
+    .card h4 .chip { margin-left: 6px; vertical-align: 1px; }
+  </style>
+  <link rel="manifest" href="../../manifest.webmanifest">
+  <meta name="theme-color" content="#0f1419">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="GoF Lab">
+  <link rel="icon" type="image/svg+xml" href="../../assets/pwa/icon.svg">
+  <link rel="apple-touch-icon" href="../../assets/pwa/apple-touch-icon.png">
+  <link rel="stylesheet" href="../../assets/pwa/pwa.css">
+  <script defer src="../../assets/pwa/pwa.js"></script>
+</head>
+<body>
+<nav class="topbar">
+  <a class="brand" href="../../index.html">GoF Lab</a>
+  <a href="../../index.html#roadmap">Course map</a>
+  <a href="../glossary.html">Glossary</a>
+  <a href="../../index.html#m05">05 Behavioral patterns</a>
+  <a href="05-10-template-method.html">05-10 Template Method</a>
+</nav>
+
+<main>
+  <span class="lesson-tag">Module 05 · Lesson 10 · ~45 min</span>
+  <h1>Template Method: the parent writes the steps, the child fills the blanks</h1>
+  <p class="lede">Opening a document, running a test, reading a stream: the steps are always the same, only some of them differ per kind.
+    <b>Template Method</b> writes the order of the steps once, in a base class, and lets subclasses supply just the steps that vary.
+    The base class calls the subclass, not the other way round.</p>
+
+  <div class="grid lesson-head">
+    <div class="card"><h4>Goals</h4><ul>
+      <li>Draw the Template Method structure and point at the template method, the primitive operations and the hooks</li>
+      <li>Explain the Hollywood principle and why the template method is not overridable</li>
+      <li>Turn "override and call the parent" into a template method with a hook</li>
+      <li>Choose between Template Method (inheritance) and Strategy (delegation)</li>
+    </ul></div>
+    <div class="card"><h4>Needs</h4><ul>
+      <li><a href="../00-oo-foundations/00-01-objects-interfaces-dispatch.html">00-01</a> dynamic dispatch (a base class calling an override)</li>
+      <li><a href="../00-oo-foundations/00-02-classes-and-class-diagrams.html">00-02</a> abstract classes</li>
+      <li><a href="../01-introduction/01-05-designing-for-change.html">01-05</a> frameworks and inversion of control</li>
+      <li><a href="../03-creational/03-03-factory-method.html">03-03</a> Factory Method (called by template methods)</li>
+    </ul></div>
+    <div class="card"><h4>New words</h4><ul>
+      <li><a href="../glossary.html#template-method">template method</a>: an operation that fixes an algorithm's steps and leaves some to subclasses</li>
+      <li><a href="../glossary.html#primitive-operation">primitive operation</a>: an abstract step a subclass must write</li>
+      <li><a href="../glossary.html#hook-operation">hook operation</a>: a step with a default (often empty) that a subclass may override</li>
+      <li><a href="../glossary.html#hollywood-principle">Hollywood principle</a>: "don't call us, we'll call you"; the parent calls the child</li>
+      <li><a href="../glossary.html#nvi-non-virtual-interface">NVI (non-virtual interface)</a>: public nonvirtual functions that call private or protected virtual ones</li>
+      <li><a href="../glossary.html#refactoring-to-generalize">refactoring to generalize</a>: moving shared code up into a common class and leaving the differences as new operations</li>
+    </ul></div>
+  </div>
+
+  <div class="colorkey">
+    <span class="chip c-client">client code: calls the template method</span>
+    <span class="chip c-abstract">abstract class: the template method and its steps</span>
+    <span class="chip c-concrete">concrete class: fills in steps</span>
+    <span class="chip c-message">a call (the parent calling the child)</span>
+    <span class="chip c-instance">a live object</span>
+    <span class="chip c-state">data: arguments and return values</span>
+    <span class="chip c-creation">creation (the factory-method step)</span>
+    <span class="chip c-fail">what breaks (only in problem steps)</span>
+  </div>
+  <p class="muted small">Replaces the book's Template Method chapter (pages 360–365): every section of it is here, in the order <b>① See it → ② Why → ③ Check it → ④ Do it</b>.
+    Code is in C++, Java and JavaScript: pick a tab once and every listing on the page follows.</p>
+
+  <!-- ═══════════════════════════════ ① SEE IT -->
+  <h2 id="problem"><span class="step">① See it</span>The problem: the same steps, copied into every subclass</h2>
+  <p>A framework opens documents for many applications: a drawing program, a spreadsheet. If each application writes the whole "open a document" routine itself, every one of them repeats
+    the same steps: check the file, create the document, register it, read it. The copies drift apart.</p>
+  <div id="problem-picture"></div>
+  <div class="grid">
+    <div class="card comp c-fail"><h4>Duplicated skeleton</h4><p>The steps and their order are copied into every subclass, although only a few of them differ.</p></div>
+    <div class="card comp c-fail"><h4>Easy to get wrong</h4><p>Each copy can skip or reorder a step. Nothing stops a subclass from reading the file before checking it.</p></div>
+    <div class="card comp c-fail"><h4>The framework loses control</h4><p>To add a step for everyone, the framework must ask every application to change its code.</p></div>
+  </div>
+
+  <h2 id="solution"><span class="step">① See it</span>The solution: write the skeleton once, in the parent</h2>
+  <p>Move the routine up into the base class as one operation that calls the steps in order. The steps that differ become separate operations the subclasses override.
+    The routine itself is the <b>template method</b>; subclasses never rewrite it.</p>
+  <div id="solution-picture"></div>
+  <div class="grid">
+    <div class="card comp c-abstract"><h4>1. One template method</h4><p>The parent writes the order of the steps. Clients call it; subclasses do <b>not</b> override it.</p></div>
+    <div class="card comp c-concrete"><h4>2. Steps to fill in</h4><p><b>Primitive operations</b> are abstract: each subclass must write them. <b>Hooks</b> have a default (often empty): a subclass may override them.</p></div>
+    <div class="card comp c-message"><h4>3. The parent calls the child</h4><p>Control is inverted: the framework calls your code at fixed points. The book calls it the Hollywood principle: "don't call us, we'll call you".</p></div>
+  </div>
+
+  <h2 id="analogy"><span class="step">① See it</span>Real-world analogy: a printed form</h2>
+  <p>A visa application form fixes what is asked and in which order. You fill in the boxes. Some boxes are required; some say "optional"; the office processes every form the same way.</p>
+  <div id="analogy-picture"></div>
+  <div class="table-scroll">
+    <table class="fields plain stack">
+      <tr><th>On the form</th><th>In the code</th><th>Role</th></tr>
+      <tr><td>The printed form: order and questions</td><td><code>Application::openDocument</code>, <code>TestCase::run</code></td><td><b class="s-abstract">template method</b> (in AbstractClass)</td></tr>
+      <tr><td>Required boxes</td><td><code>canOpenDocument</code>, <code>doCreateDocument</code>, <code>runTest</code></td><td><b class="s-abstract">primitive operations</b></td></tr>
+      <tr><td>Optional boxes</td><td><code>aboutToOpenDocument</code>, <code>setUp</code>, <code>tearDown</code></td><td><b class="s-abstract">hooks</b></td></tr>
+      <tr><td>Your filled-in form</td><td><code>SpreadsheetApplication</code>, a test class</td><td><b class="s-concrete">ConcreteClass</b></td></tr>
+    </table>
+  </div>
+  <p class="muted small"><b>Where the analogy stops.</b> A form is filled in once; a subclass's steps run every time the template method runs.</p>
+
+  <h2 id="motivation"><span class="step">① See it</span>The book's example: opening a document</h2>
+  <p>An application framework offers <code>Application</code> and <code>Document</code> classes (p. 360). <code>Application</code> opens documents stored outside the program, in files for example; a <code>Document</code> object carries a document's content after it is read. Each application built with the framework subclasses both: <code>DrawApplication</code> with <code>DrawDocument</code>, <code>SpreadsheetApplication</code> with <code>SpreadsheetDocument</code>.</p>
+  <p>The abstract <code>Application</code> writes the whole open-and-read routine in one operation, <code>OpenDocument</code>:</p>
+  <ol class="howto">
+    <li class="c-abstract"><b><code>CanOpenDocument(name)</code></b> <p>may this application handle the file? If not, stop. (Abstract: each application decides.)</p></li>
+    <li class="c-creation"><b><code>DoCreateDocument()</code></b> <p>create the application's own kind of document. (Abstract: a factory method, lesson <a href="../03-creational/03-03-factory-method.html">03-03</a>.)</p></li>
+    <li class="c-plumbing"><b><code>AddDocument(doc)</code></b> <p>add it to the application's set of documents. (Concrete: the framework does it.)</p></li>
+    <li class="c-message"><b><code>AboutToOpenDocument(doc)</code></b> <p>tell subclasses the document is about to open, in case they care. (A hook.)</p></li>
+    <li class="c-concrete"><b><code>doc-&gt;Open()</code>, then <code>doc-&gt;DoRead()</code></b> <p>open it and read it from the file. (<code>DoRead</code> is abstract in <code>Document</code>: each document class reads its own format.)</p></li>
+  </ol>
+  <p>Because the varying steps are abstract operations, the template method <b>fixes their order</b> while <code>Application</code> and <code>Document</code> subclasses vary what the steps do.</p>
+  <div class="code-tabs" data-example="05-10/open-document">
+<pre data-lang="cpp">class Application {                                // AbstractClass
+public:
+    virtual ~Application() = default;
+
+    // The template method: nonvirtual, so no subclass can change the order of the steps.
+    void openDocument(const std::string&amp; name) {
+        if (!canOpenDocument(name)) {
+            std::cout &lt;&lt; "  stop: cannot handle " &lt;&lt; name &lt;&lt; '\n';
+            return;
+        }
+        std::unique_ptr&lt;Document&gt; doc = doCreateDocument();     // a factory method (lesson 03-03)
+        if (doc) {
+            Document&amp; opened = addDocument(std::move(doc));
+            aboutToOpenDocument(opened);                        // a hook: subclasses may care, or not
+            opened.open(name);
+            opened.doRead();
+        }
+    }
+
+    std::size_t openCount() const { return docs_.size(); }
+
+protected:
+    virtual bool canOpenDocument(const std::string&amp; name) const = 0;   // primitive operations: must be overridden
+    virtual std::unique_ptr&lt;Document&gt; doCreateDocument() = 0;
+    virtual void aboutToOpenDocument(Document&amp;) {}                     // hook: does nothing by default
+
+private:
+    Document&amp; addDocument(std::unique_ptr&lt;Document&gt; doc) {             // concrete AbstractClass operation
+        docs_.push_back(std::move(doc));
+        std::cout &lt;&lt; "  Application::addDocument (" &lt;&lt; docs_.size() &lt;&lt; " open)\n";
+        return *docs_.back();
+    }
+    std::vector&lt;std::unique_ptr&lt;Document&gt;&gt; docs_;
+};
+// …
+class SpreadsheetApplication : public Application {
+protected:
+    bool canOpenDocument(const std::string&amp; name) const override {
+        const bool ok = endsWith(name, ".sheet");
+        std::cout &lt;&lt; "  SpreadsheetApplication::canOpenDocument -&gt; " &lt;&lt; (ok ? "yes" : "no") &lt;&lt; '\n';
+        return ok;
+    }
+    std::unique_ptr&lt;Document&gt; doCreateDocument() override {
+        std::cout &lt;&lt; "  SpreadsheetApplication::doCreateDocument -&gt; a SpreadsheetDocument\n";
+        return std::make_unique&lt;SpreadsheetDocument&gt;();
+    }
+    void aboutToOpenDocument(Document&amp;) override {   // this subclass cares about the hook
+        std::cout &lt;&lt; "  SpreadsheetApplication::aboutToOpenDocument: turn on autosave\n";
+    }
+};</pre>
+<pre data-lang="java">abstract class Application {                       // AbstractClass
+    private final List&lt;Document&gt; docs = new ArrayList&lt;&gt;();
+
+    // The template method: final, so no subclass can change the order of the steps.
+    public final void openDocument(String name) {
+        if (!canOpenDocument(name)) {
+            System.out.println("  stop: cannot handle " + name);
+            return;
+        }
+        Document doc = doCreateDocument();             // a factory method (lesson 03-03)
+        if (doc != null) {
+            addDocument(doc);
+            aboutToOpenDocument(doc);                   // a hook: subclasses may care, or not
+            doc.open(name);
+            doc.doRead();
+        }
+    }
+
+    int openCount() { return docs.size(); }
+
+    protected abstract boolean canOpenDocument(String name);   // primitive operations: must be overridden
+
+    protected abstract Document doCreateDocument();
+
+    protected void aboutToOpenDocument(Document doc) {}        // hook: does nothing by default
+
+    private void addDocument(Document doc) {                   // concrete AbstractClass operation
+        docs.add(doc);
+        System.out.println("  Application::addDocument (" + docs.size() + " open)");
+    }
+}
+// …
+final class SpreadsheetApplication extends Application {
+    @Override protected boolean canOpenDocument(String name) {
+        boolean ok = name.endsWith(".sheet");
+        System.out.println("  SpreadsheetApplication::canOpenDocument -&gt; " + (ok ? "yes" : "no"));
+        return ok;
+    }
+
+    @Override protected Document doCreateDocument() {
+        System.out.println("  SpreadsheetApplication::doCreateDocument -&gt; a SpreadsheetDocument");
+        return new SpreadsheetDocument();
+    }
+
+    @Override protected void aboutToOpenDocument(Document doc) {   // this subclass cares about the hook
+        System.out.println("  SpreadsheetApplication::aboutToOpenDocument: turn on autosave");
+    }
+}</pre>
+<pre data-lang="js">class Application {                                // AbstractClass
+  #docs = [];
+
+  // The template method: subclasses should not override it.
+  openDocument(name) {
+    if (!this.canOpenDocument(name)) {
+      console.log(`  stop: cannot handle ${name}`);
+      return;
+    }
+    const doc = this.doCreateDocument();            // a factory method (lesson 03-03)
+    if (doc) {
+      this.#addDocument(doc);
+      this.aboutToOpenDocument(doc);                // a hook: subclasses may care, or not
+      doc.open(name);
+      doc.doRead();
+    }
+  }
+
+  get openCount() { return this.#docs.length; }
+
+  canOpenDocument() { throw new Error(`${this.constructor.name} must implement canOpenDocument`); }   // primitive
+  doCreateDocument() { throw new Error(`${this.constructor.name} must implement doCreateDocument`); }  // primitive
+  aboutToOpenDocument() {}                          // hook: does nothing by default
+
+  #addDocument(doc) {                               // concrete AbstractClass operation
+    this.#docs.push(doc);
+    console.log(`  Application::addDocument (${this.#docs.length} open)`);
+  }
+}
+// …
+class SpreadsheetApplication extends Application {
+  canOpenDocument(name) {
+    const ok = name.endsWith(".sheet");
+    console.log(`  SpreadsheetApplication::canOpenDocument -&gt; ${ok ? "yes" : "no"}`);
+    return ok;
+  }
+  doCreateDocument() {
+    console.log("  SpreadsheetApplication::doCreateDocument -&gt; a SpreadsheetDocument");
+    return new SpreadsheetDocument();
+  }
+  aboutToOpenDocument() {                           // this subclass cares about the hook
+    console.log("  SpreadsheetApplication::aboutToOpenDocument: turn on autosave");
+  }
+}</pre>
+<pre data-lang="book-cpp" data-label="C++98, as in the book (pp. 360–361)">class Application {
+public:
+    Application() : _docs(new DocumentList) {}
+    virtual ~Application() { delete _docs; }
+    void OpenDocument(const char* name);       // the template method: nonvirtual
+    int OpenCount() const { return _docs-&gt;Count(); }
+protected:
+    virtual bool CanOpenDocument(const char* name) = 0;
+    virtual Document* DoCreateDocument() = 0;
+    virtual void AboutToOpenDocument(Document*) {}
+private:
+    DocumentList* _docs;
+};
+
+void Application::OpenDocument (const char* name) {
+    if (!CanOpenDocument(name)) {
+        // cannot handle this document
+        std::printf("  stop: cannot handle %s\n", name);
+        return;
+    }
+
+    Document* doc = DoCreateDocument();
+    if (doc) {
+        _docs-&gt;AddDocument(doc);
+        AboutToOpenDocument(doc);
+        doc-&gt;Open(name);
+        doc-&gt;DoRead();
+    }
+}
+// …
+class SpreadsheetApplication : public Application {
+protected:
+    virtual bool CanOpenDocument (const char* name) {
+        bool ok = EndsWith(name, ".sheet");
+        std::printf("  SpreadsheetApplication::canOpenDocument -&gt; %s\n", ok ? "yes" : "no");
+        return ok;
+    }
+    virtual Document* DoCreateDocument () {
+        std::printf("  SpreadsheetApplication::doCreateDocument -&gt; a SpreadsheetDocument\n");
+        return new SpreadsheetDocument;
+    }
+    virtual void AboutToOpenDocument (Document*) {
+        std::printf("  SpreadsheetApplication::aboutToOpenDocument: turn on autosave\n");
+    }
+};</pre>
+  </div>
+  <div class="book-vs"><b>The book; here</b> The book shows <code>OpenDocument</code> and names the steps; <b>ours, not the book's:</b> the bodies of every step, the printed trace, the file-name checks, the <code>DocumentList</code> behind <code>_docs</code> in the C++98 tab
+    (the book calls <code>_docs-&gt;AddDocument(doc)</code> on a collection it does not define), and the destructor that deletes the documents. The modern C++ tab owns documents through <code>std::unique_ptr</code> (drift D-C1) and makes <code>addDocument</code> a private member of <code>Application</code>.</div>
+
+  <h2 id="structure"><span class="step">① See it</span>The structure: two roles</h2>
+  <p>Our UML redraw of the book's Structure diagram (p. 362). The numbers are the roles in the list below.</p>
+  <div id="structure-diagram"></div>
+
+  <h3 id="participants">Participants</h3>
+  <ol class="cd-roles" data-for="structure">
+    <li><b>AbstractClass</b> <code>Application</code> · <code>TestCase</code> (lab)
+      <ul><li>declares the abstract <b>primitive operations</b> that concrete subclasses define, one per varying step;</li>
+        <li>implements the template method, the skeleton of the algorithm. It calls the primitive operations, operations of AbstractClass itself, and operations of other objects.</li></ul></li>
+    <li><b>ConcreteClass</b> <code>MyApplication</code> (<code>DrawApplication</code>, <code>SpreadsheetApplication</code>) · a test class
+      <ul><li>implements the primitive operations: the subclass-specific steps of the algorithm.</li></ul></li>
+  </ol>
+
+  <h2 id="collaborations"><span class="step">① See it</span>Collaborations: the subclass relies on the parent</h2>
+  <p>ConcreteClass counts on AbstractClass to carry out the <b>invariant</b> steps of the algorithm. In the run below the client talks only to <code>openDocument</code>; every call into the subclass comes <b>from</b> the parent.</p>
+  <div id="open-lanes"></div>
+  <pre class="out" data-example="05-10/open-document">draw app opens house.draw:
+  DrawApplication::canOpenDocument -&gt; yes
+  DrawApplication::doCreateDocument -&gt; a DrawDocument
+  Application::addDocument (1 open)
+  Document::open house.draw
+  DrawDocument::doRead: 3 shapes from house.draw
+draw app opens budget.sheet:
+  DrawApplication::canOpenDocument -&gt; no
+  stop: cannot handle budget.sheet
+spreadsheet app opens budget.sheet:
+  SpreadsheetApplication::canOpenDocument -&gt; yes
+  SpreadsheetApplication::doCreateDocument -&gt; a SpreadsheetDocument
+  Application::addDocument (1 open)
+  SpreadsheetApplication::aboutToOpenDocument: turn on autosave
+  Document::open budget.sheet
+  SpreadsheetDocument::doRead: 12 cells from budget.sheet
+open documents: draw 1, spreadsheet 1</pre>
+  <p class="muted small">Part 2 shows the first step stopping the algorithm: the drawing application cannot handle a spreadsheet. Only the spreadsheet application overrides the hook (the autosave line).</p>
+
+  <div class="hook" id="hook">
+    <b>The parent owns the order; the children own the details.</b>
+    <span>Clients call the template method. Subclasses fill in steps. Nobody rewrites the skeleton.</span>
+  </div>
+
+  <!-- ═══════════════════════════════ ② WHY -->
+  <h2 id="intent"><span class="step">② Why</span>Intent, and when to use it</h2>
+  <div class="callout why">
+    <strong>Intent</strong>
+    Write the outline of an algorithm <b>once</b>, as one operation of a base class, and leave <b>some of its steps</b> for subclasses to supply.
+    A subclass can then change what those steps do, but <b>not the shape</b> of the algorithm: which steps run, and in what order.
+  </div>
+  <div class="grid">
+    <div class="card"><h4>The problem before</h4><p>Frameworks and class libraries had the same algorithm copied into every subclass, each copy free to skip or reorder steps.</p></div>
+    <div class="card"><h4>Why it was built this way</h4><p>Inheritance plus dynamic dispatch: a base-class method calls a virtual function and gets the subclass's version (lesson <a href="../00-oo-foundations/00-01-objects-interfaces-dispatch.html">00-01</a>).
+      It is the simplest pattern in the book, and the one frameworks are made of.</p></div>
+    <div class="card"><h4>Also known as</h4><p>The book lists <b>no other name</b>. You will hear "hook methods", "lifecycle methods" and "callbacks" for its steps, and "inversion of control" for its effect (lesson <a href="../01-introduction/01-05-designing-for-change.html">01-05</a>).</p></div>
+  </div>
+
+  <h3 id="applicability">Use it when</h3>
+  <div class="pair">
+    <div class="card"><h4>✅ Any of these is true</h4>
+      <ul>
+        <li>Some parts of an algorithm <b>never change</b>: write them a single time, and let subclasses provide the parts that do vary.</li>
+        <li>Several subclasses share behavior that should live in <b>one common class</b> to avoid duplicated code. Opdyke and Johnson call this <b>refactoring to generalize</b> [OJ93]:
+          find the differences in the existing code, move each difference into a new operation, then replace the duplicated code with a template method that calls those operations.</li>
+        <li>You want to <b>control how subclasses extend</b> a class: a template method that calls hooks at chosen points allows extensions <b>only</b> there.</li>
+      </ul></div>
+    <div class="card"><h4 id="not-for">🚫 Not for</h4>
+      <ul>
+        <li><b>Choosing the whole algorithm at run time.</b> A subclass is fixed when the object is created. To swap behavior while running, use Strategy (lesson <a href="05-09-strategy.html">05-09</a>).</li>
+        <li><b>Many independent variations.</b> Two steps with three variants each need nine subclasses; two strategies need six small classes.</li>
+        <li><b>Algorithms whose order really differs</b> per subclass. If subclasses keep wanting to skip or reorder steps, the skeleton is not invariant.</li>
+        <li><b>A single function</b> in Java or JS that just needs one step plugged in: pass the step as a function (<a href="#across-languages">across languages</a>).</li>
+      </ul></div>
+  </div>
+
+  <h2 id="known-uses"><span class="step">② Why</span>Where it is used</h2>
+  <h3 id="uses-then">Then: the book's Known Uses (p. 365)</h3>
+  <div class="then-now">
+    <div class="card"><h4>Almost every abstract class <span class="chip c-plumbing">everywhere</span></h4><p>The book says template methods are so basic that you find them in nearly every abstract class, and points to Wirfs-Brock et al. [WBWW90, WBJ90] for an overview.
+      Its own examples are frameworks: an application framework (the Motivation), MacApp (the "Do-" naming convention) and NeXT's AppKit (the Sample Code).</p></div>
+  </div>
+
+  <h3 id="uses-today">Today</h3>
+  <div class="book-vs"><b>The book; today</b> Every framework you use is full of template methods (drift D-K22). Checked against the vendors' documentation on 2026-12-13 unless a card says otherwise.</div>
+  <div class="then-now">
+    <div class="card"><h4><code>java.io.InputStream</code> <span class="chip c-plumbing">Java</span></h4><p>Its only abstract method is <code>read()</code>, one byte. <code>read(byte[] b, int off, int len)</code> is built on it: the JDK docs say it simply calls <code>read()</code> repeatedly, and that subclasses are encouraged to override it with something faster.
+      <code>read(byte[])</code> has the same effect as <code>read(b, 0, b.length)</code>. Our <a href="#impl-2">issue 2 example</a> runs it.</p></div>
+    <div class="card"><h4><code>java.util.AbstractList</code> <span class="chip c-plumbing">Java</span></h4><p>For an unmodifiable list you write only <code>get(int)</code> and <code>size()</code>; iteration, <code>contains</code>, <code>indexOf</code>, <code>equals</code> and the rest are template methods built on them.
+      A modifiable list also overrides <code>set</code> (and <code>add</code>/<code>remove</code> if its size changes).</p></div>
+    <div class="card"><h4><code>HttpServlet.service</code> <span class="chip c-plumbing">Jakarta EE</span></h4><p><code>service</code> receives each HTTP request and dispatches it to <code>doGet</code>, <code>doPost</code> and the other <code>doXXX</code> methods; the javadoc says there is almost no reason to override <code>service</code> itself.
+      Note the "do" prefix (<a href="#impl-3">issue 3</a>).</p></div>
+    <div class="card"><h4>Test frameworks <span class="chip c-plumbing">testing</span></h4><p>JUnit 3's <code>TestCase</code> ran <code>setUp</code>, the test and <code>tearDown</code> from one base-class method (<span class="muted small">from JUnit 3 sources, not re-checked</span>).
+      JUnit 5 keeps the skeleton but replaces inheritance with annotations: <code>@BeforeEach</code>, <code>@Test</code>, <code>@AfterEach</code>. This lesson's lab builds the JUnit 3 shape.</p></div>
+    <div class="card"><h4>Unreal actors <span class="chip c-instance">Unreal</span></h4><p>The engine calls <code>AActor::BeginPlay</code> when an actor starts play (the last step of spawning or loading, per Epic's "Actor Lifecycle" page), and <code>Tick</code> every frame while ticking is on.
+      Your actor overrides them; the engine owns when they run. Epic's own samples start an override with <code>Super::BeginPlay();</code>: that is the book's "call the parent explicitly" form, the one that is easy to forget (<a href="#consequences">consequences</a>).</p></div>
+    <div class="card"><h4>UI lifecycles <span class="chip c-plumbing">JS</span></h4><p>Class-based UI components (React's class components: <code>componentDidMount</code>, <code>render</code>; Web Components: <code>connectedCallback</code>) are hooks the framework calls at fixed points.
+      <span class="muted small">Named from general knowledge, not re-checked for this lesson.</span></p></div>
+  </div>
+
+  <h2 id="consequences"><span class="step">② Why</span>What you get, and what it costs</h2>
+  <div class="grid">
+    <div class="card comp c-concrete"><h4>✅ The basic tool of code reuse</h4><p>Template methods are how class libraries factor out common behavior. The shared steps exist once, in the parent.</p></div>
+    <div class="card comp c-message"><h4>↩️ Inverted control</h4><p>The parent class calls the subclass's operations, not the other way round. That is the <b>Hollywood principle</b>, "don't call us, we'll call you" [Swe85]. It is what makes a framework a framework.</p></div>
+    <div class="card comp c-fail"><h4>⚠️ Fixed when the object is made</h4><p>The steps are chosen by the subclass, so they cannot change while the object lives, and each combination of steps needs its own subclass. (Not in the book's list; it is the reason Strategy exists.)</p></div>
+  </div>
+  <h3 id="kinds">Five kinds of operations a template method calls</h3>
+  <div class="table-scroll">
+    <table class="fields plain stack">
+      <tr><th>Kind</th><th>Who writes it</th><th>In the example</th></tr>
+      <tr><td>concrete operations</td><td>the ConcreteClass, or client classes</td><td><code>doc-&gt;Open()</code> (on another object)</td></tr>
+      <tr><td>concrete AbstractClass operations</td><td>the parent: useful to every subclass</td><td><code>AddDocument</code></td></tr>
+      <tr><td>primitive operations (abstract)</td><td>every subclass <b>must</b></td><td><code>CanOpenDocument</code>, <code>DoRead</code></td></tr>
+      <tr><td>factory methods</td><td>subclasses (lesson <a href="../03-creational/03-03-factory-method.html">03-03</a>)</td><td><code>DoCreateDocument</code></td></tr>
+      <tr><td>hook operations</td><td>subclasses <b>may</b>; the default often does nothing</td><td><code>AboutToOpenDocument</code></td></tr>
+    </table>
+  </div>
+  <p>A template method should make clear, for each step it calls, whether a subclass <b>may</b> override it (a hook) or <b>has to</b> (an abstract operation). A subclass writer can only reuse an abstract class well when it is clear which operations are meant for overriding.</p>
+  <h3 id="hook-not-super">Extend with a hook, not with a call to the parent</h3>
+  <p>A subclass can extend a parent's operation by overriding it and calling the parent's version explicitly. That is easy to forget. Turn the parent's operation into a template method instead:
+    it does its own work and then calls a <b>hook</b> that does nothing by default; subclasses override the hook. The parent keeps control of how it is extended.</p>
+  <div class="code-tabs" data-example="05-10/hook-vs-super">
+<pre data-lang="cpp">// BEFORE: every subclass overrides draw() and must remember to call Widget::draw() for the border.
+namespace before {
+
+class Widget {
+public:
+    virtual ~Widget() = default;
+    virtual std::string draw() const { return "[border]"; }    // ParentClass::Operation
+};
+
+class Button : public Widget {
+public:
+    std::string draw() const override { return Widget::draw() + " [button: OK]"; }   // calls the parent: fine
+};
+
+class Label : public Widget {
+public:
+    std::string draw() const override { return "[label: Name]"; }   // forgot Widget::draw(): no border
+};
+
+}  // namespace before
+
+// AFTER: draw() is a template method that does the parent's part, then calls a hook. Nothing to forget.
+namespace after {
+
+class Widget {
+public:
+    virtual ~Widget() = default;
+    std::string draw() const { return "[border]" + drawContents(); }   // nonvirtual: the parent keeps control
+protected:
+    virtual std::string drawContents() const { return ""; }            // HookOperation: does nothing by default
+};
+
+class Button : public Widget {
+protected:
+    std::string drawContents() const override { return " [button: OK]"; }
+};
+
+class Label : public Widget {
+protected:
+    std::string drawContents() const override { return " [label: Name]"; }
+};
+
+}  // namespace after
+
+int main() {
+    std::cout &lt;&lt; "before (subclasses call the parent):\n";
+    std::vector&lt;std::unique_ptr&lt;before::Widget&gt;&gt; oldWidgets;
+    oldWidgets.push_back(std::make_unique&lt;before::Button&gt;());
+    oldWidgets.push_back(std::make_unique&lt;before::Label&gt;());
+    for (const auto&amp; widget : oldWidgets) std::cout &lt;&lt; "  " &lt;&lt; widget-&gt;draw() &lt;&lt; '\n';
+
+    std::cout &lt;&lt; "after (the parent calls a hook):\n";
+    std::vector&lt;std::unique_ptr&lt;after::Widget&gt;&gt; newWidgets;
+    newWidgets.push_back(std::make_unique&lt;after::Button&gt;());
+    newWidgets.push_back(std::make_unique&lt;after::Label&gt;());
+    newWidgets.push_back(std::make_unique&lt;after::Widget&gt;());   // no override at all: the hook's default
+    for (const auto&amp; widget : newWidgets) std::cout &lt;&lt; "  " &lt;&lt; widget-&gt;draw() &lt;&lt; '\n';
+}</pre>
+<pre data-lang="java">// BEFORE: every subclass overrides draw() and must remember to call super.draw() for the border.
+final class Before {
+    private Before() {}
+
+    static class Widget {
+        String draw() { return "[border]"; }                       // ParentClass::Operation
+    }
+
+    static final class Button extends Widget {
+        @Override String draw() { return super.draw() + " [button: OK]"; }   // calls the parent: fine
+    }
+
+    static final class Label extends Widget {
+        @Override String draw() { return "[label: Name]"; }       // forgot super.draw(): no border
+    }
+}
+
+// AFTER: draw() is a final template method that does the parent's part, then calls a hook. Nothing to forget.
+final class After {
+    private After() {}
+
+    static class Widget {
+        final String draw() { return "[border]" + drawContents(); }   // final: the parent keeps control
+
+        protected String drawContents() { return ""; }                 // HookOperation: does nothing by default
+    }
+
+    static final class Button extends Widget {
+        @Override protected String drawContents() { return " [button: OK]"; }
+    }
+
+    static final class Label extends Widget {
+        @Override protected String drawContents() { return " [label: Name]"; }
+    }
+}
+
+public final class Main {
+    public static void main(String[] args) {
+        System.out.println("before (subclasses call the parent):");
+        for (Before.Widget widget : List.of(new Before.Button(), new Before.Label())) System.out.println("  " + widget.draw());
+
+        System.out.println("after (the parent calls a hook):");
+        for (After.Widget widget : List.of(new After.Button(), new After.Label(), new After.Widget())) System.out.println("  " + widget.draw());
+    }
+}</pre>
+<pre data-lang="js">// BEFORE: every subclass overrides draw() and must remember to call super.draw() for the border.
+const before = (() =&gt; {
+  class Widget {
+    draw() { return "[border]"; }                                  // ParentClass::Operation
+  }
+  class Button extends Widget {
+    draw() { return `${super.draw()} [button: OK]`; }              // calls the parent: fine
+  }
+  class Label extends Widget {
+    draw() { return "[label: Name]"; }                             // forgot super.draw(): no border
+  }
+  return { Widget, Button, Label };
+})();
+
+// AFTER: draw() is a template method that does the parent's part, then calls a hook. Nothing to forget.
+const after = (() =&gt; {
+  class Widget {
+    draw() { return `[border]${this.drawContents()}`; }            // by convention, not overridden
+    drawContents() { return ""; }                                  // HookOperation: does nothing by default
+  }
+  class Button extends Widget {
+    drawContents() { return " [button: OK]"; }
+  }
+  class Label extends Widget {
+    drawContents() { return " [label: Name]"; }
+  }
+  return { Widget, Button, Label };
+})();
+
+console.log("before (subclasses call the parent):");
+for (const widget of [new before.Button(), new before.Label()]) console.log(`  ${widget.draw()}`);
+
+console.log("after (the parent calls a hook):");
+for (const widget of [new after.Button(), new after.Label(), new after.Widget()]) console.log(`  ${widget.draw()}`);</pre>
+  </div>
+  <pre class="out" data-example="05-10/hook-vs-super">before (subclasses call the parent):
+  [border] [button: OK]
+  [label: Name]
+after (the parent calls a hook):
+  [border] [button: OK]
+  [border] [label: Name]
+  [border]</pre>
+  <p class="muted small">Line 3: the label forgot to call the parent and lost its border. After the change no subclass can forget (lines 5–7). <b>Book slip S33</b> (p. 363): the sentence introducing the hook says "then" twice ("Then subclasses can then override"); the meaning is clear.</p>
+
+  <h3 id="overuse">🚫 Over-use</h3>
+  <ul>
+    <li><b>Deep hierarchies for variation.</b> If every new variant means a new subclass, and variants combine, switch the varying step to a strategy object.</li>
+    <li><b>Too many abstract steps.</b> Every primitive operation is work for every subclass (<a href="#impl-2">issue 2</a>). Prefer hooks with sensible defaults.</li>
+    <li><b>Undocumented hooks.</b> If subclass writers can't tell hooks from required steps, or which methods must not be overridden, they will override the wrong ones. Use <code>final</code>, access control and naming (issues 1 and 3).</li>
+    <li><b>Hidden flow.</b> The algorithm jumps between parent and child files. Keep the template method short and readable, and name its steps after what they do.</li>
+  </ul>
+
+  <!-- ═══════════════════════════════ ③ CHECK IT -->
+  <h2 id="check"><span class="step">③ Check it</span>Twelve questions</h2>
+  <p>Ten to choose, two to think through. No score. Every option explains itself after you choose.</p>
+  <div id="template-quiz"></div>
+
+  <!-- ═══════════════════════════════ ④ DO IT -->
+  <h2 id="how-to-implement"><span class="step">④ Do it</span>How to implement it: 6 steps</h2>
+  <ol class="howto">
+    <li class="c-client"><b>Find the duplicated algorithm</b>
+      <p>Two or more classes run the same steps in the same order with a few differences. (<a href="#problem">the problem</a>)</p></li>
+    <li class="c-abstract"><b>Write the skeleton in the base class</b>
+      <p>One operation, named after the whole job (<code>openDocument</code>, <code>run</code>), calling one operation per step. Keep it short. (<a href="#motivation">the example</a>)</p></li>
+    <li class="c-concrete"><b>Sort the steps</b>
+      <p>Same for everyone: a concrete operation in the base class. Must differ: abstract (a primitive operation). May differ: a hook with a default. Creates an object: a factory method. (<a href="#kinds">five kinds</a>)</p></li>
+    <li class="c-plumbing"><b>Protect the skeleton</b>
+      <p>C++: the template method nonvirtual, the steps <code>protected</code> or <code>private</code> virtual. Java: the template method <code>final</code>, the steps <code>protected</code>. JS: say so in a comment. (<a href="#impl-1">issue 1</a>)</p></li>
+    <li class="c-state"><b>Keep the required steps few</b>
+      <p>Every abstract step is work for every subclass. Give defaults where you can. (<a href="#impl-2">issue 2</a>)</p></li>
+    <li class="c-message"><b>Name the overridable steps clearly</b>
+      <p>A prefix ("do-", "on-") or the language's markers (<code>@Override</code>, <code>override</code>) tell subclass writers what is meant for them. (<a href="#impl-3">issue 3</a>)</p></li>
+  </ol>
+
+  <h2 id="implementation"><span class="step">④ Do it</span>Three implementation questions</h2>
+  <p>The book lists three issues (p. 364).</p>
+
+  <h3 id="impl-1"><span class="issue-n">1</span>Using C++ access control</h3>
+  <p>Declare the primitive operations <code>protected</code>: then only the template method (and subclasses) can call them. Mark required steps <b>pure virtual</b>. Nobody should replace the template method, so leave it <b>nonvirtual</b>.</p>
+  <div class="code-tabs" data-example="05-10/nvi-importer">
+<pre data-lang="cpp">class Importer {                                   // AbstractClass
+public:
+    virtual ~Importer() = default;
+
+    // The template method: public and nonvirtual. Open, parse each line, filter, save, close: always in this order.
+    void importFile(const std::string&amp; fileName, const std::vector&lt;std::string&gt;&amp; lines) {
+        std::cout &lt;&lt; "  open " &lt;&lt; fileName &lt;&lt; '\n';
+        int saved = 0, skipped = 0;
+        for (const std::string&amp; line : lines) {
+            const std::optional&lt;User&gt; user = parse(line);
+            if (!user) { std::cout &lt;&lt; "  \"" &lt;&lt; line &lt;&lt; "\" -&gt; skipped: cannot parse\n"; ++skipped; continue; }
+            if (!accept(*user)) { std::cout &lt;&lt; "  \"" &lt;&lt; line &lt;&lt; "\" -&gt; skipped: rejected\n"; ++skipped; continue; }
+            std::cout &lt;&lt; "  \"" &lt;&lt; line &lt;&lt; "\" -&gt; saved " &lt;&lt; user-&gt;name &lt;&lt; " (" &lt;&lt; user-&gt;age &lt;&lt; ")\n";
+            ++saved;
+        }
+        std::cout &lt;&lt; "  close " &lt;&lt; fileName &lt;&lt; ": saved " &lt;&lt; saved &lt;&lt; ", skipped " &lt;&lt; skipped &lt;&lt; '\n';
+    }
+
+private:
+    // Private virtuals: a subclass can override them, but neither clients nor subclasses can call them out of order.
+    virtual std::optional&lt;User&gt; parse(const std::string&amp; line) const = 0;   // primitive: the one step that must be written
+    virtual bool accept(const User&amp;) const { return true; }                  // hook: accept everything by default
+};
+
+class CsvUserImporter : public Importer {          // ConcreteClass: writes only the required step
+private:
+    std::optional&lt;User&gt; parse(const std::string&amp; line) const override {
+        const auto comma = line.find(',');
+        if (comma == std::string::npos) return std::nullopt;
+        const std::string age = line.substr(comma + 1);
+        if (age.empty() || age.find_first_not_of("0123456789") != std::string::npos) return std::nullopt;
+        return User{line.substr(0, comma), std::stoi(age)};
+    }
+};
+
+class AdultUserImporter final : public CsvUserImporter {   // also uses the hook
+private:
+    bool accept(const User&amp; user) const override { return user.age &gt;= 18; }
+};</pre>
+<pre data-lang="java">abstract class Importer {                          // AbstractClass
+    // The template method: public and final. Open, parse each line, filter, save, close: always in this order.
+    public final void importFile(String fileName, List&lt;String&gt; lines) {
+        System.out.println("  open " + fileName);
+        int saved = 0, skipped = 0;
+        for (String line : lines) {
+            Optional&lt;User&gt; user = parse(line);
+            if (user.isEmpty()) { System.out.println("  \"" + line + "\" -&gt; skipped: cannot parse"); skipped++; continue; }
+            if (!accept(user.get())) { System.out.println("  \"" + line + "\" -&gt; skipped: rejected"); skipped++; continue; }
+            System.out.println("  \"" + line + "\" -&gt; saved " + user.get().name() + " (" + user.get().age() + ")");
+            saved++;
+        }
+        System.out.println("  close " + fileName + ": saved " + saved + ", skipped " + skipped);
+    }
+
+    protected abstract Optional&lt;User&gt; parse(String line);     // primitive: the one step that must be written
+
+    protected boolean accept(User user) { return true; }       // hook: accept everything by default
+}
+
+class CsvUserImporter extends Importer {           // ConcreteClass: writes only the required step
+    @Override protected Optional&lt;User&gt; parse(String line) {
+        int comma = line.indexOf(',');
+        if (comma &lt; 0) return Optional.empty();
+        String age = line.substring(comma + 1);
+        if (!age.matches("[0-9]+")) return Optional.empty();
+        return Optional.of(new User(line.substring(0, comma), Integer.parseInt(age)));
+    }
+}
+
+final class AdultUserImporter extends CsvUserImporter {   // also uses the hook
+    @Override protected boolean accept(User user) { return user.age() &gt;= 18; }
+}</pre>
+<pre data-lang="js">class Importer {                                   // AbstractClass
+  // The template method. Open, parse each line, filter, save, close: always in this order.
+  importFile(fileName, lines) {
+    console.log(`  open ${fileName}`);
+    let saved = 0, skipped = 0;
+    for (const line of lines) {
+      const user = this.parse(line);
+      if (!user) { console.log(`  "${line}" -&gt; skipped: cannot parse`); skipped++; continue; }
+      if (!this.accept(user)) { console.log(`  "${line}" -&gt; skipped: rejected`); skipped++; continue; }
+      console.log(`  "${line}" -&gt; saved ${user.name} (${user.age})`);
+      saved++;
+    }
+    console.log(`  close ${fileName}: saved ${saved}, skipped ${skipped}`);
+  }
+
+  /** @protected primitive: the one step that must be written */
+  parse() { throw new Error(`${this.constructor.name} must implement parse`); }
+
+  /** @protected hook: accept everything by default */
+  accept() { return true; }
+}
+
+class CsvUserImporter extends Importer {           // ConcreteClass: writes only the required step
+  parse(line) {
+    const match = /^([^,]*),([0-9]+)$/.exec(line);
+    return match ? { name: match[1], age: Number(match[2]) } : null;
+  }
+}
+
+class AdultUserImporter extends CsvUserImporter {  // also uses the hook
+  accept(user) { return user.age &gt;= 18; }
+}</pre>
+  </div>
+  <pre class="out" data-example="05-10/nvi-importer">CsvUserImporter:
+  open users.csv
+  "ana,31" -&gt; saved ana (31)
+  "ben,x" -&gt; skipped: cannot parse
+  "cy,15" -&gt; saved cy (15)
+  "dee,45" -&gt; saved dee (45)
+  close users.csv: saved 3, skipped 1
+AdultUserImporter:
+  open users.csv
+  "ana,31" -&gt; saved ana (31)
+  "ben,x" -&gt; skipped: cannot parse
+  "cy,15" -&gt; skipped: rejected
+  "dee,45" -&gt; saved dee (45)
+  close users.csv: saved 2, skipped 2</pre>
+  <div class="book-vs"><b>The book; today</b> (drift D-C12) The C++ form of this advice now has a name, the <b>Non-Virtual Interface</b> (NVI) idiom: public functions nonvirtual, virtual functions private (or protected when a subclass must call the base version).
+    Herb Sutter introduced it in "Virtuality" (2001), where it is presented as a way to use Template Method. Sutter later distinguished the two, in <i>Exceptional C++ Style</i> (2004, item 18) and <i>C++ Coding Standards</i> (with Alexandrescu, 2004, item 39): an NVI function may wrap a single step, not a whole skeleton, so NVI is not the same thing as Template Method. (Where exactly each book draws that line was checked only through secondary sources, not the books themselves.)
+    A <b>private</b> virtual can still be overridden in C++, but no one outside the base class can call it; Java has no such thing, so its steps are <code>protected</code> and the template method is <code>final</code>.
+    C++11's <code>final</code> also works on a virtual function, and the lab uses it to stop a subclass from replacing a step.</div>
+  <p class="muted small">Tested: with g++ 16, calling <code>mine.doDisplay()</code> from outside (<a href="#sample-code">sample code</a>) stops with "is protected within this context"; in Java, a subclass that overrides the <code>final</code> template method fails with "cannot override importFile() in Importer".
+    A C++ subclass <b>can</b> declare its own nonvirtual <code>importFile</code> that hides the base one; calls through an <code>Importer&amp;</code> still run the base version.</p>
+
+  <h3 id="impl-2"><span class="issue-n">2</span>Minimizing primitive operations</h3>
+  <p>A goal when designing a template method: keep the number of operations a subclass <b>must</b> override to complete the algorithm small. The more there are, the more tedious it gets for the people who write subclasses.
+    The importer above needs one (<code>parse</code>); its filter is a hook. The JDK's <code>InputStream</code> needs exactly one, <code>read()</code>:</p>
+  <div class="code-tabs" data-example="05-10/byte-source">
+<pre data-lang="cpp">// The shape of java.io.InputStream in C++ (the standard library has no such class; std::streambuf is a different
+// design). A subclass writes only read() (one byte); the base class's read(buffer) is the template method built on it.
+#include &lt;iostream&gt;
+#include &lt;span&gt;
+#include &lt;vector&gt;
+
+class ByteSource {                                 // AbstractClass
+public:
+    virtual ~ByteSource() = default;
+    virtual int read() = 0;                        // primitive: the next byte (0..255), or -1 at the end
+
+    // The template method: fill the buffer from read() until it is full or the stream ends. -1 if nothing was read.
+    int read(std::span&lt;int&gt; buffer) {
+        if (buffer.empty()) return 0;
+        int first = read();
+        if (first == -1) return -1;
+        buffer[0] = first;
+        int count = 1;
+        for (; count &lt; static_cast&lt;int&gt;(buffer.size()); ++count) {
+            const int next = read();
+            if (next == -1) break;
+            buffer[count] = next;
+        }
+        return count;
+    }
+};
+
+class CountingSource : public ByteSource {         // ConcreteClass: the one primitive operation
+public:
+    explicit CountingSource(int size) : size_(size) {}
+    using ByteSource::read;                        // keep the inherited read(buffer) visible next to our read()
+    int read() override {
+        ++readCalls;
+        return next_ &lt; size_ ? next_++ : -1;
+    }
+    int readCalls = 0;
+private:
+    int size_;
+    int next_ = 0;
+};
+
+int main() {
+    CountingSource source(6);
+    std::cout &lt;&lt; "CountingSource writes only read(): one byte at a time, 6 bytes\n";
+    std::vector&lt;int&gt; buffer(4);
+    for (int round = 0; round &lt; 3; ++round) {
+        const int count = source.read(buffer);     // inherited: the template method
+        std::cout &lt;&lt; "read(buffer of 4) -&gt; " &lt;&lt; count;
+        if (count &lt; 0) std::cout &lt;&lt; " (end of stream)";
+        else { std::cout &lt;&lt; ':'; for (int i = 0; i &lt; count; ++i) std::cout &lt;&lt; ' ' &lt;&lt; buffer[i]; }
+        std::cout &lt;&lt; '\n';
+    }
+    std::cout &lt;&lt; "read() was called " &lt;&lt; source.readCalls &lt;&lt; " times by the inherited read(byte[])\n";
+}</pre>
+<pre data-lang="java">// A template method in the JDK: java.io.InputStream. A subclass must write only read() (one byte); the inherited
+// read(byte[]) is built on it: it calls read() until the buffer is full or the stream ends.
+import java.io.IOException;
+import java.io.InputStream;
+
+final class CountingSource extends InputStream {   // ConcreteClass: the one primitive operation
+    private final int size;
+    private int next;
+    int readCalls;
+
+    CountingSource(int size) { this.size = size; }
+
+    @Override public int read() {
+        readCalls++;
+        return next &lt; size ? next++ : -1;          // -1 = end of stream
+    }
+}
+
+public final class Main {
+    public static void main(String[] args) throws IOException {
+        CountingSource source = new CountingSource(6);
+        System.out.println("CountingSource writes only read(): one byte at a time, 6 bytes");
+        byte[] buffer = new byte[4];
+        for (int round = 0; round &lt; 3; round++) {
+            int count = source.read(buffer);       // inherited: the template method
+            StringBuilder line = new StringBuilder("read(buffer of 4) -&gt; " + count);
+            if (count &lt; 0) line.append(" (end of stream)");
+            else { line.append(':'); for (int i = 0; i &lt; count; i++) line.append(' ').append(buffer[i]); }
+            System.out.println(line);
+        }
+        System.out.println("read() was called " + source.readCalls + " times by the inherited read(byte[])");
+    }
+}</pre>
+<pre data-lang="js">// The shape of java.io.InputStream in JavaScript (Node's streams are a different, event-based design).
+// A subclass writes only read() (one byte); the base class's readInto(buffer) is the template method built on it.
+
+class ByteSource {                                 // AbstractClass
+  read() { throw new Error(`${this.constructor.name} must implement read`); }   // primitive: next byte, or -1
+
+  // The template method: fill the buffer from read() until it is full or the stream ends. -1 if nothing was read.
+  readInto(buffer) {
+    if (buffer.length === 0) return 0;
+    const first = this.read();
+    if (first === -1) return -1;
+    buffer[0] = first;
+    let count = 1;
+    for (; count &lt; buffer.length; count++) {
+      const next = this.read();
+      if (next === -1) break;
+      buffer[count] = next;
+    }
+    return count;
+  }
+}
+
+class CountingSource extends ByteSource {          // ConcreteClass: the one primitive operation
+  #size;
+  #next = 0;
+  readCalls = 0;
+  constructor(size) { super(); this.#size = size; }
+  read() {
+    this.readCalls++;
+    return this.#next &lt; this.#size ? this.#next++ : -1;
+  }
+}
+
+const source = new CountingSource(6);
+console.log("CountingSource writes only read(): one byte at a time, 6 bytes");
+const buffer = new Uint8Array(4);
+for (let round = 0; round &lt; 3; round++) {
+  const count = source.readInto(buffer);           // inherited: the template method
+  const bytes = count &lt; 0 ? " (end of stream)" : `:${Array.from(buffer.subarray(0, count), (b) =&gt; ` ${b}`).join("")}`;
+  console.log(`read(buffer of 4) -&gt; ${count}${bytes}`);
+}
+console.log(`read() was called ${source.readCalls} times by the inherited read(byte[])`);</pre>
+  </div>
+  <pre class="out" data-example="05-10/byte-source">CountingSource writes only read(): one byte at a time, 6 bytes
+read(buffer of 4) -&gt; 4: 0 1 2 3
+read(buffer of 4) -&gt; 2: 4 5
+read(buffer of 4) -&gt; -1 (end of stream)
+read() was called 8 times by the inherited read(byte[])</pre>
+  <p class="muted small">The Java tab uses the real <code>java.io.InputStream</code>; the eight calls to <code>read()</code> are the JDK's own <code>read(byte[])</code> at work (4 + 3 + 1: it stops at the first -1). The C++ and JS tabs rebuild the same shape, since neither standard library has this class.
+    The price of one primitive is speed: a byte at a time. That is why the JDK invites subclasses to override <code>read(byte[], int, int)</code> too: a template method can offer a <b>hook for performance</b> as well as for behavior.</p>
+
+  <h3 id="impl-3"><span class="issue-n">3</span>Naming conventions</h3>
+  <p>Mark the operations meant for overriding by a prefix. MacApp, the Macintosh application framework [App89], starts them with "Do-": <code>DoCreateDocument</code>, <code>DoRead</code>. Today you meet <code>doGet</code>/<code>doPost</code> in servlets, <code>on…</code> in UI frameworks, and <code>BeginPlay</code>/<code>Tick</code> in Unreal.
+    Language markers do part of the job now: <code>override</code> (C++11) and <code>@Override</code> (Java) make the compiler check that a method really overrides one.</p>
+  <p class="muted small">Book slip S51 (p. 364): the book says MacApp prefixes <i>template method</i> names with "Do-". Its examples, <code>DoCreateDocument</code> and <code>DoRead</code>, are the overridable steps of the template method <code>OpenDocument</code> (p. 361), which is what the sentence before it means; this lesson reads it that way.</p>
+
+  <h2 id="sample-code"><span class="step">④ Do it</span>Sample code: a view that guards its drawing state</h2>
+  <p>The book's sample (p. 364) comes from NeXT's AppKit [Add94]. A <code>View</code> draws on the screen, and it enforces an <b>invariant</b> for its subclasses: they may draw only after the view has become the "focus", which sets up drawing state such as colors and fonts.</p>
+  <ul>
+    <li><code>Display</code> is the template method: <code>SetFocus()</code>, then <code>DoDisplay()</code>, then <code>ResetFocus()</code>.</li>
+    <li><code>SetFocus</code> and <code>ResetFocus</code> are concrete operations of <code>View</code>: they set up and release the drawing state.</li>
+    <li><code>DoDisplay</code> is a <b>hook</b>: it does nothing in <code>View</code>; <code>MyView::DoDisplay</code> renders the view's contents.</li>
+    <li>To keep the invariant, clients always call <code>Display</code>, and subclasses always override <code>DoDisplay</code>.</li>
+  </ul>
+  <div class="code-tabs" data-example="05-10/view-display">
+<pre data-lang="cpp">class View {
+public:
+    explicit View(Canvas&amp; canvas) : canvas_(canvas) {}
+    virtual ~View() = default;
+
+    void display() {                               // the template method: clients call this, nobody overrides it
+        canvas_.setFocus();
+        doDisplay();
+        canvas_.resetFocus();
+    }
+
+protected:
+    virtual void doDisplay() {}                    // the hook: does nothing in View
+    Canvas&amp; canvas_;
+};
+
+class MyView : public View {
+public:
+    using View::View;
+protected:
+    void doDisplay() override { canvas_.draw("\"hello\" in a box"); }   // render the view's contents
+};</pre>
+<pre data-lang="java">class View {
+    protected final Canvas canvas;
+
+    View(Canvas canvas) { this.canvas = canvas; }
+
+    public final void display() {                  // the template method: final, so no subclass overrides it
+        canvas.setFocus();
+        doDisplay();
+        canvas.resetFocus();
+    }
+
+    protected void doDisplay() {}                  // the hook: does nothing in View
+}
+
+final class MyView extends View {
+    MyView(Canvas canvas) { super(canvas); }
+
+    @Override protected void doDisplay() { canvas.draw("\"hello\" in a box"); }   // render the view's contents
+}</pre>
+<pre data-lang="js">class View {
+  constructor(canvas) { this.canvas = canvas; }
+  display() {                                      // the template method: clients call this, nobody overrides it
+    this.canvas.setFocus();
+    this.doDisplay();
+    this.canvas.resetFocus();
+  }
+  doDisplay() {}                                   // the hook: does nothing in View
+}
+
+class MyView extends View {
+  doDisplay() { this.canvas.draw('"hello" in a box'); }   // render the view's contents
+}</pre>
+<pre data-lang="book-cpp" data-label="C++98, as in the book (pp. 364–365)">class View {
+public:
+    View() : _focused(false), _drawsWithoutFocus(0) {}
+    virtual ~View() {}
+    void Display();
+    int DrawsWithoutFocus() const { return _drawsWithoutFocus; }
+protected:
+    void SetFocus();
+    void ResetFocus();
+    void Draw(const char* what);
+    virtual void DoDisplay();
+private:
+    bool _focused;
+    int _drawsWithoutFocus;
+};
+
+void View::Display () {
+    SetFocus();
+    DoDisplay();
+    ResetFocus();
+}
+
+void View::SetFocus () { _focused = true; std::printf("  setFocus (color black, font 12pt)\n"); }
+void View::ResetFocus () { _focused = false; std::printf("  resetFocus\n"); }
+
+void View::Draw (const char* what) {
+    if (!_focused) ++_drawsWithoutFocus;
+    std::printf("  draw %s%s\n", what, _focused ? "" : "  (NO FOCUS)");
+}
+
+void View::DoDisplay () { }
+
+class MyView : public View {
+protected:
+    virtual void DoDisplay();
+};
+
+void MyView::DoDisplay () {
+    // render the view's contents
+    Draw("\"hello\" in a box");
+}</pre>
+  </div>
+  <pre class="out" data-example="05-10/view-display">View::display (doDisplay is empty):
+  setFocus (color black, font 12pt)
+  resetFocus
+MyView::display:
+  setFocus (color black, font 12pt)
+  draw "hello" in a box
+  resetFocus
+draws outside a focus: 0</pre>
+  <div class="book-vs"><b>The book; here</b> The book gives <code>Display</code>, the empty <code>DoDisplay</code> and <code>MyView::DoDisplay</code> with a comment for its body. <b>Ours, not the book's:</b> the bodies of <code>SetFocus</code> and <code>ResetFocus</code>, the <code>Draw</code> helper and its focus counter, and <code>main</code>.
+    The modern tabs move the drawing state into a <code>Canvas</code> object so the count of "draws outside a focus" can be printed. It stays 0 because no client can reach <code>doDisplay</code> directly (C++, Java).</div>
+
+  <h2 id="across-languages"><span class="step">④ Do it</span>🔀 Across languages</h2>
+  <div class="table-scroll">
+    <table class="fields plain stack" style="min-width: 760px">
+      <tr><th>Question</th><th>C++20</th><th>Java 21+</th><th>JavaScript</th></tr>
+      <tr><td>Stop overriding the template method</td><td>make it nonvirtual (hiding is still possible); or <code>final</code> on a virtual one</td><td><code>final</code> method</td><td><b>not possible</b>: any subclass can redefine any method; a comment and code review</td></tr>
+      <tr><td>Required step</td><td>pure virtual (<code>= 0</code>): the class can't be instantiated without it</td><td><code>abstract</code> method</td><td><b>not possible</b> at compile time: the base method throws "must implement"</td></tr>
+      <tr><td>Hook</td><td>virtual with an empty body</td><td>non-final method with an empty body (or a <code>default</code> method in an interface)</td><td>a method with an empty body</td></tr>
+      <tr><td>Hide steps from clients</td><td><code>private</code>/<code>protected</code> virtual (NVI)</td><td><code>protected</code></td><td><b>not possible</b>: <code>#private</code> methods cannot be overridden, so overridable steps are public</td></tr>
+      <tr><td>Calls from a constructor</td><td>a virtual call inside a constructor runs the <b>base</b> version: never call a template method from a base constructor</td><td>runs the subclass override before the subclass's fields are set</td><td>same as Java</td></tr>
+      <tr><td>Without inheritance</td><td colspan="3">pass the steps as functions (below), or as a strategy object (lesson <a href="05-09-strategy.html">05-09</a>)</td></tr>
+    </table>
+  </div>
+  <p>The same skeleton with the steps passed in as functions: the order still lives in one place, and a missing hook gets a default. This is how JavaScript code often does it, and how JUnit 5 and many Java frameworks moved away from inheritance.</p>
+  <div class="code-tabs" data-example="05-10/steps-as-functions">
+<pre data-lang="cpp">// The same skeleton without a class hierarchy: the fixed algorithm is a function, the varying steps are passed in
+// as std::function members. The order of the steps still lives in one place; a missing hook gets a default.
+#include &lt;functional&gt;
+#include &lt;iostream&gt;
+#include &lt;string&gt;
+
+struct Steps {
+    std::function&lt;bool(const std::string&amp;)&gt; canOpen;
+    std::function&lt;std::string(const std::string&amp;)&gt; createAndRead;   // C++ has no object literal: one step creates and reads
+    std::function&lt;void()&gt; aboutToOpen = [] {};                         // default hook
+};
+
+std::string openDocument(const std::string&amp; name, const Steps&amp; steps) {
+    if (!steps.canOpen(name)) return name + ": cannot handle";
+    steps.aboutToOpen();
+    return name + ": " + steps.createAndRead(name);
+}
+
+bool endsWith(const std::string&amp; text, const std::string&amp; suffix) {
+    return text.size() &gt;= suffix.size() &amp;&amp; text.compare(text.size() - suffix.size(), suffix.size(), suffix) == 0;
+}
+
+int main() {
+    const Steps textSteps{[](const std::string&amp; name) { return endsWith(name, ".txt"); },
+                          [](const std::string&amp; name) { return "2 lines read from " + name; }};
+    const Steps logSteps{[](const std::string&amp; name) { return endsWith(name, ".log"); },
+                         [](const std::string&amp; name) { return "tailing " + name; },
+                         [] { std::cout &lt;&lt; "  (hook) logs open read-only\n"; }};
+
+    std::cout &lt;&lt; openDocument("notes.txt", textSteps) &lt;&lt; '\n';
+    std::cout &lt;&lt; openDocument("notes.txt", logSteps) &lt;&lt; '\n';
+    std::cout &lt;&lt; openDocument("server.log", logSteps) &lt;&lt; '\n';
+}</pre>
+<pre data-lang="java">// The same skeleton without a class hierarchy: the fixed algorithm is a method, the varying steps are passed in
+// as functions. The order of the steps still lives in one place; a missing hook gets a default.
+import java.util.function.Consumer;
+import java.util.function.Function;
+import java.util.function.Predicate;
+
+interface Doc { String read(); }
+
+record Steps(Predicate&lt;String&gt; canOpen, Function&lt;String, Doc&gt; create, Consumer&lt;Doc&gt; aboutToOpen) {
+    Steps(Predicate&lt;String&gt; canOpen, Function&lt;String, Doc&gt; create) { this(canOpen, create, doc -&gt; {}); }   // default hook
+}
+
+public final class Main {
+    static String openDocument(String name, Steps steps) {
+        if (!steps.canOpen().test(name)) return name + ": cannot handle";
+        Doc doc = steps.create().apply(name);
+        steps.aboutToOpen().accept(doc);
+        return name + ": " + doc.read();
+    }
+
+    public static void main(String[] args) {
+        Steps textSteps = new Steps(name -&gt; name.endsWith(".txt"), name -&gt; () -&gt; "2 lines read from " + name);
+        Steps logSteps = new Steps(name -&gt; name.endsWith(".log"), name -&gt; () -&gt; "tailing " + name,
+            doc -&gt; System.out.println("  (hook) logs open read-only"));
+
+        System.out.println(openDocument("notes.txt", textSteps));
+        System.out.println(openDocument("notes.txt", logSteps));
+        System.out.println(openDocument("server.log", logSteps));
+    }
+}</pre>
+<pre data-lang="js">// The same skeleton without a class hierarchy: the fixed algorithm is a function, the varying steps are passed in.
+// The order of the steps still lives in one place; a missing hook gets a default.
+
+function openDocument(name, { canOpen, create, aboutToOpen = () =&gt; {} }) {
+  if (!canOpen(name)) return `${name}: cannot handle`;
+  const doc = create(name);
+  aboutToOpen(doc);
+  return `${name}: ${doc.read()}`;
+}
+
+const textSteps = {
+  canOpen: (name) =&gt; name.endsWith(".txt"),
+  create: (name) =&gt; ({ read: () =&gt; `2 lines read from ${name}` }),
+};
+const logSteps = {
+  canOpen: (name) =&gt; name.endsWith(".log"),
+  create: (name) =&gt; ({ read: () =&gt; `tailing ${name}` }),
+  aboutToOpen: () =&gt; console.log("  (hook) logs open read-only"),
+};
+
+console.log(openDocument("notes.txt", textSteps));
+console.log(openDocument("notes.txt", logSteps));
+console.log(openDocument("server.log", logSteps));</pre>
+  </div>
+  <pre class="out" data-example="05-10/steps-as-functions">notes.txt: 2 lines read from notes.txt
+notes.txt: cannot handle
+  (hook) logs open read-only
+server.log: tailing server.log</pre>
+  <div class="callout">
+    <strong>Heading to Unreal C++?</strong>
+    Engine classes are template methods everywhere: you override <code>BeginPlay</code>, <code>Tick</code>, <code>EndPlay</code> and the engine calls them. Most of these overrides must call <code>Super::</code> first, the "remember to call the parent" form this lesson warns about.
+    And never rely on your override being called from a constructor: in C++ it won't be. <span class="muted small">Module 07 (<a href="../07-games-and-modern-cpp/07-02-update-method.html">07-02</a>) goes there.</span>
+  </div>
+
+  <h2 id="refactor"><span class="step">④ Do it</span>Refactor: "call the parent" → a hook</h2>
+  <p>The smell: subclasses override a method and must remember to call the parent's version. Make the parent's method the template, and give subclasses a hook.</p>
+  <div id="hook-refactor"></div>
+  <p class="muted small">The output is under <a href="#hook-not-super">consequences</a>. The bigger refactor, two classes with the same routine → one template method, is the book's "refactoring to generalize" (<a href="#applicability">applicability</a>), and the lab's <code>DatabaseTest</code>.</p>
+
+  <h2 id="related"><span class="step">④ Do it</span>Related patterns</h2>
+  <div id="related-compare"></div>
+  <h3 id="related-book">How the book connects them (p. 365)</h3>
+  <div class="grid">
+    <div class="card"><h4>Factory Method <span class="muted small"><a href="../03-creational/03-03-factory-method.html">03-03</a></span></h4><p>Template methods often call factory methods. In the Motivation, <code>OpenDocument</code> calls the factory method <code>DoCreateDocument</code>.</p></div>
+    <div class="card"><h4>Strategy <span class="muted small"><a href="05-09-strategy.html">05-09</a></span></h4><p>Template methods vary <b>part</b> of an algorithm, using <b>inheritance</b>. Strategies vary the <b>whole</b> algorithm, using <b>delegation</b>.</p></div>
+    <div class="card"><h4>Also met here</h4><p>Chain of Responsibility (<a href="05-01-chain-of-responsibility.html">05-01</a>) handlers often decide "handle or forward" in a template method (lesson <a href="05-12-behavioral-discussion.html">05-12</a> has the book's summary). Lesson <a href="../01-introduction/01-05-designing-for-change.html">01-05</a> explains why frameworks invert control.</p></div>
+  </div>
+
+  <!-- ═══════════════════════════════ one picture -->
+  <h2 id="one-picture">One picture</h2>
+  <p>This lesson on one page. The numbers follow the lesson's order and match the list under the picture.</p>
+  <div id="one-picture-figure"></div>
+
+  <div class="recap">
+    <h2>Recap</h2>
+    <ul>
+      <li><b>Template Method</b> = the outline of an algorithm written once in a base-class operation, with some steps left to subclasses; they change the steps, never the outline.</li>
+      <li><b>Roles:</b> AbstractClass (the template method + abstract primitive operations), ConcreteClass (implements the primitives). The subclass relies on the parent for the invariant steps.</li>
+      <li><b>Use it</b> to write invariant parts once, to factor duplicated code into a parent (refactoring to generalize), and to allow extension only at hooks.</li>
+      <li><b>Consequences:</b> the basic reuse technique of class libraries; inverted control (the Hollywood principle); five kinds of operations; say which are hooks and which are abstract; extend with a hook rather than a call to the parent.</li>
+      <li><b>Three issues:</b> C++ access control (protected steps, nonvirtual template; today NVI, <code>final</code>) · few primitive operations · a naming convention ("Do-").</li>
+      <li><b>Sample code:</b> <code>View::Display</code> = <code>SetFocus</code>, <code>DoDisplay</code> (a hook), <code>ResetFocus</code>: the parent enforces an invariant.</li>
+      <li><b>Today:</b> <code>InputStream.read</code>, <code>AbstractList</code>, <code>HttpServlet.service</code>, test lifecycles, Unreal's <code>BeginPlay</code>/<code>Tick</code>; or the steps passed as functions.</li>
+      <li><b>Not</b> Strategy: part of the algorithm, by inheritance, fixed per subclass.</li>
+    </ul>
+  </div>
+
+  <div class="callout">
+    <strong>🧪 Lab: <code>labs/05-10_template_method/</code></strong>
+    You build a tiny test framework in C++20: <code>TestCase::run</code> (set up, run, tear down, even after a failure), a temporary-file fixture, a database fixture with its own hook, and a suite that counts results.
+    Break it → fix it: a teammate's test overrides <code>setUp</code> and forgets the connection; <code>final</code> makes the compiler find it.
+    Finished Java and JavaScript versions sit next to yours. Check it with <code>node tools/check-code.mjs labs --only 05-10</code>: ⏳ until done, ✓ when right.
+    <p class="muted small lab-private">The labs and the runnable example projects are part of the private course repo and aren't included on this site. Every example's code is on the page.</p>
+  </div>
+
+  <div class="callout book">
+    <strong>The book: Template Method (pages 360–365)</strong>
+    This lesson covers every section: Intent, Motivation (<code>Application</code>, <code>Document</code>, <code>OpenDocument</code>), Applicability, Structure, Participants, Collaborations, Consequences (reuse, the Hollywood principle, the five kinds of operations, hooks vs parent calls),
+    the three Implementation issues, Sample Code (<code>View::Display</code>, <code>DoDisplay</code>, <code>MyView</code>), Known Uses and Related Patterns. The book has no "Also Known As" for this pattern. Slips S33 and S51 and drift D-C1, D-C12 and D-K22 are labeled.
+    Added here, beyond the book: the copied-routine problem, the form analogy, the how-to steps, the NVI idiom, the <code>InputStream</code> run, today's uses, the steps-as-functions version in three languages, the over-use list.
+    <p class="small"><b>Sources.</b> Gamma, Helm, Johnson, Vlissides, <i>Design Patterns</i> (1994), pp. 360–365 ·
+      <a href="https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/io/InputStream.html">Java 21 API: InputStream</a> ·
+      <a href="https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/AbstractList.html">Java 21 API: AbstractList</a> ·
+      <a href="https://tomcat.apache.org/tomcat-11.0-doc/servletapi/jakarta/servlet/http/HttpServlet.html">Jakarta Servlet API (Tomcat 11): HttpServlet</a> ·
+      <a href="https://dev.epicgames.com/documentation/en-us/unreal-engine/unreal-engine-actor-lifecycle">Epic: Unreal Engine Actor Lifecycle</a> ·
+      <a href="https://dev.epicgames.com/documentation/en-us/unreal-engine/API/Runtime/Engine/AActor">Epic: AActor API reference</a> ·
+      <a href="https://en.cppreference.com/w/cpp/language/final">cppreference: final specifier</a> ·
+      Herb Sutter, "Virtuality", <i>C/C++ Users Journal</i>, September 2001.</p>
+    <p class="small">Page numbers follow the electronic edition of the book; printed editions number pages differently.</p>
+  </div>
+  <div class="next-prev">
+    <a href="05-09-strategy.html"><small>◀ Back</small>05-09 · Strategy</a>
+    <a class="next" href="05-11-visitor.html"><small>Next ▶</small>05-11 · Visitor</a>
+  </div>
+</main>
+
+<script src="../../assets/lab.js"></script>
+<script src="05-10-picture.js"></script>
+<script>
+  GofLab.markCurrentNav();
+  const { $ } = GofLab;
+
+  /* visual-pass:start */
+  /* ── ① the problem: the same routine, written again in every application (pseudo-steps, not a listing) ── */
+  GofLab.infographic($("problem-picture"), {
+    id: "problem-picture", title: "The problem: every application writes “open a document” again", sub: "the same steps in the same order; only two lines really differ",
+    label: "DrawApplication and SpreadsheetApplication each hold a full copy of the open-a-document routine; a third application forgets to add the document to the list; the framework cannot add a step for everyone",
+    items: [
+      { id: "draw", label: "DrawApplication", tone: "concrete", x: 0, y: 0, span: 2, compact: { x: 0, y: 0, span: 2 }, screen: [
+        "open(name):",
+        ["  1 ", { text: "is it a .draw file?", tone: "warn", id: "kind" }, " else stop"],
+        ["  2 doc = ", { text: "new DrawDocument", tone: "warn", id: "make" }],
+        "  3 add doc to the open documents",
+        "  5 read doc from the file",
+      ] },
+      { id: "sheet", label: "SpreadsheetApplication", tone: "concrete", x: 2, y: 0, span: 2, compact: { x: 0, y: 1, span: 2 }, screen: [
+        "open(name):",
+        ["  1 ", { text: "is it a .sheet file?", tone: "warn", id: "kind" }, " else stop"],
+        ["  2 doc = ", { text: "new SpreadsheetDocument", tone: "warn", id: "make" }],
+        "  3 add doc to the open documents",
+        "  4 turn on autosave",
+        "  5 read doc from the file",
+      ] },
+      { id: "third", label: "A third application", tone: "fail", x: 0, y: 1, span: 2, compact: { x: 0, y: 2, span: 2 }, screen: [
+        "open(name):",
+        "  1 is it my kind of file? else stop",
+        "  2 doc = new document of my class",
+        ["  ", { text: "3 (forgotten)", tone: "bad", id: "gap" }],
+        "  5 read doc from the file",
+      ] },
+      { id: "fw", icon: "layers", label: "The framework", sub: "wants a new step for all: log every open", tone: "abstract", x: 2.5, y: 1, compact: { x: 0.5, y: 3 } },
+    ],
+    badges: [{ on: "third", mark: "warn" }, { on: "fw", mark: "no" }],
+    steps: [
+      { title: "Both applications write the same routine", text: "Check the file, create the document, add it to the open documents, read it. Twice, line for line.", highlight: ["draw", "sheet"], hide: ["third", "fw"] },
+      { title: "Only two lines really differ", text: "Which files the application can open, and which document class it creates. (The spreadsheet also turns on autosave.) Everything else is the same.", highlight: ["draw.kind", "draw.make", "sheet.kind", "sheet.make"], hide: ["third", "fw"] },
+      { title: "A third copy forgets a step", text: "Step 3 is missing: the document is open but not in the list, so it is never saved when the user quits. Nothing checked the copy.", highlight: ["third", "third.gap"], hide: ["fw"] },
+      { title: "A new step: three places to edit", text: "The framework wants to log every open. It cannot: the routine lives in the applications. Each one must add the line itself.", highlight: ["fw", "draw", "sheet", "third"] },
+      { title: "The whole problem", text: "The order of the steps belongs to nobody. It is copied, it drifts, and the framework that defined it cannot change it." },
+    ],
+  });
+
+  /* ── ① the solution: the parent owns the order (names: examples/05-10/open-document) ── */
+  GofLab.infographic($("solution-picture"), {
+    id: "solution-picture", title: "The solution: the parent writes the order once", sub: "subclasses fill in steps; the calls go <b>down</b>, from the parent to the child",
+    label: "A client calls Application openDocument; that one operation lists the steps in order and calls down into DrawApplication or SpreadsheetApplication for the steps they must fill in and for an optional hook",
+    items: [
+      { id: "client", icon: "laptop", label: "Client", sub: "calls openDocument", tone: "client", x: 0, y: 0, compact: { x: 0, y: 0 } },
+      { id: "app", label: "Application: the template method", tone: "abstract", x: 1, y: 0, span: 2, compact: { x: 0, y: 1, span: 2 }, screen: [
+        "openDocument(name):",
+        ["  canOpenDocument(name)?    ", { text: "must override", tone: "abstract", id: "p1" }],
+        ["  doCreateDocument()        ", { text: "factory method", tone: "creation", id: "p2" }],
+        ["  addDocument(doc)          ", { text: "the parent's", tone: "plumbing", id: "own1" }],
+        ["  aboutToOpenDocument(doc)  ", { text: "hook: optional", tone: "message", id: "hook" }],
+        ["  doc.open(name)            ", { text: "Document's", tone: "plumbing", id: "own2" }],
+        ["  doc.doRead()              ", { text: "must override", tone: "abstract", id: "p3" }],
+      ] },
+      { id: "draw", label: "Draw app", sub: "DrawApplication: the 2 required steps", tone: "concrete", x: 1, y: 1, compact: { x: 0, y: 2 } },
+      { id: "sheet", label: "Spreadsheet app", sub: "the 2 required steps + the hook", tone: "concrete", x: 2, y: 1, compact: { x: 1, y: 2 } },
+    ],
+    arrows: [
+      { from: "client", to: "app", n: 1, label: "calls", compact: { label: "" }, note: "<b>The client</b> calls the template method. It never calls a step." },
+      { from: "app", to: "draw", n: 2, note: "<b>The parent calls the child:</b> <code>canOpenDocument</code> and <code>doCreateDocument</code> run in the subclass, at the moment the parent's routine reaches them. The Hollywood principle: “don't call us, we'll call you”." },
+      { from: "app", to: "sheet", n: 2 },
+    ],
+    steps: [
+      { title: "The parent owns the order", text: "<code>Application::openDocument</code> is written once. It lists every step; no subclass rewrites it.", highlight: ["client", "app", 1] },
+      { title: "Subclasses fill the required steps", text: "Marked <b>must override</b>: <code>canOpenDocument</code> and <code>doCreateDocument</code> (a factory method) in the application; <code>doRead</code> in its <code>Document</code> class.", highlight: ["app.p1", "app.p2", "app.p3", "draw", "sheet"] },
+      { title: "One subclass also uses the hook", text: "<code>aboutToOpenDocument</code> does nothing by default. <code>SpreadsheetApplication</code> overrides it to turn on autosave; <code>DrawApplication</code> leaves it alone.", highlight: ["app.hook", "sheet"] },
+      { title: "The parent calls the child", text: "Both arrows ② point <b>down</b>. The subclass does not decide when its code runs; the parent's routine does.", highlight: ["app", "draw", "sheet", 2] },
+      { title: "The whole solution", text: "One template method, steps to fill in, and control that stays with the parent." },
+    ],
+  });
+
+  /* ── ① analogy ── */
+  GofLab.infographic($("analogy-picture"), {
+    id: "analogy-picture", title: "Real-world analogy: a printed form", sub: "the office printed the questions and their order; you only fill the boxes",
+    label: "A visa form with two required boxes, one optional box and a pre-printed declaration; an applicant fills the boxes; the office processes every form the same way",
+    items: [
+      { id: "person", icon: "person", label: "Applicant", sub: "fills the boxes", tone: "concrete", x: 0, y: 0, compact: { x: 0, y: 0 } },
+      { id: "form", label: "Visa application form", tone: "abstract", x: 1, y: 0, span: 2, compact: { x: 0, y: 1, span: 2 }, screen: [
+        ["1 Name             ", { text: "[ required ]", tone: "abstract", id: "r1" }],
+        ["2 Passport number  ", { text: "[ required ]", tone: "abstract", id: "r2" }],
+        ["3 Previous visits  ", { text: "[ optional ]", tone: "message", id: "opt" }],
+        ["4 Declaration      ", { text: "pre-printed", tone: "plumbing", id: "pre" }],
+      ] },
+      { id: "office", icon: "cabinet", label: "The office", sub: "reads every form the same way", tone: "client", x: 3, y: 0, compact: { x: 1, y: 0 } },
+    ],
+    arrows: [
+      { from: "person", to: "form", n: 1, tone: "concrete", label: "fills in", compact: { label: "" }, note: "<b>The applicant</b> writes only inside the boxes: the subclass fills in steps." },
+      { from: "office", to: "form", n: 2, label: "reads", compact: { label: "" }, note: "<b>The office</b> goes through sections 1 to 4 in the printed order, for every applicant. You never send in a form of your own design." },
+    ],
+    steps: [
+      { title: "The form fixes the order and the questions", text: "It is the <b>template method</b>: written once, by the office.", highlight: ["form"] },
+      { title: "Required boxes must be filled", text: "Name, passport number: <b>primitive operations</b>. A form without them is not accepted.", highlight: ["form.r1", "form.r2", "person", 1] },
+      { title: "Optional boxes may stay empty", text: "Previous visits: a <b>hook</b>. Empty is a valid answer.", highlight: ["form.opt"] },
+      { title: "The office reads every form the same way", text: "It decides what is read and when. That is the inversion of control: the form calls for your answers, not the other way round.", highlight: ["office", "form", "form.pre", 2] },
+      { title: "The whole analogy", text: "A fixed outline, required boxes, optional boxes, pre-printed parts." },
+    ],
+  });
+
+  /* ── ① Structure (book p. 362) + our hook ── */
+  GofLab.classDiagram($("structure-diagram"), {
+    id: "structure", label: "Template Method structure: an AbstractClass with a concrete templateMethod and two abstract primitive operations; a ConcreteClass that overrides the two primitive operations",
+    classes: [
+      { id: "AbstractClass", name: "AbstractClass", abstract: true, role: "<b>AbstractClass.</b> Implements the template method (the skeleton) and declares the primitive operations it calls.",
+        methods: ["templateMethod()", { sig: "primitiveOperation1()", abstract: true }, { sig: "primitiveOperation2()", abstract: true },
+          { sig: "hookOperation()", note: "<b>Ours: not in the book's figure.</b> A hook has a default body (often empty); a subclass <b>may</b> override it. The book describes hooks in its Consequences." }] },
+      { id: "ConcreteClass", name: "ConcreteClass", role: "<b>ConcreteClass.</b> Implements the primitive operations: the steps that are specific to this subclass.", methods: ["primitiveOperation1()", "primitiveOperation2()"] },
+    ],
+    relations: [{ from: "ConcreteClass", to: "AbstractClass", type: "inherits" }],
+    notes: [{ id: "skeleton", on: "AbstractClass.templateMethod", text: "…\nprimitiveOperation1()\n…\nprimitiveOperation2()\n…" }],
+    layout: { rows: [["AbstractClass", "skeleton"], ["ConcreteClass", null]], grid: true },
+    compact: [["skeleton"], ["AbstractClass"], ["ConcreteClass"]],
+    callouts: [{ on: "AbstractClass", n: 1 }, { on: "ConcreteClass", n: 2 }],
+    steps: [
+      { title: "① AbstractClass and its template method", text: "<code>templateMethod()</code> is drawn upright: it is concrete. Subclasses do not override it (nonvirtual in C++, <code>final</code> in Java).", highlight: ["AbstractClass.templateMethod"] },
+      { title: "The primitive operations", text: "In italics: abstract. They are the steps that vary. In C++ they are protected, so only the template method calls them.", highlight: ["AbstractClass.primitiveOperation1", "AbstractClass.primitiveOperation2"] },
+      { title: "② ConcreteClass overrides them", text: "One subclass per variant. It writes the steps and nothing else.", highlight: ["ConcreteClass", "AbstractClass"] },
+      { title: "The note: the parent calls the child's overrides", text: "The body of <code>templateMethod()</code>: fixed code (…) around calls to the primitive operations. At run time those calls land in ConcreteClass.", highlight: ["AbstractClass.templateMethod", "ConcreteClass"], notes: ["skeleton"] },
+      { title: "Ours: a hook", text: "Note ⓐ: <code>hookOperation()</code> is not in the book's figure. It has a default body, so ConcreteClass here does not override it.", highlight: ["AbstractClass.hookOperation"] },
+      { title: "The whole pattern", text: "Two roles. The parent holds the outline; the child holds the steps." },
+    ],
+  });
+
+  /* ── ① Collaborations: the real run, part 3 of examples/05-10/open-document ── */
+  GofLab.lanes($("open-lanes"), {
+    id: "open-lanes", title: "Collaborations: the spreadsheet app opens budget.sheet",
+    sub: "one application object, drawn as two lanes: the code it inherits from <code>Application</code> and the code <code>SpreadsheetApplication</code> adds",
+    label: "The client calls openDocument on the application; its Application part calls canOpenDocument, doCreateDocument and the hook aboutToOpenDocument in its SpreadsheetApplication part, adds the document itself, then opens and reads the new SpreadsheetDocument",
+    lanes: [
+      { id: "client", label: "client", kind: "client", icon: "laptop" },
+      { id: "parent", label: "Application", sub: "the parent part", kind: "abstract", icon: "list", short: "parent" },
+      { id: "child", label: "subclass", sub: "the overrides", kind: "concrete", icon: "gear" },
+      { id: "doc", label: "doc", sub: "a spreadsheet", kind: "object", icon: "file" },
+    ],
+    messages: [
+      { from: "client", to: "parent", label: "openDocument", note: "budget.sheet", text: "The client calls the <b>template method</b>. It is the only call the client makes." },
+      { from: "parent", to: "child", label: "canOpenDocument", note: "yes", text: "Step 1, a <b>primitive operation</b>: the subclass decides whether it handles this file. (<code>DrawApplication</code> answers no for this file, and the routine stops.)" },
+      { from: "parent", to: "child", label: "doCreateDocument", text: "Step 2, a primitive operation that is also a <b>factory method</b>: the subclass picks the document class." },
+      { from: "child", to: "doc", kind: "create", label: "", text: "The subclass creates <b>a SpreadsheetDocument</b> and returns it to the parent's routine." },
+      { from: "parent", to: "parent", kind: "self", label: "addDocument", note: "1 open", text: "Step 3 is the <b>parent's own</b> code: every application registers the document the same way. No subclass can forget it." },
+      { from: "parent", to: "child", label: "aboutToOpenDocument", note: "turn on autosave", text: "Step 4, the <b>hook</b>. Its default does nothing; this subclass overrides it." },
+      { from: "parent", to: "doc", label: "open", note: "budget.sheet", text: "Step 5: an operation of another object, <code>Document::open</code>." },
+      { from: "parent", to: "doc", label: "doRead", note: "12 cells", text: "Step 6: <code>doRead</code> is a primitive operation of <code>Document</code>; <code>SpreadsheetDocument</code> reads 12 cells." },
+      { from: "parent", to: "client", kind: "return", label: "", text: "The routine ends. The application now has 1 open document." },
+    ],
+    doneTitle: "The whole exchange",
+    done: "Every arrow into the subclass lane <b>starts in the parent lane</b>: the Hollywood principle. The subclass never called the parent.",
+  });
+
+  /* ── ④ refactor: both sides are examples/05-10/hook-vs-super/cpp/main.cpp ── */
+  GofLab.refactor($("hook-refactor"), {
+    id: "hook-refactor", lang: "cpp",
+    before: { title: "Subclasses must remember to call the parent", code: `
+        // BEFORE: every subclass overrides draw() and must remember to call Widget::draw() for the border.
+        namespace before {
+
+        class Widget {
+        public:
+            virtual ~Widget() = default;
+            virtual std::string draw() const { return "[border]"; }    // ParentClass::Operation
+        };
+
+        class Button : public Widget {
+        public:
+            std::string draw() const override { return Widget::draw() + " [button: OK]"; }   // calls the parent: fine
+        };
+
+        class Label : public Widget {
+        public:
+            std::string draw() const override { return "[label: Name]"; }   // forgot Widget::draw(): no border
+        };` },
+    after: { title: "The parent calls a hook", code: `
+        // AFTER: draw() is a template method that does the parent's part, then calls a hook. Nothing to forget.
+        namespace after {
+
+        class Widget {
+        public:
+            virtual ~Widget() = default;
+            std::string draw() const { return "[border]" + drawContents(); }   // nonvirtual: the parent keeps control
+        protected:
+            virtual std::string drawContents() const { return ""; }            // HookOperation: does nothing by default
+        };
+
+        class Button : public Widget {
+        protected:
+            std::string drawContents() const override { return " [button: OK]"; }
+        };
+
+        class Label : public Widget {
+        protected:
+            std::string drawContents() const override { return " [label: Name]"; }
+        };
+
+        }  // namespace after` },
+    moved: [
+      { from: 7, to: 7, kind: "abstract", label: "<code>draw()</code> stops being virtual: it is the template method", text: "The parent draws the border itself, every time, then asks for the contents. No subclass can replace this line." },
+      { from: null, to: [8, 9], kind: "creation", label: "A hook: <code>drawContents()</code>", text: "Protected, virtual, and empty by default. It is the one place where a subclass extends <code>draw()</code>." },
+      { from: [11, 12], to: [13, 14], kind: "message", label: "<code>Button</code> overrides the hook", text: "Its call to <code>Widget::draw()</code> is gone: there is nothing left to remember." },
+      { from: [16, 17], to: [18, 19], kind: "instance", label: "<code>Label</code> gets its border back", text: "Before, it forgot the parent call and printed <code>[label: Name]</code>. Now the same subclass prints <code>[border] [label: Name]</code>: the mistake cannot be written." },
+    ],
+    noteTitle: "The result",
+    note: "The parent keeps control of how it is extended. A widget with no override at all still draws <code>[border]</code>, the last line of the “after” output.",
+  });
+
+  /* ── ④ related patterns ── */
+  const mini = (items, arrows) => ({ compact: "same", items, arrows });
+  GofLab.compare($("related-compare"), {
+    id: "related-compare", title: "Template Method · Strategy · Factory Method",
+    cards: [
+      { title: "Template Method", sub: "this lesson: vary steps, keep the skeleton", tone: "abstract", icon: "list", picked: "This lesson",
+        mini: mini([{ id: "a", label: "AbstractClass", tone: "abstract", x: 0, y: 0 }, { id: "t", label: "the skeleton", tone: "plumbing", x: 1, y: 0 }, { id: "c", label: "ConcreteClass", tone: "concrete", x: 0, y: 1 }, { id: "s", label: "a step", tone: "plumbing", x: 1, y: 1 }],
+          [{ from: "c", to: "a" }, { from: "t", to: "s" }]),
+        rows: [
+          { label: "Purpose", items: ["Vary steps of an algorithm; keep its skeleton in one place"] },
+          { label: "Mechanism", items: ["<b>Inheritance</b>: a subclass overrides the steps"] },
+          { label: "What varies", items: ["<b>Part</b> of the algorithm"] },
+          { label: "Use when", items: ["The order of the steps is invariant"] },
+          { label: "Watch out", items: ["Fixed per subclass", "Combinations of variants multiply subclasses"] },
+        ], link: { href: "#structure", label: "Structure" } },
+      { title: "Strategy", sub: "05-09: swap the whole algorithm", tone: "concrete", icon: "branch",
+        mini: mini([{ id: "c", label: "Context", tone: "concrete", x: 0, y: 0 }, { id: "s", label: "Strategy", tone: "abstract", x: 1, y: 0 }, { id: "a", label: "Algorithm A", tone: "concrete", x: 1, y: 1 }], [{ from: "c", to: "s" }, { from: "a", to: "s", tone: "abstract", style: "dashed" }]),
+        rows: [
+          { label: "Purpose", items: ["Swap a whole algorithm behind one interface"] },
+          { label: "Mechanism", items: ["<b>Delegation</b>: the context holds an object and calls it"] },
+          { label: "What varies", items: ["The <b>whole</b> algorithm"] },
+          { label: "Use when", items: ["The choice is made, or changed, at run time"] },
+          { label: "Watch out", items: ["More objects", "Clients must choose"] },
+        ], link: { href: "05-09-strategy.html", label: "05-09 Strategy" } },
+      { title: "Factory Method", sub: "03-03: a subclass picks the class to create", tone: "creation", icon: "factory",
+        mini: mini([{ id: "a", label: "Creator", tone: "abstract", x: 0, y: 0 }, { id: "p", label: "Product", tone: "instance", x: 1, y: 0 }, { id: "c", label: "ConcreteCreator", tone: "concrete", x: 0, y: 1 }], [{ from: "c", to: "a" }, { from: "a", to: "p", tone: "creation" }]),
+        rows: [
+          { label: "Purpose", items: ["Let a subclass choose the class of an object the parent needs"] },
+          { label: "Mechanism", items: ["<b>Inheritance</b>: a subclass overrides the creating step"] },
+          { label: "What varies", items: ["<b>One step</b>: which class is instantiated"] },
+          { label: "Use when", items: ["A template method needs a new object", "<code>openDocument</code> calls <code>doCreateDocument</code>"] },
+          { label: "Watch out", items: ["One subclass per product"] },
+        ], link: { href: "../03-creational/03-03-factory-method.html", label: "03-03 Factory Method" } },
+    ],
+  });
+
+  /* ── the lesson in one picture ── */
+  GofLab.onePicture($("one-picture-figure"), "05-10");
+  /* visual-pass:end */
+
+  /* ── ③ the quiz ── */
+  /* In the data the right option is written first. PLACES[k] = where question k shows it (0 = A, 1 = B, 2 = C). */
+  const PLACES = [2, 0, 1, 1, 0, 2, 0, 2, 1, 0];
+  const placed = (questions) => { let k = 0; return questions.map((q) => { if (!q.options) return q; const [right, ...rest] = q.options; const at = PLACES[k++ % PLACES.length]; rest.splice(at, 0, right); return { ...q, options: rest }; }); };
+  GofLab.quiz($("template-quiz"), placed([
+    { tag: "what", prompt: "What does a template method fix, and what does it leave open?", options: [
+      { text: "It fixes which steps run and in what order; subclasses supply what some steps do.", correct: true, explain: "The skeleton is invariant; the primitive operations and hooks vary." },
+      { text: "It fixes the class of every object; subclasses choose the order of the steps.", explain: "The other way round: the order is exactly what subclasses may not change." },
+      { text: "It fixes nothing: it is a default implementation subclasses usually replace.", explain: "Replacing the template method defeats the pattern; that is why it is nonvirtual or final." }] },
+    { tag: "what", prompt: "What is the difference between a hook and a primitive operation?", options: [
+      { text: "A hook has a default (often empty) and may be overridden; a primitive operation is abstract and must be.", correct: true, explain: "The book asks template methods to say which is which, so subclass writers know." },
+      { text: "A hook is called by clients; a primitive operation by the template method.", explain: "Both are called by the template method; clients call the template method." },
+      { text: "There is none: both words mean an overridable method.", explain: "The difference is whether a subclass is forced to write it." }] },
+    { tag: "why", prompt: "Why is the template method nonvirtual in C++ (or <code>final</code> in Java)?", options: [
+      { text: "So no subclass can change the order of the steps or skip one.", correct: true, explain: "Implementation issue 1. Today's name for the C++ form: the NVI idiom." },
+      { text: "Because nonvirtual calls are faster, and the template method is called often.", explain: "Speed is not the reason; protecting the invariant skeleton is." },
+      { text: "Because abstract classes may not have virtual functions.", explain: "They have plenty: the primitive operations are virtual." }] },
+    { tag: "why", prompt: "What does \"don't call us, we'll call you\" mean here?", options: [
+      { text: "The parent class calls the subclass's operations, not the other way round.", correct: true, explain: "The Hollywood principle: inverted control, the core of every framework." },
+      { text: "Clients must never call the template method directly.", explain: "Clients do call it; it is the subclasses that are called back." },
+      { text: "Subclasses must call the parent's version of every method.", explain: "That is the fragile form the book replaces with hooks." }] },
+    { tag: "where", prompt: "Which JDK class is built as a template method around one abstract operation?", options: [
+      { text: "<code>java.io.InputStream</code>: only <code>read()</code> is abstract; <code>read(byte[])</code> calls it repeatedly.", correct: true, explain: "Checked in the JDK docs and in our run: 8 calls to read() for three buffer reads." },
+      { text: "<code>java.lang.String</code>.", explain: "A final class: nothing to fill in." },
+      { text: "<code>java.util.HashMap</code>.", explain: "A concrete map, not a skeleton for subclasses." }] },
+    { tag: "where", prompt: "In the Motivation, which step of <code>OpenDocument</code> is a factory method?", options: [
+      { text: "<code>DoCreateDocument</code>.", correct: true, explain: "The book's Related Patterns names it: template methods often call factory methods." },
+      { text: "<code>AboutToOpenDocument</code>.", explain: "That is a hook: a notification, it creates nothing." },
+      { text: "<code>AddDocument</code>.", explain: "A concrete operation of Application itself." }] },
+    { tag: "how", prompt: "Subclasses override <code>draw()</code> and must call <code>Widget::draw()</code> first. One forgot. What is the book's fix?", options: [
+      { text: "Make <code>Widget::draw</code> do its part and then call an empty hook that subclasses override.", correct: true, explain: "The parent keeps control of how it is extended; nothing to forget (the refactor on this page)." },
+      { text: "Add a comment asking subclasses to call the parent.", explain: "That is the fragile form, now with a comment. The book's point is that it is easy to forget." },
+      { text: "Make every subclass's draw() <code>final</code>.", explain: "That stops further subclasses but does not restore the border." }] },
+    { tag: "how", prompt: "Your template method has seven abstract steps; most subclasses write five of them as empty bodies. What should change?", options: [
+      { text: "Turn those five into hooks with empty defaults; keep only the truly required steps abstract.", correct: true, explain: "Implementation issue 2: minimize the primitive operations a subclass must override." },
+      { text: "Nothing: more abstract steps make the class more flexible.", explain: "They make every subclass more tedious to write, with no gain." },
+      { text: "Split the class into seven classes, one per step.", explain: "That is moving towards Strategy, and much more code; first make the optional steps hooks." }] },
+    { tag: "notfor", prompt: "When is Template Method the wrong choice?", options: [
+      { text: "When the step must be swapped while the program runs.", correct: true, explain: "A subclass is chosen when the object is created; use a strategy for run-time choice." },
+      { text: "When several classes repeat the same steps in the same order.", explain: "That is the case it was made for." },
+      { text: "When a framework needs to call application code at fixed points.", explain: "That is inverted control: exactly this pattern." }] },
+    { tag: "notfor", prompt: "In C++, a base-class constructor calls the template method so every object is ready at once. What happens?", options: [
+      { text: "The virtual steps run the base versions (or a pure virtual is called): the subclass's overrides are not used yet.", correct: true, explain: "During a base constructor the object is still a base object. Never call a template method from a constructor in C++; Java and JS call the override before the subclass's fields are set." },
+      { text: "It works the same as calling it later.", explain: "Not in C++: dispatch inside a constructor stops at the class being built." },
+      { text: "The compiler rejects any call to a virtual function in a constructor.", explain: "It compiles; the call just does not reach the subclass." }] },
+    { tag: "scenario", prompt: "Three batch jobs (invoices, payroll, reports) each: lock, load records, transform them, write output, unlock, send a summary mail. Only \"transform\" and the mail text differ. Sketch the design.",
+      hint: "Sort the steps into the five kinds.",
+      reveal: "<p>Write <code>BatchJob::run()</code> (nonvirtual / <code>final</code>): <code>lock()</code>, <code>load()</code>, <code>transform(records)</code>, <code>write()</code>, <code>unlock()</code> (in a <code>finally</code> or a RAII guard so it always runs), <code>sendSummary(summaryText())</code>. <code>transform</code> is the primitive operation (abstract). <code>summaryText</code> is a hook with a generic default. Lock, load, write, unlock and send are concrete operations of the base class. Each job overrides one or two methods; the order, the unlock-on-failure and the mail live in one place.</p>" },
+    { tag: "scenario", prompt: "A new requirement: the invoice job's transform must be switchable per customer at run time (standard, EU VAT, US sales tax). Does Template Method still fit?",
+      hint: "Compare with lesson 05-09.",
+      reveal: "<p>Not for that step. A subclass is fixed when the job object is created, and three tax rules times other variations would multiply subclasses. Keep <code>run()</code> as the template method, but let the invoice job's <code>transform</code> delegate to a <code>TaxRule</code> strategy chosen per customer. Template Method for the fixed skeleton, Strategy for the step that varies at run time: the two combine well.</p>" },
+  ]));
+</script>
+</body>
+</html>

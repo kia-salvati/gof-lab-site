@@ -1,0 +1,2047 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>05-07 Observer · GoF Lab</title>
+  <link rel="stylesheet" href="../../assets/style.css">
+  <style>
+    /* page-local: the step badge in a section title, the memory hook, issue numbers, then/now cards */
+    h2 .step { display: inline-block; margin-right: 8px; padding: 1px 9px; border-radius: 99px; font: 700 12px var(--mono); letter-spacing: .06em;
+      text-transform: uppercase; vertical-align: 3px; color: var(--accent); border: 1px solid var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
+    .hook { margin: 18px 0; padding: 16px 20px; border: 1px solid var(--abstract); border-radius: var(--radius); text-align: center;
+      background: color-mix(in srgb, var(--abstract) 8%, var(--bg-raised)); }
+    .hook b { display: block; font-size: 1.25rem; line-height: 1.35; }
+    .hook span { color: var(--text-dim); font-size: 14.5px; }
+    .cd-roles ul { margin: 4px 0 2px; padding-left: 1.15em; }
+    .fields.plain td:first-child { font-family: var(--sans); font-size: 14px; font-weight: 600; }
+    .issue-n { display: inline-block; min-width: 1.7em; margin-right: 6px; padding: 0 6px; border-radius: 6px; text-align: center; font: 700 13px/1.6 var(--mono);
+      color: var(--on-color); background: var(--plumbing); vertical-align: 1px; }
+    .then-now { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); }
+    .then-now > .card { margin: 0; }
+    .card h4 .chip { margin-left: 6px; vertical-align: 1px; }
+    /* the cascade explainer: one row per notification, one chip per update */
+    #cascade-slider { max-width: 460px; margin: 8px 0 0; }
+    .cs-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; margin: 4px 0; }
+    .cs-set { min-width: 5.2em; font: 600 12px/1.5 var(--mono); color: var(--client); }
+    .cs-arrow { color: var(--message); font-weight: 700; }
+    .cs-chips { display: flex; flex-wrap: wrap; gap: 4px; }
+    .cs-chip { padding: 2px 7px; border: 1px solid var(--c); border-radius: 6px; font: 600 11.5px/1.5 var(--mono); background: color-mix(in srgb, var(--c) 14%, transparent); }
+    .cs-chip.is-twice { border: 2px dashed var(--fail); padding: 1px 6px; background: color-mix(in srgb, var(--fail) 14%, transparent); }
+    .cs-key { margin: 8px 0 4px; font-size: 12.5px; color: var(--text-dim); }
+    .cs-key i { display: inline-block; width: 12px; height: 12px; margin: 0 4px -1px 10px; border: 1px solid var(--c); border-radius: 3px; background: color-mix(in srgb, var(--c) 14%, transparent); }
+    .cs-key i:first-child { margin-left: 0; }
+    .cs-key i.k-twice { border: 2px dashed var(--fail); background: none; }
+  </style>
+  <link rel="manifest" href="../../manifest.webmanifest">
+  <meta name="theme-color" content="#0f1419">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="GoF Lab">
+  <link rel="icon" type="image/svg+xml" href="../../assets/pwa/icon.svg">
+  <link rel="apple-touch-icon" href="../../assets/pwa/apple-touch-icon.png">
+  <link rel="stylesheet" href="../../assets/pwa/pwa.css">
+  <script defer src="../../assets/pwa/pwa.js"></script>
+</head>
+<body>
+<nav class="topbar">
+  <a class="brand" href="../../index.html">GoF Lab</a>
+  <a href="../../index.html#roadmap">Course map</a>
+  <a href="../glossary.html">Glossary</a>
+  <a href="../../index.html#m05">05 Behavioral patterns</a>
+  <a href="05-07-observer.html">05-07 Observer</a>
+</nav>
+
+<main>
+  <span class="lesson-tag">Module 05 · Lesson 07 · ~70 min</span>
+  <h1>Observer: tell everyone who depends on you, without knowing who they are</h1>
+  <p class="lede">A spreadsheet and a chart show the same numbers. A health bar follows a character's health. A browser button runs your code when it is clicked.
+    <b>Observer</b> lets one object keep a <b>list of dependents</b> and announce every change of its state to all of them, while knowing nothing about them except that they can be <b>updated</b>.</p>
+
+  <div class="grid lesson-head">
+    <div class="card"><h4>Goals</h4><ul>
+      <li>Draw the Observer structure (Subject, Observer, their concrete classes) and the notify → update → pull sequence</li>
+      <li>Choose between the push and the pull model, and between "the setter notifies" and "the client notifies"</li>
+      <li>Explain the two dangling-reference bugs (a deleted subject, a forgotten observer) and fix both</li>
+      <li>Write a subject that survives observers detaching during a notification</li>
+      <li>Spot Observer in today's APIs: <code>addEventListener</code>, <code>PropertyChangeListener</code>, signals, Unreal multicast delegates</li>
+    </ul></div>
+    <div class="card"><h4>Needs</h4><ul>
+      <li><a href="../00-oo-foundations/00-01-objects-interfaces-dispatch.html">00-01</a> objects, interfaces and dispatch</li>
+      <li><a href="../00-oo-foundations/00-05-object-and-sequence-diagrams.html">00-05</a> sequence diagrams</li>
+      <li><a href="../01-introduction/01-02-mvc.html">01-02</a> MVC, where you met Observer first</li>
+    </ul></div>
+    <div class="card"><h4>New words</h4><ul>
+      <li><a href="../glossary.html#observer">observer</a>: an object that registers with a subject to be told about its changes</li>
+      <li><a href="../glossary.html#subject">subject</a>: the object being watched; it keeps the list and sends the notifications</li>
+      <li><a href="../glossary.html#publish-subscribe">publish-subscribe</a>: the same idea named after its two sides (the publisher does not know its subscribers)</li>
+      <li><a href="../glossary.html#push-model-pull-model">push model / pull model</a>: the subject sends the details, or only "I changed" and observers ask</li>
+      <li><a href="../glossary.html#aspect-observer">aspect</a>: a kind of change an observer registers interest in</li>
+      <li><a href="../glossary.html#change-manager">change manager</a>: an object that holds the subject-to-observer mapping and the update strategy</li>
+      <li><a href="../glossary.html#lapsed-listener">lapsed listener</a>: an observer nobody detached, kept alive and updated by the subject's list</li>
+    </ul></div>
+  </div>
+
+  <div class="colorkey">
+    <span class="chip c-client">client code: the caller</span>
+    <span class="chip c-abstract">abstract type: Subject, Observer</span>
+    <span class="chip c-concrete">concrete class: the data, the views</span>
+    <span class="chip c-message">a notification, an update call</span>
+    <span class="chip c-instance">a live object</span>
+    <span class="chip c-state">data: the subject's state, what is pushed</span>
+    <span class="chip c-plumbing">the observer list, the change manager</span>
+    <span class="chip c-fail">what breaks (only in problem steps)</span>
+  </div>
+  <p class="muted small">Replaces the book's Observer chapter (pages 326–337): every section of it is here, in the order <b>① See it → ② Why → ③ Check it → ④ Do it</b>.
+    Code is in C++, Java and JavaScript: pick a tab once and every listing on the page follows. You met this pattern inside Smalltalk MVC in <a href="../01-introduction/01-02-mvc.html#observer">01-02</a>; this lesson goes all the way down.</p>
+
+  <!-- ═══════════════════════════════ ① SEE IT -->
+  <h2 id="problem"><span class="step">① See it</span>The problem: keeping views in step without wiring them together</h2>
+  <p>Split a program into cooperating classes and a new job appears: related objects must stay <b>consistent</b>. A spreadsheet and a bar chart both show one table of numbers.
+    Edit a cell, and the chart must change at once; drag a bar, and the cell must change. The easy fix is to wire them together: the data calls the spreadsheet and the chart by name.
+    But then the data class knows every view class, nobody can reuse the data without its views, and adding a pie chart means editing the data class.</p>
+  <div id="problem-picture"></div>
+  <p>So the question is: how can any number of views follow one object's state, so that they <b>behave</b> as if they knew each other, while the classes stay apart and can be reused one by one?</p>
+
+  <h2 id="solution"><span class="step">① See it</span>The solution: a list of dependents, and one message for all of them</h2>
+  <p>Make the data a <b>subject</b>. It keeps a list of <b>observers</b> and knows only one thing about them: each one has an <code>update</code> operation.
+    Every view <b>attaches</b> itself to the list. When the data changes, it walks the list and calls <code>update</code> on each entry; each view then asks the data for the values it shows and redraws.</p>
+  <div id="solution-picture"></div>
+  <div class="grid">
+    <div class="card comp c-abstract"><h4>1. One small interface</h4><p>All the subject knows is <i>Observer</i> with <code>update</code>. It never sees <code>SpreadsheetView</code> or <code>BarChartView</code>.</p></div>
+    <div class="card comp c-message"><h4>2. Broadcast</h4><p>One change, one walk over the list. The subject does not name a receiver and does not care how many there are.</p></div>
+    <div class="card comp c-plumbing"><h4>3. Subscribe at run time</h4><p>Observers attach and detach whenever they like. The pie chart joins while the program runs.</p></div>
+  </div>
+
+  <h2 id="analogy"><span class="step">① See it</span>Real-world analogy: "tell me when it's back in stock"</h2>
+  <p>An online shop is out of a bike you want. You press "notify me", which puts your address on the product's list. The shop does not know who you are or why you care.
+    When the bike arrives, the shop sends one short message to everyone on the list. Some people buy at once, some only check the new price, some ignore it. Anyone can unsubscribe.</p>
+  <div id="analogy-picture"></div>
+  <div class="table-scroll">
+    <table class="fields plain stack">
+      <tr><th>In the shop</th><th>In the code</th><th>Role</th></tr>
+      <tr><td>The product page</td><td><code>DataObject</code>, <code>ClockTimer</code>, <code>Health</code></td><td><b class="s-concrete">ConcreteSubject</b></td></tr>
+      <tr><td>"Notify me" / unsubscribe</td><td><code>attach</code> / <code>detach</code></td><td><b class="s-abstract">Subject</b> interface</td></tr>
+      <tr><td>"Someone who wants the message"</td><td><code>update</code></td><td><b class="s-abstract">Observer</b> interface</td></tr>
+      <tr><td>You, with your own reason to care</td><td><code>BarChartView</code>, <code>DigitalClock</code></td><td><b class="s-concrete">ConcreteObserver</b></td></tr>
+    </table>
+  </div>
+  <p class="muted small"><b>Where the analogy stops.</b> An email arrives later and the shop never waits for you. A classic <code>notify</code> is an ordinary, <b>synchronous</b> call:
+    the subject waits for every <code>update</code> to return, so a slow observer slows the subject down. Decoupling in time needs a queue (lesson <a href="../07-games-and-modern-cpp/07-05-event-queue.html">07-05</a>, Event Queue).</p>
+
+  <h2 id="motivation"><span class="step">① See it</span>Watch it run: one data object, three views</h2>
+  <p>The book's Motivation (pp. 326–327): user-interface toolkits keep application data apart from its presentations, so each can be reused alone. A spreadsheet and a bar chart show one data object.
+    They don't know each other, yet a change made in either appears in both at once. Nothing limits the number of views. Below, the spreadsheet edits a cell, the bar chart drags a bar, and a pie chart joins halfway.</p>
+  <div id="views-lanes"></div>
+  <p>The subject and the observer interface, then one observer, in each language. The data object prints how many observers it notifies; each view prints what it drew.</p>
+  <div class="code-tabs" data-example="05-07/data-views">
+<pre data-lang="cpp">class Observer {
+public:
+    virtual ~Observer() = default;
+    virtual void update(const DataObject&amp; changed) = 0;
+};
+
+// Subject and ConcreteSubject in one class: the application data and a list of observers. No view classes here.
+class DataObject {
+public:
+    explicit DataObject(std::vector&lt;std::pair&lt;std::string, int&gt;&gt; values) : values_(std::move(values)) {}
+
+    void attach(Observer&amp; observer) { observers_.push_back(&amp;observer); }
+    void detach(Observer&amp; observer) { std::erase(observers_, &amp;observer); }
+
+    const std::vector&lt;std::pair&lt;std::string, int&gt;&gt;&amp; values() const { return values_; }
+    int total() const {
+        int sum = 0;
+        for (const auto&amp; [key, value] : values_) sum += value;
+        return sum;
+    }
+
+    void set(const std::string&amp; key, int value) {
+        for (auto&amp; [k, v] : values_) if (k == key) v = value;
+        std::cout &lt;&lt; "  data: " &lt;&lt; key &lt;&lt; " = " &lt;&lt; value &lt;&lt; " -&gt; notify " &lt;&lt; observers_.size() &lt;&lt; " observers\n";
+        for (Observer* observer : observers_) observer-&gt;update(*this);   // broadcast: no receiver is named
+    }
+
+private:
+    std::vector&lt;std::pair&lt;std::string, int&gt;&gt; values_;
+    std::vector&lt;Observer*&gt; observers_;   // not owned: the views live elsewhere
+};
+
+class SpreadsheetView : public Observer {
+public:
+    explicit SpreadsheetView(DataObject&amp; data) : data_(data) { data_.attach(*this); }
+    ~SpreadsheetView() override { data_.detach(*this); }
+    void edit(const std::string&amp; key, int value) { data_.set(key, value); }   // a change made by this view
+    void update(const DataObject&amp; changed) override {
+        std::cout &lt;&lt; "    spreadsheet |";
+        for (const auto&amp; [key, value] : changed.values()) std::cout &lt;&lt; ' ' &lt;&lt; key &lt;&lt; ' ' &lt;&lt; value &lt;&lt; " |";
+        std::cout &lt;&lt; '\n';
+    }
+
+private:
+    DataObject&amp; data_;
+};</pre>
+<pre data-lang="java">interface Observer {
+    void update(DataObject changed);
+}
+
+/** Subject and ConcreteSubject in one class: the application data and a list of observers. No view classes here. */
+final class DataObject {
+    private final Map&lt;String, Integer&gt; values = new LinkedHashMap&lt;&gt;();
+    private final List&lt;Observer&gt; observers = new ArrayList&lt;&gt;();
+
+    DataObject(Map&lt;String, Integer&gt; initial) { values.putAll(initial); }
+
+    void attach(Observer observer) { observers.add(observer); }
+    void detach(Observer observer) { observers.remove(observer); }
+
+    Map&lt;String, Integer&gt; values() { return values; }
+    int total() { return values.values().stream().mapToInt(Integer::intValue).sum(); }
+
+    void set(String key, int value) {
+        values.put(key, value);
+        System.out.println("  data: " + key + " = " + value + " -&gt; notify " + observers.size() + " observers");
+        for (Observer observer : observers) observer.update(this);   // broadcast: no receiver is named
+    }
+}
+
+final class SpreadsheetView implements Observer {
+    private final DataObject data;
+
+    SpreadsheetView(DataObject data) {
+        this.data = data;
+        data.attach(this);
+    }
+
+    void edit(String key, int value) { data.set(key, value); }   // a change made by this view
+
+    @Override public void update(DataObject changed) {
+        StringBuilder line = new StringBuilder("    spreadsheet |");
+        changed.values().forEach((key, value) -&gt; line.append(' ').append(key).append(' ').append(value).append(" |"));
+        System.out.println(line);
+    }
+}</pre>
+<pre data-lang="js">class DataObject {
+  #values;
+  #observers = [];
+
+  constructor(values) { this.#values = new Map(Object.entries(values)); }
+
+  attach(observer) { this.#observers.push(observer); }
+  detach(observer) { this.#observers = this.#observers.filter((o) =&gt; o !== observer); }
+
+  values() { return this.#values; }
+  total() { return [...this.#values.values()].reduce((sum, v) =&gt; sum + v, 0); }
+
+  set(key, value) {
+    this.#values.set(key, value);
+    console.log(`  data: ${key} = ${value} -&gt; notify ${this.#observers.length} observers`);
+    for (const observer of this.#observers) observer.update(this);   // broadcast: no receiver is named
+  }
+}
+
+class SpreadsheetView {
+  #data;
+  constructor(data) { this.#data = data; data.attach(this); }
+  edit(key, value) { this.#data.set(key, value); }   // a change made by this view
+  update(changed) {
+    const cells = [...changed.values()].map(([key, value]) =&gt; ` ${key} ${value} |`).join("");
+    console.log(`    spreadsheet |${cells}`);
+  }
+}</pre>
+  </div>
+  <pre class="out" data-example="05-07/data-views">the spreadsheet edits b = 40
+  data: b = 40 -&gt; notify 2 observers
+    spreadsheet | a 50 | b 40 | c 20 |
+    bar chart   | a ##### | b #### | c ## |
+the bar chart drags c to 60
+  data: c = 60 -&gt; notify 2 observers
+    spreadsheet | a 50 | b 40 | c 60 |
+    bar chart   | a ##### | b #### | c ###### |
+a pie chart subscribes (DataObject's code is unchanged)
+the spreadsheet edits a = 20
+  data: a = 20 -&gt; notify 3 observers
+    spreadsheet | a 20 | b 40 | c 60 |
+    bar chart   | a ## | b #### | c ###### |
+    pie chart   | a 16% | b 33% | c 50% |</pre>
+  <p class="muted small">The bar chart and the pie chart are written like the spreadsheet (same file). In JavaScript, <i>Observer</i> is not declared at all: any object with an <code>update</code> method can attach (duck typing).
+    The book's example lets the user change the data through either view ("and vice versa"): here the spreadsheet and the bar chart each make one change.</p>
+
+  <h2 id="structure"><span class="step">① See it</span>The structure: two abstract classes, two concrete ones</h2>
+  <p>The book's Structure (p. 328), redrawn in UML. The numbers are the roles in the list below.</p>
+  <div id="structure-diagram"></div>
+
+  <h3 id="participants">Participants</h3>
+  <p class="muted small">In <code>code</code>: who plays the role in the data-views example and in the book's clocks.</p>
+  <ol class="cd-roles" data-for="structure">
+    <li><b>Subject</b> <code>DataObject</code>, <code>Subject</code>
+      <ul><li>knows its observers; any number of them may observe it;</li><li>offers operations to attach and detach observers.</li></ul></li>
+    <li><b>Observer</b> <code>Observer</code>
+      <ul><li>declares the update operation for objects that must hear about a subject's changes.</li></ul></li>
+    <li><b>ConcreteSubject</b> <code>DataObject</code>, <code>ClockTimer</code>
+      <ul><li>holds the state the concrete observers care about;</li><li>notifies its observers when that state changes.</li></ul></li>
+    <li><b>ConcreteObserver</b> <code>BarChartView</code>, <code>DigitalClock</code>
+      <ul><li>keeps a reference to a ConcreteSubject;</li><li>stores state that has to agree with the subject's;</li><li>implements update to bring that state back in line with the subject.</li></ul></li>
+  </ol>
+
+  <h2 id="collaborations"><span class="step">① See it</span>Collaborations: notify, then each observer asks</h2>
+  <p>Two rules. The concrete subject notifies its observers whenever a change could leave their state out of line with its own. An informed observer may then <b>query</b> the subject and use the answer to reconcile its state.
+    The book's interaction diagram (p. 329) shows one subject and two observers, where the first observer is also the one that made the change.</p>
+  <div id="collab-lanes"></div>
+  <div class="grid">
+    <div class="card comp c-message"><h4>The changer waits too</h4><p>The observer that started the change does <b>not</b> update itself right away. It waits for the subject's notification like everyone else, so all views go through one path. In the run above, the spreadsheet edits b and redraws only when <code>update</code> reaches it.</p></div>
+    <div class="card comp c-plumbing"><h4>Notify has other callers</h4><p><code>notify</code> need not be called by the subject itself: an observer, or a completely different object, may trigger it. Who should call it is <a href="#impl-3">issue 3</a>.</p></div>
+  </div>
+
+  <div class="hook" id="hook">
+    <b>Keep a list; announce; let them ask.</b>
+    <span>The subject knows only "things with update". Each of them decides what the change means for it.</span>
+  </div>
+
+  <!-- ═══════════════════════════════ ② WHY -->
+  <h2 id="intent"><span class="step">② Why</span>Intent, and when to use it</h2>
+  <div class="callout why">
+    <strong>Intent</strong>
+    Let any number of objects <b>depend on one object</b> (a one-to-many dependency), so that a change in that object's <b>state</b> is announced to <b>all</b> of its dependents and each of them <b>updates itself automatically</b>.
+  </div>
+  <div class="grid">
+    <div class="card"><h4>The problem before</h4><p>Consistency was bought with coupling: the changed object called each dependent by name, so no class could be reused alone.</p></div>
+    <div class="card"><h4>Why it was built this way</h4><p>Putting a one-method interface between the two sides keeps the coupling <b>abstract</b>: the subject compiles without any observer class, and observers can come and go at run time.</p></div>
+    <div class="card"><h4>Also known as</h4><p><b>Dependents</b> (Smalltalk's name), <b>Publish-Subscribe</b>. Today also listeners, event handlers, signals and slots, delegates, callbacks.</p></div>
+  </div>
+
+  <h3 id="applicability">Use it when</h3>
+  <div class="grid">
+    <div class="card comp c-abstract"><h4>1. Two aspects, one depends on the other</h4><p>An abstraction has two sides and one follows the other (data and its views). Separate objects let you vary and reuse each side alone.</p></div>
+    <div class="card comp c-message"><h4>2. A change spreads to an unknown number</h4><p>Changing one object means others must change too, and you don't know how many.</p></div>
+    <div class="card comp c-plumbing"><h4>3. Notify without assumptions</h4><p>An object must tell others about something without assuming who they are: you want them loosely coupled.</p></div>
+  </div>
+
+  <div class="pair">
+    <div class="card"><h4 id="not-for">🚫 Not for</h4>
+      <ul>
+        <li><b>Request and reply.</b> If the caller needs an answer or a result, call a method; observers return nothing (Unreal's multicast delegates cannot even declare a return value).</li>
+        <li><b>A fixed partner.</b> If exactly one known object must react, a direct call is clearer and easier to trace.</li>
+        <li><b>Ordered workflows.</b> The order in which observers run is often unspecified (Java's deprecated <code>Observable</code>, Unreal's <code>Broadcast</code>). Don't let observer B depend on observer A having run.</li>
+        <li><b>Decoupling in time.</b> <code>notify</code> runs the observers now, on this thread. For "later" or "elsewhere" use a queue (<a href="../07-games-and-modern-cpp/07-05-event-queue.html">07-05</a>) or a message broker.</li>
+      </ul></div>
+    <div class="card"><h4>A sign you need one</h4>
+      <ul>
+        <li>A setter that ends with calls to three unrelated classes "to keep them in sync".</li>
+        <li>Polling: a view asks every frame "did anything change?".</li>
+        <li>A low-level class that has to include a UI header only to refresh a screen.</li>
+      </ul></div>
+  </div>
+
+  <h2 id="known-uses"><span class="step">② Why</span>Where it is used</h2>
+  <h3 id="uses-then">Then: the book's Known Uses (p. 337)</h3>
+  <div class="then-now">
+    <div class="card"><h4>Smalltalk MVC <span class="chip c-plumbing">UI framework</span></h4><p>The first and best-known example [KP88]: the Model class is the subject, View is the base class of observers (<a href="../01-introduction/01-02-mvc.html#observer">01-02</a>).</p></div>
+    <div class="card"><h4>A dependency mechanism in the root class <span class="chip c-plumbing">class libraries</span></h4><p>Smalltalk, ET++ [WGM88] and THINK's class library [Sym93b] place the Subject and Observer interfaces into the parent of all classes, so any object can be watched (<a href="#impl-9">issue 9</a>).</p></div>
+    <div class="card"><h4>InterViews, Andrew, Unidraw <span class="chip c-plumbing">UI toolkits</span></h4><p>InterViews [LVC89] defines explicit <code>Observer</code> and <code>Observable</code> classes; the Andrew Toolkit [P+88] calls them "view" and "data object"; Unidraw [VL90] splits editor objects into View (observer) and Subject parts.</p></div>
+  </div>
+
+  <h3 id="uses-today">Today</h3>
+  <div class="book-vs"><b>The book; today</b> Drift D-K19 and D-C10. Each claim was checked against the official documentation on 2026-12-13, except where a card says otherwise.</div>
+  <div class="then-now">
+    <div class="card"><h4>DOM <code>EventTarget</code> <span class="chip c-plumbing">browser, Node</span></h4><p><code>addEventListener(type, listener, options)</code> attaches, <code>removeEventListener</code> or an <code>AbortSignal</code> (<code>{ signal }</code>) detaches, <code>{ once: true }</code> detaches after one call.
+      MDN: adding the same listener function twice has no effect, and a listener added while an event is being dispatched is not called for that event. Widely available in browsers since July 2015; global in Node since v15.</p></div>
+    <div class="card"><h4>Node <code>EventEmitter</code> <span class="chip c-plumbing">Node</span></h4><p><code>on</code>/<code>off</code>/<code>emit</code>. Node's docs: listeners run <b>synchronously in the order they were registered</b>; the same listener added twice is called twice;
+      more than 10 listeners for one event prints a "possible EventEmitter memory leak" warning (a guard against lapsed listeners).</p></div>
+    <div class="card"><h4><code>java.beans.PropertyChangeSupport</code> <span class="chip c-plumbing">Java</span></h4><p>A ready-made observer list for a class's properties (module <code>java.desktop</code>): listeners for all properties or for one named property; it is thread-safe;
+      it fires nothing when the old and new values are equal and not null; a listener added twice is called twice.</p></div>
+    <div class="card"><h4><code>java.util.Observable</code> <span class="chip c-fail">deprecated</span></h4><p>Java's original Subject class is <code>@Deprecated(since="9")</code>, with no removal mark in the Java 25 API. Its docs give the reasons: a limited event model,
+      an unspecified notification order, and state changes that do not match notifications one for one. They point to <code>java.beans</code>, <code>java.util.concurrent</code> and the <code>Flow</code> API instead.</p></div>
+    <div class="card"><h4>Reactive streams <span class="chip c-plumbing">Java, JS</span></h4><p>Observer grown up: a stream of changes with completion, errors and <b>back-pressure</b>. Java's <code>java.util.concurrent.Flow</code> (since Java 9) has Publisher, Subscriber and Subscription,
+      and a subscriber receives items only after asking with <code>request(n)</code>. RxJS (<code>Observable.subscribe</code>) is the JavaScript library of this family <span class="muted small">(RxJS not checked against its docs today)</span>. Module 08 (<a href="../08-backend/08-09-outbox-and-reactive.html">08-09</a>) goes there.</p></div>
+    <div class="card"><h4>Unreal multicast delegates <span class="chip c-instance">Unreal</span></h4><p><code>DECLARE_MULTICAST_DELEGATE…</code> declares a delegate that many functions can bind to; <code>Broadcast()</code> calls them all. Epic's docs: multicast signatures cannot return a value,
+      <code>AddUObject</code> keeps only a <b>weak</b> reference to the object, the order of the bound functions is <b>not defined</b>, and <code>Remove</code>/<code>RemoveAll</code> unbind. Dynamic multicast delegates are the Blueprint-visible kind. Lesson <a href="../07-games-and-modern-cpp/07-09-delegates-and-signals.html">07-09</a> goes deeper.</p></div>
+    <div class="card"><h4>Signals and slots <span class="chip c-plumbing">C++</span></h4><p>The C++ standard library has no observer class. Qt's signals and slots and Boost.Signals2 give a subject a signal, observers connect slots, and a connection object can disconnect.
+      <span class="muted small">Qt and Boost not checked against their docs today.</span></p></div>
+  </div>
+
+  <h3 id="uses-today-code">Today's built-in observers, running</h3>
+  <p>The same thermostat in each language, written with what the platform gives you: Java's <code>PropertyChangeSupport</code>, JavaScript's <code>EventTarget</code>, and in C++ a small signal of our own (a list of <code>std::function</code>s and a connection handle), because the standard library has none.
+    A log listens to every property, a heater only to <code>target</code>; then the heater unsubscribes.</p>
+  <div class="code-tabs" data-example="05-07/platform-observer">
+<pre data-lang="cpp">class Thermostat {
+public:
+    Signal changed;                                // every property
+    std::map&lt;std::string, Signal&gt; changedProperty; // one property
+
+    void set(const std::string&amp; property, const std::string&amp; newValue) {
+        const std::string oldValue = values_[property];
+        values_[property] = newValue;   // state first, then the event
+        const bool same = oldValue == newValue;
+        std::cout &lt;&lt; "set " &lt;&lt; property &lt;&lt; ' ' &lt;&lt; oldValue &lt;&lt; " -&gt; " &lt;&lt; newValue &lt;&lt; (same ? ": no change, no event" : "") &lt;&lt; '\n';
+        if (same) return;
+        const PropertyChange change{property, oldValue, newValue};
+        changed.emit(change);
+        changedProperty[property].emit(change);
+    }
+
+private:
+    std::map&lt;std::string, std::string&gt; values_{{"target", "20"}, {"mode", "heat"}};
+};
+
+int main() {
+    Thermostat thermostat;
+    Signal::Connection log = thermostat.changed.connect([](const PropertyChange&amp; c) {
+        std::cout &lt;&lt; "  log: " &lt;&lt; c.property &lt;&lt; ' ' &lt;&lt; c.oldValue &lt;&lt; " -&gt; " &lt;&lt; c.newValue &lt;&lt; '\n';
+    });
+    Signal::Connection heater = thermostat.changedProperty["target"].connect([](const PropertyChange&amp; c) {
+        std::cout &lt;&lt; "  heater: target is now " &lt;&lt; c.newValue &lt;&lt; '\n';
+    });
+
+    thermostat.set("target", "22");
+    thermostat.set("mode", "eco");
+    thermostat.set("target", "22");
+    std::cout &lt;&lt; "heater unsubscribes\n";
+    heater.disconnect();
+    thermostat.set("target", "19");
+}</pre>
+<pre data-lang="java">final class Thermostat {
+    private final PropertyChangeSupport changes = new PropertyChangeSupport(this);   // the observer list, ready-made
+    private int target = 20;
+    private String mode = "heat";
+
+    void addListener(PropertyChangeListener listener) { changes.addPropertyChangeListener(listener); }
+    void addListener(String property, PropertyChangeListener listener) { changes.addPropertyChangeListener(property, listener); }
+    void removeListener(String property, PropertyChangeListener listener) { changes.removePropertyChangeListener(property, listener); }
+
+    void setTarget(int newTarget) {
+        int old = target;
+        target = newTarget;   // state first, then the event
+        report("target", old, newTarget);
+        changes.firePropertyChange("target", old, newTarget);   // fires nothing when old equals new
+    }
+
+    void setMode(String newMode) {
+        String old = mode;
+        mode = newMode;
+        report("mode", old, newMode);
+        changes.firePropertyChange("mode", old, newMode);
+    }
+
+    private static void report(String property, Object old, Object now) {
+        System.out.println("set " + property + " " + old + " -&gt; " + now + (old.equals(now) ? ": no change, no event" : ""));
+    }
+}
+
+public final class Main {
+    public static void main(String[] args) {
+        Thermostat thermostat = new Thermostat();
+        thermostat.addListener(event -&gt;   // every property
+                System.out.println("  log: " + event.getPropertyName() + " " + event.getOldValue() + " -&gt; " + event.getNewValue()));
+        PropertyChangeListener heater = event -&gt; System.out.println("  heater: target is now " + event.getNewValue());
+        thermostat.addListener("target", heater);   // one named property only
+
+        thermostat.setTarget(22);
+        thermostat.setMode("eco");
+        thermostat.setTarget(22);
+        System.out.println("heater unsubscribes");
+        thermostat.removeListener("target", heater);
+        thermostat.setTarget(19);
+    }
+}</pre>
+<pre data-lang="js">class Thermostat extends EventTarget {   // the observer list, ready-made
+  #values = { target: 20, mode: "heat" };
+
+  set(property, newValue) {
+    const oldValue = this.#values[property];
+    this.#values[property] = newValue;   // state first, then the event
+    const same = oldValue === newValue;
+    console.log(`set ${property} ${oldValue} -&gt; ${newValue}${same ? ": no change, no event" : ""}`);
+    if (same) return;   // EventTarget does not skip equal values by itself
+    this.dispatchEvent(new PropertyChangeEvent("change", property, oldValue, newValue));    // every property
+    this.dispatchEvent(new PropertyChangeEvent(property, property, oldValue, newValue));    // one property
+  }
+}
+
+const thermostat = new Thermostat();
+thermostat.addEventListener("change", (event) =&gt; console.log(`  log: ${event.property} ${event.oldValue} -&gt; ${event.newValue}`));
+const heater = new AbortController();
+thermostat.addEventListener("target", (event) =&gt; console.log(`  heater: target is now ${event.newValue}`), { signal: heater.signal });
+
+thermostat.set("target", 22);
+thermostat.set("mode", "eco");
+thermostat.set("target", 22);
+console.log("heater unsubscribes");
+heater.abort();   // removes the listener
+thermostat.set("target", 19);</pre>
+  </div>
+  <pre class="out" data-example="05-07/platform-observer">set target 20 -&gt; 22
+  log: target 20 -&gt; 22
+  heater: target is now 22
+set mode heat -&gt; eco
+  log: mode heat -&gt; eco
+set target 22 -&gt; 22: no change, no event
+heater unsubscribes
+set target 22 -&gt; 19
+  log: target 22 -&gt; 19</pre>
+  <p class="muted small">The C++ <code>Signal</code> class (above the excerpt, same file) disconnects in its connection's destructor and holds its slot list through a <code>weak_ptr</code>, so a connection that outlives the signal is harmless.
+    Java skips the equal-value event by itself; the C++ and JS subjects check it explicitly.</p>
+
+  <h2 id="consequences"><span class="step">② Why</span>What you get, and what it costs</h2>
+  <p>Subjects and observers vary <b>independently</b>: you can reuse a subject without its observers and the other way round, and add observers without touching the subject or the other observers. In detail:</p>
+  <div class="grid">
+    <div class="card comp c-concrete"><h4>✅ 1. Abstract coupling</h4><p>All a subject knows is a list of objects with the small <i>Observer</i> interface; it never learns a concrete class. So the two can live in <b>different layers</b>:
+      a low-level subject can inform a high-level observer without breaking the layering. Lumped into one object, it would either span two layers or be squeezed into one.</p></div>
+    <div class="card comp c-concrete"><h4>✅ 2. Broadcast communication</h4><p>A notification names no receiver; it goes to everyone who subscribed. The subject's only duty is to notify; observers can be added and removed at any time, and each decides whether to handle or ignore the message.</p></div>
+    <div class="card comp c-fail"><h4>🚫 3. Unexpected updates</h4><p>Observers don't know about each other, so none of them sees the real cost of a change. An innocent-looking call on the subject can set off a <b>cascade</b> of updates through observers and their own dependents.
+      Vague or badly kept dependency rules cause <b>spurious</b> updates that are hard to trace. And the simple protocol does not say <b>what</b> changed, so observers may have to work hard to find out (<a href="#impl-6">issues 6 and 7</a>).</p></div>
+  </div>
+  <h3 id="cascade">The bill of one user action</h3>
+  <p>Count it once. A subject <b>S</b> has three observers: a label, a total cell and a chart. The total is a subject too, with two observers of its own: the same chart and a report.
+    Move the slider (how many setters one user action calls), press <b>👁 See it</b>, then try the what-ifs. <span class="muted">The numbers are illustrative: they are not from one of the examples.</span></p>
+  <div id="cascade-slider" class="vp-keep"></div>
+  <div class="formula wrap" id="cascade-explain">
+    <span class="eq">updates = <span class="s-message" data-sym="notifies">notify calls</span> × ( <span class="s-concrete" data-sym="direct">S's observers</span> + <span class="s-instance" data-sym="indirect">the total's observers</span> )</span>
+  </div>
+
+  <h3 id="overuse">🚫 Over-use</h3>
+  <ul>
+    <li><b>Event spaghetti.</b> When everything observes everything, nobody can answer "what happens when I set this?" without running the program. Keep the graph small and documented.</li>
+    <li><b>Hidden control flow.</b> Business rules that run inside <code>update</code> handlers are invisible at the call site; a direct call or an explicit workflow is easier to follow.</li>
+    <li><b>Lapsed listeners.</b> Every <code>attach</code> needs a matching <code>detach</code>. In Java and JavaScript a forgotten one keeps the observer alive and updated forever.</li>
+    <li><b>Re-entrancy.</b> An observer that changes the subject from inside <code>update</code> starts a new notification while the old one is still running. Guard against it, or forbid it.</li>
+  </ul>
+
+  <!-- ═══════════════════════════════ ③ CHECK IT -->
+  <h2 id="check"><span class="step">③ Check it</span>Twelve questions</h2>
+  <p>Ten to choose, two to think through. No score. Every option explains itself after you choose.</p>
+  <div id="observer-quiz"></div>
+
+  <!-- ═══════════════════════════════ ④ DO IT -->
+  <h2 id="how-to-implement"><span class="step">④ Do it</span>How to implement it: 7 steps</h2>
+  <ol class="howto">
+    <li class="c-abstract"><b>Split the object in two</b>
+      <p>The part that changes (the subject: data, timer, health) and the parts that follow it (views, logs, sounds). The subject must not include any observer's header. (<a href="#structure">structure</a>)</p></li>
+    <li class="c-abstract"><b>Declare the Observer interface</b>
+      <p>One update method. Decide now: does it get the subject (<a href="#impl-2">issue 2</a>), the details of the change (<a href="#impl-6">issue 6</a>), an aspect (<a href="#impl-7">issue 7</a>)?</p></li>
+    <li class="c-plumbing"><b>Give the subject a list and attach/detach</b>
+      <p>A vector of non-owning pointers in C++, a list in Java, an array or <code>EventTarget</code> in JS. Decide whether a second attach of the same observer is ignored. (<a href="#impl-1">issue 1</a>)</p></li>
+    <li class="c-state"><b>Change the state first, then notify</b>
+      <p>Only notify when the subject is consistent; with subclasses, notify from a template method. (<a href="#impl-5">issue 5</a>)</p></li>
+    <li class="c-message"><b>Decide who calls notify</b>
+      <p>Every setter (simple, many updates) or the client after a batch (efficient, forgettable). (<a href="#impl-3">issue 3</a>)</p></li>
+    <li class="c-message"><b>Loop over a copy</b>
+      <p>Observers may detach themselves, or attach others, while being notified. (the lab) The copy protects the loop, not the observers: it still calls one that was detached earlier in the same round. If an observer can be destroyed by another observer, skip entries no longer on the live list (or mark them and erase after the loop).</p></li>
+    <li class="c-fail"><b>Plan both ends of every lifetime</b>
+      <p>A deleted subject tells its observers; a leaving observer detaches (RAII handle, <code>close()</code>, <code>AbortSignal</code>). (<a href="#impl-4">issue 4</a>)</p></li>
+  </ol>
+
+  <h2 id="implementation"><span class="step">④ Do it</span>Nine implementation questions</h2>
+  <p>The book lists nine issues for building the dependency mechanism (pp. 330–334).</p>
+
+  <h3 id="impl-1"><span class="issue-n">1</span>Mapping subjects to their observers</h3>
+  <p>Easiest: each subject stores references to its own observers. If there are <b>many subjects and few observers</b>, that costs memory in every subject, even in those nobody watches.
+    The alternative trades space for time: one associative look-up (a hash table) from subject to observers. A subject without observers then costs nothing, but every access to the observers is slower.
+    The change manager of <a href="#impl-8">issue 8</a> is such a table, in its own object.</p>
+  <div class="book-vs"><b>The book; today</b> JavaScript's <code>WeakMap</code> is this table with a bonus: keyed by the subject, it does not keep a subject alive that nothing else references.
+    C++ would use <code>std::unordered_map&lt;Subject*, std::vector&lt;Observer*&gt;&gt;</code> and must erase a subject's entry when it dies.</div>
+
+  <h3 id="impl-2"><span class="issue-n">2</span>Observing more than one subject</h3>
+  <p>An observer may depend on several subjects: a spreadsheet can draw on several data sources. Then <code>update</code> must say <b>which</b> subject sent the notification. The simple way: the subject passes <b>itself</b> as a parameter of <code>update</code>.
+    The book's <code>DigitalClock</code> uses it to ignore subjects other than its own (<a href="#sample-observer">sample code</a>); the area view in <a href="#impl-8">issue 8</a> observes a width and a height and is told which one it is hearing from.</p>
+
+  <h3 id="impl-3"><span class="issue-n">3</span>Who triggers the update?</h3>
+  <p>Subject and observers stay consistent only through notifications, but who actually calls <code>notify</code>? Two options:</p>
+  <div class="grid">
+    <div class="card comp c-message"><h4>a. The state-setting operations</h4><p>Each setter on the subject calls <code>notify</code> after changing the state. Clients cannot forget it. But several consecutive changes cause several consecutive updates, which may be wasteful, and observers see the in-between states.</p></div>
+    <div class="card comp c-client"><h4>b. The client, at the right time</h4><p>The client calls <code>notify</code> once, after a series of changes, so there are no needless intermediate updates. But it is one more duty for clients, and a forgotten call leaves every observer out of date.</p></div>
+  </div>
+  <p>The first half of this example runs both; the second half is issue 5.</p>
+  <div class="code-tabs" data-example="05-07/notify-timing">
+<pre data-lang="cpp">class Cart : public Subject {
+public:
+    explicit Cart(bool notifyOnEachChange) : notifyOnEachChange_(notifyOnEachChange) {}
+    int quantity() const { return quantity_; }
+    int price() const { return price_; }
+    void setQuantity(int quantity) {
+        quantity_ = quantity;
+        if (notifyOnEachChange_) notify();   // option a: the setter triggers the update
+    }
+    void setPrice(int price) {
+        price_ = price;
+        if (notifyOnEachChange_) notify();
+    }
+
+private:
+    bool notifyOnEachChange_;
+    int quantity_ = 1;
+    int price_ = 10;
+};</pre>
+<pre data-lang="java">final class Cart extends Subject {
+    private final boolean notifyOnEachChange;
+    private int quantity = 1;
+    private int price = 10;
+
+    Cart(boolean notifyOnEachChange) { this.notifyOnEachChange = notifyOnEachChange; }
+    int quantity() { return quantity; }
+    int price() { return price; }
+    void setQuantity(int quantity) {
+        this.quantity = quantity;
+        if (notifyOnEachChange) notifyObservers();   // option a: the setter triggers the update
+    }
+    void setPrice(int price) {
+        this.price = price;
+        if (notifyOnEachChange) notifyObservers();
+    }
+}</pre>
+<pre data-lang="js">class Cart extends Subject {
+  #notifyOnEachChange;
+  quantity = 1;
+  price = 10;
+  constructor(notifyOnEachChange) { super(); this.#notifyOnEachChange = notifyOnEachChange; }
+  setQuantity(quantity) {
+    this.quantity = quantity;
+    if (this.#notifyOnEachChange) this.notify();   // option a: the setter triggers the update
+  }
+  setPrice(price) {
+    this.price = price;
+    if (this.#notifyOnEachChange) this.notify();
+  }
+}</pre>
+  </div>
+  <pre class="out" data-example="05-07/notify-timing">-- issue 3a: each setter calls notify
+  view: 3 x 10 = 30
+  view: 3 x 12 = 36
+  2 updates for 2 changes; the first showed a price about to change
+-- issue 3b: the client calls notify after the batch
+  view: 3 x 12 = 36
+  1 update for 2 changes
+  forgot notify: 1 update, the view still says 36, the cart is 5 x 12
+-- issue 5: notify before the subclass is done
+  view: balance 100, points 0
+  the account now really has 10 points
+-- issue 5 fixed: a template method notifies last
+  view: balance 100, points 10</pre>
+  <p class="muted small">A middle way, used in the lab: the client opens a <b>batch</b>, makes its changes, and closes it; the subject sends one notification at the close. The client still groups the changes, but the subject decides when to notify, so it cannot be forgotten.</p>
+
+  <h3 id="impl-4"><span class="issue-n">4</span>Dangling references to deleted subjects</h3>
+  <p>When a subject is deleted, its observers must not be left holding a pointer to it. One way: as it is deleted, the subject <b>notifies its observers</b>, so they can reset their reference. Simply deleting the observers is usually not an option:
+    other objects may refer to them, or they may be observing other subjects too.</p>
+  <p>The opposite direction is just as real: an <b>observer</b> that is deleted while the subject's list still points to it. In C++ the next <code>notify</code> calls a dead object (undefined behavior; ASan reports <code>heap-use-after-free</code>).
+    In Java and JavaScript nothing crashes; instead the list keeps the observer alive, and it keeps reacting: a <b>lapsed listener</b>, a classic memory leak. The fix is the same in all three: a detach for every attach, tied to the observer's lifetime.</p>
+  <div class="code-tabs" data-example="05-07/dangling">
+<pre data-lang="cpp">class Subscription {
+public:
+    Subscription(std::weak_ptr&lt;Registry&gt; registry, SensorObserver* observer, std::string owner)
+        : registry_(std::move(registry)), observer_(observer), owner_(std::move(owner)) {}
+    Subscription(Subscription&amp;&amp; other) noexcept
+        : registry_(std::move(other.registry_)), observer_(std::exchange(other.observer_, nullptr)), owner_(std::move(other.owner_)) {}
+    Subscription(const Subscription&amp;) = delete;
+    Subscription&amp; operator=(const Subscription&amp;) = delete;
+    Subscription&amp; operator=(Subscription&amp;&amp;) = delete;
+    ~Subscription() {
+        if (observer_ == nullptr) return;   // moved from
+        if (std::shared_ptr&lt;Registry&gt; registry = registry_.lock()) {
+            std::erase(*registry, observer_);
+            std::cout &lt;&lt; "  " &lt;&lt; owner_ &lt;&lt; "'s handle unsubscribes\n";
+        } else {
+            std::cout &lt;&lt; "  " &lt;&lt; owner_ &lt;&lt; "'s handle released after the sensor: nothing to unsubscribe\n";
+        }
+    }
+
+private:
+    std::weak_ptr&lt;Registry&gt; registry_;
+    SensorObserver* observer_;
+    std::string owner_;
+};
+
+class Sensor {
+public:
+    ~Sensor() {
+        std::cout &lt;&lt; "  sensor deleted: tells " &lt;&lt; observers_-&gt;size() &lt;&lt; " observer(s)\n";
+        const Registry toTell = *observers_;   // a copy: observers may detach while we loop
+        for (SensorObserver* observer : toTell) observer-&gt;subjectDeleted(*this);
+    }
+    void attach(SensorObserver&amp; observer) { observers_-&gt;push_back(&amp;observer); }
+    void detach(SensorObserver&amp; observer) { std::erase(*observers_, &amp;observer); }
+    [[nodiscard]] Subscription subscribe(SensorObserver&amp; observer, std::string owner) {
+        attach(observer);
+        return Subscription(observers_, &amp;observer, std::move(owner));
+    }
+    int celsius() const { return celsius_; }
+    void measure(int celsius) {
+        celsius_ = celsius;
+        std::cout &lt;&lt; "  measure " &lt;&lt; celsius &lt;&lt; " C -&gt; notify " &lt;&lt; observers_-&gt;size() &lt;&lt; '\n';
+        const Registry toNotify = *observers_;
+        for (SensorObserver* observer : toNotify) observer-&gt;update(*this);
+    }
+
+private:
+    std::shared_ptr&lt;Registry&gt; observers_ = std::make_shared&lt;Registry&gt;();
+    int celsius_ = 0;
+};
+
+class Display : public SensorObserver {
+public:
+    explicit Display(Sensor&amp; sensor) : sensor_(&amp;sensor) { sensor_-&gt;attach(*this); }
+    ~Display() override {
+        if (sensor_ != nullptr) sensor_-&gt;detach(*this);
+    }
+    void update(const Sensor&amp; sensor) override { std::cout &lt;&lt; "    display: " &lt;&lt; sensor.celsius() &lt;&lt; " C\n"; }
+    void subjectDeleted(const Sensor&amp;) override {
+        sensor_ = nullptr;
+        std::cout &lt;&lt; "    display: lost its sensor, reference reset\n";
+    }
+    void draw() const {
+        if (sensor_ == nullptr) std::cout &lt;&lt; "  display draws: no sensor\n";
+        else std::cout &lt;&lt; "  display draws: " &lt;&lt; sensor_-&gt;celsius() &lt;&lt; " C\n";
+    }
+
+private:
+    Sensor* sensor_;
+};</pre>
+<pre data-lang="java">final class Sensor implements AutoCloseable {
+    private final List&lt;SensorObserver&gt; observers = new ArrayList&lt;&gt;();
+    private boolean closed = false;
+    private int celsius = 0;
+
+    /** A handle whose close() unsubscribes; after the sensor is closed there is nothing to do. */
+    final class Subscription implements AutoCloseable {
+        private final SensorObserver observer;
+        private final String owner;
+
+        private Subscription(SensorObserver observer, String owner) {
+            this.observer = observer;
+            this.owner = owner;
+        }
+
+        @Override public void close() {
+            if (closed) {
+                System.out.println("  " + owner + "'s handle released after the sensor: nothing to unsubscribe");
+            } else {
+                detach(observer);
+                System.out.println("  " + owner + "'s handle unsubscribes");
+            }
+        }
+    }
+
+    void attach(SensorObserver observer) { observers.add(observer); }
+    void detach(SensorObserver observer) { observers.remove(observer); }
+
+    Subscription subscribe(SensorObserver observer, String owner) {
+        attach(observer);
+        return new Subscription(observer, owner);
+    }
+
+    int celsius() { return celsius; }
+
+    void measure(int newCelsius) {
+        celsius = newCelsius;
+        System.out.println("  measure " + newCelsius + " C -&gt; notify " + observers.size());
+        for (SensorObserver observer : List.copyOf(observers)) observer.update(this);
+    }
+
+    @Override public void close() {
+        System.out.println("  sensor deleted: tells " + observers.size() + " observer(s)");
+        for (SensorObserver observer : List.copyOf(observers)) observer.subjectDeleted(this);
+        observers.clear();
+        closed = true;
+    }
+}
+
+/** (1) The book's fix: on subjectDeleted the display drops its reference. */
+final class Display implements SensorObserver {
+    private Sensor sensor;
+
+    Display(Sensor sensor) {
+        this.sensor = sensor;
+        sensor.attach(this);
+    }
+
+    @Override public void update(Sensor changed) { System.out.println("    display: " + changed.celsius() + " C"); }
+
+    @Override public void subjectDeleted(Sensor deleted) {
+        sensor = null;
+        System.out.println("    display: lost its sensor, reference reset");
+    }
+
+    void draw() {
+        System.out.println(sensor == null ? "  display draws: no sensor" : "  display draws: " + sensor.celsius() + " C");
+    }
+}</pre>
+<pre data-lang="js">class Sensor {
+  #observers = [];
+  #disposed = false;
+  celsius = 0;
+
+  attach(observer) { this.#observers.push(observer); }
+  detach(observer) { this.#observers = this.#observers.filter((o) =&gt; o !== observer); }
+
+  subscribe(observer, { signal, owner }) {
+    this.attach(observer);
+    signal.addEventListener("abort", () =&gt; {
+      if (this.#disposed) {
+        console.log(`  ${owner}'s handle released after the sensor: nothing to unsubscribe`);
+      } else {
+        this.detach(observer);
+        console.log(`  ${owner}'s handle unsubscribes`);
+      }
+    }, { once: true });
+  }
+
+  measure(celsius) {
+    this.celsius = celsius;
+    console.log(`  measure ${celsius} C -&gt; notify ${this.#observers.length}`);
+    for (const observer of [...this.#observers]) observer.update(this);
+  }
+
+  dispose() {
+    console.log(`  sensor deleted: tells ${this.#observers.length} observer(s)`);
+    for (const observer of [...this.#observers]) observer.subjectDeleted?.(this);
+    this.#observers = [];
+    this.#disposed = true;
+  }
+}
+
+/** (1) The book's fix: on subjectDeleted the display drops its reference. */
+class Display {
+  #sensor;
+  constructor(sensor) { this.#sensor = sensor; sensor.attach(this); }
+  update(sensor) { console.log(`    display: ${sensor.celsius} C`); }
+  subjectDeleted() {
+    this.#sensor = null;
+    console.log("    display: lost its sensor, reference reset");
+  }
+  draw() {
+    console.log(this.#sensor === null ? "  display draws: no sensor" : `  display draws: ${this.#sensor.celsius} C`);
+  }
+}</pre>
+  </div>
+  <pre class="out" data-example="05-07/dangling">-- the subject is deleted while an observer still points at it
+  measure 21 C -&gt; notify 1
+    display: 21 C
+  sensor deleted: tells 1 observer(s)
+    display: lost its sensor, reference reset
+  display draws: no sensor
+-- observers that leave first: subscription handles
+  measure 22 C -&gt; notify 2
+    ticker: 22 C
+    popup: 22 C
+  popup closes
+  popup's handle unsubscribes
+  measure 23 C -&gt; notify 1
+    ticker: 23 C
+  sensor deleted: tells 1 observer(s)
+  ticker's handle released after the sensor: nothing to unsubscribe</pre>
+  <div class="book-vs"><b>The book; today</b> Drift D-C10. In C++ the observer side is handled with <b>RAII</b>: a subscription object whose destructor detaches (here <code>Subscription</code>; Boost.Signals2 has a <code>scoped_connection</code> for this, not checked against its docs today).
+    It holds the subject's list through a <code>std::weak_ptr</code>, so it stays safe when the subject dies first. Unreal's <code>AddUObject</code> keeps only a weak reference to the bound object (Epic's docs).
+    In JavaScript, pass <code>{ signal }</code> from an <code>AbortController</code> to <code>addEventListener</code> and one <code>abort()</code> removes every listener tied to it. <code>WeakRef</code> exists, but MDN advises avoiding it where possible: unsubscribe explicitly.
+    Note the book's own <code>DigitalClock</code> destructor (<a href="#sample-observer">sample code</a>) calls <code>Detach</code> on its subject unconditionally: delete the timer first and it detaches from a dead object.</div>
+
+  <h3 id="impl-5"><span class="issue-n">5</span>Make sure the subject is self-consistent before it notifies</h3>
+  <p>Observers ask the subject for its current state while they update, so the subject must be consistent <b>before</b> <code>notify</code>. This rule is easy to break by accident when a subclass operation calls an inherited one:
+    the inherited operation notifies, and only then does the subclass update its own state ("too late!" in the book's comment). The fix: send notifications from a <b>template method</b> in the abstract subject (lesson <a href="05-10-template-method.html">05-10</a>).
+    Subclasses override a primitive operation, and <code>notify</code> is the template's last step, so it always runs after them. The book's example is a <code>Text::Cut</code> that calls the redefinable <code>ReplaceRange</code>, then <code>Notify</code>.
+    And always <b>document</b> which subject operations send notifications.</p>
+  <div class="code-tabs" data-example="05-07/notify-timing">
+<pre data-lang="cpp">class EarlyAccount : public Subject {
+public:
+    virtual void deposit(int amount) {
+        balance_ += amount;
+        notify();   // trigger notification
+    }
+    int balance() const { return balance_; }
+    virtual int points() const { return 0; }
+
+private:
+    int balance_ = 0;
+};
+
+class EarlyRewardsAccount : public EarlyAccount {
+public:
+    void deposit(int amount) override {
+        EarlyAccount::deposit(amount);   // observers are told now ...
+        points_ += amount / 10;          // ... and the points change after (too late!)
+    }
+    int points() const override { return points_; }
+
+private:
+    int points_ = 0;
+};
+
+class Account : public Subject {
+public:
+    void deposit(int amount) {
+        applyDeposit(amount);   // primitive operation: subclasses redefine it
+        notify();               // always the last step
+    }
+    int balance() const { return balance_; }
+    virtual int points() const { return 0; }
+    virtual ~Account() = default;
+
+protected:
+    virtual void applyDeposit(int amount) { balance_ += amount; }
+
+private:
+    int balance_ = 0;
+};
+
+class RewardsAccount : public Account {
+public:
+    int points() const override { return points_; }
+
+protected:
+    void applyDeposit(int amount) override {
+        Account::applyDeposit(amount);
+        points_ += amount / 10;
+    }
+
+private:
+    int points_ = 0;
+};</pre>
+<pre data-lang="java">class EarlyAccount extends Subject {
+    private int balance = 0;
+    void deposit(int amount) {
+        balance += amount;
+        notifyObservers();   // trigger notification
+    }
+    int balance() { return balance; }
+    int points() { return 0; }
+}
+
+final class EarlyRewardsAccount extends EarlyAccount {
+    private int points = 0;
+    @Override void deposit(int amount) {
+        super.deposit(amount);   // observers are told now ...
+        points += amount / 10;   // ... and the points change after (too late!)
+    }
+    @Override int points() { return points; }
+}
+
+class Account extends Subject {
+    private int balance = 0;
+    final void deposit(int amount) {
+        applyDeposit(amount);   // primitive operation: subclasses redefine it
+        notifyObservers();      // always the last step
+    }
+    protected void applyDeposit(int amount) { balance += amount; }
+    int balance() { return balance; }
+    int points() { return 0; }
+}
+
+final class RewardsAccount extends Account {
+    private int points = 0;
+    @Override protected void applyDeposit(int amount) {
+        super.applyDeposit(amount);
+        points += amount / 10;
+    }
+    @Override int points() { return points; }
+}</pre>
+<pre data-lang="js">class EarlyAccount extends Subject {
+  balance = 0;
+  get points() { return 0; }
+  deposit(amount) {
+    this.balance += amount;
+    this.notify();   // trigger notification
+  }
+}
+
+class EarlyRewardsAccount extends EarlyAccount {
+  #points = 0;
+  get points() { return this.#points; }
+  deposit(amount) {
+    super.deposit(amount);          // observers are told now ...
+    this.#points += Math.trunc(amount / 10);   // ... and the points change after (too late!)
+  }
+}
+
+class Account extends Subject {
+  balance = 0;
+  get points() { return 0; }
+  deposit(amount) {
+    this.applyDeposit(amount);   // primitive operation: subclasses redefine it
+    this.notify();               // always the last step
+  }
+  applyDeposit(amount) { this.balance += amount; }
+}
+
+class RewardsAccount extends Account {
+  #points = 0;
+  get points() { return this.#points; }
+  applyDeposit(amount) {
+    super.applyDeposit(amount);
+    this.#points += Math.trunc(amount / 10);
+  }
+}</pre>
+  </div>
+  <p class="muted small">The output is above (issue 3): "view: balance 100, points 0" is the observer reading a half-finished subject; the template-method version prints 10 points.
+    C++ makes <code>deposit</code> non-virtual and Java makes it <code>final</code>, so no subclass can skip the last step; JavaScript cannot forbid the override.</p>
+  <div class="book-vs"><b>The book; here</b> Book slip S29 (p. 331): the sentence before the example says the notification is "trigged"; it means "triggered".</div>
+
+  <h3 id="impl-6"><span class="issue-n">6</span>Avoiding observer-specific update protocols: push and pull</h3>
+  <p>Often the subject sends extra information about the change as an argument of <code>update</code>, and the amount can vary a lot. At one end, the <b>push model</b>: the subject sends detailed information, whether the observers want it or not.
+    At the other end, the <b>pull model</b>: the subject sends only the bare notification, and observers ask for details afterwards.</p>
+  <div class="grid">
+    <div class="card comp c-state"><h4>Push</h4><p>Assumes the subject knows something about what its observers need. Observers may become <b>less reusable</b>: the subject's assumptions about them won't always hold.</p></div>
+    <div class="card comp c-message"><h4>Pull</h4><p>Stresses the subject's ignorance of its observers. It can be <b>inefficient</b>: observers must work out what changed without the subject's help.</p></div>
+  </div>
+
+  <h3 id="impl-7"><span class="issue-n">7</span>Specifying modifications of interest explicitly</h3>
+  <p>Updates get cheaper if observers can register for <b>specific events</b> only; the subject then informs only the observers interested in the event that happened. The book's way: <b>aspects</b>.
+    An observer attaches with <code>Attach(Observer*, Aspect&amp; interest)</code>, and at notification time the subject passes the changed aspect to <code>Update(Subject*, Aspect&amp; interest)</code>.
+    In this example a ticker pulls, a log uses what is pushed, and a volume alarm registered for the <code>volume</code> aspect only:</p>
+  <div class="code-tabs" data-example="05-07/push-pull">
+<pre data-lang="cpp">class Stock {
+public:
+    Stock(std::string symbol, int price, int volume) : symbol_(std::move(symbol)), price_(price), volume_(volume) {}
+
+    // Issue 7: register for one aspect only (Aspect::Any = everything).
+    void attach(StockObserver&amp; observer, Aspect interest) { registrations_.push_back({&amp;observer, interest}); }
+
+    const std::string&amp; symbol() const { return symbol_; }
+    int price() const { return price_; }
+    int volume() const { return volume_; }
+
+    void setPrice(int price) { change(Aspect::Price, price_, price); }
+    void setVolume(int volume) { change(Aspect::Volume, volume_, volume); }
+
+class Ticker : public StockObserver {
+public:
+    void update(const Stock&amp; stock, const Change&amp;) override {
+        std::cout &lt;&lt; "  ticker (pull) reads: " &lt;&lt; stock.symbol() &lt;&lt; " price " &lt;&lt; stock.price() &lt;&lt; ", volume " &lt;&lt; stock.volume() &lt;&lt; '\n';
+    }
+};
+
+// Push: uses only what was sent. It never calls the subject back.
+class TradeLog : public StockObserver {
+public:
+    void update(const Stock&amp;, const Change&amp; change) override {
+        std::cout &lt;&lt; "  log (push) got: " &lt;&lt; name(change.aspect) &lt;&lt; ' ' &lt;&lt; change.oldValue &lt;&lt; " -&gt; " &lt;&lt; change.newValue &lt;&lt; '\n';
+    }
+};
+
+// Aspect: registered for volume only, so price changes never reach it.
+class VolumeAlarm : public StockObserver {
+public:
+    void update(const Stock&amp;, const Change&amp; change) override {
+        std::cout &lt;&lt; "  volume alarm: " &lt;&lt; change.newValue &lt;&lt; (change.newValue &gt; 800 ? " (over 800!)" : " (fine)") &lt;&lt; '\n';
+    }
+};</pre>
+<pre data-lang="java">final class Ticker implements StockObserver {
+    @Override public void update(Stock stock, Change change) {
+        System.out.println("  ticker (pull) reads: " + stock.symbol() + " price " + stock.price() + ", volume " + stock.volume());
+    }
+}
+
+/** Push: uses only what was sent. It never calls the subject back. */
+final class TradeLog implements StockObserver {
+    @Override public void update(Stock stock, Change change) {
+        System.out.println("  log (push) got: " + change.aspect().label() + " " + change.oldValue() + " -&gt; " + change.newValue());
+    }
+}
+
+/** Aspect: registered for volume only, so price changes never reach it. */
+final class VolumeAlarm implements StockObserver {
+    @Override public void update(Stock stock, Change change) {
+        System.out.println("  volume alarm: " + change.newValue() + (change.newValue() &gt; 800 ? " (over 800!)" : " (fine)"));
+    }
+}</pre>
+<pre data-lang="js">const ticker = {
+  update(stock) { console.log(`  ticker (pull) reads: ${stock.symbol} price ${stock.price}, volume ${stock.volume}`); },
+};
+
+/** Push: uses only what was sent. It never calls the subject back. */
+const tradeLog = {
+  update(_stock, change) { console.log(`  log (push) got: ${change.aspect} ${change.oldValue} -&gt; ${change.newValue}`); },
+};
+
+/** Aspect: registered for volume only, so price changes never reach it. */
+const volumeAlarm = {
+  update(_stock, change) { console.log(`  volume alarm: ${change.newValue}${change.newValue &gt; 800 ? " (over 800!)" : " (fine)"}`); },
+};</pre>
+  </div>
+  <pre class="out" data-example="05-07/push-pull">set price 100 -&gt; 101: notify 2 of 3 observers
+  ticker (pull) reads: ACME price 101, volume 500
+  log (push) got: price 100 -&gt; 101
+set volume 500 -&gt; 900: notify 3 of 3 observers
+  ticker (pull) reads: ACME price 101, volume 900
+  log (push) got: volume 500 -&gt; 900
+  volume alarm: 900 (over 800!)
+set price 101 -&gt; 99: notify 2 of 3 observers
+  ticker (pull) reads: ACME price 99, volume 900
+  log (push) got: price 101 -&gt; 99</pre>
+  <div class="book-vs"><b>The book; today</b> Aspects are what today's APIs call <b>event types</b> or <b>named properties</b>: <code>addEventListener("click", …)</code>, <code>addPropertyChangeListener("target", …)</code> (see <a href="#uses-today-code">the thermostat</a>).
+    And most of them push: a DOM <code>Event</code> or a <code>PropertyChangeEvent</code> carries the details, often old and new values, and still lets the listener pull from <code>event.target</code> or <code>getSource()</code>.</div>
+
+  <h3 id="impl-8"><span class="issue-n">8</span>Encapsulating complex update semantics: the ChangeManager</h3>
+  <p>When the dependencies between subjects and observers get complicated, a separate object may have to maintain them: the book calls it a <b>ChangeManager</b>. Its job is to keep the work of updating observers small.
+    For example, if one operation changes several interdependent subjects, observers should be notified only <b>after all</b> of them have changed, and not once per subject. A ChangeManager has three duties:</p>
+  <ol>
+    <li>it maps each subject to its observers and offers an interface to maintain that mapping, so subjects and observers no longer keep references to each other;</li>
+    <li>it defines one particular <b>update strategy</b>;</li>
+    <li>it updates all dependent observers when a subject asks it to.</li>
+  </ol>
+  <div id="change-manager-diagram"></div>
+  <ol class="cd-roles" data-for="change-manager">
+    <li><b>Subject</b> keeps no observer list of its own: <code>attach</code> registers the pair with the manager, <code>notify</code> asks the manager to update.</li>
+    <li><b>ChangeManager</b> holds the subject-to-observer mapping and one update strategy. It stands between subjects and observers: a mediator.</li>
+    <li><b>SimpleChangeManager</b> updates every observer of every changed subject.</li>
+    <li><b>DAGChangeManager</b> marks the observers that need an update, then updates each marked one once.</li>
+    <li><b>Observer</b> is unchanged; <code>update</code> names the subject that changed.</li>
+  </ol>
+  <p>The book shows two strategies. <code>SimpleChangeManager</code> is naive: it always updates all observers of each subject. <code>DAGChangeManager</code> handles <b>directed acyclic graphs</b> of dependencies, and is better when an observer watches more than one subject:
+    a change to two of them would otherwise cause redundant updates, and the DAG version makes sure the observer gets just one. When duplicate updates don't matter, the simple one is fine.
+    Below, one operation changes a width and a height; an area view observes both, a label only the width.</p>
+  <div class="code-tabs" data-example="05-07/change-manager">
+<pre data-lang="cpp">class ChangeManager {
+public:
+    virtual ~ChangeManager() = default;
+    void registerObserver(Subject&amp; subject, Observer&amp; observer) {
+        auto entry = std::find_if(mapping_.begin(), mapping_.end(), [&amp;](const auto&amp; e) { return e.first == &amp;subject; });
+        if (entry == mapping_.end()) mapping_.push_back({&amp;subject, {&amp;observer}});
+        else entry-&gt;second.push_back(&amp;observer);
+    }
+    virtual void notify() = 0;
+
+protected:
+    std::vector&lt;std::pair&lt;Subject*, std::vector&lt;Observer*&gt;&gt;&gt; mapping_;
+};
+
+// Naive: every observer of every subject, so an observer of two subjects is updated twice.
+class SimpleChangeManager : public ChangeManager {
+public:
+    void notify() override {
+        for (auto&amp; [subject, observers] : mapping_)
+            for (Observer* observer : observers) observer-&gt;update(*subject);
+    }
+};
+
+// Treats the dependencies as a graph: mark every observer that needs an update, then update each one once.
+class DAGChangeManager : public ChangeManager {
+public:
+    void notify() override {
+        std::vector&lt;std::pair&lt;Observer*, Subject*&gt;&gt; marked;
+        for (auto&amp; [subject, observers] : mapping_)
+            for (Observer* observer : observers)
+                if (std::none_of(marked.begin(), marked.end(), [&amp;](const auto&amp; m) { return m.first == observer; }))
+                    marked.push_back({observer, subject});
+        for (auto&amp; [observer, subject] : marked) observer-&gt;update(*subject);
+    }
+};</pre>
+<pre data-lang="java">abstract class ChangeManager {
+    protected final Map&lt;Subject, List&lt;Observer&gt;&gt; mapping = new LinkedHashMap&lt;&gt;();
+
+    void register(Subject subject, Observer observer) {
+        mapping.computeIfAbsent(subject, s -&gt; new ArrayList&lt;&gt;()).add(observer);
+    }
+
+    abstract void notifyObservers();
+}
+
+/** Naive: every observer of every subject, so an observer of two subjects is updated twice. */
+final class SimpleChangeManager extends ChangeManager {
+    @Override void notifyObservers() {
+        mapping.forEach((subject, observers) -&gt; observers.forEach(observer -&gt; observer.update(subject)));
+    }
+}
+
+/** Treats the dependencies as a graph: mark every observer that needs an update, then update each one once. */
+final class DAGChangeManager extends ChangeManager {
+    @Override void notifyObservers() {
+        Map&lt;Observer, Subject&gt; marked = new LinkedHashMap&lt;&gt;();
+        mapping.forEach((subject, observers) -&gt; observers.forEach(observer -&gt; marked.putIfAbsent(observer, subject)));
+        marked.forEach(Observer::update);
+    }
+}</pre>
+<pre data-lang="js">class ChangeManager {
+  mapping = new Map();   // subject -&gt; observers, in registration order
+  register(subject, observer) {
+    if (!this.mapping.has(subject)) this.mapping.set(subject, []);
+    this.mapping.get(subject).push(observer);
+  }
+}
+
+/** Naive: every observer of every subject, so an observer of two subjects is updated twice. */
+class SimpleChangeManager extends ChangeManager {
+  notify() {
+    for (const [subject, observers] of this.mapping) for (const observer of observers) observer.update(subject);
+  }
+}
+
+/** Treats the dependencies as a graph: mark every observer that needs an update, then update each one once. */
+class DAGChangeManager extends ChangeManager {
+  notify() {
+    const marked = new Map();   // observer -&gt; the first subject that marked it
+    for (const [subject, observers] of this.mapping) {
+      for (const observer of observers) if (!marked.has(observer)) marked.set(observer, subject);
+    }
+    for (const [observer, subject] of marked) observer.update(subject);
+  }
+}</pre>
+  </div>
+  <pre class="out" data-example="05-07/change-manager">-- SimpleChangeManager: every observer of every subject
+  area view (from width): 4 x 3 = 12
+  width label (from width): width 4
+  area view (from height): 4 x 3 = 12
+  3 updates
+-- DAGChangeManager: each observer once
+  area view (from width): 4 x 3 = 12
+  width label (from width): width 4
+  2 updates</pre>
+  <p>A ChangeManager is an instance of the <b>Mediator</b> pattern (lesson <a href="05-05-mediator.html">05-05</a>): it stands between subjects and observers and holds how they interact. There is usually only one, known to everybody, so the
+    <b>Singleton</b> pattern (<a href="../03-creational/03-05-singleton.html">03-05</a>) fits it. The example passes the manager in instead, so one program can run both strategies.</p>
+
+  <h3 id="impl-9"><span class="issue-n">9</span>Combining the Subject and Observer classes</h3>
+  <p>Libraries written in languages without multiple inheritance, like Smalltalk, usually don't define separate Subject and Observer classes: they put both interfaces in one class, so an object can be both a subject and an observer without inheriting from two classes.
+    Smalltalk defines them in the root class <code>Object</code>, so every object has them.</p>
+  <div class="book-vs"><b>The book; today</b> C++ has multiple inheritance (the book's <code>DigitalClock</code> inherits from <code>Widget</code> and <code>Observer</code>). Java and JavaScript have single class inheritance, but the problem is gone anyway:
+    Java implements any number of interfaces, and JavaScript needs no declared interface at all. <code>EventTarget</code> is Smalltalk's idea today: in the browser, nodes and windows are event targets, so they can be observed and can observe.</div>
+
+  <h2 id="sample-code"><span class="step">④ Do it</span>Sample code: a clock timer and two clocks</h2>
+  <p>The book's sample (pp. 334–336): an abstract <code>Observer</code> and <code>Subject</code>, a <code>ClockTimer</code> subject that ticks every second, and two clock widgets that observe it.</p>
+  <div class="book-vs"><b>The book; here</b> The "C++98, as in the book" tab is <b>this course's code</b> in the book's style with the book's names. <b>Ours, not the book's:</b> the small <code>List</code>/<code>ListIterator</code> (the book's foundation classes, Appendix C), the <code>Widget</code> class,
+    the bodies of <code>ClockTimer</code>, the time format and both <code>Draw</code> bodies, <code>AnalogClock</code>'s destructor, and <code>main</code>'s ticks and deletes. The book's <code>Subject</code> holds its list through a pointer but never shows where it is created or deleted; ours does both.
+    The modern tabs use a <code>std::vector</code>, references and destructors; Java and JavaScript detach in <code>close()</code>.</div>
+
+  <h4 id="sample-abstract">1. The abstract classes: <code>Observer</code> and <code>Subject</code></h4>
+  <p><code>Observer</code> has a virtual destructor, a pure <code>Update(Subject* theChangedSubject)</code> and a protected constructor. Passing the changed subject lets one observer watch several (issue 2).
+    <code>Subject</code> offers <code>Attach</code>, <code>Detach</code> and <code>Notify</code> over a private list of observers; <code>Notify</code> walks the list with a list iterator and calls <code>Update(this)</code> on each.</p>
+  <div class="code-tabs" data-example="05-07/clock-timer">
+<pre data-lang="cpp">class Observer {
+public:
+    virtual ~Observer() = default;
+    virtual void update(Subject&amp; changedSubject) = 0;
+
+protected:
+    Observer() = default;
+};
+
+// Subject: keeps the list and notifies everyone on it. It never learns a concrete observer class.
+class Subject {
+public:
+    virtual ~Subject() = default;
+    void attach(Observer&amp; observer) { observers_.push_back(&amp;observer); }
+    void detach(Observer&amp; observer) { std::erase(observers_, &amp;observer); }
+    void notify() {
+        for (Observer* observer : observers_) observer-&gt;update(*this);
+    }
+    std::size_t observerCount() const { return observers_.size(); }
+
+protected:
+    Subject() = default;
+
+private:
+    std::vector&lt;Observer*&gt; observers_;   // not owned
+};</pre>
+<pre data-lang="java">interface Observer {
+    void update(Subject changedSubject);
+}
+
+/** Subject: keeps the list and notifies everyone on it. It never learns a concrete observer class. */
+abstract class Subject {
+    private final List&lt;Observer&gt; observers = new ArrayList&lt;&gt;();
+
+    void attach(Observer observer) { observers.add(observer); }
+    void detach(Observer observer) { observers.remove(observer); }
+    void notifyObservers() {
+        for (Observer observer : observers) observer.update(this);
+    }
+    int observerCount() { return observers.size(); }
+}</pre>
+<pre data-lang="js">class Subject {
+  #observers = [];
+  attach(observer) { this.#observers.push(observer); }
+  detach(observer) { this.#observers = this.#observers.filter((o) =&gt; o !== observer); }
+  notify() {
+    for (const observer of this.#observers) observer.update(this);
+  }
+  get observerCount() { return this.#observers.length; }
+}</pre>
+<pre data-lang="book-cpp" data-label="C++98, as in the book (pp. 334–335)">class Observer {
+public:
+    virtual ~Observer();
+    virtual void Update(Subject* theChangedSubject) = 0;
+protected:
+    Observer();
+};
+
+Observer::Observer() {}
+Observer::~Observer() {}
+
+class Subject {
+public:
+    virtual ~Subject();
+    virtual void Attach(Observer*);
+    virtual void Detach(Observer*);
+    virtual void Notify();
+protected:
+    Subject();
+private:
+    List&lt;Observer*&gt;* _observers;
+};
+
+Subject::Subject() { _observers = new List&lt;Observer*&gt;; }
+Subject::~Subject() { delete _observers; }
+
+void Subject::Attach(Observer* o) { _observers-&gt;Append(o); }
+void Subject::Detach(Observer* o) { _observers-&gt;Remove(o); }
+
+void Subject::Notify() {
+    ListIterator&lt;Observer*&gt; i(_observers);
+    for (i.First(); !i.IsDone(); i.Next()) {
+        i.CurrentItem()-&gt;Update(this);
+    }
+}</pre>
+  </div>
+
+  <h4 id="sample-timer">2. The ConcreteSubject: <code>ClockTimer</code></h4>
+  <p><code>ClockTimer</code> stores and maintains the time of day and offers <code>GetHour</code>, <code>GetMinute</code> and <code>GetSecond</code>. An internal timer calls <code>Tick</code> at regular intervals; <code>Tick</code> updates the time-keeping state, then calls <code>Notify</code> (issue 5's order).</p>
+  <div class="code-tabs" data-example="05-07/clock-timer">
+<pre data-lang="cpp">class ClockTimer : public Subject {
+public:
+    ClockTimer(int hour, int minute, int second) : seconds_(hour * 3600 + minute * 60 + second) {}
+    int hour() const { return seconds_ / 3600 % 24; }
+    int minute() const { return seconds_ / 60 % 60; }
+    int second() const { return seconds_ % 60; }
+    void tick() {
+        ++seconds_;   // update the internal time-keeping state ...
+        std::cout &lt;&lt; "tick -&gt; " &lt;&lt; twoDigits(hour()) &lt;&lt; ':' &lt;&lt; twoDigits(minute()) &lt;&lt; ':' &lt;&lt; twoDigits(second())
+                  &lt;&lt; " (notify " &lt;&lt; observerCount() &lt;&lt; ")\n";
+        notify();     // ... and only then tell the observers
+    }
+    static std::string twoDigits(int n) { return (n &lt; 10 ? "0" : "") + std::to_string(n); }
+
+private:
+    int seconds_;
+};</pre>
+<pre data-lang="java">final class ClockTimer extends Subject {
+    private int seconds;
+
+    ClockTimer(int hour, int minute, int second) { seconds = hour * 3600 + minute * 60 + second; }
+    int hour() { return seconds / 3600 % 24; }
+    int minute() { return seconds / 60 % 60; }
+    int second() { return seconds % 60; }
+    void tick() {
+        seconds++;   // update the internal time-keeping state ...
+        System.out.printf("tick -&gt; %02d:%02d:%02d (notify %d)%n", hour(), minute(), second(), observerCount());
+        notifyObservers();   // ... and only then tell the observers
+    }
+}</pre>
+<pre data-lang="js">class ClockTimer extends Subject {
+  #seconds;
+  constructor(hour, minute, second) { super(); this.#seconds = hour * 3600 + minute * 60 + second; }
+  get hour() { return Math.trunc(this.#seconds / 3600) % 24; }
+  get minute() { return Math.trunc(this.#seconds / 60) % 60; }
+  get second() { return this.#seconds % 60; }
+  tick() {
+    this.#seconds++;   // update the internal time-keeping state ...
+    console.log(`tick -&gt; ${twoDigits(this.hour)}:${twoDigits(this.minute)}:${twoDigits(this.second)} (notify ${this.observerCount})`);
+    this.notify();     // ... and only then tell the observers
+  }
+}</pre>
+<pre data-lang="book-cpp" data-label="C++98, as in the book (p. 335)">class ClockTimer : public Subject {
+public:
+    ClockTimer();
+    virtual int GetHour();
+    virtual int GetMinute();
+    virtual int GetSecond();
+    void Tick();
+private:
+    int _seconds;
+};
+
+ClockTimer::ClockTimer() : _seconds(9 * 3600 + 59 * 60 + 58) {}
+int ClockTimer::GetHour() { return _seconds / 3600 % 24; }
+int ClockTimer::GetMinute() { return _seconds / 60 % 60; }
+int ClockTimer::GetSecond() { return _seconds % 60; }
+
+void ClockTimer::Tick() {
+    // update internal time-keeping state
+    ++_seconds;
+    printf("tick -&gt; %02d:%02d:%02d\n", GetHour(), GetMinute(), GetSecond());
+    Notify();
+}</pre>
+  </div>
+
+  <h4 id="sample-observer">3. The ConcreteObservers: <code>DigitalClock</code> and <code>AnalogClock</code></h4>
+  <p><code>DigitalClock</code> gets its drawing from the toolkit's <code>Widget</code> and mixes in the Observer interface by also inheriting from <code>Observer</code>. Its constructor stores the timer and attaches; its destructor detaches.
+    <code>Update</code> first checks that the notifying subject is its own, then calls <code>Draw</code>, which pulls the hour and minute from the timer. <code>AnalogClock</code> is defined the same way.</p>
+  <div class="code-tabs" data-example="05-07/clock-timer">
+<pre data-lang="cpp">class DigitalClock : public Widget, public Observer {
+public:
+    explicit DigitalClock(ClockTimer&amp; subject) : subject_(subject) { subject_.attach(*this); }
+    ~DigitalClock() override { subject_.detach(*this); }
+    void update(Subject&amp; changedSubject) override {
+        if (&amp;changedSubject == &amp;subject_) draw();   // ignore subjects this clock does not show
+    }
+    void draw() override {
+        std::cout &lt;&lt; "  digital clock: " &lt;&lt; ClockTimer::twoDigits(subject_.hour()) &lt;&lt; ':'
+                  &lt;&lt; ClockTimer::twoDigits(subject_.minute()) &lt;&lt; ':' &lt;&lt; ClockTimer::twoDigits(subject_.second()) &lt;&lt; '\n';
+    }
+
+private:
+    ClockTimer&amp; subject_;
+};</pre>
+<pre data-lang="java">final class DigitalClock implements Widget, Observer, AutoCloseable {
+    private final ClockTimer subject;
+
+    DigitalClock(ClockTimer subject) {
+        this.subject = subject;
+        subject.attach(this);
+    }
+
+    @Override public void close() { subject.detach(this); }
+
+    @Override public void update(Subject changedSubject) {
+        if (changedSubject == subject) draw();   // ignore subjects this clock does not show
+    }
+
+    @Override public void draw() {
+        System.out.printf("  digital clock: %02d:%02d:%02d%n", subject.hour(), subject.minute(), subject.second());
+    }
+}</pre>
+<pre data-lang="js">class DigitalClock {
+  #subject;
+  constructor(subject) { this.#subject = subject; subject.attach(this); }
+  close() { this.#subject.detach(this); }
+  update(changedSubject) {
+    if (changedSubject === this.#subject) this.draw();   // ignore subjects this clock does not show
+  }
+  draw() {
+    const s = this.#subject;
+    console.log(`  digital clock: ${twoDigits(s.hour)}:${twoDigits(s.minute)}:${twoDigits(s.second)}`);
+  }
+}</pre>
+<pre data-lang="book-cpp" data-label="C++98, as in the book (pp. 335–336)">class DigitalClock : public Widget, public Observer {
+public:
+    DigitalClock(ClockTimer*);
+    virtual ~DigitalClock();
+    virtual void Update(Subject*);
+        // overrides Observer operation
+    virtual void Draw();
+        // overrides Widget operation;
+        // defines how to draw the digital clock
+private:
+    ClockTimer* _subject;
+};
+
+DigitalClock::DigitalClock(ClockTimer* s) {
+    _subject = s;
+    _subject-&gt;Attach(this);
+}
+
+DigitalClock::~DigitalClock() {   // the CD text prints "DigitalClock:: DigitalClock ()": the ~ is lost
+    _subject-&gt;Detach(this);
+}
+
+void DigitalClock::Update(Subject* theChangedSubject) {
+    if (theChangedSubject == _subject) {
+        Draw();
+    }
+}
+
+void DigitalClock::Draw() {
+    // get the new values from the subject
+    int hour = _subject-&gt;GetHour();
+    int minute = _subject-&gt;GetMinute();
+    int second = _subject-&gt;GetSecond();
+    // draw the digital clock
+    printf("  digital clock: %02d:%02d:%02d\n", hour, minute, second);
+}</pre>
+  </div>
+  <div class="book-vs"><b>The book; here</b> Book slip S49 (p. 336): the destructor is printed <code>DigitalClock:: DigitalClock ()</code>; the electronic edition has no <code>~</code> there (its page image shows the same), so as it stands it reads like a second constructor. The tab has <code>DigitalClock::~DigitalClock ()</code>.</div>
+
+  <h4 id="sample-client">4. The client</h4>
+  <p>The book creates one timer and two clocks with three <code>new</code>s; from then on, every tick updates and redraws both clocks. Our programs then close the digital clock and tick once more.</p>
+  <div class="code-tabs" data-example="05-07/clock-timer">
+<pre data-lang="cpp">int main() {
+    ClockTimer timer(9, 59, 58);
+    AnalogClock analogClock(timer);
+    {
+        DigitalClock digitalClock(timer);
+        std::cout &lt;&lt; "two clocks show one timer\n";
+        timer.tick();
+        timer.tick();
+        std::cout &lt;&lt; "the digital clock is closed and detaches itself\n";
+    }
+    timer.tick();
+}</pre>
+<pre data-lang="java">public final class Main {
+    public static void main(String[] args) {
+        ClockTimer timer = new ClockTimer(9, 59, 58);
+        AnalogClock analogClock = new AnalogClock(timer);
+        DigitalClock digitalClock = new DigitalClock(timer);
+        try {
+            System.out.println("two clocks show one timer");
+            timer.tick();
+            timer.tick();
+            System.out.println("the digital clock is closed and detaches itself");
+        } finally {
+            digitalClock.close();
+        }
+        timer.tick();
+        analogClock.close();
+    }
+}</pre>
+<pre data-lang="js">const timer = new ClockTimer(9, 59, 58);
+const analogClock = new AnalogClock(timer);
+const digitalClock = new DigitalClock(timer);
+try {
+  console.log("two clocks show one timer");
+  timer.tick();
+  timer.tick();
+  console.log("the digital clock is closed and detaches itself");
+} finally {
+  digitalClock.close();
+}
+timer.tick();
+analogClock.close();</pre>
+<pre data-lang="book-cpp" data-label="C++98, as in the book (p. 336)">int main() {
+    ClockTimer* timer = new ClockTimer;
+    AnalogClock* analogClock = new AnalogClock(timer);
+    DigitalClock* digitalClock = new DigitalClock(timer);
+
+    timer-&gt;Tick();
+    timer-&gt;Tick();
+    delete digitalClock;   // detaches itself
+    timer-&gt;Tick();
+
+    delete analogClock;    // observers first: deleting the timer first would leave them dangling (issue 4)
+    delete timer;
+    return 0;
+}</pre>
+  </div>
+  <pre class="out" data-example="05-07/clock-timer">two clocks show one timer
+tick -&gt; 09:59:59 (notify 2)
+  analog clock: hour hand 299 deg, minute hand 354 deg, second hand 354 deg
+  digital clock: 09:59:59
+tick -&gt; 10:00:00 (notify 2)
+  analog clock: hour hand 300 deg, minute hand 0 deg, second hand 0 deg
+  digital clock: 10:00:00
+the digital clock is closed and detaches itself
+tick -&gt; 10:00:01 (notify 1)
+  analog clock: hour hand 300 deg, minute hand 0 deg, second hand 6 deg</pre>
+  <p class="muted small">The C++98 tab prints the same clock lines without the "(notify n)" counts and the two narration lines. It deletes the clocks before the timer: in the other order, the clocks' destructors would call <code>Detach</code> on a deleted timer (issue 4).</p>
+
+  <h2 id="across-languages"><span class="step">④ Do it</span>🔀 Across languages</h2>
+  <div class="table-scroll">
+    <table class="fields plain stack" style="min-width: 760px">
+      <tr><th>Question</th><th>C++20</th><th>Java 21+</th><th>JavaScript</th></tr>
+      <tr><td>The Observer interface</td><td>abstract class with a pure virtual <code>update</code></td><td>an <code>interface</code>; a lambda when it has one method</td><td>none needed: any object with <code>update</code>, or a plain function</td></tr>
+      <tr><td>Built-in subject</td><td><b>none</b> in the standard library (Qt, Boost.Signals2, Unreal delegates outside it)</td><td><code>PropertyChangeSupport</code>; <code>Observable</code> deprecated since 9; <code>Flow</code> for streams</td><td><code>EventTarget</code> (browser and Node), Node <code>EventEmitter</code></td></tr>
+      <tr><td>The observer list holds</td><td>non-owning pointers; a deleted observer left on it is undefined behavior</td><td>strong references: a forgotten observer is kept alive (lapsed listener)</td><td>strong references (same); <code>WeakRef</code> exists, MDN advises against relying on it</td></tr>
+      <tr><td>Detach tied to a lifetime</td><td>destructor / RAII connection object; <code>weak_ptr</code> to survive the subject</td><td><code>close()</code> with try-with-resources or <code>finally</code></td><td><code>{ signal }</code> + <code>AbortController.abort()</code>, <code>{ once: true }</code></td></tr>
+      <tr><td>Same observer attached twice</td><td>your choice (the lab ignores it)</td><td><code>PropertyChangeSupport</code>: called twice</td><td><code>addEventListener</code>: ignored · <code>EventEmitter.on</code>: called twice</td></tr>
+      <tr><td>Notification order</td><td>your list's order; Unreal <code>Broadcast</code>: not defined</td><td><code>Observable</code>: documented as unspecified</td><td><code>EventEmitter</code>: registration order</td></tr>
+      <tr><td>Subject + Observer in one class (issue 9)</td><td>multiple inheritance</td><td>implement both interfaces</td><td>nothing to declare</td></tr>
+    </table>
+  </div>
+  <div class="callout">
+    <strong>Heading to Unreal C++?</strong>
+    Expect multicast delegates (<code>DECLARE_MULTICAST_DELEGATE</code>, <code>AddUObject</code>, <code>Broadcast</code>, <code>RemoveAll</code>) and their dynamic, Blueprint-visible cousins wherever the book would write a Subject. The book's questions stay:
+    what does each observer need to know (push or pull), when does the subject notify, and who unbinds when an actor is destroyed. <span class="chip c-instance">Unreal</span> <span class="muted small">Lesson <a href="../07-games-and-modern-cpp/07-09-delegates-and-signals.html">07-09</a> goes there.</span>
+  </div>
+
+  <h2 id="refactor"><span class="step">④ Do it</span>Refactor: a subject that calls its dependents by name → observers</h2>
+  <p>The smell: a setter that ends with calls to classes that only want to <b>react</b> (a page, a reorder service). Every new reaction edits the subject. Give the subject a list instead.</p>
+  <div id="observer-refactor"></div>
+  <pre class="out" data-example="05-07/hardwired-to-observer">before: Inventory calls each dependent by name
+  shop page: 7 left
+  reorder: fine (7 left)
+  shop page: 2 left
+  reorder: order 10 more (2 left)
+after: Inventory notifies a list of StockObservers
+  shop page: 7 left
+  reorder: fine (7 left)
+  shop page: 2 left
+  reorder: order 10 more (2 left)
+  email: low stock, 2 left</pre>
+
+  <h2 id="related"><span class="step">④ Do it</span>Related patterns</h2>
+  <p>Observer, Mediator and Chain of Responsibility all decouple a sender from its receivers. They differ in <b>how many</b> receive, and <b>who knows the rules</b>.</p>
+  <div id="related-compare"></div>
+
+  <h3 id="related-book">How the book connects them (p. 337)</h3>
+  <div class="grid">
+    <div class="card"><h4>Mediator <span class="muted small"><a href="05-05-mediator.html">05-05</a></span></h4><p>The <code>ChangeManager</code>, which wraps up the complicated update rules, is a mediator standing between subjects and observers (<a href="#impl-8">issue 8</a>).</p></div>
+    <div class="card"><h4>Singleton <span class="muted small"><a href="../03-creational/03-05-singleton.html">03-05</a></span></h4><p>The ChangeManager may be a Singleton, to make it unique and reachable from everywhere.</p></div>
+    <div class="card"><h4>Also met in this lesson</h4><p><b>Template Method</b> (<a href="05-10-template-method.html">05-10</a>): notifying from the template's last step (<a href="#impl-5">issue 5</a>). <b>MVC</b> (<a href="../01-introduction/01-02-mvc.html">01-02</a>): models and views. <b>Proxy</b> (<a href="../04-structural/04-07-proxy.html">04-07</a>): Vue's reactive proxies notify the code that read a property.
+      <b>Iterator</b> (<a href="05-04-iterator.html">05-04</a>): the book's <code>Notify</code> walks the list with one.</p></div>
+  </div>
+
+  <!-- ═══════════════════════════════ one picture -->
+  <h2 id="one-picture">One picture</h2>
+  <div id="one-picture-figure"></div>
+
+  <div class="recap">
+    <h2>Recap</h2>
+    <ul>
+      <li><b>Observer</b> (Dependents, Publish-Subscribe) = a one-to-many dependency: one subject's change of state reaches all its dependents, and each updates itself.</li>
+      <li><b>Roles:</b> Subject (keeps observers, attach/detach), Observer (update), ConcreteSubject (the state; notifies on change), ConcreteObserver (keeps a reference to the subject and state that must agree with it).</li>
+      <li><b>Collaborations:</b> the subject notifies; observers query it. The observer that made a change waits for its own update; anyone may call notify.</li>
+      <li><b>Consequences:</b> abstract coupling (even across layers), broadcast, but unexpected and spurious updates, and no word on what changed.</li>
+      <li><b>Issues:</b> where the mapping lives · pass the subject when observing several · setter vs client calls notify · subject deletion tells observers; observers detach (RAII, close, AbortSignal) · consistent before notify (template method) · push vs pull · aspects · ChangeManager (Simple vs DAG; a Mediator, often a Singleton) · Subject and Observer in one class.</li>
+      <li><b>Today:</b> <code>addEventListener</code>, <code>EventEmitter</code>, <code>PropertyChangeSupport</code> (not <code>java.util.Observable</code>, deprecated since Java 9), reactive streams, signals, Unreal multicast delegates.</li>
+    </ul>
+  </div>
+
+  <div class="callout">
+    <strong>🧪 Lab: <code>labs/05-07_observer/</code></strong>
+    You write the subject side of a game character's <code>Health</code> in C++20: attach once, clamp and notify after the state changes, batch several changes into one notification, and a <code>HealthBar</code> that pulls.
+    Break it → fix it: an achievement that detaches itself in the middle of a notification makes another observer miss its update until you loop over a copy; and a bar that ignores its subject's deletion trips AddressSanitizer.
+    Finished Java and JavaScript versions sit next to yours. Check it with <code>node tools/check-code.mjs labs --only 05-07</code>: ⏳ until done, ✓ when right.
+    <p class="muted small lab-private">The labs and the runnable example projects are part of the private course repo and aren't included on this site. Every example's code is on the page.</p>
+  </div>
+
+  <div class="callout book">
+    <strong>The book: Observer (pages 326–337)</strong>
+    This lesson covers every section: Intent, Also Known As (Dependents, Publish-Subscribe), Motivation (spreadsheet and bar chart over one data object), Applicability, Structure, Participants, Collaborations (with the interaction diagram),
+    Consequences (abstract coupling, broadcast, unexpected updates), the nine Implementation issues (mapping, several subjects, who triggers, dangling references, self-consistency with <code>Text::Cut</code>, push and pull, aspects, ChangeManager with Simple and DAG strategies, combined classes),
+    Sample Code (<code>Observer</code>, <code>Subject</code>, <code>ClockTimer</code>, <code>DigitalClock</code>, <code>AnalogClock</code>, the client), Known Uses and Related Patterns.
+    Book slips S29 and S49 and drift D-C10 and D-K19 are labeled.
+    Added here, beyond the book: the back-in-stock analogy, running examples for issues 3–8, the observer-side dangling bug (lapsed listeners), today's APIs as code, the across-languages table, the refactor, the over-use list.
+    <p class="small"><b>Sources.</b> Gamma, Helm, Johnson, Vlissides, <i>Design Patterns</i> (1994), pp. 326–337 ·
+      <a href="https://developer.mozilla.org/en-US/docs/Web/API/EventTarget/addEventListener">MDN: EventTarget.addEventListener</a> ·
+      <a href="https://nodejs.org/api/events.html">Node.js: Events</a> ·
+      <a href="https://docs.oracle.com/en/java/javase/25/docs/api/java.desktop/java/beans/PropertyChangeSupport.html">Oracle: PropertyChangeSupport</a> ·
+      <a href="https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Observable.html">Oracle: java.util.Observable</a> ·
+      <a href="https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/Flow.html">Oracle: java.util.concurrent.Flow</a> ·
+      <a href="https://dev.epicgames.com/documentation/unreal-engine/multicast-delegates-in-unreal-engine">Epic: Multicast Delegates</a> ·
+      <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/WeakRef">MDN: WeakRef</a>.</p>
+    <p class="small">Page numbers follow the electronic edition of the book; printed editions number pages differently.</p>
+  </div>
+  <div class="next-prev">
+    <a href="05-06-memento.html"><small>◀ Back</small>05-06 · Memento</a>
+    <a class="next" href="05-08-state.html"><small>Next ▶</small>05-08 · State</a>
+  </div>
+</main>
+
+<script src="../../assets/lab.js"></script>
+<script src="05-07-picture.js"></script>
+<script>
+  GofLab.markCurrentNav();
+  const { $ } = GofLab;
+
+  /* ── ① the problem: the data calls its views by name ── */
+  GofLab.infographic($("problem-picture"), {
+    id: "problem-picture", title: "The problem: the data calls every view by name", sub: "each red arrow is a class name written inside DataObject",
+    label: "A data object calls the spreadsheet and the bar chart by class name; a new pie chart cannot join without editing the data class",
+    items: [
+      { id: "user", icon: "person", label: "User", sub: "edits a cell", tone: "client", x: 0, y: 0, compact: { x: 0, y: 0 } },
+      { id: "sheet", icon: "list", label: "Spreadsheet", sub: "SpreadsheetView", tone: "concrete", x: 0, y: 1, compact: { x: 0, y: 1 } },
+      { id: "data", icon: "database", label: "DataObject", sub: "a 50 · b 30 · c 20", tone: "concrete", x: 1.4, y: 1, compact: { x: 1, y: 1 } },
+      { id: "chart", icon: "picture", label: "Bar chart", sub: "BarChartView", tone: "concrete", x: 2.8, y: 1, compact: { x: 1, y: 2 } },
+      { id: "pie", icon: "circle", label: "Pie chart", sub: "a new view", tone: "concrete", x: 1.4, y: 0, compact: { x: 1, y: 0 } },
+    ],
+    arrows: [
+      { id: "edit", from: "user", to: "sheet", n: 1, tone: "client", note: "<b>The spreadsheet edits b = 40</b> and stores the new value in the data object." },
+      { id: "store", from: "sheet", to: "data", n: 1, tone: "client", label: "b = 40", at: 0.28, compact: { label: "" } },
+      { id: "callSheet", from: "data", to: "sheet", n: 2, tone: "fail", label: "refresh()", at: 0.28, labelSide: "below", compact: { label: "" }, note: "<b>The data calls each view by class name:</b> <code>spreadsheet.refresh()</code> and <code>chart.redraw()</code>." },
+      { id: "callChart", from: "data", to: "chart", n: 2, tone: "fail", label: "redraw()", compact: { label: "" } },
+      { id: "callPie", from: "data", to: "pie", n: 3, style: "blocked", note: "<b>A pie chart is added.</b> Nothing reaches it until somebody edits <code>DataObject</code> first." },
+    ],
+    badges: [{ on: "pie", mark: "warn" }],
+    steps: [
+      { title: "The spreadsheet edits b = 40", text: "The user types into a cell. The spreadsheet writes the new value into the data object. Now the bar chart shows an old number.", highlight: ["user", "sheet", "data", "edit", "store"], hide: ["pie", "callPie"] },
+      { title: "The data calls both views, by class name", text: "The easy fix: <code>DataObject</code> ends its setter with <code>spreadsheet.refresh()</code> and <code>chart.redraw()</code>. It works. The data class now names two view classes.", highlight: ["data", "sheet", "chart", "callSheet", "callChart"], hide: ["pie", "callPie"] },
+      { title: "A pie chart is added", text: "The new view gets no call. To let it join, you open <code>DataObject</code> and add a third line. Every new view edits the data class.", highlight: ["data", "pie", "callPie"] },
+      { title: "Reuse the data without the chart?", text: "The data class mentions <code>BarChartView</code>, so it does not compile without it. Take the data into a program with no chart, and the chart comes along.", highlight: ["data", "chart", "callChart"] },
+      { title: "The whole problem", text: "The data knows every view, and every new view edits the data. The classes that should be reusable one by one are welded together." },
+    ],
+  });
+
+  /* ── ① the solution: numbers from examples/05-07/data-views ── */
+  GofLab.infographic($("solution-picture"), {
+    id: "solution-picture", title: "The solution: a list, and one message for everyone on it", sub: "the data object knows only \"things with update\"",
+    label: "The data object keeps values and a list of observers; views attach to the list; a change sends update to every entry; a view reads the values; a pie chart joins by attaching",
+    items: [
+      { id: "values", icon: "database", label: "values", sub: "a 50 · b 40 · c 20", tone: "state", x: 0, y: 0, compact: { x: 0, y: 0 } },
+      { id: "list", icon: "list", label: "observers", sub: "a list of Observer", tone: "plumbing", x: 0, y: 1, compact: { x: 0, y: 1 } },
+      { id: "sheet", label: "Spreadsheet", sub: "SpreadsheetView", tone: "concrete", x: 2, y: 0, compact: { x: 1.25, y: 0 } },
+      { id: "chart", label: "Bar chart", sub: "BarChartView", tone: "concrete", x: 2, y: 1, compact: { x: 1.25, y: 1 } },
+      { id: "pie", label: "Pie chart", sub: "PieChartView", tone: "concrete", x: 2, y: 2, compact: { x: 1.25, y: 2 } },
+    ],
+    frames: [{ id: "subject", label: "DataObject", tone: "concrete", items: ["values", "list"] }],
+    arrows: [
+      { id: "attach", from: "chart", to: "list", n: 1, tone: "plumbing", style: "dashed", label: "attach", at: 0.17, labelSide: "below", compact: { label: "", at: 0.2 }, note: "<b>Views attach themselves.</b> The spreadsheet and the bar chart each put themselves on the list (drawn once, for the bar chart)." },
+      { id: "set", from: "sheet", to: "values", n: 2, tone: "client", label: "b = 40", at: 0.28, compact: { label: "" }, note: "<b>The spreadsheet edits b = 40.</b> The data object changes its value first." },
+      { id: "toSheet", from: "list", to: "sheet", n: 3, route: "fan", note: "<b>Then it notifies:</b> <code>update</code> on every entry of the list. With two views attached: \"notify 2 observers\"." },
+      { id: "toChart", from: "list", to: "chart", n: 3, route: "fan" },
+      { id: "toPie", from: "list", to: "pie", n: 3, route: "fan" },
+      { id: "pull", from: "values", to: "sheet", n: 4, tone: "instance", style: "dashed", label: "values", at: 0.28, labelSide: "below", compact: { label: "" }, note: "<b>Each view pulls</b> the values it needs and redraws: a 50, b 40, c 20 (drawn once, for the spreadsheet)." },
+      { id: "join", from: "pie", to: "list", n: 5, tone: "plumbing", style: "dashed", bend: "hv", note: "<b>A pie chart attaches.</b> <code>DataObject</code>'s code is unchanged; the next change says \"notify 3 observers\"." },
+    ],
+    badges: [{ on: "pie", mark: "ok" }],
+    steps: [
+      { title: "Views attach themselves", text: "Each view calls <code>attach</code> with itself. The data object stores it in a list and learns nothing else about it.", highlight: ["list", "sheet", "chart", "attach"], hide: ["pie", "join", "toPie"] },
+      { title: "The spreadsheet edits b = 40", text: "The edit goes to the data object, as before. The view does not redraw itself yet.", highlight: ["sheet", "values", "set"], hide: ["pie", "join", "toPie"] },
+      { title: "The data changes, then notifies", text: "After storing the value, the data object walks its list: <b>notify 2 observers</b>. One <code>update</code> per entry, and no class name anywhere.", highlight: ["list", "sheet", "chart", "toSheet", "toChart"], hide: ["pie", "join", "toPie"] },
+      { title: "Each view pulls what it needs", text: "Inside <code>update</code> a view asks the data object for its values (a 50, b 40, c 20) and redraws. The bar chart does the same.", highlight: ["values", "sheet", "pull"], hide: ["pie", "join", "toPie"] },
+      { title: "A pie chart attaches", text: "One more entry on the list. <code>DataObject</code>'s code is unchanged, and the next change reads <b>notify 3 observers</b>.", highlight: ["pie", "list", "join", "toPie"] },
+      { title: "The whole solution", text: "Attach, change, notify, pull. The subject never learns who is listening, and a new listener costs it nothing." },
+    ],
+  });
+
+  /* ── ① analogy ── */
+  GofLab.infographic($("analogy-picture"), {
+    id: "analogy-picture", title: "Real-world analogy: \"tell me when it's back in stock\"", sub: "the shop keeps a list of addresses and knows nothing else about them",
+    label: "A product page keeps a list of subscribers; when the stock changes one message goes to everyone on the list; each subscriber looks at the page and decides; anyone can unsubscribe",
+    items: [
+      { id: "page", icon: "cart", label: "Product page", sub: "Bike · in stock", tone: "concrete", x: 0, y: 0, compact: { x: 0, y: 0 } },
+      { id: "list", icon: "list", label: "Notify list", sub: "3 addresses", tone: "plumbing", x: 0, y: 1, compact: { x: 0, y: 1 } },
+      { id: "p1", icon: "person", label: "You", sub: "buy at once", tone: "client", x: 2, y: 0, compact: { x: 1.5, y: 0 } },
+      { id: "p2", icon: "person", label: "Ana", sub: "checks the price", tone: "client", x: 2, y: 1, compact: { x: 1.5, y: 1 } },
+      { id: "p3", icon: "person", label: "Ben", sub: "ignores it, leaves", tone: "client", x: 2, y: 2, compact: { x: 1.5, y: 2 } },
+    ],
+    frames: [{ id: "shop", label: "The shop", tone: "concrete", items: ["page", "list"] }],
+    arrows: [
+      { id: "sub", from: "p2", to: "list", n: 1, tone: "plumbing", style: "dashed", label: "notify me", at: 0.17, labelSide: "below", compact: { label: "", at: 0.2 }, note: "<b>Press \"notify me\":</b> your address goes on the product's list (drawn once)." },
+      { id: "m1", from: "list", to: "p1", n: 3, route: "fan", note: "<b>One message to every address on the list:</b> \"back in stock\". Step 2 came first: the shop changed the stock, then sent the message." },
+      { id: "m2", from: "list", to: "p2", n: 3, route: "fan" },
+      { id: "m3", from: "list", to: "p3", n: 3, route: "fan" },
+      { id: "look", from: "p1", to: "page", n: 4, tone: "instance", style: "dashed", label: "look", shift: -14, compact: { label: "" }, note: "<b>Each subscriber decides:</b> open the page, read the price, buy, or do nothing." },
+      { id: "leave", from: "p3", to: "list", n: 5, tone: "plumbing", style: "dashed", bend: "hv", note: "<b>Unsubscribe:</b> one address leaves the list. The shop does not ask why." },
+    ],
+    steps: [
+      { title: "Press \"notify me\"", text: "The bike is out of stock. Your address goes on the product's list. The shop does not know who you are or why you care.", highlight: ["list", "p1", "p2", "p3", "sub"] },
+      { title: "The bike arrives", text: "The shop changes the stock first: the page now says \"in stock\". Only then does it tell anyone.", highlight: ["page"] },
+      { title: "One message to the whole list", text: "\"Back in stock\" goes to every address. The shop names nobody and does not care how many there are.", highlight: ["list", "p1", "p2", "p3", "m1", "m2", "m3"] },
+      { title: "Each subscriber decides", text: "You open the page and buy. Ana only checks the new price. Ben ignores the message. The page gives each of them what they ask for.", highlight: ["page", "p1", "p2", "p3", "look"] },
+      { title: "The whole story, and the unsubscribe link", text: "Ben clicks \"unsubscribe\" and is off the list. Subscribe, change, announce, look, leave: the five moves of the pattern." },
+    ],
+  });
+
+  /* ── ① the Motivation as a run: examples/05-07/data-views ── */
+  GofLab.lanes($("views-lanes"), {
+    id: "views-lanes", title: "Watch it run: three edits, and a pie chart that joins",
+    label: "The spreadsheet sets b to 40 on the data object, which updates both views; the bar chart sets c to 60; a pie chart attaches; the spreadsheet sets a to 20 and three views are updated",
+    lanes: [
+      { id: "sheet", label: "spreadsheet", sub: ": SpreadsheetView", kind: "concrete", icon: "list", short: "sheet" },
+      { id: "data", label: "data", sub: ": DataObject", kind: "concrete", icon: "database" },
+      { id: "chart", label: "barChart", sub: ": BarChartView", kind: "concrete", icon: "picture", short: "bar" },
+      { id: "pie", label: "pieChart", sub: ": PieChartView", kind: "concrete", icon: "circle", short: "pie" },
+    ],
+    messages: [
+      { from: "sheet", to: "data", label: "set(\"b\", 40)", tone: "client", text: "The user edited a cell, so the spreadsheet changes the data. It does <b>not</b> redraw itself." },
+      { from: "data", to: "data", kind: "self", label: "b = 40", note: "notify 2 observers", tone: "state", text: "The data object stores the value <b>first</b>, then starts walking its list: \"b = 40 -> notify 2 observers\"." },
+      { from: "data", to: "sheet", label: "update(data)", text: "First entry of the list: the spreadsheet, the same object that made the change. It hears about it like everyone else." },
+      { from: "sheet", to: "data", label: "values()", tone: "instance", text: "Pull: the spreadsheet asks the data object for what it shows." },
+      { from: "data", to: "sheet", kind: "return", label: "the values", note: "a 50 b 40 c 20", text: "It prints <code>| a 50 | b 40 | c 20 |</code>." },
+      { from: "data", to: "chart", label: "update(data)", note: "a ##### b #### c ##", text: "Second entry: the bar chart. It pulls the same values and draws <code>a ##### | b #### | c ##</code>." },
+      { from: "chart", to: "data", label: "set(\"c\", 60)", tone: "client", text: "Now the user drags a bar. A change made in the other view takes the same road." },
+      { from: "data", to: "data", kind: "self", label: "c = 60", note: "notify 2 observers", tone: "state", text: "\"c = 60 -> notify 2 observers\"." },
+      { from: "data", to: "sheet", label: "update(data)", note: "a 50 b 40 c 60", text: "The spreadsheet shows the dragged value at once: <code>| a 50 | b 40 | c 60 |</code>." },
+      { from: "data", to: "chart", label: "update(data)", note: "c ######", text: "The bar chart redraws from the data too, although it started the change." },
+      { from: "pie", to: "data", label: "attach(pie)", tone: "plumbing", text: "A pie chart subscribes while the program runs. <code>DataObject</code>'s code is unchanged." },
+      { from: "sheet", to: "data", label: "set(\"a\", 20)", tone: "client", text: "One more edit in the spreadsheet." },
+      { from: "data", to: "data", kind: "self", label: "a = 20", note: "notify 3 observers", tone: "state", text: "The same loop, one entry longer: \"a = 20 -> notify 3 observers\"." },
+      { from: "data", to: "sheet", label: "update(data)", note: "a 20 b 40 c 60", text: "<code>| a 20 | b 40 | c 60 |</code>" },
+      { from: "data", to: "chart", label: "update(data)", note: "a ## b #### c ######", text: "<code>a ## | b #### | c ######</code>" },
+      { from: "data", to: "pie", label: "update(data)", note: "a 16% b 33% c 50%", text: "The newcomer gets its first notification and draws <code>a 16% | b 33% | c 50%</code>." },
+    ],
+    steps: [
+      { title: "① The spreadsheet edits b = 40", text: "The edit goes to the data object. The view that made it does not redraw yet.", upto: 1 },
+      { title: "② Change first, then notify", text: "The data object stores the value, then walks its list: <b>notify 2 observers</b>.", upto: 2 },
+      { title: "③ update, and the spreadsheet pulls", text: "<code>update(data)</code> reaches the spreadsheet. It asks for the values and prints <code>| a 50 | b 40 | c 20 |</code>.", upto: 5, highlight: [3, 4, 5] },
+      { title: "④ The bar chart is next", text: "The same call on the second entry. The chart pulls and draws <code>a ##### | b #### | c ##</code>.", upto: 6 },
+      { title: "⑤ The bar chart drags c to 60", text: "A change from the other view: the same <code>set</code>, the same fan. Both views show c = 60.", upto: 10, highlight: [7, 8, 9, 10] },
+      { title: "⑥ A pie chart attaches", text: "One call to <code>attach</code>. Nothing in <code>DataObject</code> was edited for it.", upto: 11 },
+      { title: "⑦ a = 20: notify 3 observers", text: "Three updates now. The pie chart draws <code>a 16% | b 33% | c 50%</code>.", upto: 16, highlight: [12, 13, 14, 15, 16] },
+      { all: true, title: "The whole run", text: "Three edits, one road: <code>set</code>, change, then <code>update</code> to everyone on the list. The list grew from 2 to 3 and the subject's code never changed." },
+    ],
+  });
+
+  /* ── ① Structure (p. 328) ── */
+  GofLab.classDiagram($("structure-diagram"), {
+    id: "structure", label: "Observer structure: Subject keeps a list of Observers; ConcreteSubject holds the state; ConcreteObserver refers to its ConcreteSubject and copies its state in update",
+    classes: [
+      { id: "Subject", name: "Subject", abstract: true, role: "<b>Subject.</b> Knows its observers, any number of them, and offers attach and detach.",
+        methods: ["attach(Observer)", "detach(Observer)", { sig: "notify()", note: "for all o in observers: <code>o.update()</code>" }] },
+      { id: "Observer", name: "Observer", abstract: true, role: "<b>Observer.</b> Declares the update operation for objects that must hear about a subject's changes.", methods: [{ sig: "update()", abstract: true }] },
+      { id: "ConcreteSubject", name: "ConcreteSubject", role: "<b>ConcreteSubject.</b> Holds the state the observers care about and notifies them when it changes.",
+        fields: ["subjectState"], methods: [{ sig: "getState()", note: "return <code>subjectState</code>" }, "setState()"] },
+      { id: "ConcreteObserver", name: "ConcreteObserver", role: "<b>ConcreteObserver.</b> Keeps a reference to a ConcreteSubject and state that must agree with it; update brings the two back in line.",
+        fields: ["observerState"], methods: [{ sig: "update()", note: "<code>observerState = subject.getState()</code>" }] },
+    ],
+    relations: [
+      { from: "Subject", to: "Observer", type: "associates", label: "observers", many: "0..*", compact: { label: "" } },
+      { from: "ConcreteSubject", to: "Subject", type: "inherits" },
+      { from: "ConcreteObserver", to: "Observer", type: "inherits" },
+      { from: "ConcreteObserver", to: "ConcreteSubject", type: "associates", label: "subject", compact: { label: "" } },
+    ],
+    layout: { rows: [["Subject", "Observer"], ["ConcreteSubject", "ConcreteObserver"]] },
+    compact: [["Subject", "Observer"], ["ConcreteSubject"], ["ConcreteObserver"]],
+    callouts: [{ on: "Subject", n: 1 }, { on: "Observer", n: 2 }, { on: "ConcreteSubject", n: 3 }, { on: "ConcreteObserver", n: 4 }],
+    steps: [
+      { title: "The abstract pair", text: "<b>Subject</b> keeps a list of <b>Observers</b> and can attach, detach and notify. All it knows about an entry is <code>update()</code>. The line is an association: the subject refers to its observers, it does not own them.", highlight: ["Subject", "Observer"] },
+      { title: "notify walks the list", text: "Note ⓐ: for every observer on the list, call <code>update()</code>. No receiver is named.", highlight: ["Subject.notify", "Observer"], relations: [0] },
+      { title: "The concrete subject has the state", text: "<b>ConcreteSubject</b> stores what the observers care about, offers <code>getState</code> and <code>setState</code>, and notifies after a change.", highlight: ["ConcreteSubject", "Subject"] },
+      { title: "The concrete observer looks back", text: "<b>ConcreteObserver</b> keeps a reference to its subject. Note ⓒ: in <code>update</code> it asks <code>getState()</code> and copies the answer into its own state.", highlight: ["ConcreteObserver", "ConcreteSubject", "Observer"] },
+      { title: "The whole pattern", text: "Downward the subject sees only the small Observer interface. The only arrow to a concrete class goes from the observer to the subject it chose to watch." },
+    ],
+  });
+
+  /* ── ① Collaborations (p. 329) ── */
+  GofLab.lanes($("collab-lanes"), {
+    id: "collab-lanes", title: "Collaborations: one subject, two observers",
+    label: "An observer sets the subject's state; the subject calls its own notify; each observer, also the one that made the change, gets update and calls getState",
+    lanes: [
+      { id: "s", label: "aSubject", sub: ": ConcreteSubject", kind: "object", icon: "database", short: "subject" },
+      { id: "o1", label: "anObserver", sub: ": ConcreteObserver", kind: "object", icon: "eye", short: "observer" },
+      { id: "o2", label: "another", sub: ": ConcreteObserver", kind: "object", icon: "eye" },
+    ],
+    messages: [
+      { from: "o1", to: "s", label: "setState()", tone: "client", text: "This observer makes the change. It does not update itself now." },
+      { from: "s", to: "s", kind: "self", label: "notify()", text: "The subject's state has changed, so it runs <code>notify</code>. Here the subject calls it itself; an observer or another object may call it instead (<a href=\"#impl-3\">issue 3</a>)." },
+      { from: "s", to: "o1", label: "update()", note: "the changer waits for this", text: "The observer that made the change waits for its own <code>update</code>, like everyone else." },
+      { from: "o1", to: "s", label: "getState()", tone: "instance", text: "It queries the subject and reconciles its own state with the answer." },
+      { from: "s", to: "o2", label: "update()", text: "The second observer hears about a change it had no part in." },
+      { from: "o2", to: "s", label: "getState()", tone: "instance", text: "It asks, too. Both observers now agree with the subject." },
+    ],
+    doneTitle: "The whole exchange",
+    done: "One <code>setState</code>, one <code>notify</code>, then <code>update</code> and <code>getState</code> once per observer. Who calls <code>notify</code> is a choice: the subject here, sometimes an observer or another object.",
+  });
+
+  /* ── ② consequence 3: the cascade, counted (illustrative numbers) ── */
+  {
+    const LIVE = { setters: 3 };
+    const DIRECT = ["label", "total", "chart", "gauge", "legend"];
+    const bill = (S) => {
+      const notifies = S.batch ? 1 : S.setters;
+      const first = DIRECT.slice(0, S.direct), second = ["chart", "report"].slice(0, S.indirect);
+      const wave = S.dag ? [...new Set([...first, ...second])].map((name) => ({ name, level: first.includes(name) ? 1 : 2 }))
+        : [...first.map((name) => ({ name, level: 1 })), ...second.map((name) => ({ name, level: 2, twice: first.includes(name) }))];
+      return { notifies, wave, per: wave.length, updates: notifies * wave.length, draws: notifies * wave.filter((u) => u.name === "chart").length };
+    };
+    const chip = (u) => `<span class="cs-chip${u.twice ? " is-twice" : ""}" style="--c: var(--${u.level === 1 ? "concrete" : "instance"})">${u.name}${u.twice ? " again" : ""}</span>`;
+    const waveRow = (S, B, k) => `<div class="cs-row" data-fig="notifies"><span class="cs-set">${S.batch ? `${S.setters} setters, 1 notify` : `setter ${k + 1}`}</span><span class="cs-arrow">→</span>` +
+      `<span data-fig="direct indirect" class="cs-chips">${B.wave.map(chip).join("")}</span></div>`;
+    let cascade = null;
+    GofLab.slider($("cascade-slider"), { label: "setters called by one user action", symbol: "n", kind: "client", min: 1, max: 5, step: 1, value: LIVE.setters, format: (v) => String(v),
+      onInput: (v) => { LIVE.setters = Number(v); if (cascade) cascade.refresh(); } });
+    cascade = GofLab.explain($("cascade-explain"), {
+      says: "Every notification reaches the subject's observers, and one of them is a subject that notifies its own. One setter call is paid for at every level, and no caller sees the sum.",
+      readAloud: ["updates", "equals", { say: "notify calls", key: "notifies" }, "times", { say: "S's observers", key: "direct" }, "plus", { say: "the total's observers", key: "indirect" }],
+      parts: [
+        { key: "notifies", means: "how often S notifies: once per setter, or once per batch", fig: "notifies" },
+        { key: "direct", means: "attached to S: a label, a total cell, a chart", fig: "direct" },
+        { key: "indirect", means: "attached to the total cell, which is a subject too: the chart again, and a report", fig: "indirect" },
+      ],
+      figureTitle: "Count the updates (illustrative numbers)",
+      figure: { kind: "html", label: "One row per notification of S; one chip per update it causes, directly or through the total cell", digits: 0,
+        data: () => ({ setters: LIVE.setters, direct: 3, indirect: 2, batch: 0, dag: 0 }),
+        stages: ["one", "all", "bill"],
+        render: (S, shown, h) => {
+          const B = bill(S), rows = shown >= 2 ? B.notifies : 1;
+          let html = h.title(shown >= 2 ? `One user action: ${S.setters} setter${S.setters === 1 ? "" : "s"} on S, ${B.notifies} notification${B.notifies === 1 ? "" : "s"}` : "One setter call on S");
+          for (let k = 0; k < rows; k++) html += waveRow(S, B, k);
+          html += `<div class="cs-key"><i style="--c: var(--concrete)"></i>S's own observers<i style="--c: var(--instance)"></i>reached through the total cell<i class="k-twice"></i>the same view, updated a second time</div>`;
+          if (shown >= 3) html += h.out({ at: 3, html: `${B.updates} updates · the chart drew ${B.draws} time${B.draws === 1 ? "" : "s"}`, note: S.dag ? "each observer once per notification" : "illustrative numbers; the caller wrote " + S.setters + " line" + (S.setters === 1 ? "" : "s"), tone: B.draws > B.notifies ? "bad" : undefined });
+          return html;
+        },
+        values: (S, base) => { const B = bill(S), A = bill(base || S); return { notifies: B.notifies, per: B.per, updates: B.updates, draws: B.draws, updatesWas: A.updates, drawsWas: A.draws }; },
+        results: (S, base) => { const B = bill(S), A = base ? bill(base) : null;
+          return [{ label: "updates", kind: "message", value: B.updates, before: A ? A.updates : undefined }, { label: "chart draws", kind: B.draws > B.notifies ? "fail" : "concrete", value: B.draws, before: A ? A.draws : undefined }]; } },
+      steps: [
+        { title: "One innocent setter, {per} updates", html: "S notifies its {direct} observers. The total cell changes, so it notifies its own {indirect}. The chart is on both lists: it draws twice for one change.", stage: "one" },
+        { title: "One user action, {setters} setters", html: "Each setter notifies, and each notification costs the full row: {notifies} × {per} = <b>{updates}</b> updates.", stage: "all" },
+        { title: "Nobody sees the whole bill", html: "<b>{updates}</b> updates, and the chart drew <b>{draws}</b> times. The code that called the setters sees none of it: observers don't know about each other.", stage: "bill" },
+      ],
+      start: "last",
+      whatIf: [
+        { label: "Two more setters in the same action", set: { add: { setters: 2 } }, step: 2, html: "Two more rows: {updatesWas} → <b>{updates}</b> updates, {drawsWas} → <b>{draws}</b> chart draws. The cascade grows with every call." },
+        { label: "One more view attaches to S", set: { direct: 4 }, step: 2, html: "Every row gets one chip longer: {updatesWas} → <b>{updates}</b> updates. The subject's code did not change, and neither did its caller's." },
+        { label: "Batch the setters (issue 3b)", set: { batch: 1 }, step: 2, html: "The client calls <code>notify</code> once, after the last setter: one row. {updatesWas} → <b>{updates}</b> updates. The chart still draws {draws} times for it." },
+        { label: "Use a DAGChangeManager (issue 8)", set: { dag: 1 }, step: 2, html: "The manager marks every affected observer and updates each one once per notification: {per} chips per row, no \"again\". The chart draws {drawsWas} → <b>{draws}</b> times." },
+        { label: "Both", set: { batch: 1, dag: 1 }, step: 2, html: "One notification, each observer once: <b>{updates}</b> updates and <b>{draws}</b> chart draw instead of {updatesWas} and {drawsWas}." },
+      ],
+      whatIfReset: "Back to the slider's number, no batching, no manager",
+      why: ["The subject cannot know the cost: it sees a list of things with <code>update</code>, not what they do or whom they notify in turn.",
+        "The two cures are implementation issues below: <a href=\"#impl-3\">who calls notify</a> (issue 3) and the <a href=\"#impl-8\">ChangeManager</a> (issue 8)."],
+    });
+  }
+
+  /* ── ④ issue 8: the ChangeManager (p. 333) ── */
+  GofLab.classDiagram($("change-manager-diagram"), {
+    id: "change-manager", label: "Subject delegates attach and notify to a ChangeManager, which maps subjects to observers; SimpleChangeManager and DAGChangeManager are two update strategies",
+    classes: [
+      { id: "Subject", name: "Subject", abstract: true, role: "<b>Subject.</b> It no longer keeps its observers; it forwards to the manager.",
+        methods: [{ sig: "attach(Observer o)", note: "<code>chman.register(this, o)</code>" }, "detach(Observer)", { sig: "notify()", note: "<code>chman.notify()</code>" }] },
+      { id: "ChangeManager", name: "ChangeManager", abstract: true, role: "<b>ChangeManager.</b> Keeps the subject-to-observer mapping and defines an update strategy: a mediator between subjects and observers.",
+        fields: ["subject-observer mapping"], methods: [{ sig: "register(Subject, Observer)", abstract: true }, { sig: "unregister(Subject, Observer)", abstract: true }, { sig: "notify()", abstract: true }] },
+      { id: "Observer", name: "Observer", abstract: true, role: "<b>Observer.</b> Unchanged: it is told which subject changed.", methods: [{ sig: "update(Subject)", abstract: true }] },
+      { id: "SimpleChangeManager", name: "SimpleChangeManager", role: "<b>The naive strategy:</b> every observer of every subject, every time.",
+        methods: ["register(…)", "unregister(…)", { sig: "notify()", note: "for all s in subjects: for all o in s.observers: <code>o.update(s)</code>" }] },
+      { id: "DAGChangeManager", name: "DAGChangeManager", role: "<b>For observers of several subjects:</b> each affected observer is updated once.",
+        methods: ["register(…)", "unregister(…)", { sig: "notify()", note: "mark all observers to update; update all marked observers" }] },
+    ],
+    relations: [
+      { from: "Subject", to: "ChangeManager", type: "associates", label: "chman", compact: { labelSide: "left" } },
+      { from: "ChangeManager", to: "Subject", type: "associates", label: "subjects", many: "*", compact: { labelSide: "right" } },
+      { from: "ChangeManager", to: "Observer", type: "associates", label: "observers", many: "*" },
+      { from: "SimpleChangeManager", to: "ChangeManager", type: "inherits" },
+      { from: "DAGChangeManager", to: "ChangeManager", type: "inherits" },
+    ],
+    layout: { rows: [["Subject", "ChangeManager", "Observer"], ["SimpleChangeManager", "DAGChangeManager"]], gapX: 30 },
+    compact: [["Subject"], ["ChangeManager"], ["Observer"], ["SimpleChangeManager"], ["DAGChangeManager"]],
+    callouts: [{ on: "Subject", n: 1 }, { on: "ChangeManager", n: 2 }, { on: "SimpleChangeManager", n: 3 }, { on: "DAGChangeManager", n: 4 }, { on: "Observer", n: 5 }],
+    steps: [
+      { title: "The subject forwards", text: "Notes ⓐ and ⓑ: <code>attach</code> registers the pair with the manager, <code>notify</code> asks the manager. The subject holds one reference, <code>chman</code>, and no list.", highlight: ["Subject", "ChangeManager"], relations: [0] },
+      { title: "The manager holds the mapping", text: "It refers to subjects and to observers; it owns neither, so every line is a plain association. Standing between the two groups makes it a mediator.", highlight: ["ChangeManager", "Subject", "Observer"], relations: [1, 2] },
+      { title: "Two strategies", text: "<code>SimpleChangeManager</code> (note ⓒ) updates all observers of each subject. <code>DAGChangeManager</code> (note ⓓ) marks first and updates each marked observer once.", highlight: ["ChangeManager", "SimpleChangeManager", "DAGChangeManager"] },
+      { title: "The whole picture", text: "The update rule now has a class of its own. Swap the manager and the same subjects and observers are updated by another rule." },
+    ],
+  });
+
+  /* ── ④ refactor: the code is examples/05-07/hardwired-to-observer (C++) ── */
+  GofLab.refactor($("observer-refactor"), {
+    id: "observer-refactor", lang: "cpp", start: 0,
+    before: { title: "Inventory calls each dependent by name", code: `
+class Inventory {
+public:
+    Inventory(ShopPage& page, Reorder& reorder) : page_(page), reorder_(reorder) {}
+    void remove(int count) {
+        stock_ -= count;
+        page_.refresh(stock_);    // Inventory knows every class that cares,
+        reorder_.check(stock_);   // and a new one means editing this function
+    }
+
+private:
+    ShopPage& page_;
+    Reorder& reorder_;
+    int stock_ = 10;
+};` },
+    after: { title: "Inventory notifies a list of StockObservers", code: `
+class StockObserver {
+public:
+    virtual ~StockObserver() = default;
+    virtual void stockChanged(int stock) = 0;
+};
+
+class Inventory {
+public:
+    void attach(StockObserver& observer) { observers_.push_back(&observer); }
+    void remove(int count) {
+        stock_ -= count;
+        for (StockObserver* observer : observers_) observer->stockChanged(stock_);   // whoever is on the list
+    }
+
+private:
+    std::vector<StockObserver*> observers_;
+    int stock_ = 10;
+};
+
+class LowStockEmail : public StockObserver {   // new: Inventory's code did not change
+public:
+    void stockChanged(int stock) override {
+        if (stock < 5) std::cout << "  email: low stock, " << stock << " left\\n";
+    }
+};` },
+    moved: [
+      { from: [11, 12], to: 16, label: "Two concrete members become one list", text: "<code>Inventory</code> held a <code>ShopPage&amp;</code> and a <code>Reorder&amp;</code>: two class names it had to know. Now it holds a list of <code>StockObserver</code> pointers.", kind: "state" },
+      { from: [6, 7], to: 12, label: "Two named calls become one loop", text: "<code>remove()</code> called <code>page_.refresh</code> and <code>reorder_.check</code> by name. The loop calls <code>stockChanged</code> on whoever is on the list.", kind: "message" },
+      { from: null, to: [1, 5], label: "One interface: StockObserver", text: "The only thing the inventory needs from a dependent: <code>stockChanged(int)</code>. The shop page and the reorder service implement it.", kind: "abstract" },
+      { from: 3, to: 9, label: "The constructor's parameters become attach", text: "Dependents are no longer fixed when the inventory is built. They join through <code>attach</code>, at any time.", kind: "plumbing" },
+      { from: null, to: [20, 25], label: "A new dependent joins", text: "<code>LowStockEmail</code> is one new class and one <code>attach</code> call. <code>Inventory</code> is not opened.", kind: "concrete" },
+    ],
+    note: "The program prints the same four lines before and after, and the new observer adds a fifth: <code>email: low stock, 2 left</code>. Every further reaction is a class and an <code>attach</code>.",
+  });
+
+  /* ── ④ Related patterns: four ways to keep a sender apart from its receivers ── */
+  {
+    const mini = (items, arrows) => ({ compact: "same", items, arrows });
+    GofLab.compare($("related-compare"), {
+      id: "related-compare", title: "Observer · Mediator · Chain of Responsibility · Event Queue", cols: 2,
+      cards: [
+        { title: "Observer", sub: "this lesson: all dependents, now", tone: "concrete", icon: "eye", picked: "This lesson",
+          mini: mini([{ id: "s", label: "Subject", tone: "concrete", x: 0, y: 0 }, { id: "a", label: "Observer", tone: "abstract", x: 1, y: 0 }, { id: "b", label: "Observer", tone: "abstract", x: 1, y: 1 }], [{ from: "s", to: "a" }, { from: "s", to: "b", bend: "vh" }]),
+          rows: [
+            { label: "Purpose", items: ["One change, all dependents updated"] },
+            { label: "Who receives", items: ["<b>Everyone</b> on the subject's list"] },
+            { label: "When", items: ["Now: a synchronous call"] },
+            { label: "Use when", items: ["An unknown number of followers"] },
+            { label: "Watch out", items: ["Cascades, lapsed listeners, order"] },
+          ], link: { href: "#structure", label: "Structure (this lesson)" } },
+        { title: "Mediator", sub: "05-05: one object holds the rules", tone: "message", icon: "chat",
+          mini: mini([{ id: "a", label: "Colleague", tone: "concrete", x: 0, y: 0 }, { id: "m", label: "Mediator", tone: "message", x: 1, y: 0 }, { id: "b", label: "Colleague", tone: "concrete", x: 1, y: 1 }], [{ from: "a", to: "m" }, { from: "m", to: "b" }]),
+          rows: [
+            { label: "Purpose", items: ["One object holds the interaction rules"] },
+            { label: "Who receives", items: ["Whoever the mediator's <b>rules</b> pick"] },
+            { label: "When", items: ["Now: a synchronous call"] },
+            { label: "Use when", items: ["Many-to-many talk between colleagues"] },
+            { label: "Watch out", items: ["A god mediator", "A ChangeManager is a mediator for observers"] },
+          ], link: { href: "05-05-mediator.html", label: "05-05 Mediator" } },
+        { title: "Chain of Responsibility", sub: "05-01: the first handler that can", tone: "instance", icon: "list",
+          mini: mini([{ id: "s", label: "Sender", tone: "client", x: 0, y: 0 }, { id: "a", label: "Handler", tone: "instance", x: 1, y: 0 }, { id: "b", label: "Handler", tone: "instance", x: 1, y: 1 }], [{ from: "s", to: "a" }, { from: "a", to: "b" }]),
+          rows: [
+            { label: "Purpose", items: ["One request, the first able handler"] },
+            { label: "Who receives", items: ["The <b>first</b> handler that can deal with it"] },
+            { label: "When", items: ["Now: a synchronous call"] },
+            { label: "Use when", items: ["Several objects may handle a request, and which one is not known ahead"] },
+            { label: "Watch out", items: ["Nobody may handle it"] },
+          ], link: { href: "05-01-chain-of-responsibility.html", label: "05-01 Chain of Responsibility" } },
+        { title: "Event Queue", sub: "07-05: later", tone: "plumbing", icon: "clock",
+          mini: mini([{ id: "s", label: "Sender", tone: "client", x: 0, y: 0 }, { id: "q", label: "Queue", tone: "plumbing", x: 1, y: 0 }, { id: "r", label: "Receiver", tone: "concrete", x: 1, y: 1 }], [{ from: "s", to: "q" }, { from: "q", to: "r", style: "dashed" }]),
+          rows: [
+            { label: "Purpose", items: ["Decouple sender and receiver in time"] },
+            { label: "Who receives", items: ["Whoever reads the queue, <b>later</b>"] },
+            { label: "When", items: ["Later: the sender does not wait"] },
+            { label: "Use when", items: ["The sender must not wait for the receivers"] },
+            { label: "Watch out", items: ["The state may have changed by the time the event is read"] },
+          ], link: { href: "../07-games-and-modern-cpp/07-05-event-queue.html", label: "07-05 Event Queue and double buffering" } },
+      ],
+    });
+  }
+
+  /* ── one picture ── */
+  GofLab.onePicture($("one-picture-figure"), "05-07");
+
+  /* ── ③ the quiz ── */
+  /* In the data the right option is written first. PLACES[k] = where question k shows it (0 = A, 1 = B, 2 = C). */
+  const PLACES = [1, 0, 2, 1, 2, 0, 2, 1, 0, 1];
+  const placed = (questions) => { let k = 0; return questions.map((q) => { if (!q.options) return q; const [right, ...rest] = q.options; const at = PLACES[k++ % PLACES.length]; rest.splice(at, 0, right); return { ...q, options: rest }; }); };
+  GofLab.quiz($("observer-quiz"), placed([
+    { tag: "what", prompt: "What does a subject know about its observers?", options: [
+      { text: "Only that each one has the Observer interface (an <code>update</code> operation).", correct: true, explain: "That is the abstract coupling of consequence 1: the subject compiles without any concrete observer class." },
+      { text: "Their concrete classes, so it can call the right method on each.", explain: "That is the wired-together design the pattern removes." },
+      { text: "Nothing at all: observers poll the subject.", explain: "Polling is the alternative Observer avoids; the subject does keep a list." }] },
+    { tag: "what", prompt: "In the pull model, what does <code>update</code> carry?", options: [
+      { text: "As little as possible (often just the subject); observers then ask for the details.", correct: true, explain: "The ticker in the push-pull example reads price and volume itself, because it cannot tell which one changed." },
+      { text: "The old and the new value of everything that changed.", explain: "That is the push model." },
+      { text: "A copy of the whole subject.", explain: "Neither model copies the subject." }] },
+    { tag: "why", prompt: "Why must the subject change its state <b>before</b> calling <code>notify</code>?", options: [
+      { text: "Observers query the subject while updating; if it is still half-changed they copy wrong values.", correct: true, explain: "Issue 5: the early account showed \"points 0\" although the deposit earned 10." },
+      { text: "Because <code>notify</code> clears the state.", explain: "It does not touch the state." },
+      { text: "It doesn't matter, as long as all observers are called.", explain: "It matters for every observer that pulls." }] },
+    { tag: "why", prompt: "Why does the book's <code>Update</code> take the changed subject as a parameter?", options: [
+      { text: "So an observer of several subjects can tell which one sent the notification.", correct: true, explain: "Issue 2. <code>DigitalClock::Update</code> uses it to ignore subjects other than its own." },
+      { text: "So the observer can delete the subject.", explain: "Observers never own their subject." },
+      { text: "Because C++ needs it for virtual dispatch.", explain: "Dispatch works on the observer, not on the parameter." }] },
+    { tag: "where", prompt: "Which of these is Observer in a browser?", options: [
+      { text: "<code>button.addEventListener(\"click\", handler)</code>", correct: true, explain: "The button is the subject, <code>click</code> the aspect, the handler the observer. <code>removeEventListener</code> or an AbortSignal detaches it." },
+      { text: "<code>fetch(url).then(handler)</code>", explain: "A promise settles once and calls back: a one-shot callback, not a list of dependents." },
+      { text: "<code>document.querySelector(\"button\")</code>", explain: "A lookup, no notification." }] },
+    { tag: "where", prompt: "What does Java's API say about <code>java.util.Observable</code>?", options: [
+      { text: "Deprecated since Java 9 (no removal mark in Java 25); use <code>java.beans</code>, <code>java.util.concurrent</code> or <code>Flow</code>.", correct: true, explain: "Reasons given: limited event model, unspecified notification order, state changes not one-for-one with notifications." },
+      { text: "Removed in Java 17.", explain: "It is still in the Java 25 API, deprecated." },
+      { text: "It is the recommended way to write observers.", explain: "It was deprecated precisely because it is limited." }] },
+    { tag: "how", prompt: "An observer detaches itself inside its <code>update</code>, and the subject loops over its live <code>std::vector</code>. What can happen?", options: [
+      { text: "The next observer is skipped and another may be called twice: the loop's iterators no longer match the vector.", correct: true, explain: "The lab's break-it shows exactly this. Loop over a copy." },
+      { text: "Nothing: <code>std::erase</code> is safe during a range-for.", explain: "Erasing invalidates the iterators the range-for holds." },
+      { text: "The compiler refuses the code.", explain: "It compiles; the bug shows only at run time." }] },
+    { tag: "how", prompt: "One operation changes two subjects; an area view observes both. With a <code>SimpleChangeManager</code> it draws twice. What does a <code>DAGChangeManager</code> change?", options: [
+      { text: "It marks every observer that needs updating and updates each one once.", correct: true, explain: "The example: 3 updates with the simple manager, 2 with the DAG one." },
+      { text: "It notifies only the first subject's observers.", explain: "The height's observers must hear about it too." },
+      { text: "It delays updates to another thread.", explain: "It changes the strategy, not the thread." }] },
+    { tag: "notfor", prompt: "A checkout must charge the card, then reserve stock, then send the receipt, in this order, and stop if charging fails. Observers on an \"order placed\" event?", options: [
+      { text: "No: observers have no defined order and return nothing; write the steps as explicit calls.", correct: true, explain: "Observer fits reactions that don't depend on each other. A workflow with order and failure handling is not that." },
+      { text: "Yes, attach them in the right order.", explain: "Many APIs don't promise an order (Java's Observable, Unreal's Broadcast), and nobody can stop the chain." },
+      { text: "Yes, but use the push model.", explain: "Push or pull doesn't fix order and failure." }] },
+    { tag: "notfor", prompt: "A Java dialog subscribes to a global settings object and is closed. Memory grows each time the dialog opens. Why?", options: [
+      { text: "The settings' listener list still references each closed dialog: lapsed listeners.", correct: true, explain: "Issue 4 from the other side. Detach in the dialog's close, or tie the subscription to its lifetime." },
+      { text: "The garbage collector cannot free dialogs.", explain: "It can, once nothing references them. The listener list does." },
+      { text: "<code>PropertyChangeSupport</code> copies every dialog.", explain: "It stores references, not copies." }] },
+    { tag: "scenario", prompt: "Your game has 50 enemies, each with health. The HUD shows a bar for the boss only; an achievement tracker cares about every death; a sound system plays a hit sound on every damage. Design the subscriptions.",
+      hint: "Which observers watch which subjects, and with which aspect?",
+      reveal: "<p>Each enemy's <code>Health</code> is a subject. The HUD bar attaches only to the boss (pull: it reads current and max). The sound system attaches to every enemy for the <b>damage</b> aspect and uses the pushed amount. The achievement tracker attaches to every enemy for the <b>died</b> aspect and gets the subject in <code>update</code> to know who died (issue 2). When an enemy is destroyed it tells its observers (issue 4) and the tracker drops it; when the HUD closes, its RAII subscription detaches. In Unreal this is a multicast delegate per event (<code>OnDamaged</code>, <code>OnDied</code>) bound with <code>AddUObject</code>.</p>" },
+    { tag: "scenario", prompt: "A form has 20 fields bound to a model. Loading a record sets all 20 fields, and the \"total\" view recomputes and redraws 20 times. Fix it two ways.",
+      hint: "Issue 3 and issue 8.",
+      reveal: "<p>Way 1 (issue 3b, made safe): give the model a batch: <code>beginBatch()</code>, set the 20 fields, <code>endBatch()</code> sends one notification (the lab's TODO 4). Way 2 (issue 8): route notifications through a change manager that collects the changed subjects during the load and updates each observer once at the end, like the DAG strategy. Either way the total redraws once, and the observers never see a half-loaded record (issue 5).</p>" },
+  ]));
+</script>
+</body>
+</html>

@@ -1,0 +1,1228 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>01-02 Patterns inside Smalltalk MVC · GoF Lab</title>
+  <link rel="stylesheet" href="../../assets/style.css">
+  <style>
+    /* page-local: the step badge in a section title, the memory hook, numbered lists, then/now cards, visual slots */
+    h2 .step { display: inline-block; margin-right: 8px; padding: 1px 9px; border-radius: 99px; font: 700 12px var(--mono); letter-spacing: .06em;
+      text-transform: uppercase; vertical-align: 3px; color: var(--accent); border: 1px solid var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
+    .hook { margin: 18px 0; padding: 16px 20px; border: 1px solid var(--abstract); border-radius: var(--radius); text-align: center;
+      background: color-mix(in srgb, var(--abstract) 8%, var(--bg-raised)); }
+    .hook b { display: block; font-size: 1.25rem; line-height: 1.35; }
+    .hook span { color: var(--text-dim); font-size: 14.5px; }
+    .howto { list-style: none; margin: 14px 0; padding: 0; counter-reset: howto; display: grid; gap: 8px; }
+    .howto > li { counter-increment: howto; display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 12px; padding: 11px 14px;
+      border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg-raised); }
+    .howto > li::before { content: counter(howto); grid-row: 1 / 3; width: 1.9em; height: 1.9em; border-radius: 50%; display: grid; place-items: center;
+      font: 700 13px var(--mono); color: var(--on-color); background: var(--c, var(--accent)); }
+    .howto > li > b { align-self: center; }
+    .howto > li > p { grid-column: 2; margin: 0; color: var(--text-dim); font-size: 14.5px; }
+    .then-now { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); }
+    .then-now > .card { margin: 0; }
+  </style>
+  <link rel="manifest" href="../../manifest.webmanifest">
+  <meta name="theme-color" content="#0f1419">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="GoF Lab">
+  <link rel="icon" type="image/svg+xml" href="../../assets/pwa/icon.svg">
+  <link rel="apple-touch-icon" href="../../assets/pwa/apple-touch-icon.png">
+  <link rel="stylesheet" href="../../assets/pwa/pwa.css">
+  <script defer src="../../assets/pwa/pwa.js"></script>
+</head>
+<body>
+<nav class="topbar">
+  <a class="brand" href="../../index.html">GoF Lab</a>
+  <a href="../../index.html#roadmap">Course map</a>
+  <a href="../glossary.html">Glossary</a>
+  <a href="../../index.html#m01">01 Introduction</a>
+  <a href="01-02-mvc.html">01-02 MVC</a>
+</nav>
+
+<main>
+  <span class="lesson-tag">Module 01 · Lesson 02 · ~45 min</span>
+  <h1>Patterns inside Smalltalk MVC</h1>
+  <p class="lede">Before you meet any pattern on its own, see three of them working together in a design you already know by name: <b>Model / View / Controller</b>.
+    Smalltalk-80 built its user interfaces this way. Inside it sit <b>Observer</b>, <b>Composite</b> and <b>Strategy</b>. Seeing them here is the quickest way to see what "pattern" means.</p>
+
+  <div class="grid lesson-head">
+    <div class="card"><h4>Goals</h4><ul>
+      <li>Explain the job of the model, the view and the controller, and why splitting them helps</li>
+      <li>Spot Observer, Composite and Strategy inside MVC, and say what each one decouples</li>
+      <li>Trace one key press through the triad: controller → model → every subscribed view</li>
+      <li>Write a small MVC counter in C++, Java or JavaScript, and swap its controller at run time</li>
+    </ul></div>
+    <div class="card"><h4>Needs</h4><ul>
+      <li><a href="01-01-what-is-a-pattern.html">01-01</a> what a pattern is</li>
+      <li><a href="../00-oo-foundations/00-04-composition-and-delegation.html">00-04</a> composition and delegation</li>
+    </ul></div>
+    <div class="card"><h4>New words</h4><ul>
+      <li><a href="../glossary.html#mvc-model-view-controller">MVC</a>: model (the data), view (how it looks), controller (how it reacts to input)</li>
+      <li><a href="../glossary.html#observer">Observer</a>: views subscribe to the model and are told when it changes</li>
+      <li><a href="../glossary.html#composite">Composite</a>: a group of views that is itself a view</li>
+      <li><a href="../glossary.html#strategy">Strategy</a>: an algorithm (here, the reaction to input) packaged as a replaceable object</li>
+    </ul></div>
+  </div>
+
+  <div class="colorkey">
+    <span class="chip c-client">client code: the caller</span>
+    <span class="chip c-abstract">abstract type / interface</span>
+    <span class="chip c-concrete">concrete class</span>
+    <span class="chip c-message">a call between objects</span>
+    <span class="chip c-instance">a live object</span>
+    <span class="chip c-state">state and data: the model's values</span>
+    <span class="chip c-fail">what breaks (only in problem steps)</span>
+  </div>
+  <p class="muted small">Replaces the book's section 1.2 "Design Patterns in Smalltalk MVC" (pages 14–16).
+    Order: <b>① See it → ② Why → ③ Check it → ④ Do it</b>. Code is in C++, Java and JavaScript.</p>
+
+  <!-- ═══════════════════════════════ ① SEE IT -->
+  <h2 id="problem"><span class="step">① See it</span>The problem: one object does everything</h2>
+  <p>Before MVC, user-interface code tended to <b>lump together</b> three jobs in one object: holding the data, drawing it, and reacting to the mouse and keyboard.
+    That object is hard to change in any direction:</p>
+  <ul>
+    <li>Want a <b>second picture</b> of the same data (a chart next to the table)? Copy the data, and keep the copies in sync by hand.</li>
+    <li>Want the same picture to <b>react differently</b> (read-only, or a menu instead of keys)? Edit the drawing class.</li>
+    <li>Want to <b>test</b> the data rules? You need a screen.</li>
+  </ul>
+  <!-- vp:problem-picture -->
+  <div id="problem-picture"></div>
+  <!-- /vp:problem-picture -->
+
+  <h2 id="solution"><span class="step">① See it</span>The idea: three kinds of object</h2>
+  <p>MVC splits the lump into three objects, each with one job, so each can change without the others:</p>
+  <div class="grid">
+    <div class="card comp c-state"><h4>Model</h4><p>The <b>application object</b>: the data and its rules. It knows nothing about screens.</p></div>
+    <div class="card comp c-concrete"><h4>View</h4><p>Its <b>screen presentation</b>: draws what the model holds. Many views can show one model.</p></div>
+    <div class="card comp c-message"><h4>Controller</h4><p>How the interface <b>reacts to user input</b>: turns keys and clicks into requests to the model.</p></div>
+  </div>
+  <!-- vp:solution-picture -->
+  <div id="solution-picture"></div>
+  <!-- /vp:solution-picture -->
+  <p>The book's point is not MVC itself. It is that each of these splits, looked at more generally, is a <b>pattern</b>: a design you will meet again in places that have nothing to do with user interfaces.</p>
+
+  <h2 id="analogy"><span class="step">① See it</span>Real-world analogy: the score of a match</h2>
+  <p>A football match has one <b>official score</b>. The stadium screen, the TV graphic and a phone app all show it, each in its own style.
+    The official scorer enters goals on a keypad. If the match is suspended, the keypad is <b>locked</b>: same screens, input ignored.</p>
+  <!-- vp:analogy-picture -->
+  <div id="analogy-picture"></div>
+  <!-- /vp:analogy-picture -->
+  <div class="table-scroll">
+    <table class="fields plain stack">
+      <tr><th>In the stadium</th><th>In MVC</th><th>Pattern</th></tr>
+      <tr><td>The official score</td><td>the model</td><td>Observer: subject</td></tr>
+      <tr><td>Screen, TV graphic, phone app, all updated at once</td><td>views subscribed to the model</td><td>Observer: observers</td></tr>
+      <tr><td>The big screen made of smaller panels</td><td>a composite view holding views</td><td>Composite</td></tr>
+      <tr><td>The keypad, or the locked keypad</td><td>a controller the view can swap</td><td>Strategy</td></tr>
+    </table>
+  </div>
+  <p class="muted small"><b>Where the analogy stops.</b> Stadium screens are pushed the new score. In Smalltalk MVC the model only says "I changed"; each view then <b>asks</b> the model for the values it needs.</p>
+
+  <h2 id="observer"><span class="step">① See it</span>Pattern 1: views subscribe to the model (Observer)</h2>
+  <p>MVC <b>decouples views from models</b> with a <b>subscribe/notify protocol</b>. A view subscribes to a model. Whenever the model's data changes, it notifies every view that depends on it;
+    each view then gets a chance to update itself, reading the values it needs. Two results:</p>
+  <ul>
+    <li><b>Many views per model:</b> a table, a bar chart and a pie chart of the same numbers, always in agreement.</li>
+    <li><b>New views without rewriting the model:</b> the model only knows "a list of things to notify", not their classes.</li>
+  </ul>
+  <!-- vp:observer-lanes -->
+  <div id="observer-lanes"></div>
+  <div id="observer-join-lanes"></div>
+  <!-- /vp:observer-lanes -->
+  <div class="code-tabs" data-example="01-02/observer-views">
+<pre data-lang="cpp">// 01-02 · Smalltalk MVC, part 1: one model, many views, kept in sync by subscribe/notify (Observer).
+#include &lt;array&gt;
+#include &lt;cstddef&gt;
+#include &lt;iostream&gt;
+#include &lt;string&gt;
+#include &lt;vector&gt;
+
+class DataModel;
+
+// What a view must offer to be told about changes.
+class ModelObserver {
+public:
+    virtual ~ModelObserver() = default;
+    virtual void update(const DataModel&amp; model) = 0;
+};
+
+// The model knows its data and a list of observers. It knows nothing about tables, bars or pies.
+class DataModel {
+public:
+    static constexpr std::array&lt;char, 3&gt; names{'a', 'b', 'c'};
+
+    void attach(ModelObserver&amp; view) { observers_.push_back(&amp;view); }
+
+    void setAll(const std::array&lt;int, 3&gt;&amp; values) {
+        values_ = values;
+        std::cout &lt;&lt; "set a=" &lt;&lt; values_[0] &lt;&lt; " b=" &lt;&lt; values_[1] &lt;&lt; " c=" &lt;&lt; values_[2];
+        notify();
+    }
+    void set(char name, int value) {
+        values_[indexOf(name)] = value;
+        std::cout &lt;&lt; "set " &lt;&lt; name &lt;&lt; "=" &lt;&lt; value;
+        notify();
+    }
+
+    int value(char name) const { return values_[indexOf(name)]; }
+    int total() const { return values_[0] + values_[1] + values_[2]; }
+
+private:
+    static std::size_t indexOf(char name) { return static_cast&lt;std::size_t&gt;(name - 'a'); }
+    void notify() const {
+        std::cout &lt;&lt; " -&gt; notify " &lt;&lt; observers_.size() &lt;&lt; " views\n";
+        for (ModelObserver* view : observers_) view-&gt;update(*this);
+    }
+
+    std::array&lt;int, 3&gt; values_{};
+    std::vector&lt;ModelObserver*&gt; observers_;   // not owned: views live elsewhere
+};
+
+// Each view asks the model for the values it needs and draws them its own way.
+class TableView : public ModelObserver {
+public:
+    void update(const DataModel&amp; model) override {
+        std::cout &lt;&lt; "  table: ";
+        for (char name : DataModel::names) std::cout &lt;&lt; name &lt;&lt; "=" &lt;&lt; model.value(name) &lt;&lt; (name == 'c' ? "\n" : " ");
+    }
+};
+
+class BarView : public ModelObserver {
+public:
+    void update(const DataModel&amp; model) override {
+        std::cout &lt;&lt; "  bars:  ";
+        for (char name : DataModel::names) {
+            std::cout &lt;&lt; name &lt;&lt; "=" &lt;&lt; std::string(static_cast&lt;std::size_t&gt;(model.value(name) / 10), '#') &lt;&lt; (name == 'c' ? "\n" : " ");
+        }
+    }
+};
+
+class PieView : public ModelObserver {
+public:
+    void update(const DataModel&amp; model) override {
+        std::cout &lt;&lt; "  pie:   ";
+        for (char name : DataModel::names) {
+            const int percent = (model.value(name) * 100 + model.total() / 2) / model.total();   // rounded
+            std::cout &lt;&lt; name &lt;&lt; "=" &lt;&lt; percent &lt;&lt; "%" &lt;&lt; (name == 'c' ? "\n" : " ");
+        }
+    }
+};
+
+class TotalView : public ModelObserver {
+public:
+    void update(const DataModel&amp; model) override { std::cout &lt;&lt; "  total: " &lt;&lt; model.total() &lt;&lt; '\n'; }
+};
+
+int main() {
+    DataModel model;
+    TableView table;
+    BarView bars;
+    PieView pie;
+    model.attach(table);
+    model.attach(bars);
+    model.attach(pie);
+    model.setAll({50, 30, 20});
+    model.set('b', 50);
+
+    std::cout &lt;&lt; "a new view joins; the model's code is unchanged\n";
+    TotalView total;
+    model.attach(total);
+    model.set('c', 0);
+}</pre>
+<pre data-lang="java">// 01-02 · Smalltalk MVC, part 1: one model, many views, kept in sync by subscribe/notify (Observer).
+import java.util.ArrayList;
+import java.util.List;
+
+/** What a view must offer to be told about changes. */
+interface ModelObserver {
+    void update(DataModel model);
+}
+
+/** The model knows its data and a list of observers. It knows nothing about tables, bars or pies. */
+final class DataModel {
+    static final char[] NAMES = {'a', 'b', 'c'};
+
+    private final int[] values = new int[3];
+    private final List&lt;ModelObserver&gt; observers = new ArrayList&lt;&gt;();
+
+    void attach(ModelObserver view) { observers.add(view); }
+
+    void setAll(int a, int b, int c) {
+        values[0] = a;
+        values[1] = b;
+        values[2] = c;
+        System.out.print("set a=" + a + " b=" + b + " c=" + c);
+        notifyViews();
+    }
+
+    void set(char name, int value) {
+        values[name - 'a'] = value;
+        System.out.print("set " + name + "=" + value);
+        notifyViews();
+    }
+
+    int value(char name) { return values[name - 'a']; }
+    int total() { return values[0] + values[1] + values[2]; }
+
+    private void notifyViews() {
+        System.out.println(" -&gt; notify " + observers.size() + " views");
+        for (ModelObserver view : observers) view.update(this);
+    }
+}
+
+/** Each view asks the model for the values it needs and draws them its own way. */
+final class TableView implements ModelObserver {
+    @Override public void update(DataModel model) {
+        StringBuilder line = new StringBuilder("  table: ");
+        for (char name : DataModel.NAMES) line.append(name).append('=').append(model.value(name)).append(name == 'c' ? "" : " ");
+        System.out.println(line);
+    }
+}
+
+final class BarView implements ModelObserver {
+    @Override public void update(DataModel model) {
+        StringBuilder line = new StringBuilder("  bars:  ");
+        for (char name : DataModel.NAMES) line.append(name).append('=').append("#".repeat(model.value(name) / 10)).append(name == 'c' ? "" : " ");
+        System.out.println(line);
+    }
+}
+
+final class PieView implements ModelObserver {
+    @Override public void update(DataModel model) {
+        StringBuilder line = new StringBuilder("  pie:   ");
+        for (char name : DataModel.NAMES) {
+            int percent = (model.value(name) * 100 + model.total() / 2) / model.total();   // rounded
+            line.append(name).append('=').append(percent).append('%').append(name == 'c' ? "" : " ");
+        }
+        System.out.println(line);
+    }
+}
+
+final class TotalView implements ModelObserver {
+    @Override public void update(DataModel model) { System.out.println("  total: " + model.total()); }
+}
+
+public class Main {
+    public static void main(String[] args) {
+        DataModel model = new DataModel();
+        model.attach(new TableView());
+        model.attach(new BarView());
+        model.attach(new PieView());
+        model.setAll(50, 30, 20);
+        model.set('b', 50);
+
+        System.out.println("a new view joins; the model's code is unchanged");
+        model.attach(new TotalView());
+        model.set('c', 0);
+    }
+}</pre>
+<pre data-lang="js">// 01-02 · Smalltalk MVC, part 1: one model, many views, kept in sync by subscribe/notify (Observer).
+// A "view" here is any object with update(model).
+
+const NAMES = ["a", "b", "c"];
+
+// The model knows its data and a list of observers. It knows nothing about tables, bars or pies.
+class DataModel {
+  #values = { a: 0, b: 0, c: 0 };
+  #observers = [];
+
+  attach(view) { this.#observers.push(view); }
+
+  setAll(a, b, c) {
+    this.#values = { a, b, c };
+    this.#notify(`set a=${a} b=${b} c=${c}`);
+  }
+
+  set(name, value) {
+    this.#values[name] = value;
+    this.#notify(`set ${name}=${value}`);
+  }
+
+  value(name) { return this.#values[name]; }
+  total() { return this.#values.a + this.#values.b + this.#values.c; }
+
+  #notify(what) {
+    console.log(`${what} -&gt; notify ${this.#observers.length} views`);
+    for (const view of this.#observers) view.update(this);
+  }
+}
+
+// Each view asks the model for the values it needs and draws them its own way.
+const tableView = { update: (model) =&gt; console.log(`  table: ${NAMES.map((n) =&gt; `${n}=${model.value(n)}`).join(" ")}`) };
+const barView = { update: (model) =&gt; console.log(`  bars:  ${NAMES.map((n) =&gt; `${n}=${"#".repeat(Math.trunc(model.value(n) / 10))}`).join(" ")}`) };
+const pieView = {
+  update(model) {
+    const percent = (n) =&gt; Math.trunc((model.value(n) * 100 + Math.trunc(model.total() / 2)) / model.total()); // rounded
+    console.log(`  pie:   ${NAMES.map((n) =&gt; `${n}=${percent(n)}%`).join(" ")}`);
+  },
+};
+const totalView = { update: (model) =&gt; console.log(`  total: ${model.total()}`) };
+
+const model = new DataModel();
+model.attach(tableView);
+model.attach(barView);
+model.attach(pieView);
+model.setAll(50, 30, 20);
+model.set("b", 50);
+
+console.log("a new view joins; the model's code is unchanged");
+model.attach(totalView);
+model.set("c", 0);</pre>
+  </div>
+  <pre class="out" data-example="01-02/observer-views">set a=50 b=30 c=20 -&gt; notify 3 views
+  table: a=50 b=30 c=20
+  bars:  a=##### b=### c=##
+  pie:   a=50% b=30% c=20%
+set b=50 -&gt; notify 3 views
+  table: a=50 b=50 c=20
+  bars:  a=##### b=##### c=##
+  pie:   a=42% b=42% c=17%
+a new view joins; the model's code is unchanged
+set c=0 -&gt; notify 4 views
+  table: a=50 b=50 c=0
+  bars:  a=##### b=##### c=
+  pie:   a=50% b=50% c=0%
+  total: 100</pre>
+  <div class="book-vs"><b>The book; here</b> The book's figure shows a model with three rows of values and three views: a spreadsheet, a histogram and a pie chart (p. 15). Here the views print text: the table, bars of <code>#</code>, and rounded percentages.</div>
+  <div class="callout why">
+    <strong>The general design: Observer (lesson <a href="../05-behavioral/05-07-observer.html">05-07</a>)</strong>
+    Take away the screens and the idea is bigger: <b>one object changes, any number of others react, and the changed object does not know the details of the others</b>.
+    Stock prices and the screens watching them, a game's health value and the health bar, a file and the editor tabs showing it.
+  </div>
+
+  <h2 id="composite"><span class="step">① See it</span>Pattern 2: views inside views (Composite)</h2>
+  <p>Views can <b>nest</b>. A control panel is a view made of button views. An object inspector is a view made of smaller views, and the same inspector can be reused inside a debugger.
+    Smalltalk supports this with <code>CompositeView</code>, a <b>subclass of <code>View</code></b>:</p>
+  <ul>
+    <li>it <b>is</b> a view: you can use it anywhere a view can go;</li>
+    <li>it <b>has</b> views: it contains and manages nested views, and draws by asking each of them to draw.</li>
+  </ul>
+  <!-- vp:composite-diagram -->
+  <div id="composite-diagram"></div>
+  <ol class="cd-roles" data-for="composite-diagram">
+    <li><b>View</b> is the <b>Component</b>: the one type every view has. Clients draw and send keys through it.</li>
+    <li><b>NumberView</b> and <b>BarView</b> are <b>Leaves</b>: they draw themselves and hold no other views.</li>
+    <li><b>CompositeView</b> is the <b>Composite</b>: it is a <code>View</code> and it holds <code>View</code>s; it draws by asking each child to draw.</li>
+  </ol>
+  <!-- /vp:composite-diagram -->
+  <div class="callout why">
+    <strong>The general design: Composite (lesson <a href="../04-structural/04-03-composite.html">04-03</a>)</strong>
+    Any time a <b>group of objects should behave like one object</b> to its users. Some subclasses are primitives (a <code>Button</code>), others are composites (<code>CompositeView</code>) that assemble primitives into bigger things.
+  </div>
+
+  <h2 id="strategy"><span class="step">① See it</span>Pattern 3: a replaceable controller (Strategy)</h2>
+  <p>MVC lets you change <b>how a view responds to input</b> without changing <b>how it looks</b>: keyboard instead of mouse, a pop-up menu instead of command keys.
+    The response mechanism lives in a <b>Controller</b> object, and there is a class hierarchy of controllers, so a new one is a small variation of an old one.</p>
+  <div class="grid">
+    <div class="card"><h4>Swap the object</h4><p>A view <b>uses</b> an instance of some controller subclass. To respond differently, <b>replace the instance</b>.</p></div>
+    <div class="card"><h4>Even while it runs</h4><p>You can replace it <b>while the program runs</b>. To disable a view, give it a controller that <b>ignores</b> input: no <code>if (disabled)</code> anywhere in the view.</p></div>
+  </div>
+  <div class="callout why">
+    <strong>The general design: Strategy (lesson <a href="../05-behavioral/05-09-strategy.html">05-09</a>)</strong>
+    A Strategy is <b>an algorithm packaged as an object</b>. Use it when you want to replace the algorithm statically or at run time, when there are many variants of it,
+    or when the algorithm has complex data structures you want to hide from its user.
+  </div>
+
+  <h2 id="triad"><span class="step">① See it</span>All three at once</h2>
+  <p>A counter with a window. The window is a <code>CompositeView</code> holding a number view and a nested sidebar with a bar view. Keys go to the window's controller.
+    Watch each pattern announce itself in the output. (The first key, <code>'-'</code>, is a guard test: the model refuses to go below 0, so it notifies nobody.
+    Without that check the bar view would be asked for −1 <code>#</code> characters, and all three languages would throw.)</p>
+  <!-- vp:triad-lanes -->
+  <div id="triad-lanes"></div>
+  <!-- /vp:triad-lanes -->
+  <div class="code-tabs" data-example="01-02/mvc-triad">
+<pre data-lang="cpp">// 01-02 · Smalltalk MVC, part 2: the three patterns together.
+//   Observer:  the model notifies the views that subscribed to it
+//   Composite: a CompositeView is a View that holds Views (a window with a nested sidebar)
+//   Strategy:  a view hands user input to a replaceable Controller object
+//   (+ Factory Method: a view creates its default controller in makeDefaultController())
+#include &lt;cstddef&gt;
+#include &lt;iostream&gt;
+#include &lt;memory&gt;
+#include &lt;string&gt;
+#include &lt;utility&gt;
+#include &lt;vector&gt;
+
+std::string indent(int depth) { return std::string(static_cast&lt;std::size_t&gt;(2 * depth), ' '); }
+
+// ── Model + Observer
+class ModelObserver {
+public:
+    virtual ~ModelObserver() = default;
+    virtual void modelChanged() = 0;
+};
+
+class CounterModel {
+public:
+    int value() const { return value_; }
+    void subscribe(ModelObserver&amp; view) { observers_.push_back(&amp;view); }
+    void setValue(int newValue) {
+        if (newValue &lt; 0) {   // guard: a count never goes below 0 (BarView draws one '#' per unit)
+            std::cout &lt;&lt; "  model stays " &lt;&lt; value_ &lt;&lt; ": a count cannot go below 0\n";
+            return;
+        }
+        std::cout &lt;&lt; "  model " &lt;&lt; value_ &lt;&lt; " -&gt; " &lt;&lt; newValue &lt;&lt; ", notifying " &lt;&lt; observers_.size() &lt;&lt; " views (Observer)\n";
+        value_ = newValue;
+        for (ModelObserver* view : observers_) view-&gt;modelChanged();
+    }
+
+private:
+    int value_ = 0;
+    std::vector&lt;ModelObserver*&gt; observers_;   // not owned
+};
+
+// ── Controller = Strategy: how a view reacts to input
+class Controller {
+public:
+    virtual ~Controller() = default;
+    virtual std::string name() const = 0;
+    virtual void handleKey(char key, CounterModel&amp; model) = 0;
+};
+
+class EditController : public Controller {
+public:
+    std::string name() const override { return "edit"; }
+    void handleKey(char key, CounterModel&amp; model) override {
+        if (key == '+') model.setValue(model.value() + 1);
+        if (key == '-') model.setValue(model.value() - 1);
+    }
+};
+
+class ReadOnlyController : public Controller {
+public:
+    std::string name() const override { return "read-only"; }
+    void handleKey(char /*key*/, CounterModel&amp; /*model*/) override { std::cout &lt;&lt; "  ignored\n"; }
+};
+
+// ── View = Component of the Composite; it also owns its controller (the Strategy's context)
+class View : public ModelObserver {
+public:
+    explicit View(CounterModel&amp; model) : model_(model) {}
+    virtual void draw(int depth) const = 0;
+    void modelChanged() override { draw(2); }
+
+    void handleKey(char key) {
+        std::cout &lt;&lt; "key '" &lt;&lt; key &lt;&lt; "' (" &lt;&lt; controller().name() &lt;&lt; " controller):\n";
+        controller().handleKey(key, model_);
+    }
+    void setController(std::unique_ptr&lt;Controller&gt; controller) { controller_ = std::move(controller); }
+
+protected:
+    const CounterModel&amp; model() const { return model_; }
+    // Factory Method: subclasses may pick another default controller.
+    virtual std::unique_ptr&lt;Controller&gt; makeDefaultController() const { return std::make_unique&lt;EditController&gt;(); }
+
+private:
+    Controller&amp; controller() {
+        if (!controller_) controller_ = makeDefaultController();   // created on first use, never in the constructor
+        return *controller_;
+    }
+    CounterModel&amp; model_;
+    std::unique_ptr&lt;Controller&gt; controller_;
+};
+
+// Leaves
+class NumberView : public View {
+public:
+    using View::View;
+    void draw(int depth) const override { std::cout &lt;&lt; indent(depth) &lt;&lt; "value: " &lt;&lt; model().value() &lt;&lt; '\n'; }
+};
+
+class BarView : public View {
+public:
+    using View::View;
+    void draw(int depth) const override {
+        std::cout &lt;&lt; indent(depth) &lt;&lt; "bar: " &lt;&lt; std::string(static_cast&lt;std::size_t&gt;(model().value()), '#') &lt;&lt; '\n';
+    }
+};
+
+// Composite: a View that holds Views
+class CompositeView : public View {
+public:
+    CompositeView(CounterModel&amp; model, std::string name) : View(model), name_(std::move(name)) {}
+    template &lt;typename ChildView&gt;
+    ChildView&amp; add(std::unique_ptr&lt;ChildView&gt; child) {   // returns the child with its own type
+        ChildView&amp; added = *child;
+        children_.push_back(std::move(child));
+        return added;
+    }
+    void draw(int depth) const override {
+        std::cout &lt;&lt; indent(depth) &lt;&lt; "[" &lt;&lt; name_ &lt;&lt; "]\n";
+        for (const auto&amp; child : children_) child-&gt;draw(depth + 1);
+    }
+
+private:
+    std::string name_;
+    std::vector&lt;std::unique_ptr&lt;View&gt;&gt; children_;
+};
+
+int main() {
+    CounterModel model;
+    CompositeView window(model, "window");
+    NumberView&amp; number = window.add(std::make_unique&lt;NumberView&gt;(model));
+    CompositeView&amp; sidebar = window.add(std::make_unique&lt;CompositeView&gt;(model, "sidebar"));
+    BarView&amp; bar = sidebar.add(std::make_unique&lt;BarView&gt;(model));
+    model.subscribe(number);   // only the leaves show data, so only they subscribe
+    model.subscribe(bar);
+
+    std::cout &lt;&lt; "draw the whole window (Composite):\n";
+    window.draw(1);
+    window.handleKey('-');   // the model refuses to go below 0
+    window.handleKey('+');
+    window.handleKey('+');
+
+    std::cout &lt;&lt; "swap the window's controller at run time (Strategy)\n";
+    window.setController(std::make_unique&lt;ReadOnlyController&gt;());
+    window.handleKey('+');
+
+    std::cout &lt;&lt; "draw the whole window (Composite):\n";
+    window.draw(1);
+}</pre>
+<pre data-lang="java">// 01-02 · Smalltalk MVC, part 2: the three patterns together.
+//   Observer:  the model notifies the views that subscribed to it
+//   Composite: a CompositeView is a View that holds Views (a window with a nested sidebar)
+//   Strategy:  a view hands user input to a replaceable Controller object
+//   (+ Factory Method: a view creates its default controller in makeDefaultController())
+import java.util.ArrayList;
+import java.util.List;
+
+// ── Model + Observer
+interface ModelObserver {
+    void modelChanged();
+}
+
+final class CounterModel {
+    private int value = 0;
+    private final List&lt;ModelObserver&gt; observers = new ArrayList&lt;&gt;();
+
+    int value() { return value; }
+    void subscribe(ModelObserver view) { observers.add(view); }
+    void setValue(int newValue) {
+        if (newValue &lt; 0) {   // guard: a count never goes below 0 (BarView draws one '#' per unit)
+            System.out.println("  model stays " + value + ": a count cannot go below 0");
+            return;
+        }
+        System.out.println("  model " + value + " -&gt; " + newValue + ", notifying " + observers.size() + " views (Observer)");
+        value = newValue;
+        for (ModelObserver view : observers) view.modelChanged();
+    }
+}
+
+// ── Controller = Strategy: how a view reacts to input
+interface Controller {
+    String name();
+    void handleKey(char key, CounterModel model);
+}
+
+final class EditController implements Controller {
+    @Override public String name() { return "edit"; }
+    @Override public void handleKey(char key, CounterModel model) {
+        if (key == '+') model.setValue(model.value() + 1);
+        if (key == '-') model.setValue(model.value() - 1);
+    }
+}
+
+final class ReadOnlyController implements Controller {
+    @Override public String name() { return "read-only"; }
+    @Override public void handleKey(char key, CounterModel model) { System.out.println("  ignored"); }
+}
+
+// ── View = Component of the Composite; it also holds its controller (the Strategy's context)
+abstract class View implements ModelObserver {
+    private final CounterModel model;
+    private Controller controller;
+
+    View(CounterModel model) { this.model = model; }
+
+    abstract void draw(int depth);
+    @Override public void modelChanged() { draw(2); }
+
+    final void handleKey(char key) {
+        System.out.println("key '" + key + "' (" + controller().name() + " controller):");
+        controller().handleKey(key, model);
+    }
+    final void setController(Controller controller) { this.controller = controller; }
+
+    protected CounterModel model() { return model; }
+    /** Factory Method: subclasses may pick another default controller. */
+    protected Controller makeDefaultController() { return new EditController(); }
+
+    private Controller controller() {
+        if (controller == null) controller = makeDefaultController();   // created on first use, never in the constructor
+        return controller;
+    }
+
+    static String indent(int depth) { return "  ".repeat(depth); }
+}
+
+// Leaves
+final class NumberView extends View {
+    NumberView(CounterModel model) { super(model); }
+    @Override void draw(int depth) { System.out.println(indent(depth) + "value: " + model().value()); }
+}
+
+final class BarView extends View {
+    BarView(CounterModel model) { super(model); }
+    @Override void draw(int depth) { System.out.println(indent(depth) + "bar: " + "#".repeat(model().value())); }
+}
+
+// Composite: a View that holds Views
+final class CompositeView extends View {
+    private final String name;
+    private final List&lt;View&gt; children = new ArrayList&lt;&gt;();
+
+    CompositeView(CounterModel model, String name) {
+        super(model);
+        this.name = name;
+    }
+    &lt;T extends View&gt; T add(T child) {
+        children.add(child);
+        return child;
+    }
+    @Override void draw(int depth) {
+        System.out.println(indent(depth) + "[" + name + "]");
+        for (View child : children) child.draw(depth + 1);
+    }
+}
+
+public class Main {
+    public static void main(String[] args) {
+        CounterModel model = new CounterModel();
+        CompositeView window = new CompositeView(model, "window");
+        NumberView number = window.add(new NumberView(model));
+        CompositeView sidebar = window.add(new CompositeView(model, "sidebar"));
+        BarView bar = sidebar.add(new BarView(model));
+        model.subscribe(number);   // only the leaves show data, so only they subscribe
+        model.subscribe(bar);
+
+        System.out.println("draw the whole window (Composite):");
+        window.draw(1);
+        window.handleKey('-');   // the model refuses to go below 0
+        window.handleKey('+');
+        window.handleKey('+');
+
+        System.out.println("swap the window's controller at run time (Strategy)");
+        window.setController(new ReadOnlyController());
+        window.handleKey('+');
+
+        System.out.println("draw the whole window (Composite):");
+        window.draw(1);
+    }
+}</pre>
+<pre data-lang="js">// 01-02 · Smalltalk MVC, part 2: the three patterns together.
+//   Observer:  the model notifies the views that subscribed to it
+//   Composite: a CompositeView is a View that holds Views (a window with a nested sidebar)
+//   Strategy:  a view hands user input to a replaceable Controller object
+//   (+ Factory Method: a view creates its default controller in makeDefaultController())
+const indent = (depth) =&gt; "  ".repeat(depth);
+
+// ── Model + Observer (an observer is any object with modelChanged())
+class CounterModel {
+  #value = 0;
+  #observers = [];
+  get value() { return this.#value; }
+  subscribe(view) { this.#observers.push(view); }
+  setValue(newValue) {
+    if (newValue &lt; 0) { // guard: a count never goes below 0 (BarView draws one "#" per unit)
+      console.log(`  model stays ${this.#value}: a count cannot go below 0`);
+      return;
+    }
+    console.log(`  model ${this.#value} -&gt; ${newValue}, notifying ${this.#observers.length} views (Observer)`);
+    this.#value = newValue;
+    for (const view of this.#observers) view.modelChanged();
+  }
+}
+
+// ── Controller = Strategy: how a view reacts to input
+const editController = {
+  name: "edit",
+  handleKey(key, model) {
+    if (key === "+") model.setValue(model.value + 1);
+    if (key === "-") model.setValue(model.value - 1);
+  },
+};
+const readOnlyController = { name: "read-only", handleKey() { console.log("  ignored"); } };
+
+// ── View = Component of the Composite; it also holds its controller (the Strategy's context)
+class View {
+  #model;
+  #controller = null;
+  constructor(model) { this.#model = model; }
+  get model() { return this.#model; }
+  modelChanged() { this.draw(2); }
+
+  handleKey(key) {
+    console.log(`key '${key}' (${this.#current().name} controller):`);
+    this.#current().handleKey(key, this.#model);
+  }
+  setController(controller) { this.#controller = controller; }
+
+  /** Factory Method: subclasses may pick another default controller. */
+  makeDefaultController() { return editController; }
+  #current() {
+    this.#controller ??= this.makeDefaultController(); // created on first use, never in the constructor
+    return this.#controller;
+  }
+}
+
+// Leaves
+class NumberView extends View {
+  draw(depth) { console.log(`${indent(depth)}value: ${this.model.value}`); }
+}
+class BarView extends View {
+  draw(depth) { console.log(`${indent(depth)}bar: ${"#".repeat(this.model.value)}`); }
+}
+
+// Composite: a View that holds Views
+class CompositeView extends View {
+  #name;
+  #children = [];
+  constructor(model, name) {
+    super(model);
+    this.#name = name;
+  }
+  add(child) {
+    this.#children.push(child);
+    return child;
+  }
+  draw(depth) {
+    console.log(`${indent(depth)}[${this.#name}]`);
+    for (const child of this.#children) child.draw(depth + 1);
+  }
+}
+
+const model = new CounterModel();
+const window = new CompositeView(model, "window");
+const number = window.add(new NumberView(model));
+const sidebar = window.add(new CompositeView(model, "sidebar"));
+const bar = sidebar.add(new BarView(model));
+model.subscribe(number); // only the leaves show data, so only they subscribe
+model.subscribe(bar);
+
+console.log("draw the whole window (Composite):");
+window.draw(1);
+window.handleKey("-"); // the model refuses to go below 0
+window.handleKey("+");
+window.handleKey("+");
+
+console.log("swap the window's controller at run time (Strategy)");
+window.setController(readOnlyController);
+window.handleKey("+");
+
+console.log("draw the whole window (Composite):");
+window.draw(1);</pre>
+  </div>
+  <pre class="out" data-example="01-02/mvc-triad">draw the whole window (Composite):
+  [window]
+    value: 0
+    [sidebar]
+      bar: 
+key '-' (edit controller):
+  model stays 0: a count cannot go below 0
+key '+' (edit controller):
+  model 0 -&gt; 1, notifying 2 views (Observer)
+    value: 1
+    bar: #
+key '+' (edit controller):
+  model 1 -&gt; 2, notifying 2 views (Observer)
+    value: 2
+    bar: ##
+swap the window's controller at run time (Strategy)
+key '+' (read-only controller):
+  ignored
+draw the whole window (Composite):
+  [window]
+    value: 2
+    [sidebar]
+      bar: ##</pre>
+  <ul>
+    <li><b>Observer:</b> <code>setValue</code> calls <code>modelChanged()</code> on its two subscribers. It holds <code>ModelObserver</code>s, not <code>NumberView</code>s.</li>
+    <li><b>Composite:</b> <code>window.draw(1)</code> is one call; the sidebar's <code>draw</code> runs the same loop one level down.</li>
+    <li><b>Strategy:</b> the third <code>'+'</code> reaches a different controller object and does nothing. The window's code did not change.</li>
+  </ul>
+
+  <h3 id="other-patterns">Two more patterns in MVC</h3>
+  <div class="pair">
+    <div class="card"><h4>Factory Method (lesson <a href="../03-creational/03-03-factory-method.html">03-03</a>)</h4><p>Which controller does a new view get? A view asks itself: a method like <code>makeDefaultController()</code> that a subclass can override.
+      The example above has one, called on first use.</p></div>
+    <div class="card"><h4>Decorator (lesson <a href="../04-structural/04-04-decorator.html">04-04</a>)</h4><p>Smalltalk adds <b>scrolling</b> to a view by wrapping it in another view object that has the same interface and adds scroll bars, instead of a subclass per scrollable view.</p></div>
+  </div>
+  <p>But the <b>main</b> relationships in MVC are the three you just ran: Observer, Composite, Strategy.</p>
+  <p class="muted small">C++ note: the view creates its default controller on first use, not in its constructor. In C++ a virtual call inside a constructor does not reach the subclass's override yet (drift D-C4; lesson <a href="../03-creational/03-03-factory-method.html">03-03</a>).</p>
+
+  <div class="hook" id="hook">
+    <b>Model tells, views ask, controller swaps.</b>
+    <span>Observer keeps views in sync · Composite nests them · Strategy makes input replaceable.</span>
+  </div>
+
+  <!-- ═══════════════════════════════ ② WHY -->
+  <h2 id="why"><span class="step">② Why</span>Why MVC was built this way, and where it went</h2>
+  <div class="grid">
+    <div class="card"><h4>The problem before</h4><p>Data, drawing and input handling lumped into one object. Every change touched everything.</p></div>
+    <div class="card"><h4>Why three objects</h4><p>Each split serves a change: <b>more views</b> (Observer), <b>bigger views from smaller</b> (Composite), <b>other input behavior</b> (Strategy). Flexibility and reuse.</p></div>
+    <div class="card"><h4>Why the book shows it first</h4><p>It is a real, famous design where patterns are visible in a few sentences. Each pattern solves a problem far wider than user interfaces.</p></div>
+  </div>
+
+  <h3 id="then-now">The book (Smalltalk-80 MVC); today (server MVC, MVVM)</h3>
+  <div class="book-vs"><b>The book; today</b> The book describes the original Smalltalk-80 MVC, a desktop design where views live for a long time and subscribe to a model.
+    The name lived on, but the designs that carry it today differ. <span class="muted">(drift D-K1)</span></div>
+  <!-- vp:mvc-compare -->
+  <div id="mvc-compare"></div>
+  <p class="muted small">Backend version: lesson <a href="../08-backend/08-06-mvc-mvvm.html">08-06</a>.</p>
+  <!-- /vp:mvc-compare -->
+  <div class="then-now">
+    <div class="card"><h4>Server MVC <span class="chip c-plumbing">backend</span></h4><p>In Spring MVC a <code>@Controller</code> method handles an HTTP request, adds attributes to a <code>Model</code>, and returns a <b>view name</b>; a template renders HTML.
+      The view is drawn <b>once per request</b> and nobody subscribes, so Observer is gone. Rails works the same way.</p></div>
+    <div class="card"><h4>MVVM <span class="chip c-plumbing">desktop, mobile</span></h4><p>The view <b>binds</b> to a <b>view model</b>. In .NET the view model implements <code>INotifyPropertyChanged</code> and raises <code>PropertyChanged</code>; data binding updates the view.
+      That is Observer, built into the framework. User actions are bound to <code>ICommand</code> objects (Command, lesson <a href="../05-behavioral/05-02-command.html">05-02</a>).</p></div>
+    <div class="card"><h4>Component trees <span class="chip c-plumbing">frontend</span></h4><p>Modern UI libraries (React, and game UIs such as Unreal's UMG) keep the <b>Composite</b> part: a UI is a tree of components. How changes reach the screen varies by library.</p></div>
+  </div>
+  <p class="muted small">Backend MVC and MVVM in depth: lesson <a href="../08-backend/08-06-mvc-mvvm.html">08-06</a>. Checked on 2026-12-11: the Spring MVC and MVVM descriptions against docs.spring.io and learn.microsoft.com (sources below).
+    The React / UMG line is a general description and was not checked against their docs.</p>
+
+  <h3 id="not-for">🚫 What MVC (and this lesson) is NOT for</h3>
+  <ul>
+    <li><b>Not a law.</b> A tiny tool with one view and no input variants does not need three objects. The patterns pay off when views multiply or input behavior varies.</li>
+    <li><b>Not one design.</b> "MVC" in a web framework is not Smalltalk MVC. Ask which pattern is actually inside before you reason from the name.</li>
+    <li><b>Not free.</b> Observer hides who updates whom: a chain of notifications is hard to follow and can loop (a view that writes back to its model). Lesson <a href="../05-behavioral/05-07-observer.html">05-07</a> covers the traps.</li>
+  </ul>
+
+  <!-- ═══════════════════════════════ ③ CHECK IT -->
+  <h2 id="check"><span class="step">③ Check it</span>Ten questions</h2>
+  <p>Eight to choose, two to think through. No score.</p>
+  <div id="mvc-quiz"></div>
+
+  <!-- ═══════════════════════════════ ④ DO IT -->
+  <h2 id="do-it"><span class="step">④ Do it</span>Build the triad</h2>
+  <p>In the lab you write a volume control: a model that notifies, a composite view that renders its children, and controllers you swap at run time.
+    Each TODO belongs to one pattern; the last test needs all three working together.</p>
+
+  <!-- ═══════════════════════════════ one picture -->
+  <h2 id="one-picture">One picture</h2>
+  <!-- vp:one-picture-figure -->
+  <div id="one-picture-figure"></div>
+  <!-- /vp:one-picture-figure -->
+
+  <div class="recap">
+    <h2>Recap</h2>
+    <ul>
+      <li><b>MVC</b> = Model (application data) · View (presentation) · Controller (reaction to input). Before it, UIs lumped the three together.</li>
+      <li><b>Observer:</b> the model notifies dependent views through subscribe/notify; many views per model; new views without changing the model.</li>
+      <li><b>Composite:</b> <code>CompositeView</code> is a <code>View</code> that holds <code>View</code>s; a group is used like one view.</li>
+      <li><b>Strategy:</b> a view delegates input to a controller object; swap it, even at run time, to change behavior (a controller that ignores input disables the view).</li>
+      <li><b>Also inside:</b> Factory Method picks the default controller; Decorator adds scrolling.</li>
+      <li><b>Each pattern is wider than UIs:</b> that generality is what makes it a pattern.</li>
+      <li><b>Today:</b> server MVC keeps the name but drops the subscription; MVVM keeps Observer as data binding (lesson <a href="../08-backend/08-06-mvc-mvvm.html">08-06</a>).</li>
+    </ul>
+  </div>
+
+  <div class="callout">
+    <strong>🧪 Lab: <code>labs/01-02_mvc/</code></strong>
+    You write the triad in C++20 as a volume control: <code>VolumeModel</code> with subscribe / unsubscribe / notify, <code>CompositeView::render</code>, a key controller and the view's delegation to it.
+    Break it → fix it: remove the "no change" check and watch a notification storm. Finished Java and JavaScript versions sit next to yours.
+    Check it with <code>node tools/check-code.mjs labs --only 01-02</code>: ⏳ until done, ✓ when right.
+    <p class="muted small lab-private">The labs and the runnable example projects are part of the private course repo and aren't included on this site. Every example's code is on the page.</p>
+  </div>
+
+  <div class="callout book">
+    <strong>The book: section 1.2, Design Patterns in Smalltalk MVC (pages 14–16)</strong>
+    Covered: the triad, the subscribe/notify protocol and the three-view figure, nested views and <code>CompositeView</code>, controllers as replaceable response strategies,
+    the two extra patterns (Factory Method, Decorator), and the generalization of each into Observer, Composite and Strategy.
+    Added here: running code for all three patterns together in three languages, the stadium analogy, today's server MVC and MVVM.
+    <p class="small"><b>Sources.</b> Gamma, Helm, Johnson, Vlissides, <i>Design Patterns</i> (1994), pp. 14–16; Krasner and Pope, "A cookbook for using the model-view controller…" (1988), cited by the book as [KP88] ·
+      <a href="https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-controller.html">Spring Framework reference: Annotated Controllers</a> ·
+      <a href="https://learn.microsoft.com/en-us/dotnet/architecture/maui/mvvm">Microsoft Learn: Model-View-ViewModel (.NET MAUI)</a>.</p>
+    <p class="small">Page numbers follow the electronic edition of the book; printed editions number pages differently.</p>
+  </div>
+  <div class="next-prev">
+    <a href="01-01-what-is-a-pattern.html"><small>◀ Back</small>01-01 · What a design pattern is</a>
+    <a class="next" href="01-03-template-and-catalog.html"><small>Next ▶</small>01-03 · The template and the catalog</a>
+  </div>
+</main>
+
+<script src="../../assets/lab.js"></script>
+<script src="01-02-picture.js"></script>
+<script>
+  GofLab.markCurrentNav();
+  const { $ } = GofLab;
+
+  /* ── ③ the quiz ── */
+  /* In the data the right option is written first. PLACES[k] = where question k shows it (0 = A, 1 = B, 2 = C). */
+  const PLACES = [1, 0, 2, 1, 2, 0, 2, 1, 0, 1];
+  const placed = (questions) => { let k = 0; return questions.map((q) => { if (!q.options) return q; const [right, ...rest] = q.options; const at = PLACES[k++ % PLACES.length]; rest.splice(at, 0, right); return { ...q, options: rest }; }); };
+
+  GofLab.quiz($("mvc-quiz"), placed([
+    { tag: "what", prompt: "In Smalltalk MVC, what is the <b>Model</b>?", options: [
+      { text: "The application object: the data and its rules, with no knowledge of screens.", correct: true, explain: "The view is the presentation; the controller is the reaction to input." },
+      { text: "The screen layout.", explain: "That is the view." },
+      { text: "The object that turns key presses into requests.", explain: "That is the controller." }] },
+    { tag: "what", prompt: "Which three patterns give MVC its main relationships?", options: [
+      { text: "Observer, Composite, Strategy.", correct: true, explain: "Views observe the model, views nest, controllers are swappable strategies." },
+      { text: "Singleton, Facade, Proxy.", explain: "None of these is in the book's description of MVC." },
+      { text: "Factory Method, Decorator, Adapter.", explain: "The first two appear in MVC, but only as extras. Adapter is not mentioned." }] },
+    { tag: "why", prompt: "Why can you add a new view without changing the model?", options: [
+      { text: "The model only notifies \"things that subscribed\"; it never names a view class.", correct: true, explain: "Subscribe/notify: the model holds observers through an interface. A <code>TotalView</code> joined in the example and the model's code stayed the same." },
+      { text: "Because each view keeps its own copy of the data.", explain: "Copies are exactly what MVC avoids. Views ask the one model." },
+      { text: "Because the controller redraws all views.", explain: "The controller only changes the model. The model triggers the redraws." }] },
+    { tag: "why", prompt: "Why is <code>CompositeView</code> a <b>subclass</b> of <code>View</code>?", options: [
+      { text: "So a group of views can be used anywhere a single view can.", correct: true, explain: "That is the Composite idea: treat the group like an individual." },
+      { text: "To reuse the drawing code of a button.", explain: "It draws by asking its children, not by reusing a leaf's code." },
+      { text: "Because Smalltalk has no other way to store a list.", explain: "It is a design choice, not a language limit." }] },
+    { tag: "where", prompt: "In a modern Spring MVC web app, which part of Smalltalk MVC is gone?", options: [
+      { text: "The subscription: the view is rendered once per request and nobody is notified later.", correct: true, explain: "A <code>@Controller</code> fills a <code>Model</code> and returns a view name; a template renders it once." },
+      { text: "The model.", explain: "Spring even has a type called <code>Model</code>; it carries data to the template." },
+      { text: "The controller.", explain: "<code>@Controller</code> is still there, as a request handler." }] },
+    { tag: "how", prompt: "In the <code>mvc-triad</code> example, what happens on the third <code>'+'</code>?", options: [
+      { text: "The read-only controller receives it and prints \"ignored\"; the model is not called.", correct: true, explain: "The window's controller was swapped at run time. Same view code, different behavior: Strategy." },
+      { text: "The model goes to 3 and both views redraw.", explain: "That would happen with the edit controller. It was replaced before the third key." },
+      { text: "The program throws because the window is disabled.", explain: "Nothing is disabled with a flag. The new controller simply does nothing." }] },
+    { tag: "how", prompt: "When the model changes, how do the views get the new values?", options: [
+      { text: "The model notifies them; each view then asks the model for the values it needs.", correct: true, explain: "In the example, <code>PieView</code> asks for each value and the total, then computes percentages itself." },
+      { text: "The controller sends each view the new values.", explain: "The controller only talks to the model." },
+      { text: "Views poll the model every second.", explain: "Polling is the opposite of subscribe/notify." }] },
+    { tag: "notfor", prompt: "A command-line tool prints one report and takes no interactive input. Should it use Smalltalk-style MVC?", options: [
+      { text: "No: one view and no input variants leave nothing for the three patterns to do.", correct: true, explain: "Patterns pay off when the thing they make flexible actually varies." },
+      { text: "Yes: every program with output needs a model, a view and a controller.", explain: "That would be applying patterns indiscriminately (lesson 01-06)." },
+      { text: "Yes, but only the Observer part.", explain: "There is nobody to notify: the report is printed once." }] },
+    { tag: "scenario", prompt: "Your game has a health value. The HUD bar, a red screen tint, and an audio heartbeat must all react when it changes, and designers keep adding more effects. Sketch the design using this lesson.",
+      hint: "Which of the three patterns is this, and what does the health object need to know about the effects?",
+      reveal: "<p><b>Observer.</b> The health component is the subject; the HUD bar, the tint and the heartbeat are observers that subscribe to it. When health changes it notifies all of them; each reads the new value and reacts in its own way.</p><p>A new effect is a new observer that subscribes: the health code does not change. In Unreal this is typically a multicast delegate (lesson 07-09). Watch out for observers that outlive their subject or that change health from inside the notification.</p>" },
+    { tag: "scenario", prompt: "A settings panel must become read-only for guest users, and later a designer wants a mode where arrow keys adjust sliders. A teammate adds <code>if (isGuest)</code> and <code>if (arrowMode)</code> to every widget. What does MVC suggest instead?",
+      hint: "Where does \"how a view reacts to input\" live in MVC?",
+      reveal: "<p>Put input handling in <b>controller</b> objects: a normal controller, a read-only controller that ignores input, an arrow-key controller. Each widget delegates input to its current controller (Strategy).</p><p>Guest mode = give the panel's widgets the read-only controller. Arrow mode = swap in the arrow-key controller. The widgets' drawing code never changes, and no flag is checked in every widget.</p>" },
+  ]));
+  /* visual-pass:start */
+
+  /* ── ① the problem: one object does everything ── */
+  GofLab.infographic($("problem-picture"), {
+    id: "problem-picture", title: "Everything in one object", sub: "three jobs in one class; every new request hurts in a different place",
+    label: "A SalesWidget holds the data, the input handling and the drawing; a second chart needs a copy of the data, a read-only mode means editing the class, and testing the rules needs a screen",
+    items: [
+      { id: "r1", icon: "chat", label: "Add a chart", sub: "of the same data", tone: "neutral", x: 0, y: 0, compact: { x: 0, y: 0 } },
+      { id: "r2", icon: "chat", label: "Make it read-only", tone: "neutral", x: 0, y: 2.5, compact: { x: 0, y: 2.5 } },
+      { id: "r3", icon: "chat", label: "Test the rules", tone: "neutral", x: 0, y: 3.6, compact: { x: 0, y: 3.6 } },
+      { id: "chart", icon: "copy", label: "ChartWidget", sub: "its own copy: a=50 b=30 c=20", tone: "concrete", x: 2, y: 0, compact: { x: 1, y: 0 } },
+      { id: "data", icon: "database", label: "Data", sub: "a=50 b=30 c=20", tone: "state", x: 2, y: 1.4, compact: { x: 1, y: 1.4 } },
+      { id: "input", icon: "key", label: "Input", sub: "handles the keys", tone: "message", x: 2, y: 2.5, compact: { x: 1, y: 2.5 } },
+      { id: "draw", icon: "window", label: "Drawing", sub: "paints the table", tone: "concrete", x: 2, y: 3.6, compact: { x: 1, y: 3.6 } },
+    ],
+    frames: [{ id: "widget", label: "SalesWidget", tone: "concrete", items: ["data", "input", "draw"] }],
+    badges: [{ on: "chart", mark: "≠", tone: "fail" }],
+    arrows: [
+      { from: "r1", to: "chart", n: 1, tone: "fail", label: "copy it", compact: { label: "" }, note: "<b>A second view means a second copy.</b> The chart gets its own widget with its own copy of the data. Two copies drift apart (≠)." },
+      { from: "r2", to: "input", n: 2, tone: "fail", label: "edit the widget", compact: { label: "" }, note: "<b>New behavior means editing the class.</b> The input handling is baked in; a read-only mode is another <code>if</code> inside it." },
+      { from: "r3", to: "draw", n: 3, tone: "fail", label: "needs a screen", compact: { label: "" }, note: "<b>The rules can't be tested alone.</b> They live in the same object as the drawing, so a test needs a screen." },
+    ],
+    steps: [
+      { title: "Three jobs in one object", text: "The widget holds the <b>data</b>, <b>draws</b> it and <b>handles input</b>.", highlight: ["widget"] },
+      { title: "A second view means a second copy", text: "A chart of the same data needs the data again. Now two copies must be kept equal by hand.", highlight: ["r1", "chart", "data", 1] },
+      { title: "New behavior means editing the class", text: "Read-only is a different way to react to input. It can only be added inside the widget.", highlight: ["r2", "input", 2] },
+      { title: "Rules can't be tested alone", text: "To check the rules you must create the whole widget, screen and all.", highlight: ["r3", "draw", 3] },
+      { title: "The whole picture", text: "Three requests, three kinds of pain. Each one comes from a job that is <b>welded</b> to the other two." },
+    ],
+  });
+
+  /* ── ① the idea: Model / View / Controller (example 01-02/mvc-triad) ── */
+  GofLab.infographic($("solution-picture"), {
+    id: "solution-picture", title: "Model / View / Controller", sub: "one key, from the user to both views",
+    label: "The user presses a key; the controller asks the model to change; the model notifies both views; each view reads the model and redraws",
+    items: [
+      { id: "user", icon: "person", label: "User", tone: "client", x: 0, y: 0, compact: { x: 0, y: 1.6 } },
+      { id: "ctrl", icon: "key", label: "Controller", sub: "reacts to input", tone: "message", x: 1.5, y: 0, compact: { x: 0, y: 0 } },
+      { id: "model", icon: "database", label: "Model", sub: "data + rules", tone: "state", x: 3, y: 0, compact: { x: 1, y: 0 } },
+      { id: "num", icon: "window", label: "Number view", sub: "value: 1", tone: "concrete", x: 1.5, y: 1.7, compact: { x: 0, y: 3.2 } },
+      { id: "bar", icon: "window", label: "Bar view", sub: "bar: #", tone: "concrete", x: 3, y: 1.7, compact: { x: 1, y: 3.2 } },
+    ],
+    frames: [{ id: "views", label: "Views", tone: "concrete", items: ["num", "bar"] }],
+    arrows: [
+      { from: "user", to: "ctrl", n: 1, tone: "client", label: "key +", note: "<b>Input goes to the controller.</b> The user presses <code>+</code>." },
+      { from: "ctrl", to: "model", n: 2, label: "setValue(1)", compact: { label: "" }, note: "<b>The controller asks the model to change:</b> <code>setValue(1)</code>. The model goes 0 → 1." },
+      { from: "model", to: "views", n: 3, style: "dashed", shift: 18, at: 0.3, note: "<b>The model tells every view that depends on it:</b> \"changed!\" It notifies 2 views and names no view class." },
+      { from: "views", to: "model", n: 4, shift: -18, at: 0.3, tone: "state", note: "<b>Each view reads what it needs</b> (<code>value()</code>) and redraws: <code>value: 1</code>, <code>bar: #</code>." },
+      { from: "num", to: "user", n: 5, bend: "hv", tone: "concrete", note: "<b>Redrawn.</b> The user sees both views show the new value." },
+    ],
+    steps: [
+      { title: "Input goes to the controller", text: "The view does not decide what a key means. Its controller does.", highlight: ["user", "ctrl", 1] },
+      { title: "The controller asks the model to change", text: "<code>setValue(1)</code>: the model owns the data and its rules.", highlight: ["ctrl", "model", 2] },
+      { title: "The model tells every view that depends on it", text: "<code>model 0 -&gt; 1, notifying 2 views</code>. The model knows a list of subscribers, not their classes.", highlight: ["model", "views", 3] },
+      { title: "Each view reads what it needs and redraws", text: "The views pull the value from the model and draw it their own way.", highlight: ["model", "views", "user", 4, 5] },
+      { title: "Nobody else knows the details", text: "The model never names a view class; the view never decides how input is handled. Three kinds of object, each replaceable." },
+    ],
+  });
+
+  /* ── ① the analogy: one score, many screens ── */
+  GofLab.infographic($("analogy-picture"), {
+    id: "analogy-picture", title: "One score, many screens", sub: "the score is the model, the screens are views, the keypad is the controller",
+    label: "A scorer presses a keypad that changes the official score; a stadium screen, a TV graphic and a phone app all show it; a locked keypad ignores input",
+    items: [
+      { id: "scorer", icon: "person", label: "Scorer", tone: "client", x: 0, y: 1, compact: { x: 1, y: 0 } },
+      { id: "keypad", icon: "key", label: "Keypad", sub: "controller", tone: "message", x: 1, y: 1, compact: { x: 1, y: 1.3 } },
+      { id: "locked", icon: "lock", label: "Locked keypad", sub: "ignores input", tone: "message", x: 1, y: 2.3, compact: { x: 2, y: 1.3 } },
+      { id: "score", icon: "flag", label: "Score 2–1", sub: "model", tone: "state", x: 2, y: 1, compact: { x: 1, y: 2.6 } },
+      { id: "stadium", icon: "window", label: "Stadium screen", sub: "a panel of smaller screens", tone: "concrete", x: 3, y: 0, compact: { x: 0, y: 4.1 } },
+      { id: "tv", icon: "laptop", label: "TV graphic", sub: "view", tone: "concrete", x: 3, y: 1, compact: { x: 1, y: 4.1 } },
+      { id: "phone", icon: "phone", label: "Phone app", sub: "view", tone: "concrete", x: 3, y: 2, compact: { x: 2, y: 4.1 } },
+    ],
+    arrows: [
+      { from: "scorer", to: "keypad", n: 1, tone: "client", label: "goal!", compact: { label: "" }, note: "<b>Goal!</b> The scorer presses the keypad." },
+      { from: "keypad", to: "score", n: 2, label: "3–1", compact: { label: "" }, note: "<b>The keypad changes the official score:</b> 2–1 becomes 3–1." },
+      { from: "score", to: "stadium", n: 3, route: "fan", style: "dashed", note: "<b>Changed.</b> All three screens are told at once and redraw (Observer)." },
+      { from: "score", to: "tv", n: 3, route: "fan", style: "dashed" },
+      { from: "score", to: "phone", n: 3, route: "fan", style: "dashed" },
+      { from: "scorer", to: "locked", n: 4, style: "dashed", tone: "plumbing", bend: "vh", compact: { bend: "hv" }, note: "<b>Match suspended:</b> the keypad is swapped for a locked one. \"Goal!\" is ignored (Strategy)." },
+    ],
+    steps: [
+      { title: "One score", text: "There is one official score. Nobody keeps a private copy.", highlight: ["score"] },
+      { title: "Three screens show it differently", text: "Big digits in the stadium, a small graphic on TV, a line in the phone app. Same data.", highlight: ["score", "stadium", "tv", "phone"] },
+      { title: "A goal updates all three at once", text: "The score announces the change; every screen that subscribed redraws. That is <b>Observer</b>.", highlight: ["scorer", "keypad", "score", "stadium", "tv", "phone", 1, 2, 3] },
+      { title: "A screen made of screens", text: "The stadium screen is itself a big panel of smaller screens, and is still used as one screen. That is <b>Composite</b>.", highlight: ["stadium"] },
+      { title: "Swap the keypad", text: "Suspend the match: swap the keypad for a locked one. Same scorer, same score, different reaction to input. That is <b>Strategy</b>.", highlight: ["scorer", "locked", 4] },
+      { title: "The whole picture", text: "One model, many views, a replaceable controller." },
+    ],
+  });
+
+  /* ── ① Observer as lanes (example 01-02/observer-views) ── */
+  GofLab.lanes($("observer-lanes"), {
+    id: "observer-lanes", title: "One <code>set</code>, three views update", sub: "the second block of the output: set b=50 -&gt; notify 3 views",
+    label: "main sets b to 50 on the model; the model calls update on the table, bars and pie views; each view asks the model for its values",
+    lanes: [
+      { id: "main", label: "main", kind: "client", icon: "person" },
+      { id: "model", label: "model", sub: ": DataModel", kind: "data", icon: "database" },
+      { id: "table", label: "table", sub: ": TableView", kind: "concrete", icon: "list" },
+      { id: "bars", label: "bars", sub: ": BarView", kind: "concrete", icon: "list" },
+      { id: "pie", label: "pie", sub: ": PieView", kind: "concrete", icon: "circle" },
+    ],
+    messages: [
+      { from: "main", to: "model", label: "set('b', 50)", text: "The client changes one value. It does not know which views exist." },
+      { from: "model", to: "table", label: "update(model)", text: "The model walks its list of observers and calls the <b>same method</b> on each. It never names a view class." },
+      { from: "table", to: "model", label: "value('a'…'c')", text: "The view <b>pulls</b> what it needs from the model." },
+      { from: "model", to: "table", kind: "return", label: "50, 50, 20", note: "table: a=50 b=50 c=20", text: "The table prints <code>a=50 b=50 c=20</code>." },
+      { from: "model", to: "bars", label: "update(model)", note: "a=##### b=##### c=##", text: "Same call, another view. The bars ask for the same three values and draw <code>a=##### b=##### c=##</code>." },
+      { from: "model", to: "pie", label: "update(model)", text: "Same call, third view." },
+      { from: "pie", to: "model", label: "total()", text: "The pie needs something else: the total, to compute percentages." },
+      { from: "model", to: "pie", kind: "return", label: "120", note: "a=42% b=42% c=17%", text: "50 of 120 is 42%, 20 of 120 is 17%: <code>a=42% b=42% c=17%</code>." },
+    ],
+    steps: [
+      { title: "1 · <code>set('b', 50)</code>", text: "The client changes one value. It does not know which views exist.", upto: 1 },
+      { title: "2 · <code>update(model)</code> to the table", text: "The model calls the same method on every observer; it never names a view class.", upto: 2 },
+      { title: "3 · The table asks for its values", text: "<code>value('a')</code>, <code>value('b')</code>, <code>value('c')</code> return 50, 50, 20. It prints <code>table: a=50 b=50 c=20</code>.", upto: 4, highlight: [3, 4] },
+      { title: "4 · <code>update(model)</code> to the bars", text: "Same call. The bars read the same values and draw <code>a=##### b=##### c=##</code>.", upto: 5 },
+      { title: "5 · <code>update(model)</code> to the pie", text: "Same call, third view.", upto: 6 },
+      { title: "6 · The pie asks for the total", text: "<code>total()</code> returns 120, so the pie shows <code>a=42% b=42% c=17%</code>.", upto: 8, highlight: [7, 8] },
+      { all: true, title: "The whole exchange", text: "One change, three updates. The model calls the same method on every observer; each view decides what to read and how to draw it." },
+    ],
+  });
+  GofLab.lanes($("observer-join-lanes"), {
+    id: "observer-join-lanes", title: "A new view joins; the model's code is unchanged", sub: "the last block of the output: set c=0 -&gt; notify 4 views",
+    label: "main creates a total view and attaches it to the model; the next set notifies four views, and the total view prints total 100",
+    lanes: [
+      { id: "main", label: "main", kind: "client", icon: "person" },
+      { id: "model", label: "model", sub: ": DataModel", kind: "data", icon: "database" },
+      { id: "old", label: "3 views", sub: "table, bars, pie", kind: "concrete", icon: "list" },
+      { id: "total", label: "total", sub: ": TotalView", kind: "concrete", icon: "coin" },
+    ],
+    messages: [
+      { from: "main", to: "total", kind: "create", label: "create", text: "A fourth view class, written after the model. The model's code does not change." },
+      { from: "main", to: "model", label: "attach(total)", text: "It joins the model's list of observers at run time." },
+      { from: "main", to: "model", label: "set('c', 0)", text: "The next change: <code>set c=0 -&gt; notify 4 views</code>." },
+      { from: "model", to: "old", label: "update(model)", note: "×3", text: "The three old views update as before: <code>table: a=50 b=50 c=0</code>, <code>pie: a=50% b=50% c=0%</code>." },
+      { from: "model", to: "total", label: "update(model)", note: "total: 100", text: "The new view gets the same call and prints <code>total: 100</code>." },
+    ],
+    doneTitle: "Four views, same model",
+    done: "The model notified 3 views, then 4. Its code is the same: it only knows \"something with <code>update</code>\".",
+  });
+
+  /* ── ① Composite: views inside views ── */
+  GofLab.classDiagram($("composite-diagram"), {
+    id: "composite-diagram", label: "View is abstract; NumberView, BarView and CompositeView inherit from it; CompositeView also holds many Views",
+    classes: [
+      { id: "view", name: "View", abstract: true, role: "<b>Component.</b> The one type every view has.",
+        methods: [{ sig: "draw(depth)", abstract: true }, "handleKey(key)", "setController(c)"] },
+      { id: "number", name: "NumberView", role: "<b>Leaf.</b> Draws <code>value: 2</code>.", methods: ["draw(depth) → value: 2"] },
+      { id: "bar", name: "BarView", role: "<b>Leaf.</b> Draws <code>bar: ##</code>.", methods: ["draw(depth) → bar: ##"] },
+      { id: "composite", name: "CompositeView", role: "<b>Composite.</b> Is a View, has Views.", fields: ["children: View [*]"],
+        methods: ["add(view)", { sig: "draw(depth)", note: "prints <code>[name]</code>, then for each child: <code>child.draw(depth + 1)</code>" }] },
+    ],
+    relations: [
+      { from: "number", to: "view", type: "inherits" }, { from: "bar", to: "view", type: "inherits" }, { from: "composite", to: "view", type: "inherits" },
+      { from: "composite", to: "view", type: "composes", label: "children", many: true, compact: { label: "" } },
+    ],
+    callouts: [{ on: "view", n: 1 }, { on: "number", n: 2 }, { on: "bar", n: 2 }, { on: "composite", n: 3 }],
+    layout: { rows: [["view"], ["number", "bar", "composite"]] },
+    compact: [["view"], ["number", "bar"], ["composite"]], start: 4,
+    steps: [
+      { title: "View: the one type", text: "Everything on screen is a <code>View</code>. Clients call <code>draw</code> and <code>handleKey</code> on it.", highlight: ["view"] },
+      { title: "Leaves draw themselves", text: "<code>NumberView</code> and <code>BarView</code> hold no other views.", highlight: ["view", "number", "bar"], relations: [0, 1] },
+      { title: "CompositeView is a View", text: "Inheritance: you can use it anywhere a view can go.", highlight: ["view", "composite"], relations: [2] },
+      { title: "… and has Views", text: "The filled diamond (it owns its children) and the <b>*</b>: it holds many children of type <code>View</code>, leaves or composites alike.", highlight: ["view", "composite", "composite.children"], relations: [3] },
+      { title: "So a window holds a sidebar that holds a bar", text: "The object tree in the output: <code>[window]</code> → <code>value: 0</code> and <code>[sidebar]</code> → <code>bar:</code>. One <code>draw(1)</code> on the window draws it all." },
+    ],
+  });
+
+  /* ── ① all three at once (example 01-02/mvc-triad) ── */
+  GofLab.lanes($("triad-lanes"), {
+    id: "triad-lanes", title: "One run of the triad: Observer, then Strategy, then Composite", sub: "every arrow is a line of the output below",
+    label: "A key goes from the window to its controller to the model and out to both leaf views; the controller is swapped and the next key is ignored; the window draws its tree",
+    lanes: [
+      { id: "user", label: "main", kind: "client", icon: "person" },
+      { id: "window", label: "window", sub: ": CompositeView", kind: "concrete", icon: "window", short: "window" },
+      { id: "ctrl", label: "controller", sub: ": Controller", kind: "message", icon: "key", short: "ctrl" },
+      { id: "leaves", label: "leaf views", sub: "number, bar", kind: "concrete", icon: "list", short: "leaves" },
+      { id: "model", label: "model", sub: ": CounterModel", kind: "data", icon: "database" },
+    ],
+    messages: [
+      { from: "user", to: "window", label: "handleKey('+')", text: "The view gets the key and does not interpret it." },
+      { from: "window", to: "ctrl", label: "handleKey('+')", text: "It hands the key to its controller: the <b>edit controller</b>." },
+      { from: "ctrl", to: "model", label: "setValue(1)", text: "The edit controller turns <code>+</code> into a change of the model: 0 → 1." },
+      { from: "model", to: "leaves", label: "modelChanged()", note: "value: 1, bar: #", text: "<b>Observer.</b> The model notifies its 2 subscribers. The number view prints <code>value: 1</code>, the bar view <code>bar: #</code>. (The second <code>+</code> does the same: <code>value: 2</code>, <code>bar: ##</code>.)" },
+      { from: "user", to: "window", label: "setController()", note: "read-only", text: "<b>Strategy.</b> The window's controller is swapped at run time for a read-only one. The view's code does not change." },
+      { from: "user", to: "window", label: "handleKey('+')", text: "The same key again." },
+      { from: "window", to: "ctrl", label: "handleKey('+')", note: "ignored", text: "The read-only controller prints <code>ignored</code>. No arrow reaches the model." },
+      { from: "user", to: "window", label: "draw(1)", note: "[window]", text: "<b>Composite.</b> One call draws the whole tree. The window prints <code>[window]</code>." },
+      { from: "window", to: "leaves", label: "draw(2)", note: "value: 2", text: "Its first child is a leaf: the number view prints <code>value: 2</code>." },
+      { from: "window", to: "window", kind: "self", label: "sidebar.draw(2)", note: "[sidebar]", text: "Its second child is another <code>CompositeView</code>, the sidebar (drawn on the window's lane). It prints <code>[sidebar]</code>." },
+      { from: "window", to: "leaves", label: "draw(3)", note: "bar: ##", text: "The sidebar asks <b>its</b> child, the bar view, to draw one level deeper: <code>bar: ##</code>." },
+    ],
+    groups: [{ from: 1, to: 4, kind: "ref", label: "Observer" }, { from: 5, to: 7, kind: "ref", label: "Strategy" }, { from: 8, to: 11, kind: "ref", label: "Composite" }],
+    doneTitle: "Three patterns, one triad",
+    done: "<b>Observer</b> (1–4) keeps the views in step with the model. <b>Strategy</b> (5–7) makes the reaction to input replaceable. <b>Composite</b> (8–11) lets a window be drawn like any single view.",
+  });
+
+  /* ── ② the book's MVC and today's ── */
+  GofLab.compare($("mvc-compare"), {
+    id: "mvc-compare", title: "Same three letters, three designs",
+    cards: [
+      { title: "Smalltalk-80 MVC", sub: "the book", tone: "abstract", icon: "window",
+        mini: { compact: "same", items: [{ id: "c", label: "Controller", tone: "message", x: 0, y: 0 }, { id: "m", label: "Model", tone: "state", x: 1, y: 0 }, { id: "v", label: "Views", tone: "concrete", x: 1, y: 1 }],
+          arrows: [{ from: "c", to: "m" }, { from: "m", to: "v", style: "dashed" }] },
+        rows: [
+          { label: "Purpose", items: ["A desktop user interface; views live long and subscribe to the model"] },
+          { label: "Patterns", items: ["Observer + Composite + Strategy"] },
+          { label: "Watch out", items: ["The controller is one object per view, not one per request"] },
+        ] },
+      { title: "Server MVC", sub: "Spring MVC, Rails", tone: "concrete", icon: "server",
+        mini: { compact: "same", items: [{ id: "c", label: "Controller", tone: "message", x: 0, y: 0 }, { id: "m", label: "Model", tone: "state", x: 1, y: 0 }, { id: "v", label: "Template", tone: "concrete", x: 1, y: 1 }],
+          arrows: [{ from: "c", to: "m" }, { from: "m", to: "v" }] },
+        rows: [
+          { label: "Purpose", items: ["One page per HTTP request: request → controller → model data → view template → HTML"] },
+          { label: "Patterns", items: ["No subscription: the view is rendered once per request, so Observer is gone", "The controller is a request handler, not a swappable input strategy"] },
+          { label: "Watch out", items: ["Same name, different design"] },
+        ] },
+      { title: "MVVM", sub: ".NET MAUI, WPF", tone: "message", icon: "plug",
+        mini: { compact: "same", items: [{ id: "v", label: "View", tone: "concrete", x: 0, y: 0 }, { id: "vm", label: "ViewModel", tone: "message", x: 1, y: 0 }, { id: "m", label: "Model", tone: "state", x: 1, y: 1 }],
+          arrows: [{ from: "vm", to: "v", style: "dashed" }, { from: "vm", to: "m" }] },
+        rows: [
+          { label: "Purpose", items: ["A user interface bound to a view model: the view model raises <code>PropertyChanged</code>, data binding updates the view"] },
+          { label: "Patterns", items: ["Observer survives as data binding", "Input goes through Command objects"] },
+          { label: "Watch out", items: ["The binding is declared, not called: harder to step through"] },
+        ], link: { href: "../05-behavioral/05-02-command.html", label: "05-02 Command" } },
+    ],
+  });
+
+  GofLab.onePicture($("one-picture-figure"), "01-02");
+  /* visual-pass:end */
+</script>
+</body>
+</html>

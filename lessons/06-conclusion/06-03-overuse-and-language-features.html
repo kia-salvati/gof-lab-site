@@ -1,0 +1,1502 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>06-03 Over-use, anti-patterns and language features · GoF Lab</title>
+  <link rel="stylesheet" href="../../assets/style.css">
+  <style>
+    /* page-local: the step badge in a section title, the memory hook, then/now cards */
+    h2 .step { display: inline-block; margin-right: 8px; padding: 1px 9px; border-radius: 99px; font: 700 12px var(--mono); letter-spacing: .06em;
+      text-transform: uppercase; vertical-align: 3px; color: var(--accent); border: 1px solid var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
+    .hook { margin: 18px 0; padding: 16px 20px; border: 1px solid var(--abstract); border-radius: var(--radius); text-align: center;
+      background: color-mix(in srgb, var(--abstract) 8%, var(--bg-raised)); }
+    .hook b { display: block; font-size: 1.25rem; line-height: 1.35; }
+    .hook span { color: var(--text-dim); font-size: 14.5px; }
+    .fields.plain td:first-child { font-family: var(--sans); font-size: 14px; font-weight: 600; }
+    .then-now { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); }
+    .then-now > .card { margin: 0; }
+    .card h4 .chip { margin-left: 6px; vertical-align: 1px; }
+  </style>
+  <link rel="manifest" href="../../manifest.webmanifest">
+  <meta name="theme-color" content="#0f1419">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="GoF Lab">
+  <link rel="icon" type="image/svg+xml" href="../../assets/pwa/icon.svg">
+  <link rel="apple-touch-icon" href="../../assets/pwa/apple-touch-icon.png">
+  <link rel="stylesheet" href="../../assets/pwa/pwa.css">
+  <script defer src="../../assets/pwa/pwa.js"></script>
+</head>
+<body>
+<nav class="topbar">
+  <a class="brand" href="../../index.html">GoF Lab</a>
+  <a href="../../index.html#roadmap">Course map</a>
+  <a href="../glossary.html">Glossary</a>
+  <a href="../../index.html#m06">06 Conclusion</a>
+  <a href="06-03-overuse-and-language-features.html">06-03 Over-use and language features</a>
+</nav>
+
+<main>
+  <span class="lesson-tag">Module 06 · Lesson 03 · ~60 min</span>
+  <h1>Over-use, anti-patterns, and patterns that became language features</h1>
+  <p class="lede">Thirty years after the book, two things happened to its patterns. Teams <b>over-used</b> them: a class hierarchy where a function would do, a Singleton as a global with a nicer name.
+    And languages <b>absorbed</b> them: a lambda is a Strategy, a range-for is an Iterator, a sealed type with a pattern-matching <code>switch</code> covers much of what Visitor did.
+    This lesson collects both, beyond the book, and closes Module 06 with its cheat sheet.</p>
+
+  <div class="grid lesson-head">
+    <div class="card"><h4>Goals</h4><ul>
+      <li>Spot the five common ways a pattern is over-used, with an example of each from the catalog</li>
+      <li>Explain what an anti-pattern is, and name three (The Blob or God Object, Lava Flow, Golden Hammer) plus "Singletonitis"</li>
+      <li>Map eight patterns to the C++, Java and JavaScript features that replace their scaffolding today</li>
+      <li>Say what each feature does <b>not</b> replace, and when you still write the pattern's classes</li>
+      <li>Rewrite a pattern-heavy program with language features without changing one line of its output</li>
+    </ul></div>
+    <div class="card"><h4>Needs</h4><ul>
+      <li>The pattern lessons of Modules 03–05; this lesson links each one</li>
+      <li><a href="../01-introduction/01-06-select-and-use.html">01-06</a> how not to use a design pattern</li>
+      <li><a href="06-01-what-to-expect.html">06-01</a> patterns as targets for refactoring (and away from them)</li>
+      <li><a href="06-02-history-and-community.html">06-02</a> the invitation to be a critical consumer</li>
+    </ul></div>
+    <div class="card"><h4>New words</h4><ul>
+      <li><a href="../glossary.html#over-use">over-use</a> ("patternitis"): applying a pattern where its flexibility is not needed</li>
+      <li><a href="../glossary.html#anti-pattern">anti-pattern</a>: a common response that looks like a solution and is not one</li>
+      <li><a href="../glossary.html#god-object">God object</a> / <a href="../glossary.html#the-blob">The Blob</a>: one class that knows and decides too much</li>
+      <li><a href="../glossary.html#lava-flow">Lava Flow</a>: dead or speculative code nobody dares to remove</li>
+      <li><a href="../glossary.html#golden-hammer">Golden Hammer</a>: one familiar solution applied to every problem</li>
+      <li><a href="../glossary.html#speculative-generality">speculative generality</a>: flexibility built for needs that never arrive</li>
+      <li><a href="../glossary.html#invisible-pattern">invisible pattern</a>: a pattern so built into a language that you no longer see it (Norvig's term)</li>
+    </ul></div>
+  </div>
+
+  <div class="colorkey">
+    <span class="chip c-client">client code</span>
+    <span class="chip c-abstract">abstract type / interface (the pattern's scaffolding)</span>
+    <span class="chip c-concrete">concrete class</span>
+    <span class="chip c-message">a function passed or called</span>
+    <span class="chip c-plumbing">a language feature</span>
+    <span class="chip c-fail">what breaks (only in problem steps)</span>
+  </div>
+  <p class="muted small">Beyond the book: the book's Chapter 6 has no section on over-use or language features. This lesson builds on its own warnings (Chapter 1: apply a pattern only when you need the flexibility it buys, lesson 01-06),
+    on every pattern's Consequences, and on its invitation to be a critical consumer (p. 395). Order: <b>① See it → ② Why → ③ Check it → ④ Do it</b>. Code is in C++, Java and JavaScript.</p>
+
+  <!-- ═══════════════════════════════ ① SEE IT -->
+  <h2 id="problem"><span class="step">① See it</span>The problem: eight patterns for a small order desk</h2>
+  <p>Here is a small order desk: sort orders, list the paid ones, tell two listeners when an order ships, queue two actions, compute shipping fees per item type, repeat an order from a template, read one global setting, print a receipt.
+    Written the way the book's C++ had to be written, each of those is a pattern with its own classes. Written with today's C++, the same program needs a fraction of them, and prints exactly the same 16 lines (the code is in <a href="#code">④</a>).</p>
+  <div id="problem-picture"></div>
+  <p class="muted small">The same eight jobs and the same 16 lines of output · our count of the two C++ files.</p>
+  <p>Neither version is wrong. The left one shows you the roles, which is why this course taught it first. But the left one is also what <b>over-use</b> looks like when the flexibility it buys is never needed, and for half of the patterns the language now offers the same idea in one line.
+    The book itself warned about the first point: a pattern should be applied only when the flexibility it gives is actually needed, because it adds indirection and complexity (Chapter 1, lesson 01-06).</p>
+
+  <h2 id="overuse"><span class="step">① See it</span>The over-use list, collected</h2>
+  <p>Every pattern lesson of this course ended its Consequences with a 🚫 Over-use list. Here is the worst case of each, in one line, linked back:</p>
+  <div class="table-scroll">
+    <table class="fields plain stack">
+      <tr><th>Lesson</th><th>Pattern</th><th>Typical over-use</th></tr>
+      <tr><td><a href="../03-creational/03-01-abstract-factory.html#overuse">03-01</a></td><td>Abstract Factory</td><td>a factory interface for one family, "in case" a second appears</td></tr>
+      <tr><td><a href="../03-creational/03-02-builder.html#overuse">03-02</a></td><td>Builder</td><td>a builder that copies every field of a three-field object</td></tr>
+      <tr><td><a href="../03-creational/03-03-factory-method.html#overuse">03-03</a></td><td>Factory Method</td><td>a Creator subclass per product, each overriding one line</td></tr>
+      <tr><td><a href="../03-creational/03-04-prototype.html#overuse">03-04</a></td><td>Prototype</td><td>mutable prototypes that drift, and shallow copies that share a list</td></tr>
+      <tr><td><a href="../03-creational/03-05-singleton.html#overuse">03-05</a></td><td>Singleton</td><td>a global variable with a nicer name; "Manager" singletons everything reaches for</td></tr>
+      <tr><td><a href="../04-structural/04-01-adapter.html#overuse">04-01</a></td><td>Adapter</td><td>adapters on adapters, or adapting code you own and could change</td></tr>
+      <tr><td><a href="../04-structural/04-02-bridge.html#overuse">04-02</a></td><td>Bridge</td><td>a bridge with one implementation and no second dimension</td></tr>
+      <tr><td><a href="../04-structural/04-03-composite.html#overuse">04-03</a></td><td>Composite</td><td>a generic tree where a fixed shape would do; a fat Component</td></tr>
+      <tr><td><a href="../04-structural/04-04-decorator.html#overuse">04-04</a></td><td>Decorator</td><td>wrapper onions six deep, assembled by hand in many places</td></tr>
+      <tr><td><a href="../04-structural/04-05-facade.html#overuse">04-05</a></td><td>Facade</td><td>the god facade that slowly absorbs the business rules</td></tr>
+      <tr><td><a href="../04-structural/04-06-flyweight.html#overuse">04-06</a></td><td>Flyweight</td><td>sharing "for memory" without measuring; mutable shared objects</td></tr>
+      <tr><td><a href="../04-structural/04-07-proxy.html#overuse">04-07</a></td><td>Proxy</td><td>invisible proxy layers; a remote proxy that pretends the network is local</td></tr>
+      <tr><td><a href="../05-behavioral/05-01-chain-of-responsibility.html#overuse">05-01</a></td><td>Chain of Responsibility</td><td>a chain for one handler; order kept as a secret</td></tr>
+      <tr><td><a href="../05-behavioral/05-02-command.html#overuse">05-02</a></td><td>Command</td><td>a class per button click when nothing is undone, queued or logged</td></tr>
+      <tr><td><a href="../05-behavioral/05-03-interpreter.html#overuse">05-03</a></td><td>Interpreter</td><td>a grammar and twelve classes for three fixed rules</td></tr>
+      <tr><td><a href="../05-behavioral/05-04-iterator.html#overuse">05-04</a></td><td>Iterator</td><td>hand-written iterator classes over built-in containers</td></tr>
+      <tr><td><a href="../05-behavioral/05-05-mediator.html#overuse">05-05</a></td><td>Mediator</td><td>the god mediator: every rule in one method with fifty branches</td></tr>
+      <tr><td><a href="../05-behavioral/05-06-memento.html#overuse">05-06</a></td><td>Memento</td><td>unbounded histories of full snapshots; mementos read as an API</td></tr>
+      <tr><td><a href="../05-behavioral/05-07-observer.html#overuse">05-07</a></td><td>Observer</td><td>event spaghetti: everything observes everything; lapsed listeners</td></tr>
+      <tr><td><a href="../05-behavioral/05-08-state.html#overuse">05-08</a></td><td>State</td><td>six state classes for an on/off switch</td></tr>
+      <tr><td><a href="../05-behavioral/05-09-strategy.html#overuse">05-09</a></td><td>Strategy</td><td>an interface for one algorithm; a class per stateless comparator</td></tr>
+      <tr><td><a href="../05-behavioral/05-10-template-method.html#overuse">05-10</a></td><td>Template Method</td><td>deep hierarchies where varying one step would do</td></tr>
+      <tr><td><a href="../05-behavioral/05-11-visitor.html#overuse">05-11</a></td><td>Visitor</td><td>a visitor over element classes that still grow every sprint</td></tr>
+    </table>
+  </div>
+  <p>Read down the middle column and the same few mistakes repeat. Five of them cover almost every row:</p>
+  <div id="overuse-themes"></div>
+  <div class="grid">
+    <div class="card comp c-fail"><h4>1. "In case"</h4><p>Flexibility for a variation that never arrives: a factory for one family, a bridge for one platform, a strategy interface for one algorithm. The "Bad Smells in Code" chapter of Fowler's <i>Refactoring</i> (1999), written with Kent Beck, lists this as the smell <b>speculative generality</b>, a name Brian Foote suggested (the same Foote as lesson <a href="06-01-what-to-expect.html">06-01</a>).</p></div>
+    <div class="card comp c-fail"><h4>2. One object knows everything</h4><p>A mediator, facade or "manager" singleton that every rule drifts into. The anti-pattern below calls it The Blob.</p></div>
+    <div class="card comp c-fail"><h4>3. Hidden flow</h4><p>Observers, chains, hooks and proxies make "what runs when I call this?" impossible to answer from the call site. A little is the point of the pattern; a lot is spaghetti.</p></div>
+    <div class="card comp c-fail"><h4>4. Shared mutable state</h4><p>A prototype someone edits, a flyweight with a setter, a singleton with a counter: one change shows up everywhere.</p></div>
+    <div class="card comp c-fail"><h4>5. Layers that add nothing</h4><p>An adapter for code you own, a facade per class, a command per click: indirection with no variation behind it.</p></div>
+  </div>
+
+  <h2 id="anti-patterns"><span class="step">① See it</span>Anti-patterns: answers that only look like answers</h2>
+  <p>Andrew Koenig coined the word <b>anti-pattern</b> in 1995 ("Patterns and Antipatterns", <i>Journal of Object-Oriented Programming</i>): instead of a solution, it gives you something that looks like one on the surface and is not.
+    That look is what makes it dangerous; you find out only after you have invested in it. Martin Fowler adds that the same design can be a pattern in one context and an anti-pattern in another, and that a write-up that also shows the way out is more useful (the four cards below each end with one).
+    The 1998 book <i>AntiPatterns</i> (Brown, Malveau, McCormick and Mowbray) made the word popular with a catalog of its own.</p>
+  <div id="anti-patterns-picture"></div>
+  <p class="muted small">Red: each of these is a failure · every card ends with the way out.</p>
+  <p class="muted small">The Blob, Lava Flow and Golden Hammer descriptions follow secondary summaries of <i>AntiPatterns</i> (1998) (see the book callout); the book itself was not checked for this lesson.</p>
+
+  <h2 id="language-features"><span class="step">① See it</span>Patterns that became language features</h2>
+  <p>In 1996 Peter Norvig gave a talk, "Design Patterns in Dynamic Programming" (Object World, May 5, 1996; norvig.com lists it as "Design Patterns in Dynamic Languages"). His count: <b>16 of the 23</b> patterns are either <b>invisible</b> or simpler in Lisp or Dylan,
+    thanks to first-class types (6 patterns), first-class functions (4: Command, Strategy, Template Method, Visitor), macros (2), method combination (2), multimethods (1) and modules (1).
+    "Invisible" means so much a part of the language that you no longer notice it. Since then C++, Java and JavaScript have gained many of those features. The table maps the eight clearest cases, and two more.</p>
+  <div class="table-scroll">
+    <table class="fields plain stack" style="min-width: 980px">
+      <tr><th>Pattern</th><th>C++ today</th><th>Java today</th><th>JavaScript today</th><th>The pattern is still needed when…</th></tr>
+      <tr><td>Strategy <a class="muted small" href="../05-behavioral/05-09-strategy.html">05-09</a></td><td>a lambda (C++11), held in <code>std::function</code> (C++11) or a template parameter</td><td>a lambda for a functional interface (Java 8), e.g. <code>Comparator</code></td><td>a function (always first-class)</td><td>the strategy has several operations, state, or a name users choose by</td></tr>
+      <tr><td>Iterator <a class="muted small" href="../05-behavioral/05-04-iterator.html">05-04</a></td><td>range-for (C++11), ranges and views (C++20), <code>std::generator</code> (C++23)</td><td>the enhanced <code>for</code> over <code>Iterable</code> (Java 5); streams (Java 8)</td><td><code>for...of</code> and the iteration protocol; generator functions <code>function*</code> (ES2015)</td><td>you write a new collection: you still implement the iterator, the language only calls it</td></tr>
+      <tr><td>Observer <a class="muted small" href="../05-behavioral/05-07-observer.html">05-07</a></td><td>a list of <code>std::function</code>; no standard signal type (libraries such as Boost.Signals2 and Qt provide one)</td><td>lambdas as listeners; <code>java.util.Observable</code> is deprecated since Java 9 (not for removal), pointing to <code>java.beans</code> and the <code>Flow</code> API</td><td><code>EventTarget</code> with <code>addEventListener</code> (and Node's <code>EventEmitter</code>)</td><td>you need ordering, unsubscribe handles, or safe lifetimes (the lab's break-it)</td></tr>
+      <tr><td>Command <a class="muted small" href="../05-behavioral/05-02-command.html">05-02</a></td><td>a closure in <code>std::function&lt;void()&gt;</code></td><td>a <code>Runnable</code> lambda</td><td>a closure</td><td>you need undo, logging, serializing or replaying the request (drift D-L3)</td></tr>
+      <tr><td>Visitor <a class="muted small" href="../05-behavioral/05-11-visitor.html">05-11</a></td><td><code>std::variant</code> + <code>std::visit</code> (C++17)</td><td>a <code>sealed</code> interface (Java 17, JEP 409) + pattern matching for <code>switch</code> (Java 21, JEP 441); the compiler checks every case is covered</td><td>no closed set of types: a <code>switch</code> on a tag, unchecked. A pattern-matching proposal exists (TC39 Stage 1 when last checked; see note)</td><td>the element hierarchy is open, or you dispatch on two class hierarchies you cannot close</td></tr>
+      <tr><td>Prototype <a class="muted small" href="../03-creational/03-04-prototype.html">03-04</a></td><td>copy constructors of value types (always part of C++)</td><td>copy constructors, or records rebuilt from their parts; <code>Cloneable</code> is weak (03-04)</td><td>the language is prototype-based (<code>Object.create</code>); <code>structuredClone</code> deep-copies plain data (baseline 2022)</td><td>you copy through a base-class pointer without knowing the class, or keep a registry of prototypes</td></tr>
+      <tr><td>Singleton <a class="muted small" href="../03-creational/03-05-singleton.html">03-05</a></td><td>a function-local <code>static</code>: created once, thread-safe since C++11</td><td>an <code>enum</code> with one constant; DI containers (Spring's default bean scope is singleton)</td><td>a module: evaluated only once, so every importer shares its objects</td><td>never for the scaffolding; the question is whether a global is right at all (<a href="../08-backend/08-01-dependency-injection.html">08-01</a>)</td></tr>
+      <tr><td>Template Method <a class="muted small" href="../05-behavioral/05-10-template-method.html">05-10</a></td><td>a function that takes the varying step as a lambda</td><td>a method taking a <code>Function</code>; interface <code>default</code> methods (Java 8)</td><td>a function taking a function</td><td>many steps and hooks belong together, and subclasses are the natural unit</td></tr>
+      <tr><td>Proxy <a class="muted small" href="../04-structural/04-07-proxy.html">04-07</a></td><td>no built-in; smart pointers are the book's own smart-reference example</td><td><code>java.lang.reflect.Proxy</code> for interfaces (drift D-L9)</td><td><code>Proxy</code> intercepts the basic operations of any object (drift D-L9)</td><td>the proxy has real logic (remote calls, caching, access rules)</td></tr>
+      <tr><td>Factory Method <a class="muted small" href="../03-creational/03-03-factory-method.html">03-03</a></td><td>a <code>std::function</code> returning <code>std::unique_ptr</code></td><td><code>Supplier&lt;T&gt;</code> and constructor references (<code>Order::new</code>, Java 8)</td><td>classes are values: pass the class itself</td><td>subclasses must decide, inside a framework's fixed algorithm</td></tr>
+    </table>
+  </div>
+  <p class="muted small"><b>TC39 note:</b> the JavaScript pattern-matching proposal was at Stage 1 in the latest source this lesson could check (tc39/proposals, checked December 2026); check tc39.es before relying on it. Rows without a version (the JS "function", "closure") are features JavaScript had from its first standard.</p>
+  <div id="features-picture">
+    <div id="features-strategy"></div>
+    <div id="features-visitor"></div>
+    <div id="features-singleton"></div>
+  </div>
+
+  <h3 id="what-stays">What the features don't replace</h3>
+  <p>A language feature removes a pattern's <b>scaffolding</b> (the interface, the one-method classes, the <code>accept</code> calls). It does not remove the pattern's <b>idea</b>, and it does not answer the questions the pattern's Consequences raise:</p>
+  <div class="grid">
+    <div class="card comp c-abstract"><h4>Command needs more than a call</h4><p>A closure can run; it cannot undo itself, be written to a log, or be sent to another process. For those, the request is an object again (lesson 05-02).</p></div>
+    <div class="card comp c-abstract"><h4>Observer still has lifetimes</h4><p>A <code>std::function</code> cannot be compared with another, so removing one needs a handle (the lab's break-it). In Java and JS a forgotten listener still leaks (lesson 05-07).</p></div>
+    <div class="card comp c-abstract"><h4>Visitor still fits open sets</h4><p><code>std::variant</code> and sealed types need a <b>closed</b> set of element types known in one place. Plugins that add element classes still need double dispatch (lesson 05-11).</p></div>
+    <div class="card comp c-abstract"><h4>Singleton is still a global</h4><p>A local static makes creation safe; it does not make hidden dependencies a good idea. Passing the object in usually is (lesson <a href="../08-backend/08-01-dependency-injection.html">08-01</a>).</p></div>
+  </div>
+
+  <div class="hook" id="hook">
+    <b>Keep the idea, drop the scaffolding, and apply neither "in case".</b>
+    <span>A pattern names a problem and a trade-off; a language feature may solve the mechanics; neither decides whether you need it.</span>
+  </div>
+
+  <!-- ═══════════════════════════════ ② WHY -->
+  <h2 id="criticism"><span class="step">② Why</span>Criticism since 1994, and what still holds</h2>
+  <div class="then-now">
+    <div class="card"><h4>"Invisible in better languages" <span class="chip c-plumbing">1996</span></h4><p>Norvig's count (16 of 23) argued that many patterns exist because C++ lacked features dynamic languages had. Read it next to the book's own remark that the choice of language decides what counts as a pattern (p. 14, lesson 01-01; drift D-L1).</p></div>
+    <div class="card"><h4>"A sign of trouble" <span class="chip c-plumbing">2002</span></h4><p>Paul Graham, in "Revenge of the Nerds" (May 2002): seeing patterns in his own programs is a sign of trouble to him, evidence that a person is doing by hand what a better language would generate. This is the strong form of the "patterns are missing language features" argument.</p></div>
+    <div class="card"><h4>Singleton as an anti-pattern <span class="chip c-plumbing">since the 2000s</span></h4><p>Widely criticized as hidden global state that makes testing hard (drift D-K6, D-H4); Kerievsky's Inline Singleton refactoring moves away from it.</p></div>
+    <div class="card"><h4>What still holds <span class="chip c-concrete">today</span></h4><p>The book's two principles, <b>program to an interface</b> and <b>favor object composition over class inheritance</b> (lesson 01-04), are as valid with lambdas as with classes: a lambda passed in is composition, and its signature is an interface. The vocabulary (<a href="06-01-what-to-expect.html">06-01</a>) survives even where the classes vanished.</p></div>
+  </div>
+  <p>How to read the criticism: it attacks the <b>scaffolding</b> and the <b>over-use</b>, rarely the problems. "Sort by a key the caller chooses", "tell everyone who cares", "run this later" are still problems in every language; the pattern name is still how you talk about them.
+    The book asked for exactly this kind of argument: patterns state their trade-offs openly so readers can disagree (p. 395, lesson <a href="06-02-history-and-community.html">06-02</a>'s invitation 2).</p>
+  <p class="muted small">Graham's remark is quoted from the essay (paulgraham.com); his note there also cites Norvig's 16 of 23. Drift D-H4.</p>
+
+  <h2 id="not-for"><span class="step">② Why</span>🚫 What this lesson is not saying</h2>
+  <ul>
+    <li><b>Not "patterns are obsolete".</b> The problems are the same; only the mechanics changed. You still need the names, and the class versions where the table's last column applies.</li>
+    <li><b>Not "never write the classes".</b> A Strategy with three operations and state, an undoable Command, a Visitor over an open hierarchy: those want classes.</li>
+    <li><b>Not "anti-pattern = bad pattern".</b> An anti-pattern is a recurring <b>wrong</b> answer; most of the 23 become one only through over-use.</li>
+    <li><b>Not a license to remove what you don't understand.</b> Lava flow is removed with tests as a net, not by guessing (<a href="06-01-what-to-expect.html">06-01</a>'s safety net).</li>
+  </ul>
+
+  <!-- ═══════════════════════════════ ③ CHECK IT -->
+  <h2 id="check"><span class="step">③ Check it</span>Twelve questions</h2>
+  <p>Ten to choose, two to think through. No score. Every option explains itself after you choose.</p>
+  <div id="features-quiz"></div>
+
+  <!-- ═══════════════════════════════ ④ DO IT -->
+  <h2 id="code"><span class="step">④ Do it</span>The same program, before and after</h2>
+  <h3 id="code-before">Before: eight patterns as classes</h3>
+  <p>The order desk as the book's C++ would write it (and Java before lambdas, and JavaScript translated from those shapes). Each numbered comment marks one pattern.</p>
+  <div class="code-tabs" data-example="06-03/shop-patterns">
+<pre data-lang="cpp">// BEFORE: a small order desk written with eight GoF patterns as classes, the way the book's C++ had to.
+// examples/06-03/shop-features is the same program with language features instead; both print the same lines.
+#include &lt;algorithm&gt;
+#include &lt;iostream&gt;
+#include &lt;memory&gt;
+#include &lt;string&gt;
+#include &lt;vector&gt;
+
+struct Order {
+    int id;
+    std::string customer;
+    int total;
+    bool paid;
+};
+
+// ── 1 Strategy: an interface and one class per way to sort.
+class SortStrategy {
+public:
+    virtual ~SortStrategy() = default;
+    virtual bool before(const Order&amp; a, const Order&amp; b) const = 0;
+};
+class ByTotal : public SortStrategy {
+public:
+    bool before(const Order&amp; a, const Order&amp; b) const override { return a.total &lt; b.total; }
+};
+class ByCustomer : public SortStrategy {
+public:
+    bool before(const Order&amp; a, const Order&amp; b) const override { return a.customer &lt; b.customer; }
+};
+std::vector&lt;Order&gt; sorted(std::vector&lt;Order&gt; orders, const SortStrategy&amp; strategy) {
+    std::sort(orders.begin(), orders.end(), [&amp;strategy](const Order&amp; a, const Order&amp; b) { return strategy.before(a, b); });
+    return orders;
+}
+
+// ── 2 Iterator: an external iterator with the book's four operations, skipping unpaid orders.
+class PaidOrderIterator {
+public:
+    explicit PaidOrderIterator(const std::vector&lt;Order&gt;&amp; orders) : orders_(orders) {}
+    void first() { index_ = 0; skipUnpaid(); }
+    void next() { ++index_; skipUnpaid(); }
+    bool isDone() const { return index_ &gt;= orders_.size(); }
+    const Order&amp; currentItem() const { return orders_[index_]; }
+private:
+    void skipUnpaid() { while (!isDone() &amp;&amp; !orders_[index_].paid) ++index_; }
+    const std::vector&lt;Order&gt;&amp; orders_;
+    std::size_t index_ = 0;
+};
+
+// ── 3 Observer: an observer interface, concrete observers, a subject that keeps the list.
+class ShipObserver {
+public:
+    virtual ~ShipObserver() = default;
+    virtual void shipped(const Order&amp; order) = 0;
+};
+class EmailObserver : public ShipObserver {
+public:
+    void shipped(const Order&amp; order) override {
+        std::cout &lt;&lt; "  email to " &lt;&lt; order.customer &lt;&lt; ": your order #" &lt;&lt; order.id &lt;&lt; " is on its way\n";
+    }
+};
+class AuditObserver : public ShipObserver {
+public:
+    void shipped(const Order&amp; order) override { std::cout &lt;&lt; "  audit: shipped #" &lt;&lt; order.id &lt;&lt; '\n'; }
+};
+class Shipping {
+public:
+    void attach(ShipObserver&amp; observer) { observers_.push_back(&amp;observer); }
+    void ship(const Order&amp; order) {
+        std::cout &lt;&lt; "3 observer · order #" &lt;&lt; order.id &lt;&lt; " shipped\n";
+        for (ShipObserver* observer : observers_) observer-&gt;shipped(order);
+    }
+private:
+    std::vector&lt;ShipObserver*&gt; observers_;
+};
+
+// ── 4 Command: one class per request, kept in a queue and run later.
+class Command {
+public:
+    virtual ~Command() = default;
+    virtual void execute() const = 0;
+};
+class ShipCommand : public Command {
+public:
+    explicit ShipCommand(int id) : id_(id) {}
+    void execute() const override { std::cout &lt;&lt; "  ship #" &lt;&lt; id_ &lt;&lt; '\n'; }
+private:
+    int id_;
+};
+class RefundCommand : public Command {
+public:
+    explicit RefundCommand(int id) : id_(id) {}
+    void execute() const override { std::cout &lt;&lt; "  refund #" &lt;&lt; id_ &lt;&lt; '\n'; }
+private:
+    int id_;
+};
+
+// ── 5 Visitor: accept() in every item class, one visit operation per class.
+class Book;
+class Gadget;
+class GiftCard;
+class ItemVisitor {
+public:
+    virtual ~ItemVisitor() = default;
+    virtual void visitBook(const Book&amp;) = 0;
+    virtual void visitGadget(const Gadget&amp;) = 0;
+    virtual void visitGiftCard(const GiftCard&amp;) = 0;
+};
+class Item {
+public:
+    virtual ~Item() = default;
+    virtual void accept(ItemVisitor&amp; visitor) const = 0;
+};
+class Book : public Item {
+public:
+    void accept(ItemVisitor&amp; visitor) const override { visitor.visitBook(*this); }
+};
+class Gadget : public Item {
+public:
+    explicit Gadget(int kilograms) : kilograms(kilograms) {}
+    void accept(ItemVisitor&amp; visitor) const override { visitor.visitGadget(*this); }
+    int kilograms;
+};
+class GiftCard : public Item {
+public:
+    void accept(ItemVisitor&amp; visitor) const override { visitor.visitGiftCard(*this); }
+};
+class FeeVisitor : public ItemVisitor {
+public:
+    void visitBook(const Book&amp;) override { add("book", 3); }
+    void visitGadget(const Gadget&amp; gadget) override { add("gadget", 4 * gadget.kilograms); }
+    void visitGiftCard(const GiftCard&amp;) override { add("gift card", 0); }
+    std::string listing;
+    int total = 0;
+private:
+    void add(const std::string&amp; kind, int fee) {
+        listing += (listing.empty() ? "" : ", ") + kind + " " + std::to_string(fee);
+        total += fee;
+    }
+};
+
+// ── 6 Prototype: a virtual clone() so a template order can be copied through its interface.
+class OrderPrototype {
+public:
+    virtual ~OrderPrototype() = default;
+    virtual std::unique_ptr&lt;OrderPrototype&gt; clone() const = 0;
+    virtual Order&amp; order() = 0;
+};
+class TemplateOrder : public OrderPrototype {
+public:
+    explicit TemplateOrder(Order order) : order_(std::move(order)) {}
+    std::unique_ptr&lt;OrderPrototype&gt; clone() const override { return std::make_unique&lt;TemplateOrder&gt;(*this); }
+    Order&amp; order() override { return order_; }
+private:
+    Order order_;
+};
+
+// ── 7 Singleton: a class that hides its constructor and hands out its one instance.
+class Settings {
+public:
+    static Settings&amp; instance() {
+        if (!instance_) instance_.reset(new Settings());   // the book's lazy pointer; raw new: make_unique can't reach a private constructor
+        return *instance_;
+    }
+    std::string currency = "USD";
+private:
+    Settings() = default;
+    static std::unique_ptr&lt;Settings&gt; instance_;
+};
+std::unique_ptr&lt;Settings&gt; Settings::instance_;
+
+// ── 8 Template Method: the steps are fixed in the base class, one step is a subclass's override.
+class ReceiptPrinter {
+public:
+    virtual ~ReceiptPrinter() = default;
+    void print(const Order&amp; order) const {
+        std::cout &lt;&lt; "  RECEIPT #" &lt;&lt; order.id &lt;&lt; '\n';
+        std::cout &lt;&lt; "  " &lt;&lt; line(order) &lt;&lt; '\n';
+        std::cout &lt;&lt; "  thank you\n";
+    }
+protected:
+    virtual std::string line(const Order&amp; order) const = 0;
+};
+class DottedReceipt : public ReceiptPrinter {
+protected:
+    std::string line(const Order&amp; order) const override { return order.customer + " ........ " + std::to_string(order.total); }
+};
+
+void printOrders(const std::string&amp; title, const std::vector&lt;Order&gt;&amp; orders) {
+    std::cout &lt;&lt; title;
+    for (std::size_t i = 0; i &lt; orders.size(); ++i) std::cout &lt;&lt; (i ? ", " : " ") &lt;&lt; orders[i].customer &lt;&lt; ' ' &lt;&lt; orders[i].total;
+    std::cout &lt;&lt; '\n';
+}
+
+int main() {
+    const std::vector&lt;Order&gt; orders{{1, "ana", 30, true}, {2, "ben", 12, false}, {3, "cy", 45, true}};
+
+    printOrders("1 strategy · by total:", sorted(orders, ByTotal()));
+    printOrders("1 strategy · by name:", sorted(orders, ByCustomer()));
+
+    std::cout &lt;&lt; "2 iterator · paid orders:";
+    PaidOrderIterator paid(orders);
+    for (paid.first(); !paid.isDone(); paid.next()) std::cout &lt;&lt; " #" &lt;&lt; paid.currentItem().id &lt;&lt; ' ' &lt;&lt; paid.currentItem().customer;
+    std::cout &lt;&lt; '\n';
+
+    Shipping shipping;
+    EmailObserver email;
+    AuditObserver audit;
+    shipping.attach(email);
+    shipping.attach(audit);
+    shipping.ship(orders[0]);
+
+    std::vector&lt;std::unique_ptr&lt;Command&gt;&gt; queue;
+    queue.push_back(std::make_unique&lt;ShipCommand&gt;(3));
+    queue.push_back(std::make_unique&lt;RefundCommand&gt;(2));
+    std::cout &lt;&lt; "4 command · queued " &lt;&lt; queue.size() &lt;&lt; ", running:\n";
+    for (const auto&amp; command : queue) command-&gt;execute();
+
+    std::vector&lt;std::unique_ptr&lt;Item&gt;&gt; items;
+    items.push_back(std::make_unique&lt;Book&gt;());
+    items.push_back(std::make_unique&lt;Gadget&gt;(2));
+    items.push_back(std::make_unique&lt;GiftCard&gt;());
+    FeeVisitor fees;
+    for (const auto&amp; item : items) item-&gt;accept(fees);
+    std::cout &lt;&lt; "5 visitor · shipping fees: " &lt;&lt; fees.listing &lt;&lt; " = " &lt;&lt; fees.total &lt;&lt; '\n';
+
+    TemplateOrder repeatable(orders[0]);
+    std::unique_ptr&lt;OrderPrototype&gt; copy = repeatable.clone();
+    copy-&gt;order().id = 4;
+    std::cout &lt;&lt; "6 prototype · copied: #" &lt;&lt; copy-&gt;order().id &lt;&lt; ' ' &lt;&lt; copy-&gt;order().customer &lt;&lt; ' ' &lt;&lt; copy-&gt;order().total
+              &lt;&lt; ", template still #" &lt;&lt; repeatable.order().id &lt;&lt; '\n';
+
+    std::cout &lt;&lt; "7 singleton · currency " &lt;&lt; Settings::instance().currency &lt;&lt; ", same instance: "
+              &lt;&lt; (&amp;Settings::instance() == &amp;Settings::instance() ? "yes" : "no") &lt;&lt; '\n';
+
+    std::cout &lt;&lt; "8 template method · receipt:\n";
+    DottedReceipt().print(orders[2]);
+}</pre>
+<pre data-lang="java">// BEFORE: a small order desk written with eight GoF patterns as classes, the way Java was written before lambdas.
+// examples/06-03/shop-features is the same program with language features instead; both print the same lines.
+import java.util.ArrayList;
+import java.util.List;
+import java.util.stream.Collectors;
+
+public final class Main {
+    private Main() {}
+
+    static final class Order {
+        int id;
+        final String customer;
+        final int total;
+        final boolean paid;
+
+        Order(int id, String customer, int total, boolean paid) {
+            this.id = id; this.customer = customer; this.total = total; this.paid = paid;
+        }
+    }
+
+    // ── 1 Strategy: an interface and one class per way to sort.
+    interface SortStrategy {
+        boolean before(Order a, Order b);
+    }
+
+    static final class ByTotal implements SortStrategy {
+        public boolean before(Order a, Order b) { return a.total &lt; b.total; }
+    }
+
+    static final class ByCustomer implements SortStrategy {
+        public boolean before(Order a, Order b) { return a.customer.compareTo(b.customer) &lt; 0; }
+    }
+
+    static List&lt;Order&gt; sorted(List&lt;Order&gt; orders, SortStrategy strategy) {
+        List&lt;Order&gt; copy = new ArrayList&lt;&gt;(orders);
+        copy.sort((a, b) -&gt; strategy.before(a, b) ? -1 : strategy.before(b, a) ? 1 : 0);
+        return copy;
+    }
+
+    // ── 2 Iterator: an external iterator with the book's four operations, skipping unpaid orders.
+    static final class PaidOrderIterator {
+        private final List&lt;Order&gt; orders;
+        private int index = 0;
+
+        PaidOrderIterator(List&lt;Order&gt; orders) { this.orders = orders; }
+
+        void first() { index = 0; skipUnpaid(); }
+
+        void next() { index++; skipUnpaid(); }
+
+        boolean isDone() { return index &gt;= orders.size(); }
+
+        Order currentItem() { return orders.get(index); }
+
+        private void skipUnpaid() { while (!isDone() &amp;&amp; !orders.get(index).paid) index++; }
+    }
+
+    // ── 3 Observer: an observer interface, concrete observers, a subject that keeps the list.
+    interface ShipObserver {
+        void shipped(Order order);
+    }
+
+    static final class EmailObserver implements ShipObserver {
+        public void shipped(Order order) {
+            System.out.println("  email to " + order.customer + ": your order #" + order.id + " is on its way");
+        }
+    }
+
+    static final class AuditObserver implements ShipObserver {
+        public void shipped(Order order) { System.out.println("  audit: shipped #" + order.id); }
+    }
+
+    static final class Shipping {
+        private final List&lt;ShipObserver&gt; observers = new ArrayList&lt;&gt;();
+
+        void attach(ShipObserver observer) { observers.add(observer); }
+
+        void ship(Order order) {
+            System.out.println("3 observer · order #" + order.id + " shipped");
+            for (ShipObserver observer : observers) observer.shipped(order);
+        }
+    }
+
+    // ── 4 Command: one class per request, kept in a queue and run later.
+    interface Command {
+        void execute();
+    }
+
+    static final class ShipCommand implements Command {
+        private final int id;
+
+        ShipCommand(int id) { this.id = id; }
+
+        public void execute() { System.out.println("  ship #" + id); }
+    }
+
+    static final class RefundCommand implements Command {
+        private final int id;
+
+        RefundCommand(int id) { this.id = id; }
+
+        public void execute() { System.out.println("  refund #" + id); }
+    }
+
+    // ── 5 Visitor: accept() in every item class, one visit operation per class.
+    interface ItemVisitor {
+        void visitBook(Book book);
+
+        void visitGadget(Gadget gadget);
+
+        void visitGiftCard(GiftCard giftCard);
+    }
+
+    interface Item {
+        void accept(ItemVisitor visitor);
+    }
+
+    static final class Book implements Item {
+        public void accept(ItemVisitor visitor) { visitor.visitBook(this); }
+    }
+
+    static final class Gadget implements Item {
+        final int kilograms;
+
+        Gadget(int kilograms) { this.kilograms = kilograms; }
+
+        public void accept(ItemVisitor visitor) { visitor.visitGadget(this); }
+    }
+
+    static final class GiftCard implements Item {
+        public void accept(ItemVisitor visitor) { visitor.visitGiftCard(this); }
+    }
+
+    static final class FeeVisitor implements ItemVisitor {
+        final List&lt;String&gt; listing = new ArrayList&lt;&gt;();
+        int total = 0;
+
+        public void visitBook(Book book) { add("book", 3); }
+
+        public void visitGadget(Gadget gadget) { add("gadget", 4 * gadget.kilograms); }
+
+        public void visitGiftCard(GiftCard giftCard) { add("gift card", 0); }
+
+        private void add(String kind, int fee) { listing.add(kind + " " + fee); total += fee; }
+    }
+
+    // ── 6 Prototype: a clone operation so a template order can be copied through its interface.
+    interface OrderPrototype {
+        OrderPrototype copy();
+
+        Order order();
+    }
+
+    static final class TemplateOrder implements OrderPrototype {
+        private final Order order;
+
+        TemplateOrder(Order order) { this.order = order; }
+
+        public OrderPrototype copy() { return new TemplateOrder(new Order(order.id, order.customer, order.total, order.paid)); }
+
+        public Order order() { return order; }
+    }
+
+    // ── 7 Singleton: a class that hides its constructor and hands out its one instance.
+    static final class Settings {
+        private static Settings instance;
+        final String currency = "USD";
+
+        private Settings() {}
+
+        static Settings instance() {
+            if (instance == null) instance = new Settings();   // the book's lazy version (not thread-safe)
+            return instance;
+        }
+    }
+
+    // ── 8 Template Method: the steps are fixed in the base class, one step is a subclass's override.
+    abstract static class ReceiptPrinter {
+        final void print(Order order) {
+            System.out.println("  RECEIPT #" + order.id);
+            System.out.println("  " + line(order));
+            System.out.println("  thank you");
+        }
+
+        protected abstract String line(Order order);
+    }
+
+    static final class DottedReceipt extends ReceiptPrinter {
+        @Override protected String line(Order order) { return order.customer + " ........ " + order.total; }
+    }
+
+    static void printOrders(String title, List&lt;Order&gt; orders) {
+        System.out.println(title + " " + orders.stream().map(o -&gt; o.customer + " " + o.total).collect(Collectors.joining(", ")));
+    }
+
+    public static void main(String[] args) {
+        List&lt;Order&gt; orders = List.of(new Order(1, "ana", 30, true), new Order(2, "ben", 12, false), new Order(3, "cy", 45, true));
+
+        printOrders("1 strategy · by total:", sorted(orders, new ByTotal()));
+        printOrders("1 strategy · by name:", sorted(orders, new ByCustomer()));
+
+        StringBuilder paidLine = new StringBuilder("2 iterator · paid orders:");
+        PaidOrderIterator paid = new PaidOrderIterator(orders);
+        for (paid.first(); !paid.isDone(); paid.next()) paidLine.append(" #").append(paid.currentItem().id).append(' ').append(paid.currentItem().customer);
+        System.out.println(paidLine);
+
+        Shipping shipping = new Shipping();
+        shipping.attach(new EmailObserver());
+        shipping.attach(new AuditObserver());
+        shipping.ship(orders.get(0));
+
+        List&lt;Command&gt; queue = List.of(new ShipCommand(3), new RefundCommand(2));
+        System.out.println("4 command · queued " + queue.size() + ", running:");
+        for (Command command : queue) command.execute();
+
+        FeeVisitor fees = new FeeVisitor();
+        for (Item item : List.of(new Book(), new Gadget(2), new GiftCard())) item.accept(fees);
+        System.out.println("5 visitor · shipping fees: " + String.join(", ", fees.listing) + " = " + fees.total);
+
+        TemplateOrder repeatable = new TemplateOrder(orders.get(0));
+        OrderPrototype copy = repeatable.copy();
+        copy.order().id = 4;
+        System.out.println("6 prototype · copied: #" + copy.order().id + " " + copy.order().customer + " " + copy.order().total
+                + ", template still #" + repeatable.order().id);
+
+        System.out.println("7 singleton · currency " + Settings.instance().currency + ", same instance: "
+                + (Settings.instance() == Settings.instance() ? "yes" : "no"));
+
+        System.out.println("8 template method · receipt:");
+        new DottedReceipt().print(orders.get(2));
+    }
+}</pre>
+<pre data-lang="js">// BEFORE: a small order desk written with eight GoF patterns as classes, translated from the book's C++ shapes.
+// examples/06-03/shop-features is the same program with language features instead; both print the same lines.
+
+// ── 1 Strategy: one class per way to sort, each with a before() operation.
+class ByTotal { before(a, b) { return a.total &lt; b.total; } }
+class ByCustomer { before(a, b) { return a.customer &lt; b.customer; } }
+const sorted = (orders, strategy) =&gt; [...orders].sort((a, b) =&gt; (strategy.before(a, b) ? -1 : strategy.before(b, a) ? 1 : 0));
+
+// ── 2 Iterator: an external iterator with the book's four operations, skipping unpaid orders.
+class PaidOrderIterator {
+  #index = 0;
+  constructor(orders) { this.orders = orders; }
+  first() { this.#index = 0; this.#skipUnpaid(); }
+  next() { this.#index++; this.#skipUnpaid(); }
+  isDone() { return this.#index &gt;= this.orders.length; }
+  currentItem() { return this.orders[this.#index]; }
+  #skipUnpaid() { while (!this.isDone() &amp;&amp; !this.orders[this.#index].paid) this.#index++; }
+}
+
+// ── 3 Observer: observer classes with a shipped() operation, a subject that keeps the list.
+class EmailObserver {
+  shipped(order) { console.log(`  email to ${order.customer}: your order #${order.id} is on its way`); }
+}
+class AuditObserver {
+  shipped(order) { console.log(`  audit: shipped #${order.id}`); }
+}
+class Shipping {
+  #observers = [];
+  attach(observer) { this.#observers.push(observer); }
+  ship(order) {
+    console.log(`3 observer · order #${order.id} shipped`);
+    for (const observer of this.#observers) observer.shipped(order);
+  }
+}
+
+// ── 4 Command: one class per request, kept in a queue and run later.
+class ShipCommand {
+  constructor(id) { this.id = id; }
+  execute() { console.log(`  ship #${this.id}`); }
+}
+class RefundCommand {
+  constructor(id) { this.id = id; }
+  execute() { console.log(`  refund #${this.id}`); }
+}
+
+// ── 5 Visitor: accept() in every item class, one visit operation per class.
+class Book { accept(visitor) { visitor.visitBook(this); } }
+class Gadget {
+  constructor(kilograms) { this.kilograms = kilograms; }
+  accept(visitor) { visitor.visitGadget(this); }
+}
+class GiftCard { accept(visitor) { visitor.visitGiftCard(this); } }
+class FeeVisitor {
+  listing = [];
+  total = 0;
+  visitBook() { this.#add("book", 3); }
+  visitGadget(gadget) { this.#add("gadget", 4 * gadget.kilograms); }
+  visitGiftCard() { this.#add("gift card", 0); }
+  #add(kind, fee) { this.listing.push(`${kind} ${fee}`); this.total += fee; }
+}
+
+// ── 6 Prototype: a clone() operation so a template order can be copied through its interface.
+class TemplateOrder {
+  constructor(order) { this.order = order; }
+  clone() { return new TemplateOrder({ ...this.order }); }
+}
+
+// ── 7 Singleton: a class that hands out its one instance.
+class Settings {
+  static #instance = null;
+  currency = "USD";
+  static instance() {
+    Settings.#instance ??= new Settings();
+    return Settings.#instance;
+  }
+}
+
+// ── 8 Template Method: the steps are fixed in the base class, one step is a subclass's override.
+class ReceiptPrinter {
+  print(order) {
+    console.log(`  RECEIPT #${order.id}`);
+    console.log(`  ${this.line(order)}`);
+    console.log("  thank you");
+  }
+}
+class DottedReceipt extends ReceiptPrinter {
+  line(order) { return `${order.customer} ........ ${order.total}`; }
+}
+
+const printOrders = (title, orders) =&gt; console.log(`${title} ${orders.map((o) =&gt; `${o.customer} ${o.total}`).join(", ")}`);
+
+const orders = [
+  { id: 1, customer: "ana", total: 30, paid: true },
+  { id: 2, customer: "ben", total: 12, paid: false },
+  { id: 3, customer: "cy", total: 45, paid: true },
+];
+
+printOrders("1 strategy · by total:", sorted(orders, new ByTotal()));
+printOrders("1 strategy · by name:", sorted(orders, new ByCustomer()));
+
+let paidLine = "2 iterator · paid orders:";
+const paid = new PaidOrderIterator(orders);
+for (paid.first(); !paid.isDone(); paid.next()) paidLine += ` #${paid.currentItem().id} ${paid.currentItem().customer}`;
+console.log(paidLine);
+
+const shipping = new Shipping();
+shipping.attach(new EmailObserver());
+shipping.attach(new AuditObserver());
+shipping.ship(orders[0]);
+
+const queue = [new ShipCommand(3), new RefundCommand(2)];
+console.log(`4 command · queued ${queue.length}, running:`);
+for (const command of queue) command.execute();
+
+const fees = new FeeVisitor();
+for (const item of [new Book(), new Gadget(2), new GiftCard()]) item.accept(fees);
+console.log(`5 visitor · shipping fees: ${fees.listing.join(", ")} = ${fees.total}`);
+
+const repeatable = new TemplateOrder(orders[0]);
+const copy = repeatable.clone();
+copy.order.id = 4;
+console.log(`6 prototype · copied: #${copy.order.id} ${copy.order.customer} ${copy.order.total}, template still #${repeatable.order.id}`);
+
+console.log(`7 singleton · currency ${Settings.instance().currency}, same instance: ${Settings.instance() === Settings.instance() ? "yes" : "no"}`);
+
+console.log("8 template method · receipt:");
+new DottedReceipt().print(orders[2]);</pre>
+</div>
+  <h3 id="code-after">After: the same ideas with language features</h3>
+  <p>The same desk. Each numbered comment says which feature replaced which scaffolding. The output below is printed by <b>both</b> programs in all three languages: the course's checker compares each of the six runs with the same 16 lines.</p>
+  <div class="code-tabs" data-example="06-03/shop-features">
+<pre data-lang="cpp">// AFTER: the same order desk as examples/06-03/shop-patterns, with C++ language and library features where the
+// patterns' scaffolding was. Same output, line for line. The patterns' ideas are all still here; their classes are not.
+#include &lt;algorithm&gt;
+#include &lt;functional&gt;
+#include &lt;iostream&gt;
+#include &lt;ranges&gt;
+#include &lt;string&gt;
+#include &lt;variant&gt;
+#include &lt;vector&gt;
+
+struct Order {
+    int id;
+    std::string customer;
+    int total;
+    bool paid;
+};
+
+// ── 1 Strategy → a lambda (C++11) passed as the comparison.
+template &lt;typename Before&gt;
+std::vector&lt;Order&gt; sorted(std::vector&lt;Order&gt; orders, Before before) {
+    std::ranges::sort(orders, before);
+    return orders;
+}
+
+// ── 2 Iterator → a range view (C++20): iterate with range-for; no iterator class.
+auto paidOrders(const std::vector&lt;Order&gt;&amp; orders) {
+    return orders | std::views::filter([](const Order&amp; order) { return order.paid; });
+}
+
+// ── 3 Observer → a list of std::function (C++11); any lambda can listen.
+class Shipping {
+public:
+    void onShipped(std::function&lt;void(const Order&amp;)&gt; listener) { listeners_.push_back(std::move(listener)); }
+    void ship(const Order&amp; order) const {
+        std::cout &lt;&lt; "3 observer · order #" &lt;&lt; order.id &lt;&lt; " shipped\n";
+        for (const auto&amp; listener : listeners_) listener(order);
+    }
+private:
+    std::vector&lt;std::function&lt;void(const Order&amp;)&gt;&gt; listeners_;
+};
+
+// ── 5 Visitor → std::variant + std::visit (C++17): a closed set of item types, one lambda per type.
+struct Book {};
+struct Gadget { int kilograms; };
+struct GiftCard {};
+using Item = std::variant&lt;Book, Gadget, GiftCard&gt;;
+
+template &lt;typename... Lambdas&gt;
+struct Overloaded : Lambdas... { using Lambdas::operator()...; };
+
+struct Fee {
+    std::string kind;
+    int amount;
+};
+Fee shippingFee(const Item&amp; item) {
+    return std::visit(Overloaded{
+        [](const Book&amp;) { return Fee{"book", 3}; },
+        [](const Gadget&amp; gadget) { return Fee{"gadget", 4 * gadget.kilograms}; },
+        [](const GiftCard&amp;) { return Fee{"gift card", 0}; },
+    }, item);
+}
+
+// ── 7 Singleton → a function-local static: created on first use, thread-safe since C++11.
+struct Settings {
+    std::string currency = "USD";
+};
+Settings&amp; settings() {
+    static Settings instance;
+    return instance;
+}
+
+// ── 8 Template Method → a function that takes the varying step as a function argument.
+void printReceipt(const Order&amp; order, const std::function&lt;std::string(const Order&amp;)&gt;&amp; line) {
+    std::cout &lt;&lt; "  RECEIPT #" &lt;&lt; order.id &lt;&lt; '\n';
+    std::cout &lt;&lt; "  " &lt;&lt; line(order) &lt;&lt; '\n';
+    std::cout &lt;&lt; "  thank you\n";
+}
+
+void printOrders(const std::string&amp; title, const std::vector&lt;Order&gt;&amp; orders) {
+    std::cout &lt;&lt; title;
+    for (std::size_t i = 0; i &lt; orders.size(); ++i) std::cout &lt;&lt; (i ? ", " : " ") &lt;&lt; orders[i].customer &lt;&lt; ' ' &lt;&lt; orders[i].total;
+    std::cout &lt;&lt; '\n';
+}
+
+int main() {
+    const std::vector&lt;Order&gt; orders{{1, "ana", 30, true}, {2, "ben", 12, false}, {3, "cy", 45, true}};
+
+    printOrders("1 strategy · by total:", sorted(orders, [](const Order&amp; a, const Order&amp; b) { return a.total &lt; b.total; }));
+    printOrders("1 strategy · by name:", sorted(orders, [](const Order&amp; a, const Order&amp; b) { return a.customer &lt; b.customer; }));
+
+    std::cout &lt;&lt; "2 iterator · paid orders:";
+    for (const Order&amp; order : paidOrders(orders)) std::cout &lt;&lt; " #" &lt;&lt; order.id &lt;&lt; ' ' &lt;&lt; order.customer;
+    std::cout &lt;&lt; '\n';
+
+    Shipping shipping;
+    shipping.onShipped([](const Order&amp; order) {
+        std::cout &lt;&lt; "  email to " &lt;&lt; order.customer &lt;&lt; ": your order #" &lt;&lt; order.id &lt;&lt; " is on its way\n";
+    });
+    shipping.onShipped([](const Order&amp; order) { std::cout &lt;&lt; "  audit: shipped #" &lt;&lt; order.id &lt;&lt; '\n'; });
+    shipping.ship(orders[0]);
+
+    // ── 4 Command → closures in a queue: each lambda captures what it needs.
+    std::vector&lt;std::function&lt;void()&gt;&gt; queue;
+    queue.push_back([id = 3] { std::cout &lt;&lt; "  ship #" &lt;&lt; id &lt;&lt; '\n'; });
+    queue.push_back([id = 2] { std::cout &lt;&lt; "  refund #" &lt;&lt; id &lt;&lt; '\n'; });
+    std::cout &lt;&lt; "4 command · queued " &lt;&lt; queue.size() &lt;&lt; ", running:\n";
+    for (const auto&amp; command : queue) command();
+
+    const std::vector&lt;Item&gt; items{Book{}, Gadget{2}, GiftCard{}};
+    std::string listing;
+    int total = 0;
+    for (const Item&amp; item : items) {
+        const Fee fee = shippingFee(item);
+        listing += (listing.empty() ? "" : ", ") + fee.kind + " " + std::to_string(fee.amount);
+        total += fee.amount;
+    }
+    std::cout &lt;&lt; "5 visitor · shipping fees: " &lt;&lt; listing &lt;&lt; " = " &lt;&lt; total &lt;&lt; '\n';
+
+    // ── 6 Prototype → the copy constructor: Order is a value, so copying it is a plain assignment.
+    const Order&amp; repeatable = orders[0];
+    Order copy = repeatable;
+    copy.id = 4;
+    std::cout &lt;&lt; "6 prototype · copied: #" &lt;&lt; copy.id &lt;&lt; ' ' &lt;&lt; copy.customer &lt;&lt; ' ' &lt;&lt; copy.total
+              &lt;&lt; ", template still #" &lt;&lt; repeatable.id &lt;&lt; '\n';
+
+    std::cout &lt;&lt; "7 singleton · currency " &lt;&lt; settings().currency &lt;&lt; ", same instance: "
+              &lt;&lt; (&amp;settings() == &amp;settings() ? "yes" : "no") &lt;&lt; '\n';
+
+    std::cout &lt;&lt; "8 template method · receipt:\n";
+    printReceipt(orders[2], [](const Order&amp; order) { return order.customer + " ........ " + std::to_string(order.total); });
+}</pre>
+<pre data-lang="java">// AFTER: the same order desk as examples/06-03/shop-patterns, with Java language and library features where the
+// patterns' scaffolding was. Same output, line for line. The patterns' ideas are all still here; their classes are not.
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
+import java.util.function.Consumer;
+import java.util.function.Function;
+import java.util.stream.Collectors;
+
+public final class Main {
+    private Main() {}
+
+    record Order(int id, String customer, int total, boolean paid) {}
+
+    // ── 3 Observer → a list of functional interfaces (Java 8 lambdas); any lambda can listen.
+    static final class Shipping {
+        private final List&lt;Consumer&lt;Order&gt;&gt; listeners = new ArrayList&lt;&gt;();
+
+        void onShipped(Consumer&lt;Order&gt; listener) { listeners.add(listener); }
+
+        void ship(Order order) {
+            System.out.println("3 observer · order #" + order.id() + " shipped");
+            listeners.forEach(listener -&gt; listener.accept(order));
+        }
+    }
+
+    // ── 5 Visitor → a sealed interface of records (Java 17) + pattern matching for switch (Java 21).
+    sealed interface Item permits Book, Gadget, GiftCard {}
+    record Book() implements Item {}
+    record Gadget(int kilograms) implements Item {}
+    record GiftCard() implements Item {}
+
+    record Fee(String kind, int amount) {}
+
+    static Fee shippingFee(Item item) {
+        return switch (item) {                      // exhaustive: a new Item type is a compile error here
+            case Book book -&gt; new Fee("book", 3);
+            case Gadget gadget -&gt; new Fee("gadget", 4 * gadget.kilograms());
+            case GiftCard card -&gt; new Fee("gift card", 0);
+        };
+    }
+
+    // ── 7 Singleton → an enum with one constant: the JVM creates it once, on first use of the class.
+    enum Settings {
+        INSTANCE;
+        final String currency = "USD";
+    }
+
+    // ── 8 Template Method → a method that takes the varying step as a Function.
+    static void printReceipt(Order order, Function&lt;Order, String&gt; line) {
+        System.out.println("  RECEIPT #" + order.id());
+        System.out.println("  " + line.apply(order));
+        System.out.println("  thank you");
+    }
+
+    static void printOrders(String title, List&lt;Order&gt; orders) {
+        System.out.println(title + " " + orders.stream().map(o -&gt; o.customer() + " " + o.total()).collect(Collectors.joining(", ")));
+    }
+
+    public static void main(String[] args) {
+        List&lt;Order&gt; orders = List.of(new Order(1, "ana", 30, true), new Order(2, "ben", 12, false), new Order(3, "cy", 45, true));
+
+        // ── 1 Strategy → a Comparator built from a method reference (Java 8).
+        printOrders("1 strategy · by total:", orders.stream().sorted(Comparator.comparingInt(Order::total)).toList());
+        printOrders("1 strategy · by name:", orders.stream().sorted(Comparator.comparing(Order::customer)).toList());
+
+        // ── 2 Iterator → a stream with a filter (Java 8); the enhanced for (Java 5) would do as well.
+        System.out.println("2 iterator · paid orders:" + orders.stream().filter(Order::paid)
+                .map(o -&gt; " #" + o.id() + " " + o.customer()).collect(Collectors.joining()));
+
+        Shipping shipping = new Shipping();
+        shipping.onShipped(order -&gt; System.out.println("  email to " + order.customer() + ": your order #" + order.id() + " is on its way"));
+        shipping.onShipped(order -&gt; System.out.println("  audit: shipped #" + order.id()));
+        shipping.ship(orders.get(0));
+
+        // ── 4 Command → Runnable lambdas in a queue: each captures what it needs.
+        int shipId = 3;
+        int refundId = 2;
+        List&lt;Runnable&gt; queue = List.of(() -&gt; System.out.println("  ship #" + shipId), () -&gt; System.out.println("  refund #" + refundId));
+        System.out.println("4 command · queued " + queue.size() + ", running:");
+        queue.forEach(Runnable::run);
+
+        List&lt;Fee&gt; fees = List.of(new Book(), new Gadget(2), new GiftCard()).stream().map(Main::shippingFee).toList();
+        System.out.println("5 visitor · shipping fees: " + fees.stream().map(f -&gt; f.kind() + " " + f.amount()).collect(Collectors.joining(", "))
+                + " = " + fees.stream().mapToInt(Fee::amount).sum());
+
+        // ── 6 Prototype → records are immutable values: a "copy with one change" is a new record from the old one's parts.
+        Order repeatable = orders.get(0);
+        Order copy = new Order(4, repeatable.customer(), repeatable.total(), repeatable.paid());
+        System.out.println("6 prototype · copied: #" + copy.id() + " " + copy.customer() + " " + copy.total()
+                + ", template still #" + repeatable.id());
+
+        System.out.println("7 singleton · currency " + Settings.INSTANCE.currency + ", same instance: "
+                + (Settings.INSTANCE == Settings.valueOf("INSTANCE") ? "yes" : "no"));
+
+        System.out.println("8 template method · receipt:");
+        printReceipt(orders.get(2), order -&gt; order.customer() + " ........ " + order.total());
+    }
+}</pre>
+<pre data-lang="js">// AFTER: the same order desk as examples/06-03/shop-patterns, with JavaScript language and platform features where
+// the patterns' scaffolding was. Same output, line for line. The patterns' ideas are all still here; their classes are not.
+
+// ── 7 Singleton → a module-level object: a module is evaluated once, so every importer gets this same object.
+const settings = Object.freeze({ currency: "USD" });
+
+// ── 2 Iterator → a generator function (ES2015) consumed by for...of.
+function* paidOrders(orders) {
+  for (const order of orders) if (order.paid) yield order;
+}
+
+// ── 5 Visitor → no closed set of types in JS: a switch on a "kind" tag. Nothing checks that every kind is handled.
+function shippingFee(item) {
+  switch (item.kind) {
+    case "book": return { kind: "book", amount: 3 };
+    case "gadget": return { kind: "gadget", amount: 4 * item.kilograms };
+    case "giftCard": return { kind: "gift card", amount: 0 };
+    default: throw new Error(`no fee rule for ${item.kind}`);
+  }
+}
+
+// ── 8 Template Method → a function that takes the varying step as a function argument.
+function printReceipt(order, line) {
+  console.log(`  RECEIPT #${order.id}`);
+  console.log(`  ${line(order)}`);
+  console.log("  thank you");
+}
+
+const printOrders = (title, orders) =&gt; console.log(`${title} ${orders.map((o) =&gt; `${o.customer} ${o.total}`).join(", ")}`);
+
+const orders = [
+  { id: 1, customer: "ana", total: 30, paid: true },
+  { id: 2, customer: "ben", total: 12, paid: false },
+  { id: 3, customer: "cy", total: 45, paid: true },
+];
+
+// ── 1 Strategy → an arrow function as the comparison; toSorted (ES2023) leaves the original alone.
+printOrders("1 strategy · by total:", orders.toSorted((a, b) =&gt; a.total - b.total));
+printOrders("1 strategy · by name:", orders.toSorted((a, b) =&gt; a.customer.localeCompare(b.customer)));
+
+console.log(`2 iterator · paid orders:${[...paidOrders(orders)].map((o) =&gt; ` #${o.id} ${o.customer}`).join("")}`);
+
+// ── 3 Observer → the platform's EventTarget: listeners are functions, events carry the order.
+const shipping = new EventTarget();
+shipping.addEventListener("shipped", ({ detail: order }) =&gt; console.log(`  email to ${order.customer}: your order #${order.id} is on its way`));
+shipping.addEventListener("shipped", ({ detail: order }) =&gt; console.log(`  audit: shipped #${order.id}`));
+console.log(`3 observer · order #${orders[0].id} shipped`);
+shipping.dispatchEvent(new CustomEvent("shipped", { detail: orders[0] }));
+
+// ── 4 Command → closures in a queue: each function captures what it needs.
+const ship = (id) =&gt; () =&gt; console.log(`  ship #${id}`);
+const refund = (id) =&gt; () =&gt; console.log(`  refund #${id}`);
+const queue = [ship(3), refund(2)];
+console.log(`4 command · queued ${queue.length}, running:`);
+for (const command of queue) command();
+
+const fees = [{ kind: "book" }, { kind: "gadget", kilograms: 2 }, { kind: "giftCard" }].map(shippingFee);
+console.log(`5 visitor · shipping fees: ${fees.map((f) =&gt; `${f.kind} ${f.amount}`).join(", ")} = ${fees.reduce((sum, f) =&gt; sum + f.amount, 0)}`);
+
+// ── 6 Prototype → structuredClone (a built-in deep copy of plain data).
+const repeatable = orders[0];
+const copy = structuredClone(repeatable);
+copy.id = 4;
+console.log(`6 prototype · copied: #${copy.id} ${copy.customer} ${copy.total}, template still #${repeatable.id}`);
+
+console.log(`7 singleton · currency ${settings.currency}, same instance: ${settings === settings ? "yes" : "no"}`);
+
+console.log("8 template method · receipt:");
+printReceipt(orders[2], (order) =&gt; `${order.customer} ........ ${order.total}`);</pre>
+</div>
+  <pre class="out" data-example="06-03/shop-features">1 strategy · by total: ben 12, ana 30, cy 45
+1 strategy · by name: ana 30, ben 12, cy 45
+2 iterator · paid orders: #1 ana #3 cy
+3 observer · order #1 shipped
+  email to ana: your order #1 is on its way
+  audit: shipped #1
+4 command · queued 2, running:
+  ship #3
+  refund #2
+5 visitor · shipping fees: book 3, gadget 8, gift card 0 = 11
+6 prototype · copied: #4 ana 30, template still #1
+7 singleton · currency USD, same instance: yes
+8 template method · receipt:
+  RECEIPT #3
+  cy ........ 45
+  thank you</pre>
+  <p class="muted small">Line 12, "same instance: yes", is measured in C++ (two addresses) and Java (two references); in the JavaScript file it is trivially true, because the guarantee that matters (one module object for every importer) only shows across several files.</p>
+
+  <h3 id="across-languages">🔀 Across languages</h3>
+  <div class="table-scroll">
+    <table class="fields plain stack" style="min-width: 760px">
+      <tr><th>In the "after" program</th><th>C++20</th><th>Java 21+</th><th>JavaScript</th></tr>
+      <tr><td>Visitor</td><td><code>std::variant</code> + <code>std::visit</code>; a missing lambda does not compile</td><td><code>sealed</code> + records + <code>switch</code>; a missing case does not compile</td><td>a <code>switch</code> on <code>kind</code> with a <code>default</code> that throws: the check happens at run time</td></tr>
+      <tr><td>Prototype</td><td>a value's copy constructor (<code>Order copy = repeatable;</code>)</td><td>records are immutable: build a new record from the old one's parts</td><td><code>structuredClone</code> (plain data only: no methods, no class identity)</td></tr>
+      <tr><td>Singleton</td><td>function-local <code>static</code></td><td><code>enum</code> with one constant</td><td>a module-level frozen object</td></tr>
+      <tr><td>Observer</td><td><code>std::vector&lt;std::function&gt;</code></td><td><code>List&lt;Consumer&lt;Order&gt;&gt;</code></td><td>the platform's <code>EventTarget</code> + <code>CustomEvent</code></td></tr>
+      <tr><td>Iterator</td><td><code>std::views::filter</code> (C++20)</td><td><code>stream().filter</code></td><td>a generator, <code>function*</code></td></tr>
+    </table>
+  </div>
+
+  <h2 id="lab-intro"><span class="step">④ Do it</span>The lab: remove the scaffolding, keep the output</h2>
+  <p>In <code>labs/06-03_overuse_and_language_features/</code> you get the pattern version of the desk (given) and write its eight replacements in C++20: a lambda-sorted list, a filtered view, <code>std::function</code> listeners, a closure queue, <code>std::visit</code>, a copy, a local static and a higher-order receipt printer.
+    The last test runs both desks and compares their transcripts line by line. The break-it happens by itself: the given <code>cancel</code> removes listeners by position, and after one cancel the positions move.</p>
+
+  <!-- ═══════════════════════════════ cheat sheet + one picture -->
+  <h2 id="cheat-sheet">Cheat sheet</h2>
+  <div id="cheat-sheet-figure"></div>
+
+  <h2 id="one-picture">One picture</h2>
+  <div id="one-picture-figure"></div>
+
+  <div class="recap">
+    <h2>Recap</h2>
+    <ul>
+      <li><b>Over-use</b> repeats five mistakes: building "in case" (speculative generality), one object that knows everything, hidden flow, shared mutable state, and layers that add nothing. Each pattern lesson's 🚫 list has the details.</li>
+      <li><b>Anti-pattern</b> (Koenig, 1995): something that looks like a solution and isn't. The Blob / God Object, Lava Flow and Golden Hammer (AntiPatterns, 1998); "Singletonitis", answered by Inline Singleton and passing objects in.</li>
+      <li><b>Language features</b> absorbed much scaffolding: Norvig counted 16 of 23 patterns invisible or simpler in Lisp/Dylan (1996). Today: lambdas (Strategy, Command, Template Method), range-for, views and generators (Iterator), function lists and <code>EventTarget</code> (Observer), <code>std::variant</code> and sealed + <code>switch</code> (Visitor), copies and <code>structuredClone</code> (Prototype), local statics, enums and modules (Singleton).</li>
+      <li><b>What stays:</b> undo and logging (Command), lifetimes and handles (Observer), open hierarchies (Visitor), and the question whether a global is right at all (Singleton).</li>
+      <li><b>What still holds:</b> program to an interface, favor composition, and the vocabulary. The criticism targets scaffolding and over-use, not the problems.</li>
+    </ul>
+  </div>
+
+  <div class="callout">
+    <strong>🧪 Lab: <code>labs/06-03_overuse_and_language_features/</code></strong>
+    You replace the order desk's eight pattern classes with C++20 features: a lambda, a range view, <code>std::function</code> listeners, a closure queue, <code>std::variant</code> with <code>std::visit</code>, a value copy, a local static and a higher-order function.
+    The last test compares the whole transcript with the pattern version's. Break it → fix it: the given <code>cancel</code> removes listeners by position, and a cancelled listener keeps listening.
+    Finished Java and JavaScript versions sit next to yours. Check it with <code>node tools/check-code.mjs labs --only 06-03</code>: ⏳ until done, ✓ when right.
+    <p class="muted small lab-private">The labs and the runnable example projects are part of the private course repo and aren't included on this site. Every example's code is on the page.</p>
+  </div>
+
+  <div class="callout book">
+    <strong>The book: beyond Chapter 6</strong>
+    This lesson is a course addition: the book has no chapter on over-use, anti-patterns or language features. It builds on the book's warning against applying patterns where their flexibility is not needed (Chapter 1, lesson 01-06), on every pattern's Consequences,
+    on its remark that the choice of language decides what is a pattern (p. 14) and on its invitation to be a critical consumer (p. 395).
+    Added here: the collected over-use list, the five themes, four anti-patterns, the language-feature table for C++, Java and JavaScript, the criticism since 1994, the before/after program in three languages, the quiz, the lab and the Module 06 cheat sheet.
+    <p class="small"><b>Sources.</b> Gamma, Helm, Johnson, Vlissides, <i>Design Patterns</i> (1994), pp. 14, 395 and each pattern's Consequences ·
+      <a href="https://norvig.com/design-patterns/">Norvig: Design Patterns in Dynamic Programming</a> (Object World, May 5, 1996; slides 9–10; listed there as "Design Patterns in Dynamic Languages") ·
+      <a href="http://www.paulgraham.com/icad.html">Graham: Revenge of the Nerds</a> (May 2002) ·
+      <a href="https://www.martinfowler.com/bliki/AntiPattern.html">Fowler: AntiPattern</a> (on Koenig 1995, JOOP 8(1)) ·
+      Brown, Malveau, McCormick, Mowbray, <i>AntiPatterns</i> (Wiley, 1998), via secondary summaries ·
+      <a href="https://www.informit.com/articles/article.aspx?p=2952392">InformIT: Fowler, Refactoring, "Bad Smells in Code"</a> (speculative generality) ·
+      <a href="https://www.oreilly.com/library/view/refactoring-to-patterns/0321213351/ch06.html">O'Reilly: Kerievsky, Refactoring to Patterns, ch. 6</a> (Inline Singleton) ·
+      <a href="https://en.cppreference.com/w/cpp/language/lambda">cppreference: lambda</a>, <a href="https://en.cppreference.com/w/cpp/utility/functional/function">std::function</a>, <a href="https://en.cppreference.com/w/cpp/language/range-for">range-for</a>, <a href="https://en.cppreference.com/w/cpp/ranges/filter_view">views::filter</a>, <a href="https://en.cppreference.com/w/cpp/coroutine/generator">std::generator</a>, <a href="https://en.cppreference.com/w/cpp/utility/variant/visit">std::visit</a>, <a href="https://en.cppreference.com/w/cpp/language/storage_duration">static local variables</a> ·
+      <a href="https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/Observable.html">Oracle: Observable</a> (deprecated since 9), <a href="https://docs.oracle.com/javase/specs/jls/se21/html/jls-14.html#jls-14.14.2">JLS 14.14.2</a>, <a href="https://openjdk.org/jeps/409">JEP 409</a>, <a href="https://openjdk.org/jeps/441">JEP 441</a>, <a href="https://openjdk.org/jeps/126">JEP 126</a>, <a href="https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/reflect/Proxy.html">java.lang.reflect.Proxy</a> ·
+      <a href="https://docs.spring.io/spring-framework/reference/core/beans/factory-scopes.html">Spring: Bean Scopes</a> ·
+      MDN: <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Statements/for...of">for...of</a>, <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Statements/function*">function*</a>, <a href="https://developer.mozilla.org/en-US/docs/Web/API/EventTarget">EventTarget</a>, <a href="https://developer.mozilla.org/en-US/docs/Web/API/Window/structuredClone">structuredClone</a>, <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Guide/Modules/Module_graph">module graph</a> (evaluated once), <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Proxy">Proxy</a> ·
+      <a href="https://github.com/tc39/proposal-pattern-matching">TC39: pattern matching proposal</a>.</p>
+    <p class="small">Page numbers follow the electronic edition of the book; printed editions number pages differently.</p>
+  </div>
+  <div class="next-prev">
+    <a href="06-02-history-and-community.html"><small>◀ Back</small>06-02 · History, Alexander, the pattern community</a>
+    <a class="next" href="../07-games-and-modern-cpp/07-01-game-loop.html"><small>Next ▶</small>07-01 · Game Loop and fixed time steps</a>
+  </div>
+</main>
+
+<script src="../../assets/lab.js"></script>
+<script src="06-01-picture.js"></script>
+<script src="06-02-picture.js"></script>
+<script src="06-03-picture.js"></script>
+<script>
+  GofLab.markCurrentNav();
+  const { $ } = GofLab;
+
+  /* visual-pass:start */
+  const mini = (items, arrows, more = {}) => ({ compact: "same", items, arrows, ...more });
+
+  /* ── ① the order desk twice. Counts: class / struct definitions and lines of the two C++ files in examples/06-03 ── */
+  const DESK = [   /* pattern · classes in shop-patterns · types in shop-features and what took their place */
+    ["Strategy", 3, 0, "a lambda"], ["Iterator", 1, 0, "a range view"], ["Observer", 4, 1, "std::function list"], ["Command", 3, 0, "closures"],
+    ["Visitor", 6, 5, "a std::variant"], ["Prototype", 2, 0, "a value copy"], ["Singleton", 1, 1, "a local static"], ["Template Method", 2, 0, "a function argument"],
+  ];
+  const ORDER_TYPE = 1;                                  /* struct Order, in both files */
+  const typesBefore = DESK.reduce((sum, row) => sum + row[1], ORDER_TYPE), typesAfter = DESK.reduce((sum, row) => sum + row[2], ORDER_TYPE);
+  const plural = (n, word) => `${n} ${word}${n === 1 ? "" : (word.endsWith("s") ? "es" : "s")}`;
+  GofLab.compare($("problem-picture"), {
+    id: "problem-picture", title: "One order desk, written twice", diff: false,
+    cards: [
+      { title: "The book's way", sub: "<code>shop-patterns</code>: a class per role", tone: "abstract", icon: "layers",
+        mini: mini(DESK.map(([name, before], k) => ({ id: "p" + k, label: name, sub: plural(before, "class"), tone: "abstract", x: k % 2, y: Math.floor(k / 2) })), []),
+        rows: [
+          { label: "Types you must read", items: [`<b>${typesBefore}</b> class and struct definitions`] },
+          { label: "Lines of C++", items: ["<b>237</b>"] },
+          { label: "Where each idea lives", items: ["In an interface and the classes that implement it"] },
+          { label: "Output", items: ["16 lines"] },
+        ], link: { href: "#code-before", label: "The code, before" } },
+      { title: "Today's C++", sub: "<code>shop-features</code>: language features", tone: "plumbing", icon: "bolt",
+        mini: mini(DESK.map(([name, , after, feature], k) => ({ id: "p" + k, label: name, sub: after ? `${feature} · ${plural(after, "type")}` : feature, tone: after ? "concrete" : "plumbing", x: k % 2, y: Math.floor(k / 2) })), []),
+        rows: [
+          { label: "Types you must read", items: [`<b>${typesAfter}</b>`] },
+          { label: "Lines of C++", items: ["<b>131</b>"] },
+          { label: "Where each idea lives", items: ["In a lambda, a view, a variant, a copy, a local static"] },
+          { label: "Output", items: ["The same 16 lines"] },
+        ], link: { href: "#code-after", label: "The code, after" } },
+    ],
+  });
+
+  /* ── ① the over-use table, sorted into five themes (a pattern may be in two) ── */
+  GofLab.infographic($("overuse-themes"), {
+    id: "overuse-themes", title: "Five ways to over-use a pattern", sub: "each card lists the patterns whose 🚫 list (the table above) names this mistake · red: these are the failures", cardW: 230, gapX: 64,
+    label: "Five over-use themes with their patterns: built in case; one object knows everything; hidden flow; shared mutable state; layers that add nothing",
+    items: [
+      { id: "incase", icon: "cloud", label: "1 “In case”", sub: "Abstract Factory · Bridge · Builder · Factory Method · Strategy · Visitor", tone: "bad", x: 0, y: 0, compact: { x: 0, y: 0 } },
+      { id: "god", icon: "eye", label: "2 One object knows everything", sub: "Mediator · Facade · Singleton · Composite", tone: "bad", x: 1, y: 0, compact: { x: 1, y: 0 } },
+      { id: "hidden", icon: "branch", label: "3 Hidden flow", sub: "Observer · Chain of Responsibility · Template Method · Proxy · Decorator", tone: "bad", x: 2, y: 0, compact: { x: 0, y: 1 } },
+      { id: "shared", icon: "copy", label: "4 Shared mutable state", sub: "Prototype · Flyweight · Singleton · State · Memento", tone: "bad", x: 0.5, y: 1, compact: { x: 1, y: 1 } },
+      { id: "layers", icon: "layers", label: "5 Layers that add nothing", sub: "Adapter · Decorator · Facade · Command · Iterator · Interpreter", tone: "bad", x: 1.5, y: 1, compact: { x: 0.5, y: 2 } },
+    ],
+    steps: [
+      { title: "1 “In case”", text: "A factory interface for one family, a bridge with one implementation, a director with one builder “for later”, a Creator subclass per product, a strategy interface for one algorithm, a visitor for one operation.", highlight: ["incase"] },
+      { title: "2 One object knows everything", text: "The god mediator, the god facade, the “Manager” singleton everything reaches for, a fat Component.", highlight: ["god"] },
+      { title: "3 Hidden flow", text: "Event spaghetti, a chain whose order is a secret, deep template-method hierarchies, invisible proxy layers, wrapper onions: nobody can say what runs from reading the call.", highlight: ["hidden"] },
+      { title: "4 Shared mutable state", text: "Prototypes that drift, flyweights someone can change, a global with a nicer name, a shared state object with a counter, a memento that shares a list with the live object.", highlight: ["shared"] },
+      { title: "5 Layers that add nothing", text: "Adapters on adapters, decorators six deep, a facade per class, a command class per click, an iterator class over a built-in container, a grammar for three fixed rules.", highlight: ["layers"] },
+      { title: "The same five mistakes", text: "23 patterns, five ways to misuse them. Decorator, Facade and Singleton each appear twice. The first question to ask is the one from lesson 01-06: is this flexibility needed <b>now</b>?" },
+    ],
+  });
+
+  /* ── ① four anti-patterns: symptom → how it grows → way out ── */
+  GofLab.compare($("anti-patterns-picture"), {
+    id: "anti-patterns-picture", title: "Four anti-patterns: symptom, pattern names, way out", cols: 2, diff: false,
+    cards: [
+      { title: "The Blob (God Object)", sub: "<i>AntiPatterns</i>, 1998", tone: "fail", icon: "eye",
+        mini: mini([{ id: "d1", label: "data only", tone: "state", x: 0, y: 0 }, { id: "blob", label: "The Blob", sub: "all the behavior", tone: "bad", x: 1, y: 0 }, { id: "d2", label: "data only", tone: "state", x: 2, y: 0 }],
+          [{ from: "blob", to: "d1", tone: "fail" }, { from: "blob", to: "d2", tone: "fail" }]),
+        rows: [
+          { label: "Symptom", items: ["One controller class holds the behavior; the classes around it hold only data", "It starts small and grows, one “just add it here” at a time"] },
+          { label: "With pattern names", items: ["The god mediator (05-05), the god facade (04-05), “Manager” singletons (03-05)"] },
+          { label: "Way out", items: ["Move the behavior to the classes that own the data"] },
+        ] },
+      { title: "Lava Flow", sub: "<i>AntiPatterns</i>, 1998", tone: "fail", icon: "layers",
+        mini: mini([{ id: "live", label: "code in use", tone: "concrete", x: 0, y: 0 }, { id: "l1", label: "unused factory", tone: "bad", x: 1, y: 0 }, { id: "l2", label: "unused visitor", tone: "bad", x: 2, y: 0 }], []),
+        rows: [
+          { label: "Symptom", items: ["Code nobody fully understands or dares to remove", "It was fluid once and has hardened, like cooled lava"] },
+          { label: "With pattern names", items: ["Unused factories, interfaces with one implementation, visitors nobody calls: built “in case”, never removed"] },
+          { label: "Way out", items: ["Find what is dead and delete it, with tests as the safety net (lesson 06-01)"] },
+        ] },
+      { title: "Golden Hammer", sub: "<i>AntiPatterns</i>, 1998", tone: "fail", icon: "gear",
+        mini: mini([{ id: "p1", label: "problem A", tone: "neutral", x: 0, y: 0 }, { id: "tool", label: "one tool", tone: "bad", x: 1, y: 0 }, { id: "p2", label: "problem B", tone: "neutral", x: 2, y: 0 }],
+          [{ from: "tool", to: "p1", tone: "fail" }, { from: "tool", to: "p2", tone: "fail" }]),
+        rows: [
+          { label: "Symptom", items: ["One familiar solution for every problem", "If all you have is a hammer, everything looks like a nail"] },
+          { label: "With pattern names", items: ["The team that just learned Visitor, or Observer, or DI, and now uses it everywhere"] },
+          { label: "Way out", items: ["Choose from the problem, not from the tool (lesson 01-06)"] },
+        ] },
+      { title: "“Singletonitis”", sub: "an informal name (Kerievsky's <i>Refactoring to Patterns</i> discusses the habit)", tone: "fail", icon: "lock",
+        mini: mini([{ id: "c1", label: "class", tone: "concrete", x: 0, y: 0 }, { id: "g", label: "globals", sub: "Singletons", tone: "bad", x: 1, y: 0 }, { id: "c2", label: "class", tone: "concrete", x: 2, y: 0 }],
+          [{ from: "c1", to: "g", tone: "fail", style: "dashed" }, { from: "c2", to: "g", tone: "fail", style: "dashed" }]),
+        rows: [
+          { label: "Symptom", items: ["A Singleton for every service", "Every class quietly depends on globals; tests need resets"] },
+          { label: "With pattern names", items: ["Singleton (03-05), used as a global variable with a nicer name"] },
+          { label: "Way out", items: ["Create the object once and pass it in (lesson 08-01)", "Kerievsky's <i>Refactoring to Patterns</i> (2004) has a refactoring for it: Inline Singleton"] },
+        ] },
+    ],
+  });
+
+  /* ── ① three patterns, before → after: examples/06-03/shop-patterns/cpp/main.cpp → shop-features/cpp/main.cpp ── */
+  GofLab.refactor($("features-strategy"), {
+    id: "features-strategy", lang: "cpp",
+    before: { title: "Strategy as classes · 3 classes", code: `
+      class SortStrategy {
+      public:
+          virtual ~SortStrategy() = default;
+          virtual bool before(const Order& a, const Order& b) const = 0;
+      };
+      class ByTotal : public SortStrategy {
+      public:
+          bool before(const Order& a, const Order& b) const override { return a.total < b.total; }
+      };
+      class ByCustomer : public SortStrategy {
+      public:
+          bool before(const Order& a, const Order& b) const override { return a.customer < b.customer; }
+      };
+      std::vector<Order> sorted(std::vector<Order> orders, const SortStrategy& strategy) {
+          std::sort(orders.begin(), orders.end(), [&strategy](const Order& a, const Order& b) { return strategy.before(a, b); });
+          return orders;
+      }` },
+    after: { title: "Strategy as a lambda · 0 classes", code: `
+      template <typename Before>
+      std::vector<Order> sorted(std::vector<Order> orders, Before before) {
+          std::ranges::sort(orders, before);
+          return orders;
+      }
+      // … in main():
+          printOrders("1 strategy · by total:", sorted(orders, [](const Order& a, const Order& b) { return a.total < b.total; }));
+          printOrders("1 strategy · by name:", sorted(orders, [](const Order& a, const Order& b) { return a.customer < b.customer; }));` },
+    moved: [
+      { from: [1, 5], to: [1, 2], label: "The interface becomes a template parameter", text: "<code>SortStrategy</code> existed to give “something that compares two orders” a type. A template parameter says the same without a class.", kind: "abstract" },
+      { from: [6, 9], to: 7, label: "ByTotal becomes a lambda", text: "The one expression that mattered, <code>a.total &lt; b.total</code>, moves to the place that chooses it.", kind: "message" },
+      { from: [10, 13], to: 8, label: "…and so does ByCustomer", text: "A second way to sort is a second lambda, not a second class.", kind: "instance" },
+      { from: 15, to: 3, label: "No adapter in between", text: "The old <code>sorted</code> already wrapped the strategy object in a lambda to hand it to <code>std::sort</code>. Now the caller's lambda goes straight in.", kind: "creation" },
+    ],
+    noteTitle: "Same output",
+    note: "The first two lines of the output are unchanged: <code>by total: ben 12, ana 30, cy 45</code> and <code>by name: ana 30, ben 12, cy 45</code>. The idea of Strategy (the caller picks the algorithm) is all still there.",
+  });
+  GofLab.refactor($("features-visitor"), {
+    id: "features-visitor", lang: "cpp",
+    before: { title: "Visitor as classes · 6 classes", code: `
+      class ItemVisitor {
+      public:
+          virtual ~ItemVisitor() = default;
+          virtual void visitBook(const Book&) = 0;
+          virtual void visitGadget(const Gadget&) = 0;
+          virtual void visitGiftCard(const GiftCard&) = 0;
+      };
+      class Item {
+      public:
+          virtual ~Item() = default;
+          virtual void accept(ItemVisitor& visitor) const = 0;
+      };
+      class Book : public Item {
+      public:
+          void accept(ItemVisitor& visitor) const override { visitor.visitBook(*this); }
+      };
+      class Gadget : public Item {
+      public:
+          explicit Gadget(int kilograms) : kilograms(kilograms) {}
+          void accept(ItemVisitor& visitor) const override { visitor.visitGadget(*this); }
+          int kilograms;
+      };
+      class GiftCard : public Item {
+      public:
+          void accept(ItemVisitor& visitor) const override { visitor.visitGiftCard(*this); }
+      };
+      class FeeVisitor : public ItemVisitor {
+      public:
+          void visitBook(const Book&) override { add("book", 3); }
+          void visitGadget(const Gadget& gadget) override { add("gadget", 4 * gadget.kilograms); }
+          void visitGiftCard(const GiftCard&) override { add("gift card", 0); }
+          std::string listing;
+          int total = 0;
+      private:
+          void add(const std::string& kind, int fee) {
+              listing += (listing.empty() ? "" : ", ") + kind + " " + std::to_string(fee);
+              total += fee;
+          }
+      };` },
+    after: { title: "Visitor as std::variant + std::visit · 5 small types", code: `
+      struct Book {};
+      struct Gadget { int kilograms; };
+      struct GiftCard {};
+      using Item = std::variant<Book, Gadget, GiftCard>;
+
+      template <typename... Lambdas>
+      struct Overloaded : Lambdas... { using Lambdas::operator()...; };
+
+      struct Fee {
+          std::string kind;
+          int amount;
+      };
+      Fee shippingFee(const Item& item) {
+          return std::visit(Overloaded{
+              [](const Book&) { return Fee{"book", 3}; },
+              [](const Gadget& gadget) { return Fee{"gadget", 4 * gadget.kilograms}; },
+              [](const GiftCard&) { return Fee{"gift card", 0}; },
+          }, item);
+      }` },
+    moved: [
+      { from: [8, 12], to: 4, label: "The Item base class becomes a variant", text: "A closed list of alternatives, written in one line. No base class and no virtual destructor.", kind: "abstract" },
+      { from: [13, 26], to: [1, 3], label: "Three item classes become three plain structs", text: "Each one lost its <code>accept()</code>: the items no longer know that visitors exist.", kind: "instance" },
+      { from: [1, 7], to: [6, 7], label: "The visitor interface becomes an overload set", text: "<code>ItemVisitor</code> declared one operation per item class. <code>Overloaded</code> glues three lambdas into one callable, and <code>std::visit</code> calls the one that fits what the variant holds.", kind: "creation" },
+      { from: [29, 31], to: [15, 17], label: "The three fee rules survive", text: "Book 3, gadget 4 per kilogram, gift card 0: the idea of the visitor. Leave one lambda out and the program does not compile.", kind: "message" },
+      { from: [32, 38], to: [9, 12], label: "The visitor's state becomes a return value", text: "<code>FeeVisitor</code> collected the listing and the total inside itself. <code>shippingFee</code> returns one <code>Fee</code>; the caller adds them up.", kind: "state" },
+    ],
+    noteTitle: "Same output",
+    note: "Line 10 of the output is unchanged: <code>5 visitor · shipping fees: book 3, gadget 8, gift card 0 = 11</code>. The price: the set of item types is now <b>closed</b>. A new item type means editing the variant, so open hierarchies still want the classes.",
+  });
+  GofLab.refactor($("features-singleton"), {
+    id: "features-singleton", lang: "cpp",
+    before: { title: "Singleton as a class that guards its instance", code: `
+      class Settings {
+      public:
+          static Settings& instance() {
+              if (!instance_) instance_.reset(new Settings());   // the book's lazy pointer; raw new: make_unique can't reach a private constructor
+              return *instance_;
+          }
+          std::string currency = "USD";
+      private:
+          Settings() = default;
+          static std::unique_ptr<Settings> instance_;
+      };
+      std::unique_ptr<Settings> Settings::instance_;` },
+    after: { title: "Singleton as a function-local static", code: `
+      struct Settings {
+          std::string currency = "USD";
+      };
+      Settings& settings() {
+          static Settings instance;
+          return instance;
+      }` },
+    moved: [
+      { from: 7, to: 2, label: "The data stays", text: "<code>currency = \"USD\"</code> was the only line that was about settings.", kind: "state" },
+      { from: [3, 6], to: [4, 7], label: "instance() becomes a function with a local static", text: "The object is created the first time control reaches the declaration, and since C++11 the language makes that thread-safe. The hand-written “if there is none yet, create one” is gone.", kind: "creation" },
+      { from: [8, 10], to: null, label: "No private constructor, no static member", text: "<code>Settings</code> is a plain struct now. Nothing stops a second one; what is unique is the object behind <code>settings()</code>.", kind: "client" },
+      { from: 12, to: null, label: "…and no definition outside the class", text: "The static member needed one more line in a source file. A local static does not.", kind: "instance" },
+    ],
+    noteTitle: "Same output",
+    note: "Line 12 of the output is unchanged: <code>7 singleton · currency USD, same instance: yes</code>. And it is the same global as before: the local static makes <b>creating</b> it safe, not depending on it.",
+  });
+
+  /* ── the module's cheat sheet, and the lesson in one picture ── */
+  const CHEAT_SHEET_PICTURES = ["06-01", "06-02", "06-03"];
+  GofLab.onePicture.sheet($("cheat-sheet-figure"), {
+    title: "Module 06 · Conclusion",
+    sub: "One picture per lesson. Each heading opens its lesson. What patterns are good for, where they came from, and where they stop.",
+    pictures: CHEAT_SHEET_PICTURES, cols: 2, flow: false,
+  });
+  GofLab.onePicture($("one-picture-figure"), "06-03");
+  /* visual-pass:end */
+
+  /* ── ③ the quiz ── */
+  /* In the data the right option is written first. PLACES[k] = where question k shows it (0 = A, 1 = B, 2 = C). */
+  const PLACES = [1, 0, 2, 2, 1, 0, 1, 2, 0, 1];
+  const placed = (questions) => { let k = 0; return questions.map((q) => { if (!q.options) return q; const [right, ...rest] = q.options; const at = PLACES[k++ % PLACES.length]; rest.splice(at, 0, right); return { ...q, options: rest }; }); };
+  GofLab.quiz($("features-quiz"), placed([
+    { tag: "what", prompt: "What is an anti-pattern, in Koenig's original sense?", options: [
+      { text: "Something that looks like a solution on the surface but isn't one.", correct: true, explain: "Koenig, 1995; the look of a solution is what makes it dangerous (Fowler's summary)." },
+      { text: "Any design pattern used in the wrong language.", explain: "Language fit is Norvig's topic, not the definition of an anti-pattern." },
+      { text: "A pattern the GoF dropped from the catalog.", explain: "Those were dropped as not important enough (06-02), not as harmful." }] },
+    { tag: "what", prompt: "Which language feature removes most of Visitor's scaffolding in Java 21?", options: [
+      { text: "A sealed interface with records, and pattern matching for <code>switch</code>.", correct: true, explain: "JEP 409 (Java 17) + JEP 441 (Java 21): the compiler checks every permitted type is handled." },
+      { text: "Lambdas.", explain: "Lambdas replace one-method strategies and commands, not dispatch over a closed set of types." },
+      { text: "<code>java.util.Observable</code>.", explain: "That is an Observer class, and deprecated since Java 9." }] },
+    { tag: "why", prompt: "Why does a <code>std::function</code> listener list need handles to unsubscribe?", options: [
+      { text: "Two <code>std::function</code> objects can't be compared, so you can't find \"this listener\" to remove it.", correct: true, explain: "std::function compares only with nullptr. The lab's break-it shows that positions are not a safe substitute." },
+      { text: "Because lambdas are slower.", explain: "Speed is not the issue; identity is." },
+      { text: "Because C++ has no vectors of functions.", explain: "It does: std::vector<std::function<…>>." }] },
+    { tag: "why", prompt: "Norvig counted 16 of 23 patterns as invisible or simpler in Lisp and Dylan. Which feature did he credit for Command, Strategy, Template Method and Visitor?", options: [
+      { text: "First-class functions.", correct: true, explain: "His slide groups: first-class types (6), first-class functions (4), macros (2), method combination (2), multimethods (1), modules (1)." },
+      { text: "Macros.", explain: "Macros covered Interpreter and Iterator in his count." },
+      { text: "Modules.", explain: "Modules covered Facade." }] },
+    { tag: "where", prompt: "A <code>ReportService</code> uses <code>ReportFormatterFactory</code> to get a <code>ReportFormatter</code>, which has exactly one implementation since 2019. Which over-use theme is this?", options: [
+      { text: "\"In case\": speculative generality.", correct: true, explain: "A factory and an interface for a variation that never came. Inline them; extract again when a second formatter is real." },
+      { text: "Shared mutable state.", explain: "Nothing here is shared and changed." },
+      { text: "Hidden flow.", explain: "The flow is just indirect, not hidden in callbacks." }] },
+    { tag: "where", prompt: "Which case still wants the Command pattern as objects, not plain closures?", options: [
+      { text: "An editor that must undo and redo user actions.", correct: true, explain: "A closure can run but not unexecute; undo needs the request as an object with its own data (05-02)." },
+      { text: "A button that calls <code>save()</code> when clicked.", explain: "Nothing is undone, queued or logged: a lambda says it." },
+      { text: "A one-off task passed to a thread pool.", explain: "<code>Runnable</code> or a closure is exactly right." }] },
+    { tag: "how", prompt: "How does the order desk's \"after\" C++ make Singleton's creation safe?", options: [
+      { text: "A function-local <code>static</code>: created on first call, and since C++11 initialized exactly once even with concurrent callers.", correct: true, explain: "The 'magic static' (drift D-C7). The book's lazy pointer was not thread-safe." },
+      { text: "A <code>std::mutex</code> around a raw pointer.", explain: "That works, but the example needs neither: the language does it." },
+      { text: "An <code>enum</code> with one constant.", explain: "That is the Java version." }] },
+    { tag: "how", prompt: "In the lab, what proves that removing the scaffolding changed nothing?", options: [
+      { text: "A test runs the pattern version and the feature version and compares their whole transcripts line by line.", correct: true, explain: "The same safety net as lesson 06-01; the course's checker does the same for the two examples." },
+      { text: "The code compiles.", explain: "The lab's break-it compiles and still misbehaves." },
+      { text: "The new version is shorter.", explain: "Shorter says nothing about behavior." }] },
+    { tag: "notfor", prompt: "Which conclusion does this lesson NOT support?", options: [
+      { text: "\"Language features made design patterns obsolete.\"", correct: true, explain: "They removed scaffolding; the problems, the names and several class versions remain (the table's last column)." },
+      { text: "\"A lambda passed into a function is still program-to-an-interface.\"", explain: "Its signature is the interface; passing it is composition." },
+      { text: "\"Singleton is still global state, however it is created.\"", explain: "That is the point of the Singleton row." }] },
+    { tag: "notfor", prompt: "JavaScript's version of the fee calculation uses a <code>switch</code> on <code>item.kind</code>. What does it NOT give you that C++ and Java do?", options: [
+      { text: "A compile-time check that every kind is handled.", correct: true, explain: "std::visit and a sealed switch fail to compile when a case is missing; the JS default throws at run time." },
+      { text: "The right fees.", explain: "The output is identical in all three." },
+      { text: "Readable code.", explain: "The switch is readable; it is just unchecked." }] },
+    { tag: "scenario", prompt: "Your service has <code>ConfigManager.getInstance()</code>, <code>CacheManager.getInstance()</code> and <code>MetricsManager.getInstance()</code>, and the tests call <code>resetForTests()</code> on each. Name the anti-pattern and a plan.",
+      hint: "Which over-use theme, and what does Inline Singleton do?",
+      reveal: "<p>\"Singletonitis\", heading toward a Blob (the managers are what everything reaches for). Plan: create each object once at start-up (the composition root) and pass it to the classes that use it, through constructors (lesson 08-01); then the tests build their own instances and the reset methods go. Do it one class at a time: Kerievsky's Inline Singleton moves the singleton's features to a class that stores the object and hands it out, then deletes the Singleton. Keep a test as the safety net for each step (06-01).</p>" },
+    { tag: "scenario", prompt: "A colleague proposes replacing every Strategy class in your Java code base with lambdas. When do you agree, and when not?",
+      hint: "Look at the last column of the table.",
+      reveal: "<p>Agree for one-method, stateless strategies (comparators, predicates, small formatters): <code>Comparator</code>, <code>Predicate</code> and <code>Function</code> lambdas remove a class each with no loss. Keep classes where a strategy has <b>several operations</b>, <b>state</b>, configuration, or a <b>name</b> users choose by (a pricing policy picked from a database by name, with a description and a validity check): there the interface still documents the role and a lambda would hide it. Either way the idea is the same Strategy; only the scaffolding changes, and the tests must show the behavior did not.</p>" },
+  ]));
+</script>
+</body>
+</html>

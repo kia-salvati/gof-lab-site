@@ -1,0 +1,1590 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>05-05 Mediator · GoF Lab</title>
+  <link rel="stylesheet" href="../../assets/style.css">
+  <style>
+    /* page-local: the step badge in a section title, the memory hook, issue numbers, then/now cards */
+    h2 .step { display: inline-block; margin-right: 8px; padding: 1px 9px; border-radius: 99px; font: 700 12px var(--mono); letter-spacing: .06em;
+      text-transform: uppercase; vertical-align: 3px; color: var(--accent); border: 1px solid var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
+    .hook { margin: 18px 0; padding: 16px 20px; border: 1px solid var(--abstract); border-radius: var(--radius); text-align: center;
+      background: color-mix(in srgb, var(--abstract) 8%, var(--bg-raised)); }
+    .hook b { display: block; font-size: 1.25rem; line-height: 1.35; }
+    .hook span { color: var(--text-dim); font-size: 14.5px; }
+    .cd-roles ul { margin: 4px 0 2px; padding-left: 1.15em; }
+    .fields.plain td:first-child { font-family: var(--sans); font-size: 14px; font-weight: 600; }
+    .issue-n { display: inline-block; min-width: 1.7em; margin-right: 6px; padding: 0 6px; border-radius: 6px; text-align: center; font: 700 13px/1.6 var(--mono);
+      color: var(--on-color); background: var(--plumbing); vertical-align: 1px; }
+    .then-now { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); }
+    .then-now > .card { margin: 0; }
+    .card h4 .chip { margin-left: 6px; vertical-align: 1px; }
+  </style>
+  <link rel="manifest" href="../../manifest.webmanifest">
+  <meta name="theme-color" content="#0f1419">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="GoF Lab">
+  <link rel="icon" type="image/svg+xml" href="../../assets/pwa/icon.svg">
+  <link rel="apple-touch-icon" href="../../assets/pwa/apple-touch-icon.png">
+  <link rel="stylesheet" href="../../assets/pwa/pwa.css">
+  <script defer src="../../assets/pwa/pwa.js"></script>
+</head>
+<body>
+<nav class="topbar">
+  <a class="brand" href="../../index.html">GoF Lab</a>
+  <a href="../../index.html#roadmap">Course map</a>
+  <a href="../glossary.html">Glossary</a>
+  <a href="../../index.html#m05">05 Behavioral patterns</a>
+  <a href="05-05-mediator.html">05-05 Mediator</a>
+</nav>
+
+<main>
+  <span class="lesson-tag">Module 05 · Lesson 05 · ~60 min</span>
+  <h1>Mediator: one object that knows how the others work together</h1>
+  <p class="lede">A dialog where typing in a field enables a button and picking from a list fills the field. A form whose submit button depends on three inputs. A game whose door opens when every player is ready.
+    <b>Mediator</b> takes the rules of "who reacts to whom" out of the objects and puts them in one coordinator, so the objects stay simple and know only that coordinator.</p>
+
+  <div class="grid lesson-head">
+    <div class="card"><h4>Goals</h4><ul>
+      <li>Draw the Mediator structure and the hub-shaped object structure it creates</li>
+      <li>Trace one change through a mediator: a colleague reports, the mediator reads it and updates the others</li>
+      <li>Write a mediator for a small UI in C++, with colleagues that know only the mediator</li>
+      <li>Choose how colleagues report: a call that passes themselves, or Observer-style subscriptions</li>
+      <li>Spot the costs: a mediator that grows into a god object, and calls that come back into it (re-entrancy)</li>
+    </ul></div>
+    <div class="card"><h4>Needs</h4><ul>
+      <li><a href="../00-oo-foundations/00-04-composition-and-delegation.html">00-04</a> composition, delegation, acquaintance</li>
+      <li><a href="../04-structural/04-05-facade.html">04-05</a> Façade (the look-alike: one front object)</li>
+      <li><a href="../01-introduction/01-02-mvc.html">01-02</a> MVC (views that react to changes)</li>
+    </ul></div>
+    <div class="card"><h4>New words</h4><ul>
+      <li><a href="../glossary.html#mediator">Mediator</a>: an object that holds the rules of how a group of objects interacts</li>
+      <li><a href="../glossary.html#colleague">colleague</a>: an object in the group; it knows its mediator, not the other colleagues</li>
+      <li><a href="../glossary.html#director">director</a>: the book's name for a dialog's mediator (<code>DialogDirector</code>)</li>
+      <li><a href="../glossary.html#re-entrancy">re-entrancy</a>: a call that comes back into an object while that object is still busy with an earlier call</li>
+      <li><a href="../glossary.html#god-object">god object</a>: one class that knows and decides too much; a mediator's typical way to fail</li>
+    </ul></div>
+  </div>
+
+  <div class="colorkey">
+    <span class="chip c-client">client code: opens the dialog</span>
+    <span class="chip c-abstract">abstract type: Mediator, Colleague</span>
+    <span class="chip c-concrete">concrete class: FontDialogDirector, ListBox…</span>
+    <span class="chip c-message">a message: "I changed", "set this"</span>
+    <span class="chip c-instance">a live widget</span>
+    <span class="chip c-state">state: a selection, a text, enabled/disabled</span>
+    <span class="chip c-creation">something new joins</span>
+    <span class="chip c-plumbing">plumbing: program output, another dialog</span>
+    <span class="chip c-fail">what breaks (only in problem steps)</span>
+  </div>
+  <p class="muted small">Replaces the book's Mediator chapter (pages 305–315): every section of it is here, in the order <b>① See it → ② Why → ③ Check it → ④ Do it</b>.
+    Code is in C++, Java and JavaScript: pick a tab once and every listing on the page follows.</p>
+
+  <!-- ═══════════════════════════════ ① SEE IT -->
+  <h2 id="problem"><span class="step">① See it</span>The problem: every widget wired to every other</h2>
+  <p>Object-oriented design spreads behavior over many objects, and that is good for reuse. But objects that must <b>react to each other</b> end up holding references to each other. In the worst case every object knows every other one.
+    Then no object works without its partners, the system behaves like one big block, and changing a behavior means touching many classes, often by writing a subclass of each one.</p>
+  <div id="problem-picture"></div>
+
+  <h2 id="solution"><span class="step">① See it</span>The solution: a hub that holds the rules</h2>
+  <p>The rules that involve the whole group (its <b>collective behavior</b>) move out of the members and into one new object, the <b>mediator</b>. From then on, every exchange in the group runs through it. The members, now called <b>colleagues</b>, know only the mediator: they tell it when something happened, and it tells the others what to do.
+    Many-to-many becomes one-to-many.</p>
+  <div id="solution-picture"></div>
+  <div class="grid">
+    <div class="card comp c-concrete"><h4>1. Colleagues stay generic</h4><p>A list box is just a list box. It reports "I changed" and never says to whom else that matters.</p></div>
+    <div class="card comp c-message"><h4>2. One place for the rules</h4><p>"Selection fills the field", "text enables the buttons": all in the mediator. Change the rules by changing (or subclassing) that one class.</p></div>
+    <div class="card comp c-abstract"><h4>3. One-to-many links</h4><p>Each colleague has one reference (to the mediator); the mediator has one per colleague. No web.</p></div>
+  </div>
+
+  <h2 id="analogy"><span class="step">① See it</span>Real-world analogy: a control tower</h2>
+  <p>Aircraft near an airport don't negotiate with each other about who lands first. Each pilot talks to the <b>tower</b>. The tower knows every plane, the runways and the rules, and tells each pilot what to do. A new plane only needs the tower's frequency, not the call signs of the others.</p>
+  <div id="analogy-picture"></div>
+  <div class="table-scroll">
+    <table class="fields plain stack">
+      <tr><th>In the picture</th><th>In the code</th><th>Role</th></tr>
+      <tr><td>"Talk to the tower on this frequency"</td><td><code>DialogDirector</code>: <code>widgetChanged(Widget&amp;)</code></td><td><b class="s-abstract">Mediator</b></td></tr>
+      <tr><td>The tower at this airport</td><td><code>FontDialogDirector</code></td><td><b class="s-concrete">ConcreteMediator</b></td></tr>
+      <tr><td>"An aircraft": has a radio, knows the tower</td><td><code>Widget</code></td><td><b class="s-abstract">Colleague</b></td></tr>
+      <tr><td>The airliner, the cargo plane</td><td><code>ListBox</code>, <code>EntryField</code>, <code>Button</code></td><td><b class="s-concrete">ConcreteColleague</b></td></tr>
+    </table>
+  </div>
+  <p class="muted small"><b>Where the analogy stops.</b> Pilots are smart and can refuse an order. Colleagues are deliberately simple; all the judgment is in the mediator. And a tower is busy with many planes at once; a dialog's director handles one event at a time, but that event can trigger others while it is still running (<a href="#re-entrancy">re-entrancy</a>).</p>
+
+  <h2 id="motivation"><span class="step">① See it</span>Watch it run: the font dialog</h2>
+  <p>The book's example (pp. 305–308): a dialog box for choosing a font. It shows a list of font names, an entry field with the chosen name, style buttons such as "demibold" and "oblique", and OK and Cancel.
+    The widgets depend on each other: a button is disabled while the entry field is empty; picking a name in the list fills the entry field; typing in the field selects the matching names in the list; once there is text, the buttons that act on it become enabled.</p>
+  <div id="dialog-picture"></div>
+  <p class="muted small">Our own picture of the kind of dialog the book shows on p. 305, with the lines of the example's run. "…" marks a line cut short here; the full output is under the code below.</p>
+  <p>Different dialogs have different dependencies, so stock widget classes can't hold these rules, and customizing each widget by subclassing would be tedious: many classes are involved. Instead, a <code>FontDialogDirector</code> knows the dialog's widgets and coordinates them: it is the <b>hub of communication</b>.</p>
+  <div id="director-hub"></div>
+  <p class="muted small">Our redraw of the book's object diagram (p. 306).</p>
+  <p>How a change in the list box reaches the entry field, in four steps:</p>
+  <div id="selection-lanes"></div>
+  <ol class="howto">
+    <li class="c-message"><b>The list box tells its director that it changed.</b></li>
+    <li class="c-message"><b>The director asks the list box for its selection.</b></li>
+    <li class="c-message"><b>The director hands the selection to the entry field.</b></li>
+    <li class="c-message"><b>The field now has text, so the director enables the buttons that act on it</b> (such as "demibold" and "oblique").</li>
+  </ol>
+  <p>The widgets meet only through the director. With the behavior collected in one class, you change it by subclassing that class or by swapping in a different one. In a class library (p. 308): an abstract <code>DialogDirector</code> defines a dialog's overall behavior.
+    Clients call <code>ShowDialog</code> to put it on screen. <code>CreateWidgets</code> is abstract: it builds the dialog's widgets. <code>WidgetChanged</code> is abstract too: widgets call it to say they changed. A subclass overrides both.</p>
+  <div id="director-classes"></div>
+  <p class="muted small">Our UML of the book's class diagram (p. 308). <b>Ours in this picture:</b> the filled diamonds. The book draws plain references from <code>FontDialogDirector</code> to its widgets;
+    in our code the director also creates and owns them (<code>std::unique_ptr</code>).</p>
+  <p>The running code: the widgets and the director, then a run.</p>
+  <div class="code-tabs" data-example="05-05/font-dialog">
+<pre data-lang="cpp">// Mediator: the interface widgets report to.
+class DialogDirector {
+public:
+    virtual ~DialogDirector() = default;
+    virtual void widgetChanged(Widget&amp; changed) = 0;
+};
+// …
+// Colleague: knows its director, and nothing about the other widgets.
+class Widget {
+public:
+    Widget(DialogDirector&amp; director, std::string name) : director_(director), name_(std::move(name)) {}
+    virtual ~Widget() = default;
+    const std::string&amp; name() const { return name_; }
+    const DialogDirector&amp; director() const { return director_; }
+    bool enabled() const { return enabled_; }
+    void setEnabled(bool on) { enabled_ = on; }
+
+protected:
+    // Called after a USER action. Setters called by the director don't call it: no echo.
+    void changed() {
+        std::cout &lt;&lt; "  " &lt;&lt; name_ &lt;&lt; " -&gt; director: changed\n";
+        director_.widgetChanged(*this);
+    }
+
+private:
+    DialogDirector&amp; director_;
+    std::string name_;
+    bool enabled_ = true;
+};
+// …
+// ConcreteMediator: knows every widget and holds all the rules between them.
+class FontDialogDirector : public DialogDirector {
+public:
+    FontDialogDirector() { createWidgets(); }
+// …
+    void widgetChanged(Widget&amp; changed) override {
+        if (&amp;changed == fontList_.get()) {                       // list -&gt; entry
+            fontName_-&gt;setText(fontList_-&gt;selection());
+            updateButtons();
+            std::cout &lt;&lt; "  entry \"" &lt;&lt; fontName_-&gt;text() &lt;&lt; "\" · " &lt;&lt; buttonStates() &lt;&lt; '\n';
+        } else if (&amp;changed == fontName_.get()) {                // entry -&gt; list (ours: the Motivation's rule)
+            fontList_-&gt;select(firstFontStartingWith(fontName_-&gt;text()));
+            updateButtons();
+            const std::string&amp; picked = fontList_-&gt;selection();
+            std::cout &lt;&lt; "  list selects " &lt;&lt; (picked.empty() ? "nothing" : "\"" + picked + "\"") &lt;&lt; " · "
+                      &lt;&lt; buttonStates() &lt;&lt; '\n';
+        } else if (&amp;changed == ok_.get()) {
+            std::cout &lt;&lt; "  apply font \"" &lt;&lt; fontName_-&gt;text() &lt;&lt; "\" and dismiss the dialog\n";
+        } else if (&amp;changed == cancel_.get()) {
+            std::cout &lt;&lt; "  dismiss the dialog\n";
+        }
+    }</pre>
+<pre data-lang="java">// Mediator: the interface widgets report to.
+interface DialogDirector {
+    void widgetChanged(Widget changed);
+}
+// …
+// Colleague: knows its director, and nothing about the other widgets.
+abstract class Widget {
+    private final DialogDirector director;
+    private final String name;
+    private boolean enabled = true;
+
+    Widget(DialogDirector director, String name) { this.director = director; this.name = name; }
+    String name() { return name; }
+    DialogDirector director() { return director; }
+    boolean enabled() { return enabled; }
+    void setEnabled(boolean on) { enabled = on; }
+
+    // Called after a USER action. Setters called by the director don't call it: no echo.
+    protected void changed() {
+        System.out.println("  " + name + " -&gt; director: changed");
+        director.widgetChanged(this);
+    }
+}
+// …
+// ConcreteMediator: knows every widget and holds all the rules between them.
+final class FontDialogDirector implements DialogDirector {
+    private Button ok, cancel, demibold, oblique;
+    private ListBox fontList;
+    private EntryField fontName;
+
+    FontDialogDirector() { createWidgets(); }
+// …
+    @Override public void widgetChanged(Widget changed) {
+        if (changed == fontList) {                                         // list -&gt; entry
+            fontName.setText(fontList.selection());
+            updateButtons();
+            System.out.println("  entry \"" + fontName.text() + "\" · " + buttonStates());
+        } else if (changed == fontName) {                                  // entry -&gt; list (ours: the Motivation's rule)
+            fontList.select(firstFontStartingWith(fontName.text()));
+            updateButtons();
+            String picked = fontList.selection();
+            System.out.println("  list selects " + (picked.isEmpty() ? "nothing" : "\"" + picked + "\"") + " · " + buttonStates());
+        } else if (changed == ok) {
+            System.out.println("  apply font \"" + fontName.text() + "\" and dismiss the dialog");
+        } else if (changed == cancel) {
+            System.out.println("  dismiss the dialog");
+        }
+    }</pre>
+<pre data-lang="js">// Colleague: knows its director, and nothing about the other widgets.
+class Widget {
+  #director; #name; #enabled = true;
+  constructor(director, name) { this.#director = director; this.#name = name; }
+  get name() { return this.#name; }
+  get director() { return this.#director; }
+  get enabled() { return this.#enabled; }
+  setEnabled(on) { this.#enabled = on; }
+  // Called after a USER action. Setters called by the director don't call it: no echo.
+  changed() {
+    console.log(`  ${this.#name} -&gt; director: changed`);
+    this.#director.widgetChanged(this);
+  }
+}
+// …
+// ConcreteMediator: knows every widget and holds all the rules between them.
+class FontDialogDirector {
+  constructor() { this.#createWidgets(); }
+// …
+  widgetChanged(changed) {
+    if (changed === this.fontList) {                            // list -&gt; entry
+      this.fontName.setText(this.fontList.selection);
+      this.#updateButtons();
+      console.log(`  entry "${this.fontName.text}" · ${this.#buttonStates()}`);
+    } else if (changed === this.fontName) {                     // entry -&gt; list (ours: the Motivation's rule)
+      this.fontList.select(this.#firstFontStartingWith(this.fontName.text));
+      this.#updateButtons();
+      const picked = this.fontList.selection;
+      console.log(`  list selects ${picked === "" ? "nothing" : `"${picked}"`} · ${this.#buttonStates()}`);
+    } else if (changed === this.ok) {
+      console.log(`  apply font "${this.fontName.text}" and dismiss the dialog`);
+    } else if (changed === this.cancel) {
+      console.log("  dismiss the dialog");
+    }
+  }</pre>
+  </div>
+  <pre class="out" data-example="05-05/font-dialog">show dialog: entry "" · ok off · demibold off · oblique off
+user selects "Times" in the list
+  list box -&gt; director: changed
+  entry "Times" · ok on · demibold on · oblique on
+user types "Helv" in the entry
+  entry field -&gt; director: changed
+  list selects "Helvetica" · ok on · demibold on · oblique on
+user clears the entry
+  entry field -&gt; director: changed
+  list selects nothing · ok off · demibold off · oblique off
+user selects "Courier" in the list
+  list box -&gt; director: changed
+  entry "Courier" · ok on · demibold on · oblique on
+user presses ok
+  ok -&gt; director: changed
+  apply font "Courier" and dismiss the dialog
+widgets that report to this director: 6 of 6 (no widget class has a field for another widget)</pre>
+  <p class="muted small">The widgets call <code>changed()</code> only after a <b>user</b> action. When the director sets a text or a selection, nothing is reported back, so a director update never echoes. The entry → list rule ("typing selects the matching font") comes from the book's Motivation; its sample code leaves it out.</p>
+
+  <h2 id="structure"><span class="step">① See it</span>The structure: colleagues around a mediator</h2>
+  <p>Take the dialog away and the pattern is left: the book's Structure (p. 309), as classes and as objects. The numbers are the roles in the list below.</p>
+  <div id="structure-diagram"></div>
+  <p>And at run time, the book's "typical object structure" (p. 309): one mediator in the middle, colleagues around it.</p>
+  <div id="structure-objects"></div>
+
+  <h3 id="participants">Participants</h3>
+  <p class="muted small">In <code>code</code>: who plays the role in the font dialog.</p>
+  <ol class="cd-roles" data-for="structure">
+    <li><b>Mediator</b> <code>DialogDirector</code>
+      <ul><li>the operations a colleague may call on its mediator.</li></ul></li>
+    <li><b>ConcreteMediator</b> <code>FontDialogDirector</code>
+      <ul><li>decides how the colleagues work together and tells each one what to do;</li><li>holds a reference to every colleague (here it also creates and owns them).</li></ul></li>
+    <li><b>Colleague classes</b> <code>ListBox, EntryField</code>
+      <ul><li>each one knows its mediator;</li><li>anything it would have said to another colleague, it says to the mediator instead.</li></ul></li>
+  </ol>
+
+  <h2 id="collaborations"><span class="step">① See it</span>Collaborations: requests go through the hub</h2>
+  <p>Colleagues send requests to the mediator and get requests from it. The mediator produces the cooperative behavior by <b>routing</b> each request to the right colleague or colleagues. In the run above, one user action ("type <code>Helv</code>") becomes one report and two updates.</p>
+  <div class="grid">
+    <div class="card comp c-message"><h4>In: one kind of message</h4><p>"I changed", with the sender attached (<code>widgetChanged(*this)</code>). The colleague does not decide what it means.</p></div>
+    <div class="card comp c-concrete"><h4>Inside: the rules</h4><p>The mediator looks at the sender, reads what it needs (<code>selection()</code>, <code>text()</code>) and decides who else must change.</p></div>
+    <div class="card comp c-state"><h4>Out: setters</h4><p><code>setText</code>, <code>select</code>, <code>setEnabled</code>. In the examples they never report back; in the lab they report only a <b>real</b> change. Either way an update can't loop (the lab's "no echo" test), but a real change can come back into the mediator while it is still busy (re-entrancy, the lab's first break-it).</p></div>
+  </div>
+
+  <div class="hook" id="hook">
+    <b>Objects don't call each other; they call the hub, and the hub knows the rules.</b>
+    <span>Many-to-many becomes one-to-many. The objects become reusable; the hub becomes the one place to read, change and test how they cooperate.</span>
+  </div>
+
+  <!-- ═══════════════════════════════ ② WHY -->
+  <h2 id="intent"><span class="step">② Why</span>Intent, and when to use it</h2>
+  <div class="callout why">
+    <strong>Intent</strong>
+    Put the rules of <b>how a group of objects works together</b> into one object of its own. The members then hold <b>no references to each other</b>, which keeps them loosely coupled, and the way they cooperate can be <b>changed on its own</b>, without touching them.
+  </div>
+  <div class="grid">
+    <div class="card"><h4>The problem before</h4><p>Rules between objects were spread over the objects themselves, as references and callbacks. Each object was tied to its partners, and every dialog needed its own widget subclasses.</p></div>
+    <div class="card"><h4>Why it was built this way</h4><p>Interaction is a concern of its own. Give it an object and you can read it in one place, swap it, and reuse the colleagues in other groups.</p></div>
+    <div class="card"><h4>Also known as</h4><p>The book lists no other name. Its sample calls the mediator a <b>director</b>. Today: "controller", "view model", "coordinator", and in games the "game mode" or a manager class.</p></div>
+  </div>
+
+  <h3 id="applicability">Use it when</h3>
+  <div class="pair">
+    <div class="card"><h4>✅ Any of these</h4>
+      <ul>
+        <li>A set of objects talk in ways that are clearly defined but <b>complex</b>, and the web of dependencies is unstructured and hard to follow.</li>
+        <li>An object is hard to <b>reuse</b> because it refers to and talks with many others.</li>
+        <li>Behavior spread over several classes should be <b>customizable</b> without writing a subclass of each.</li>
+      </ul></div>
+    <div class="card"><h4 id="not-for">🚫 Not for</h4>
+      <ul>
+        <li><b>Two objects</b> with one simple rule between them: a direct call is clearer than a hub.</li>
+        <li>A front door to a <b>subsystem</b> that never calls back: that is Façade (lesson <a href="../04-structural/04-05-facade.html">04-05</a>).</li>
+        <li>Plain <b>broadcast</b> of "something changed" to whoever cares, with no rules in between: Observer (lesson <a href="05-07-observer.html">05-07</a>) or an event bus is enough.</li>
+        <li>A place to dump <b>business logic</b> that belongs in the colleagues themselves: the mediator coordinates; it should not do the colleagues' work.</li>
+      </ul></div>
+  </div>
+
+  <h2 id="known-uses"><span class="step">② Why</span>Where it is used</h2>
+  <h3 id="uses-then">Then: the book's Known Uses (pp. 314–315)</h3>
+  <div class="then-now">
+    <div class="card"><h4>ET++ and THINK C <span class="chip c-plumbing">UI frameworks</span></h4><p>In both, a dialog has an object much like a director that sits between its widgets and coordinates them [WGM88, Sym93b].</p></div>
+    <div class="card"><h4>Smalltalk/V for Windows <span class="chip c-plumbing">UI framework</span></h4><p>The whole application architecture is a mediator structure [LaL94]. An application is a window of <b>panes</b> (<code>TextPane</code>, <code>ListBox</code>, <code>Button</code>…), used without subclassing.
+      The developer subclasses only <code>ViewManager</code>, which coordinates the panes: it is the Mediator, and each pane knows only its view manager, its "owner". Panes never refer to each other.</p>
+      <p>Panes talk to the view manager through <b>events</b>: an event is a symbol such as <code>#select</code>, and the view manager tells the pane which of its own methods should handle that event, e.g. a list pane created with <code>owner: self</code> and <code>when: #select perform: #listSelect:</code>.
+      (The book draws a run-time snapshot: a view manager with its panes.)</p></div>
+    <div class="card"><h4>Observer's ChangeManager <span class="chip c-plumbing">GoF</span></h4><p>Coordinating complex updates: the <code>ChangeManager</code> of Observer (lesson <a href="05-07-observer.html">05-07</a>) sits between subjects and observers to avoid redundant updates. A changed object tells the ChangeManager, which notifies the dependents.</p></div>
+    <div class="card"><h4>Unidraw's CSolver <span class="chip c-plumbing">graphics</span></h4><p>In diagram editors and circuit design tools, objects "stick" to each other through <b>connectors</b>. <code>CSolver</code> mediates between connectors: it solves the connectivity constraints and moves the connectors to satisfy them [VL90].</p></div>
+  </div>
+
+  <h3 id="uses-today">Today</h3>
+  <div class="book-vs"><b>The book; today</b> Drift D-K17. The card about Unreal was checked against Epic's documentation through search results (the pages did not load directly); calling a game mode a mediator is <b>our reading</b>, not Epic's word. The other cards describe common practice, not one product's API.</div>
+  <div class="then-now">
+    <div class="card"><h4>View models <span class="chip c-plumbing">UI</span></h4><p>In MVVM, a view model holds the screen's state and rules ("submit is enabled when…"); the input controls bind to it and never to each other. The <code>form-viewmodel</code> example in <a href="#impl-2">issue 2</a> is a tiny one. Lesson <a href="../08-backend/08-06-mvc-mvvm.html">08-06</a> goes further.</p></div>
+    <div class="card"><h4>Message brokers and event buses <span class="chip c-plumbing">backend</span></h4><p>Services publish to a broker and never call each other directly: the same "no references between colleagues". <b>Labeled:</b> a broker usually only <b>routes</b>; it holds no cooperative rules, so it is closer to Observer than to the book's mediator. An orchestrator service that decides "after payment, reserve stock, then ship" is the mediator.</p></div>
+    <div class="card"><h4>Game mode <span class="chip c-instance">Unreal</span></h4><p>Epic's docs: a Game Mode (<code>AGameModeBase</code>) governs the rules of play: who may join, scoring, what may exist in the match. Only one Game Mode is active at a time, and it exists on the server only; shared state goes into a replicated Game State.
+      Players and actors report events to it and it decides the consequences: a mediator in our reading.
+      <span class="muted small">Checked via search results of Epic's "Game Mode and Game State" page on 2026-12-14; check the current docs before relying on details.</span></p></div>
+    <div class="card"><h4>Chat rooms and air traffic <span class="chip c-plumbing">teaching</span></h4><p>The classic textbook examples: users post to a room, the room delivers; aircraft request a runway, the tower assigns it. Both are the font dialog with other names.</p></div>
+  </div>
+
+  <h2 id="consequences"><span class="step">② Why</span>What you get, and what it costs</h2>
+  <div class="grid">
+    <div class="card comp c-concrete"><h4>✅ 1. Less subclassing</h4><p>Behavior that would be spread over several objects is in one place. To change it, subclass the mediator only; colleague classes are reused as they are.</p></div>
+    <div class="card comp c-concrete"><h4>✅ 2. Decoupled colleagues</h4><p>Colleagues and mediators can be varied and reused independently of each other (the stock widgets of <a href="#refactor">the refactor</a>).</p></div>
+    <div class="card comp c-concrete"><h4>✅ 3. Simpler protocols</h4><p>Many-to-many interactions become one-to-many between the mediator and its colleagues, which are easier to understand, maintain and extend.</p></div>
+    <div class="card comp c-concrete"><h4>✅ 4. Cooperation as a concept</h4><p>With mediation in an object of its own, you can think about <b>how</b> objects interact apart from what each one does: it makes the system's interactions visible.</p></div>
+    <div class="card comp c-fail"><h4>🚫 5. Centralized control</h4><p>Complexity of interaction is traded for complexity in the mediator. It encapsulates the protocols, so it can grow more complex than any colleague, into a <b>monolith</b> that is hard to maintain: today's "god object".</p></div>
+  </div>
+
+  <h3 id="re-entrancy">A cost the book doesn't name: calls that come back</h3>
+  <p>A mediator reacts to a colleague by changing another colleague, and that colleague may report the change at once, <b>before</b> the first reaction has finished. The mediator is then running two of its rules at the same time.
+    Two defenses: colleagues report only <b>user</b> actions or <b>real</b> changes (the examples and the lab do both), and each rule reads what it needs before it changes anything. The lab's break-it shows what happens otherwise: un-mute "restores" a volume of 0.</p>
+
+  <h3 id="overuse">🚫 Over-use</h3>
+  <ul>
+    <li><b>The god mediator.</b> Every rule of the application in one <code>widgetChanged</code> with fifty branches. Split by dialog, by screen, by feature: one mediator per group that really cooperates.</li>
+    <li><b>A mediator for two objects.</b> An extra class and an indirection for one rule.</li>
+    <li><b>Hidden flow.</b> "Who changed this field?" now needs a trip through the mediator; log or trace its decisions when it grows.</li>
+    <li><b>Colleagues that sneak around it.</b> One shortcut reference between two colleagues and the rules live in two places again.</li>
+  </ul>
+
+  <!-- ═══════════════════════════════ ③ CHECK IT -->
+  <h2 id="check"><span class="step">③ Check it</span>Twelve questions</h2>
+  <p>Ten to choose, two to think through. No score. Every option explains itself after you choose.</p>
+  <div id="mediator-quiz"></div>
+
+  <!-- ═══════════════════════════════ ④ DO IT -->
+  <h2 id="how-to-implement"><span class="step">④ Do it</span>How to implement it: 7 steps</h2>
+  <ol class="howto">
+    <li class="c-plumbing"><b>Find the tangle</b>
+      <p>Objects that hold references to each other only to keep each other up to date. List the rules: "when A changes, B and C must…". If there are one or two, stop: call directly.</p></li>
+    <li class="c-abstract"><b>Define what colleagues report</b>
+      <p>One call that passes the sender (<code>widgetChanged(*this)</code>), or one method per event, or subscriptions. (<a href="#impl-2">issue 2</a>)</p></li>
+    <li class="c-concrete"><b>Write the mediator</b>
+      <p>It creates or receives the colleagues and keeps a reference to each. Each rule is a small private function. (<a href="#sample-director">code</a>)</p></li>
+    <li class="c-message"><b>Cut the links between colleagues</b>
+      <p>Replace every reference to another colleague with a report to the mediator. Colleagues keep exactly one link. (<a href="#refactor">refactor</a>)</p></li>
+    <li class="c-state"><b>Separate "user did" from "mediator set"</b>
+      <p>Report user actions, or only real changes; setters used by the mediator must not echo. (the lab's "no echo" test)</p></li>
+    <li class="c-abstract"><b>Add an abstract Mediator only if you need two</b>
+      <p>One dialog, one director: skip the interface. Several directors for the same widgets: keep it. (<a href="#impl-1">issue 1</a>)</p></li>
+    <li class="c-fail"><b>Watch the size</b>
+      <p>Test each rule alone, test re-entrant chains, and split the mediator before it becomes the god object. (<a href="#re-entrancy">re-entrancy</a>)</p></li>
+  </ol>
+
+  <h2 id="implementation"><span class="step">④ Do it</span>Two implementation questions</h2>
+
+  <h3 id="impl-1"><span class="issue-n">1</span>Leave out the abstract Mediator</h3>
+  <p>If colleagues only ever work with <b>one</b> mediator, there is no need for an abstract Mediator class. The abstract class is there for <b>abstract coupling</b>: it lets colleagues work with different Mediator subclasses, and a mediator subclass with different colleagues.
+    The lab keeps the interface because its test plugs a recording mediator into real widgets; the refactor's "after" version has none.</p>
+
+  <h3 id="impl-2"><span class="issue-n">2</span>How colleagues talk to the mediator</h3>
+  <p>Colleagues must tell the mediator when something of interest happens. Two ways:</p>
+  <div id="report-compare"></div>
+  <div class="pair">
+    <div class="card"><h4>The mediator as an Observer</h4><p>Colleagues are <b>subjects</b> (lesson <a href="05-07-observer.html">05-07</a>): they send notifications whenever their state changes, and the mediator, subscribed to all of them, propagates the effects to the other colleagues.</p></div>
+    <div class="card"><h4>A specialized notification interface</h4><p>The Mediator offers an operation colleagues call directly. Smalltalk/V for Windows does it with a form of delegation: the colleague passes <b>itself</b> as an argument, so the mediator knows who is talking. The book's sample code uses this.</p></div>
+  </div>
+  <p>The Observer variant, as it looks today: a sign-up form's fields publish every change; one view model subscribes to all three and owns the rule for the submit button.</p>
+  <div class="code-tabs" data-example="05-05/form-viewmodel">
+<pre data-lang="cpp">// Colleague as a Subject: it announces changes to whoever subscribed. It does not know who that is.
+class Field {
+public:
+    using Listener = std::function&lt;void(const Field&amp;)&gt;;
+    explicit Field(std::string name) : name_(std::move(name)) {}
+    const std::string&amp; name() const { return name_; }
+    const std::string&amp; value() const { return value_; }
+    void subscribe(Listener listener) { listeners_.push_back(std::move(listener)); }
+    std::size_t subscribers() const { return listeners_.size(); }
+    void set(std::string value) {                       // the user typed
+        value_ = std::move(value);
+        for (const Listener&amp; notify : listeners_) notify(*this);
+    }
+
+private:
+    std::string name_;
+    std::string value_;
+    std::vector&lt;Listener&gt; listeners_;
+};
+// …
+// The mediator: subscribes to every field and keeps the form's rules in one place.
+class SignupViewModel {
+public:
+    SignupViewModel(Field&amp; email, Field&amp; password, Field&amp; confirm) : email_(email), password_(password), confirm_(confirm) {
+        for (Field* field : {&amp;email_, &amp;password_, &amp;confirm_})
+            field-&gt;subscribe([this](const Field&amp; changed) { fieldChanged(changed); });
+        std::cout &lt;&lt; "the form view model subscribed to 3 fields\n";
+    }
+    bool submitEnabled() const { return reason_.empty(); }
+
+private:
+    void fieldChanged(const Field&amp; changed) {
+        reason_ = check();
+        std::cout &lt;&lt; changed.name() &lt;&lt; " = \"" &lt;&lt; changed.value() &lt;&lt; "\" -&gt; submit "
+                  &lt;&lt; (submitEnabled() ? "on" : "off (" + reason_ + ")") &lt;&lt; '\n';
+    }
+    std::string check() const {
+        if (email_.value().find('@') == std::string::npos) return "email needs an @";
+        if (password_.value().size() &lt; 8) return "password: at least 8 characters";
+        if (password_.value() != confirm_.value()) return "the passwords differ";
+        return "";
+    }
+    Field&amp; email_;
+    Field&amp; password_;
+    Field&amp; confirm_;
+    std::string reason_ = "empty form";
+};</pre>
+<pre data-lang="java">// Colleague as a Subject: it announces changes to whoever subscribed. It does not know who that is.
+final class Field {
+    private final String name;
+    private String value = "";
+    private final List&lt;Consumer&lt;Field&gt;&gt; listeners = new ArrayList&lt;&gt;();
+    Field(String name) { this.name = name; }
+    String name() { return name; }
+    String value() { return value; }
+    void subscribe(Consumer&lt;Field&gt; listener) { listeners.add(listener); }
+    int subscribers() { return listeners.size(); }
+    void set(String value) {                             // the user typed
+        this.value = value;
+        for (Consumer&lt;Field&gt; notify : listeners) notify.accept(this);
+    }
+}
+// …
+// The mediator: subscribes to every field and keeps the form's rules in one place.
+final class SignupViewModel {
+    private final Field email, password, confirm;
+    private String reason = "empty form";
+
+    SignupViewModel(Field email, Field password, Field confirm) {
+        this.email = email;
+        this.password = password;
+        this.confirm = confirm;
+        for (Field field : List.of(email, password, confirm)) field.subscribe(this::fieldChanged);
+        System.out.println("the form view model subscribed to 3 fields");
+    }
+
+    boolean submitEnabled() { return reason.isEmpty(); }
+
+    private void fieldChanged(Field changed) {
+        reason = check();
+        System.out.println(changed.name() + " = \"" + changed.value() + "\" -&gt; submit "
+                + (submitEnabled() ? "on" : "off (" + reason + ")"));
+    }
+
+    private String check() {
+        if (!email.value().contains("@")) return "email needs an @";
+        if (password.value().length() &lt; 8) return "password: at least 8 characters";
+        if (!password.value().equals(confirm.value())) return "the passwords differ";
+        return "";
+    }
+}</pre>
+<pre data-lang="js">// Colleague as a Subject: it announces changes to whoever subscribed. It does not know who that is.
+class Field {
+  #listeners = [];
+  value = "";
+  constructor(name) { this.name = name; }
+  subscribe(listener) { this.#listeners.push(listener); }
+  get subscribers() { return this.#listeners.length; }
+  set(value) {                                       // the user typed
+    this.value = value;
+    for (const notify of this.#listeners) notify(this);
+  }
+}
+// …
+// The mediator: subscribes to every field and keeps the form's rules in one place.
+class SignupViewModel {
+  #email; #password; #confirm; #reason = "empty form";
+  constructor(email, password, confirm) {
+    [this.#email, this.#password, this.#confirm] = [email, password, confirm];
+    for (const field of [email, password, confirm]) field.subscribe((changed) =&gt; this.#fieldChanged(changed));
+    console.log("the form view model subscribed to 3 fields");
+  }
+  get submitEnabled() { return this.#reason === ""; }
+  #fieldChanged(changed) {
+    this.#reason = this.#check();
+    console.log(`${changed.name} = "${changed.value}" -&gt; submit ${this.submitEnabled ? "on" : `off (${this.#reason})`}`);
+  }
+  #check() {
+    if (!this.#email.value.includes("@")) return "email needs an @";
+    if (this.#password.value.length &lt; 8) return "password: at least 8 characters";
+    if (this.#password.value !== this.#confirm.value) return "the passwords differ";
+    return "";
+  }
+}</pre>
+  </div>
+  <pre class="out" data-example="05-05/form-viewmodel">the form view model subscribed to 3 fields
+email = "ada@example.com" -&gt; submit off (password: at least 8 characters)
+password = "lovelace" -&gt; submit off (the passwords differ)
+confirm = "lovelace" -&gt; submit on
+password = "lovelace1" -&gt; submit off (the passwords differ)
+confirm = "lovelace1" -&gt; submit on
+subscribers per field: email 1 · password 1 · confirm 1; fields that know the view model: 0</pre>
+  <p class="muted small">The fields never name the view model; they only hold a list of listeners. That is looser than the font dialog, where each widget holds a <code>DialogDirector&amp;</code>. The price: the order in which listeners run, and who unsubscribes when the form closes (lesson <a href="05-07-observer.html">05-07</a>).</p>
+
+  <h2 id="sample-code"><span class="step">④ Do it</span>Sample code: the font dialog box</h2>
+  <p>The book's sample (pp. 311–314) builds the Motivation's dialog with a <code>DialogDirector</code>. The classes, then the code piece by piece.</p>
+  <div class="book-vs"><b>The book; here</b> The "C++98, as in the book" tab is <b>this course's code</b> in the book's style, with the book's names (<code>DialogDirector</code>, <code>ShowDialog</code>, <code>WidgetChanged</code>, <code>CreateWidgets</code>, <code>Widget</code>, <code>Changed</code>, <code>HandleMouse</code>, <code>ListBox</code>, <code>GetSelection</code>, <code>SetList</code>, <code>EntryField</code>, <code>SetText</code>, <code>GetText</code>, <code>Button</code>, <code>FontDialogDirector</code>).
+    <b>Ours, not the book's:</b> <code>MouseEvent</code>, the small <code>List</code>, widget names and the printing, <code>ShowDialog</code>'s body, the destructors, the <code>Click</code>/<code>Press</code> helpers that simulate the mouse, and <code>main</code>. One repair: the book's <code>SetList</code> takes <code>List&lt;char*&gt;*</code>; string literals are <code>const</code> in standard C++, so the tab uses <code>List&lt;const char*&gt;*</code>.
+    The modern tabs add the Motivation's entry → list rule and the style buttons, which the book's sample leaves out (marked "ours" in the code).</div>
+
+  <h4 id="sample-director">1. The Mediator: <code>DialogDirector</code></h4>
+  <p>The abstract class for directors: a virtual destructor, <code>ShowDialog</code>, the pure virtual <code>WidgetChanged(Widget*)</code>, and, protected, a constructor and the pure virtual <code>CreateWidgets</code>.</p>
+  <div class="code-tabs" data-example="05-05/font-dialog">
+<pre data-lang="book-cpp" data-label="C++98, as in the book (p. 311)">// ---- Mediator ------------------------------------------------------------------------------
+class DialogDirector {
+public:
+    virtual ~DialogDirector() { }
+    virtual void ShowDialog();
+    virtual void WidgetChanged(Widget*) = 0;
+protected:
+    DialogDirector() { }
+    virtual void CreateWidgets() = 0;
+};</pre>
+<pre data-lang="cpp">// Mediator: the interface widgets report to.
+class DialogDirector {
+public:
+    virtual ~DialogDirector() = default;
+    virtual void widgetChanged(Widget&amp; changed) = 0;
+};</pre>
+<pre data-lang="java">// Mediator: the interface widgets report to.
+interface DialogDirector {
+    void widgetChanged(Widget changed);
+}</pre>
+<pre data-lang="js">// Mediator, the book's font dialog (pp. 305-314) in JavaScript: widgets talk only to their director.
+// The Mediator interface is one method, widgetChanged(widget); JavaScript needs no declaration for it.</pre>
+  </div>
+
+  <h4 id="sample-widget">2. The Colleague: <code>Widget</code></h4>
+  <p><code>Widget</code> is the abstract base class of widgets, and a widget knows its director. <code>Changed</code> calls the director's <code>WidgetChanged</code>, passing the widget itself, so the director can tell which widget changed. Widgets call it whenever something significant happens.</p>
+  <div class="code-tabs" data-example="05-05/font-dialog">
+<pre data-lang="book-cpp" data-label="C++98, as in the book (p. 311)">// ---- Colleague -----------------------------------------------------------------------------
+class Widget {
+public:
+    Widget(DialogDirector* director, const char* name) : _director(director), _name(name) { }
+    virtual ~Widget() { }
+    virtual void Changed();
+    virtual void HandleMouse(MouseEvent&amp; event);
+    const char* Name() const { return _name; }
+private:
+    DialogDirector* _director;
+    const char* _name;
+};
+
+void Widget::Changed () {
+    cout &lt;&lt; "  " &lt;&lt; _name &lt;&lt; " -&gt; director: WidgetChanged" &lt;&lt; endl;
+    _director-&gt;WidgetChanged(this);
+}
+
+void Widget::HandleMouse (MouseEvent&amp;) { }</pre>
+<pre data-lang="cpp">// Colleague: knows its director, and nothing about the other widgets.
+class Widget {
+public:
+    Widget(DialogDirector&amp; director, std::string name) : director_(director), name_(std::move(name)) {}
+    virtual ~Widget() = default;
+    const std::string&amp; name() const { return name_; }
+    const DialogDirector&amp; director() const { return director_; }
+    bool enabled() const { return enabled_; }
+    void setEnabled(bool on) { enabled_ = on; }
+
+protected:
+    // Called after a USER action. Setters called by the director don't call it: no echo.
+    void changed() {
+        std::cout &lt;&lt; "  " &lt;&lt; name_ &lt;&lt; " -&gt; director: changed\n";
+        director_.widgetChanged(*this);
+    }
+
+private:
+    DialogDirector&amp; director_;
+    std::string name_;
+    bool enabled_ = true;
+};</pre>
+<pre data-lang="java">// Colleague: knows its director, and nothing about the other widgets.
+abstract class Widget {
+    private final DialogDirector director;
+    private final String name;
+    private boolean enabled = true;
+
+    Widget(DialogDirector director, String name) { this.director = director; this.name = name; }
+    String name() { return name; }
+    DialogDirector director() { return director; }
+    boolean enabled() { return enabled; }
+    void setEnabled(boolean on) { enabled = on; }
+
+    // Called after a USER action. Setters called by the director don't call it: no echo.
+    protected void changed() {
+        System.out.println("  " + name + " -&gt; director: changed");
+        director.widgetChanged(this);
+    }
+}</pre>
+<pre data-lang="js">// Colleague: knows its director, and nothing about the other widgets.
+class Widget {
+  #director; #name; #enabled = true;
+  constructor(director, name) { this.#director = director; this.#name = name; }
+  get name() { return this.#name; }
+  get director() { return this.#director; }
+  get enabled() { return this.#enabled; }
+  setEnabled(on) { this.#enabled = on; }
+  // Called after a USER action. Setters called by the director don't call it: no echo.
+  changed() {
+    console.log(`  ${this.#name} -&gt; director: changed`);
+    this.#director.widgetChanged(this);
+  }
+}</pre>
+  </div>
+
+  <h4 id="sample-colleagues">3. Concrete colleagues: <code>ListBox</code>, <code>EntryField</code>, <code>Button</code></h4>
+  <p>Specialized widgets. <code>ListBox</code> gets its list with <code>SetList</code> and gives the current selection with <code>GetSelection</code>; <code>EntryField</code> has <code>SetText</code> and <code>GetText</code>. <code>Button</code> is the simplest: it calls <code>Changed</code> whenever it is pressed, inside its <code>HandleMouse</code>. All three override <code>HandleMouse</code>.</p>
+  <div class="code-tabs" data-example="05-05/font-dialog">
+<pre data-lang="book-cpp" data-label="C++98, as in the book (p. 312)">// ---- Concrete colleagues -------------------------------------------------------------------
+class ListBox : public Widget {
+public:
+    ListBox(DialogDirector* d) : Widget(d, "list box"), _list(0), _selected(-1) { }
+    virtual const char* GetSelection() { return _selected &lt; 0 ? "" : _list-&gt;Get(_selected); }
+    virtual void SetList(List&lt;const char*&gt;* listItems) { _list = listItems; }
+    virtual void HandleMouse(MouseEvent&amp;) { Changed(); }
+    void Click(long index) { _selected = index; MouseEvent event; HandleMouse(event); }   // ours: simulates a click
+private:
+    List&lt;const char*&gt;* _list;
+    long _selected;
+};
+// …
+class EntryField : public Widget {
+public:
+    EntryField(DialogDirector* d) : Widget(d, "entry field") { }
+    virtual void SetText(const char* text) { _text = text; cout &lt;&lt; "  entry field text: " &lt;&lt; _text &lt;&lt; endl; }
+    virtual const char* GetText() { return _text.c_str(); }
+    virtual void HandleMouse(MouseEvent&amp;) { }
+private:
+    string _text;
+};
+// …
+class Button : public Widget {
+public:
+    Button(DialogDirector* d, const char* name) : Widget(d, name) { }
+    virtual void SetText(const char* text) { _text = text; }
+    virtual void HandleMouse(MouseEvent&amp; event);
+    void Press() { MouseEvent event; HandleMouse(event); }                                   // ours
+private:
+    string _text;
+};
+// …
+void Button::HandleMouse (MouseEvent&amp;) {
+    // ... (track the press, redraw)
+    Changed();
+}</pre>
+<pre data-lang="cpp">class ListBox : public Widget {
+public:
+    using Widget::Widget;
+    void setList(std::vector&lt;std::string&gt; items) { items_ = std::move(items); }
+    const std::vector&lt;std::string&gt;&amp; items() const { return items_; }
+    const std::string&amp; selection() const { return selection_; }
+    void select(std::string item) { selection_ = std::move(item); }          // by the director
+    void userSelects(std::string item) { select(std::move(item)); changed(); }
+
+private:
+    std::vector&lt;std::string&gt; items_;
+    std::string selection_;
+};
+// …
+class EntryField : public Widget {
+public:
+    using Widget::Widget;
+    const std::string&amp; text() const { return text_; }
+    void setText(std::string text) { text_ = std::move(text); }               // by the director
+    void userTypes(std::string text) { setText(std::move(text)); changed(); }
+
+private:
+    std::string text_;
+};
+// …
+class Button : public Widget {
+public:
+    using Widget::Widget;
+    void userPresses() { if (enabled()) changed(); }
+};</pre>
+<pre data-lang="java">final class ListBox extends Widget {
+    private List&lt;String&gt; items = List.of();
+    private String selection = "";
+    ListBox(DialogDirector director, String name) { super(director, name); }
+    void setList(List&lt;String&gt; items) { this.items = List.copyOf(items); }
+    List&lt;String&gt; items() { return items; }
+    String selection() { return selection; }
+    void select(String item) { selection = item; }                         // by the director
+    void userSelects(String item) { select(item); changed(); }
+}
+// …
+final class EntryField extends Widget {
+    private String text = "";
+    EntryField(DialogDirector director, String name) { super(director, name); }
+    String text() { return text; }
+    void setText(String text) { this.text = text; }                       // by the director
+    void userTypes(String text) { setText(text); changed(); }
+}
+// …
+final class Button extends Widget {
+    Button(DialogDirector director, String name) { super(director, name); }
+    void userPresses() { if (enabled()) changed(); }
+}</pre>
+<pre data-lang="js">class ListBox extends Widget {
+  items = [];
+  selection = "";
+  setList(items) { this.items = [...items]; }
+  select(item) { this.selection = item; }                       // by the director
+  userSelects(item) { this.select(item); this.changed(); }
+}
+// …
+class EntryField extends Widget {
+  text = "";
+  setText(text) { this.text = text; }                           // by the director
+  userTypes(text) { this.setText(text); this.changed(); }
+}
+// …
+class Button extends Widget {
+  userPresses() { if (this.enabled) this.changed(); }
+}</pre>
+  </div>
+
+  <h4 id="sample-concrete-director">4. The ConcreteMediator: <code>FontDialogDirector</code></h4>
+  <p>A subclass of <code>DialogDirector</code> that keeps track of the widgets it shows: <code>_ok</code>, <code>_cancel</code>, <code>_fontList</code>, <code>_fontName</code>. <code>CreateWidgets</code> creates them (passing <code>this</code> as their director), fills the list with the available font names and assembles the dialog.
+    <code>WidgetChanged</code> makes them work together: a change in the list puts the selection into the entry field; OK applies the font change and dismisses the dialog; Cancel only dismisses it.</p>
+  <div class="code-tabs" data-example="05-05/font-dialog">
+<pre data-lang="book-cpp" data-label="C++98, as in the book (pp. 313–314)">// ---- ConcreteMediator ----------------------------------------------------------------------
+class FontDialogDirector : public DialogDirector {
+public:
+    FontDialogDirector();
+    virtual ~FontDialogDirector();
+    virtual void WidgetChanged(Widget*);
+    ListBox* FontList() { return _fontList; }                                                 // ours: for main
+    Button* Ok() { return _ok; }
+    Button* Cancel() { return _cancel; }
+protected:
+    virtual void CreateWidgets();
+private:
+    Button* _ok;
+    Button* _cancel;
+    ListBox* _fontList;
+    EntryField* _fontName;
+    List&lt;const char*&gt; _fonts;
+};
+// …
+void FontDialogDirector::CreateWidgets () {
+    _ok = new Button(this, "ok");
+    _cancel = new Button(this, "cancel");
+    _fontList = new ListBox(this);
+    _fontName = new EntryField(this);
+
+    // fill the listBox with the available font names
+    _fonts.Append("Courier"); _fonts.Append("Helvetica"); _fonts.Append("Times");
+    _fontList-&gt;SetList(&amp;_fonts);
+    _ok-&gt;SetText("OK");
+    _cancel-&gt;SetText("Cancel");
+    // assemble the widgets in the dialog
+}
+// …
+void FontDialogDirector::WidgetChanged (Widget* theChangedWidget) {
+    if (theChangedWidget == _fontList) {
+        _fontName-&gt;SetText(_fontList-&gt;GetSelection());
+    } else if (theChangedWidget == _ok) {
+        // apply font change and dismiss dialog
+        cout &lt;&lt; "  apply font \"" &lt;&lt; _fontName-&gt;GetText() &lt;&lt; "\" and dismiss the dialog" &lt;&lt; endl;
+    } else if (theChangedWidget == _cancel) {
+        // dismiss dialog
+        cout &lt;&lt; "  dismiss the dialog" &lt;&lt; endl;
+    }
+}</pre>
+<pre data-lang="cpp">// ConcreteMediator: knows every widget and holds all the rules between them.
+class FontDialogDirector : public DialogDirector {
+public:
+    FontDialogDirector() { createWidgets(); }
+    // Every widget holds a reference to this object, so it must stay where it is: no copies, and
+    // declaring the copy operations deleted also removes the implicit move.
+    FontDialogDirector(const FontDialogDirector&amp;) = delete;
+    FontDialogDirector&amp; operator=(const FontDialogDirector&amp;) = delete;
+
+    void showDialog() {
+        updateButtons();
+        std::cout &lt;&lt; "show dialog: entry \"" &lt;&lt; fontName_-&gt;text() &lt;&lt; "\" · " &lt;&lt; buttonStates() &lt;&lt; '\n';
+    }
+
+    void widgetChanged(Widget&amp; changed) override {
+        if (&amp;changed == fontList_.get()) {                       // list -&gt; entry
+            fontName_-&gt;setText(fontList_-&gt;selection());
+            updateButtons();
+            std::cout &lt;&lt; "  entry \"" &lt;&lt; fontName_-&gt;text() &lt;&lt; "\" · " &lt;&lt; buttonStates() &lt;&lt; '\n';
+        } else if (&amp;changed == fontName_.get()) {                // entry -&gt; list (ours: the Motivation's rule)
+            fontList_-&gt;select(firstFontStartingWith(fontName_-&gt;text()));
+            updateButtons();
+            const std::string&amp; picked = fontList_-&gt;selection();
+            std::cout &lt;&lt; "  list selects " &lt;&lt; (picked.empty() ? "nothing" : "\"" + picked + "\"") &lt;&lt; " · "
+                      &lt;&lt; buttonStates() &lt;&lt; '\n';
+        } else if (&amp;changed == ok_.get()) {
+            std::cout &lt;&lt; "  apply font \"" &lt;&lt; fontName_-&gt;text() &lt;&lt; "\" and dismiss the dialog\n";
+        } else if (&amp;changed == cancel_.get()) {
+            std::cout &lt;&lt; "  dismiss the dialog\n";
+        }
+    }
+
+    // Measured: how many of the dialog's widgets report to this very director?
+    int widgetsReportingHere() const {
+        int count = 0;
+        for (const Widget* widget : all()) if (&amp;widget-&gt;director() == this) ++count;
+        return count;
+    }
+    int widgetCount() const { return static_cast&lt;int&gt;(all().size()); }
+
+    ListBox&amp; fontList() { return *fontList_; }
+    EntryField&amp; fontName() { return *fontName_; }
+    Button&amp; ok() { return *ok_; }
+
+private:
+    void createWidgets() {
+        ok_ = std::make_unique&lt;Button&gt;(*this, "ok");
+        cancel_ = std::make_unique&lt;Button&gt;(*this, "cancel");
+        demibold_ = std::make_unique&lt;Button&gt;(*this, "demibold");
+        oblique_ = std::make_unique&lt;Button&gt;(*this, "oblique");
+        fontList_ = std::make_unique&lt;ListBox&gt;(*this, "list box");
+        fontName_ = std::make_unique&lt;EntryField&gt;(*this, "entry field");
+        fontList_-&gt;setList({"Courier", "Helvetica", "Times"});   // fill the list with the font names
+    }
+
+    void updateButtons() {                                       // text in the entry enables the actions
+        const bool hasText = !fontName_-&gt;text().empty();
+        ok_-&gt;setEnabled(hasText);
+        demibold_-&gt;setEnabled(hasText);
+        oblique_-&gt;setEnabled(hasText);
+    }
+
+    std::string buttonStates() const {
+        auto state = [](const Button&amp; b) { return b.name() + (b.enabled() ? " on" : " off"); };
+        return state(*ok_) + " · " + state(*demibold_) + " · " + state(*oblique_);
+    }
+
+    std::string firstFontStartingWith(const std::string&amp; prefix) const {
+        if (prefix.empty()) return "";
+        for (const std::string&amp; font : fontList_-&gt;items())
+            if (font.starts_with(prefix)) return font;
+        return "";
+    }
+
+    std::vector&lt;const Widget*&gt; all() const {
+        return {ok_.get(), cancel_.get(), demibold_.get(), oblique_.get(), fontList_.get(), fontName_.get()};
+    }
+
+    std::unique_ptr&lt;Button&gt; ok_, cancel_, demibold_, oblique_;
+    std::unique_ptr&lt;ListBox&gt; fontList_;
+    std::unique_ptr&lt;EntryField&gt; fontName_;
+};</pre>
+<pre data-lang="java">// ConcreteMediator: knows every widget and holds all the rules between them.
+final class FontDialogDirector implements DialogDirector {
+    private Button ok, cancel, demibold, oblique;
+    private ListBox fontList;
+    private EntryField fontName;
+
+    FontDialogDirector() { createWidgets(); }
+
+    void showDialog() {
+        updateButtons();
+        System.out.println("show dialog: entry \"" + fontName.text() + "\" · " + buttonStates());
+    }
+
+    @Override public void widgetChanged(Widget changed) {
+        if (changed == fontList) {                                         // list -&gt; entry
+            fontName.setText(fontList.selection());
+            updateButtons();
+            System.out.println("  entry \"" + fontName.text() + "\" · " + buttonStates());
+        } else if (changed == fontName) {                                  // entry -&gt; list (ours: the Motivation's rule)
+            fontList.select(firstFontStartingWith(fontName.text()));
+            updateButtons();
+            String picked = fontList.selection();
+            System.out.println("  list selects " + (picked.isEmpty() ? "nothing" : "\"" + picked + "\"") + " · " + buttonStates());
+        } else if (changed == ok) {
+            System.out.println("  apply font \"" + fontName.text() + "\" and dismiss the dialog");
+        } else if (changed == cancel) {
+            System.out.println("  dismiss the dialog");
+        }
+    }
+
+    // Measured: how many of the dialog's widgets report to this very director?
+    int widgetsReportingHere() { return (int) all().stream().filter(widget -&gt; widget.director() == this).count(); }
+    int widgetCount() { return all().size(); }
+    private List&lt;Widget&gt; all() { return List.of(ok, cancel, demibold, oblique, fontList, fontName); }
+    ListBox fontList() { return fontList; }
+    EntryField fontName() { return fontName; }
+    Button ok() { return ok; }
+
+    private void createWidgets() {
+        ok = new Button(this, "ok");
+        cancel = new Button(this, "cancel");
+        demibold = new Button(this, "demibold");
+        oblique = new Button(this, "oblique");
+        fontList = new ListBox(this, "list box");
+        fontName = new EntryField(this, "entry field");
+        fontList.setList(List.of("Courier", "Helvetica", "Times"));     // fill the list with the font names
+    }
+
+    private void updateButtons() {                                         // text in the entry enables the actions
+        boolean hasText = !fontName.text().isEmpty();
+        ok.setEnabled(hasText);
+        demibold.setEnabled(hasText);
+        oblique.setEnabled(hasText);
+    }
+
+    private String buttonStates() {
+        return state(ok) + " · " + state(demibold) + " · " + state(oblique);
+    }
+
+    private static String state(Button b) { return b.name() + (b.enabled() ? " on" : " off"); }
+
+    private String firstFontStartingWith(String prefix) {
+        if (prefix.isEmpty()) return "";
+        return fontList.items().stream().filter(f -&gt; f.startsWith(prefix)).findFirst().orElse("");
+    }
+}</pre>
+<pre data-lang="js">// ConcreteMediator: knows every widget and holds all the rules between them.
+class FontDialogDirector {
+  constructor() { this.#createWidgets(); }
+
+  showDialog() {
+    this.#updateButtons();
+    console.log(`show dialog: entry "${this.fontName.text}" · ${this.#buttonStates()}`);
+  }
+
+  widgetChanged(changed) {
+    if (changed === this.fontList) {                            // list -&gt; entry
+      this.fontName.setText(this.fontList.selection);
+      this.#updateButtons();
+      console.log(`  entry "${this.fontName.text}" · ${this.#buttonStates()}`);
+    } else if (changed === this.fontName) {                     // entry -&gt; list (ours: the Motivation's rule)
+      this.fontList.select(this.#firstFontStartingWith(this.fontName.text));
+      this.#updateButtons();
+      const picked = this.fontList.selection;
+      console.log(`  list selects ${picked === "" ? "nothing" : `"${picked}"`} · ${this.#buttonStates()}`);
+    } else if (changed === this.ok) {
+      console.log(`  apply font "${this.fontName.text}" and dismiss the dialog`);
+    } else if (changed === this.cancel) {
+      console.log("  dismiss the dialog");
+    }
+  }
+
+  // Measured: how many of the dialog's widgets report to this very director?
+  widgetsReportingHere() { return this.#all().filter((widget) =&gt; widget.director === this).length; }
+  widgetCount() { return this.#all().length; }
+  #all() { return [this.ok, this.cancel, this.demibold, this.oblique, this.fontList, this.fontName]; }
+
+  #createWidgets() {
+    this.ok = new Button(this, "ok");
+    this.cancel = new Button(this, "cancel");
+    this.demibold = new Button(this, "demibold");
+    this.oblique = new Button(this, "oblique");
+    this.fontList = new ListBox(this, "list box");
+    this.fontName = new EntryField(this, "entry field");
+    this.fontList.setList(["Courier", "Helvetica", "Times"]);  // fill the list with the font names
+  }
+
+  #updateButtons() {                                            // text in the entry enables the actions
+    const hasText = this.fontName.text !== "";
+    for (const b of [this.ok, this.demibold, this.oblique]) b.setEnabled(hasText);
+  }
+
+  #buttonStates() {
+    return [this.ok, this.demibold, this.oblique].map((b) =&gt; `${b.name} ${b.enabled ? "on" : "off"}`).join(" · ");
+  }
+
+  #firstFontStartingWith(prefix) {
+    if (prefix === "") return "";
+    return this.fontList.items.find((font) =&gt; font.startsWith(prefix)) ?? "";
+  }
+}</pre>
+  </div>
+  <p class="muted small" id="book-output"><b>Which tab prints what.</b> The modern tabs print the run shown in <a href="#motivation">Watch it run</a>. The "C++98, as in the book" program prints a shorter one: the user clicks "Times" (the entry field gets "Times"), presses OK (apply and dismiss), and in a second dialog presses Cancel (dismiss).</p>
+  <p>The book's closing remark: <code>WidgetChanged</code> grows with the dialog. A big dialog is undesirable for other reasons too, but in other applications the mediator's own complexity can eat up the pattern's benefits (<a href="#consequences">consequence 5</a>).</p>
+  <div class="book-vs"><b>The book; here</b> C++ note on the book-style tab: <code>FontDialogDirector</code>'s constructor calls the virtual <code>CreateWidgets</code>. That works because, inside a constructor, a virtual call runs the version of the class being constructed, here <code>FontDialogDirector</code>'s own. The same call from <code>DialogDirector</code>'s constructor would reach a pure virtual function: undefined behavior (lesson <a href="../03-creational/03-03-factory-method.html">03-03</a>).</div>
+
+  <h2 id="across-languages"><span class="step">④ Do it</span>🔀 Across languages</h2>
+  <div class="table-scroll">
+    <table class="fields plain stack" style="min-width: 760px">
+      <tr><th>Question</th><th>C++20</th><th>Java 21+</th><th>JavaScript</th></tr>
+      <tr><td>The Mediator type</td><td>an abstract class with a pure virtual <code>widgetChanged</code></td><td>an <code>interface</code>; one method, so a lambda can be one</td><td>none declared: any object with <code>widgetChanged</code></td></tr>
+      <tr><td>A colleague's link</td><td>a reference or raw pointer that does not own: the mediator outlives its widgets</td><td>a plain reference</td><td>a plain reference</td></tr>
+      <tr><td>Who owns the colleagues</td><td>the mediator (<code>std::unique_ptr</code> members or plain members)</td><td>the garbage collector</td><td>the garbage collector</td></tr>
+      <tr><td>"Who changed?"</td><td>compare addresses: <code>&amp;changed == fontList_.get()</code></td><td><code>changed == fontList</code> (identity)</td><td><code>changed === this.fontList</code></td></tr>
+      <tr><td>Observer-style reporting</td><td><code>std::function</code> listeners</td><td><code>Consumer&lt;Field&gt;</code> listeners, method references</td><td>callbacks; <code>EventTarget</code> in browsers</td></tr>
+      <tr><td>Dangling danger</td><td>a widget outliving its director, or a director moved or copied away from its widgets, leaves a dangling reference; the font dialog deletes its copy operations, which also removes the implicit move</td><td>a listener never removed keeps the form alive (a leak)</td><td>the same leak</td></tr>
+    </table>
+  </div>
+  <div class="callout">
+    <strong>Heading to Unreal C++?</strong>
+    Expect mediators under other names: the game mode deciding what a player's death means, a UI widget class that wires its child widgets together, a manager that coordinates actors that never reference each other. The questions are the book's: who knows whom, where the rules live, and how big the coordinator may grow.
+    <span class="chip c-instance">Unreal</span> <span class="muted small">Module 07 goes there.</span>
+  </div>
+
+  <h2 id="refactor"><span class="step">④ Do it</span>Refactor: widgets that know each other → a director</h2>
+  <p>The smell: classes named after one screen (<code>FontList</code>, <code>FontEntry</code>) because they hold pointers to their neighbors and the rules between them. Move the rules into a director; the widgets become stock widgets.</p>
+  <div id="mediator-refactor"></div>
+  <pre class="out" data-example="05-05/meshed-to-mediated">before: widgets wired to each other
+  select "Times" -&gt; entry "Times" · ok on · bold on
+  type "" -&gt; list selects nothing · ok off · bold off
+  references between widgets: 4 · widget classes written for this dialog: 2
+after: widgets wired to one director
+  select "Times" -&gt; entry "Times" · ok on · bold on
+  type "" -&gt; list selects nothing · ok off · bold off
+  references between widgets: 0 · widget classes written for this dialog: 0 (the rules: 1 director)</pre>
+  <p class="muted small">The Java and JavaScript versions are in <code>examples/05-05/meshed-to-mediated/</code>. "Widget classes written for this dialog: 2 → 0": the after-version's <code>ListBox</code> and <code>EntryField</code> would work in any dialog with any director.</p>
+
+  <h2 id="related"><span class="step">④ Do it</span>Related patterns</h2>
+  <p>Three patterns put an object "in the middle". They differ in <b>which way</b> the messages flow and <b>whether</b> the middle object holds rules.</p>
+  <div id="related-compare"></div>
+
+  <h3 id="related-book">How the book connects them (p. 315)</h3>
+  <div class="grid">
+    <div class="card"><h4>Façade <span class="muted small"><a href="../04-structural/04-05-facade.html">04-05</a></span></h4><p>A façade abstracts a subsystem to give it a more convenient interface. Its protocol is <b>one-way</b>: the façade makes requests of the subsystem classes, never the reverse.
+      A mediator adds <b>cooperative behavior</b> that the colleagues don't or can't provide, and its protocol goes <b>both ways</b>.</p></div>
+    <div class="card"><h4>Observer <span class="muted small"><a href="05-07-observer.html">05-07</a></span></h4><p>Colleagues can use Observer to communicate with the mediator (<a href="#impl-2">issue 2</a>). Observer's ChangeManager is itself a mediator.</p></div>
+    <div class="card"><h4>Also met in this lesson</h4><p><b>Template Method</b> (<a href="05-10-template-method.html">05-10</a>): <code>DialogDirector</code> calls the abstract <code>CreateWidgets</code>. <b>Command</b> (<a href="05-02-command.html">05-02</a>): a button can hold a command instead of reporting to a director; many UIs mix both.</p></div>
+  </div>
+
+  <!-- ═══════════════════════════════ one picture -->
+  <h2 id="one-picture">One picture</h2>
+  <p>The whole lesson on one page. Screenshot it or print it. The numbers follow the lesson's order.</p>
+  <div id="one-picture-figure"></div>
+
+  <div class="recap">
+    <h2>Recap</h2>
+    <ul>
+      <li><b>Mediator</b> = one object holding the rules of how a group of objects cooperates; the members (colleagues) know only it, so they stay loosely coupled, and the cooperation can change on its own.</li>
+      <li><b>Roles:</b> Mediator (interface), ConcreteMediator (knows the colleagues, holds the rules), Colleagues (know their mediator, report to it instead of to each other).</li>
+      <li><b>Collaboration:</b> a colleague reports; the mediator reads what it needs and routes requests to the others. Many-to-many becomes one-to-many.</li>
+      <li><b>Consequences:</b> less subclassing, decoupled colleagues, simpler protocols, cooperation visible as a concept; but control is centralized and the mediator can become a monolith.</li>
+      <li><b>Implementation:</b> drop the abstract Mediator when there is only one; colleagues report by passing themselves (the book's sample) or as Observer subjects.</li>
+      <li><b>Today:</b> view models, orchestrators, game modes. Beware re-entrancy: a mediator's update can come straight back into it.</li>
+      <li><b>Not</b> Façade (one-way, no new cooperation) and <b>not</b> plain Observer (broadcast without rules).</li>
+    </ul>
+  </div>
+
+  <div class="callout">
+    <strong>🧪 Lab: <code>labs/05-05_mediator/</code></strong>
+    You write the mediator of a game's audio options menu in C++20: a volume slider, a volume text field, a mute checkbox and an apply button that know only the dialog. Slider ↔ field without echo, validation, mute and un-mute, apply.
+    Break it → fix it: un-mute "restores" a volume of 0, because the slider reports back into the mediator before the mute rule has finished.
+    Finished Java and JavaScript versions sit next to yours. Check it with <code>node tools/check-code.mjs labs --only 05-05</code>: ⏳ until done, ✓ when right.
+    <p class="muted small lab-private">The labs and the runnable example projects are part of the private course repo and aren't included on this site. Every example's code is on the page.</p>
+  </div>
+
+  <div class="callout book">
+    <strong>The book: Mediator (pages 305–315)</strong>
+    This lesson covers every section: Intent, Motivation (the font dialog, its widget dependencies, the director as hub, the four-step interaction, the DialogDirector classes), Applicability, Structure (class and object structure), Participants, Collaborations, the five Consequences,
+    the two Implementation issues, Sample Code (<code>DialogDirector</code>, <code>Widget</code>, <code>ListBox</code>, <code>EntryField</code>, <code>Button</code>, <code>FontDialogDirector</code> with <code>CreateWidgets</code> and <code>WidgetChanged</code>), Known Uses and Related Patterns. The book has no "Also Known As" for this pattern.
+    Drift D-K17 is labeled.
+    Added here, beyond the book: the problem → solution pictures, the control-tower analogy, the how-to steps, the before/after refactor as running code, the Observer-style view model, re-entrancy, today's known uses, the across-languages table, the over-use list.
+    <p class="small"><b>Sources.</b> Gamma, Helm, Johnson, Vlissides, <i>Design Patterns</i> (1994), pp. 305–315 ·
+      <a href="https://dev.epicgames.com/documentation/en-us/unreal-engine/game-mode-and-game-state-in-unreal-engine">Epic: Game Mode and Game State</a> ·
+      <a href="https://en.cppreference.com/w/cpp/language/virtual">cppreference: virtual functions (calls during construction)</a>.</p>
+    <p class="small">Page numbers follow the electronic edition of the book; printed editions number pages differently.</p>
+  </div>
+  <div class="next-prev">
+    <a href="05-04-iterator.html"><small>◀ Back</small>05-04 · Iterator</a>
+    <a class="next" href="05-06-memento.html"><small>Next ▶</small>05-06 · Memento</a>
+  </div>
+</main>
+
+<script src="../../assets/lab.js"></script>
+<script src="05-05-picture.js"></script>
+<script>
+  GofLab.markCurrentNav();
+  const { $ } = GofLab;
+
+  /* ── ① the problem (numbers in the step texts: examples/05-05/meshed-to-mediated) ── */
+  GofLab.infographic($("problem-picture"), {
+    id: "problem-picture", title: "The problem: every rule is a reference between two widgets", sub: "five widgets, five references, and the rules spread over them",
+    label: "A list box and an entry field refer to each other; the entry field refers to three buttons; a new rule adds another reference; the entry field class cannot be used in another dialog",
+    items: [
+      { id: "list", icon: "list", label: "List box", sub: "FontList", tone: "concrete", x: 0, y: 1.2, compact: { x: 0, y: 0 } },
+      { id: "entry", icon: "text", label: "Entry field", sub: "FontEntry", tone: "concrete", x: 1.5, y: 1.2, compact: { x: 0, y: 1.5 } },
+      { id: "ok", icon: "check", label: "OK", tone: "concrete", x: 3, y: 0.2, compact: { x: 1, y: 0.5 } },
+      { id: "demi", icon: "square", label: "demibold", tone: "concrete", x: 3, y: 1.2, compact: { x: 1, y: 1.5 } },
+      { id: "obl", icon: "square", label: "oblique", tone: "concrete", x: 3, y: 2.2, compact: { x: 1, y: 2.5 } },
+      { id: "other", icon: "window", label: "Another dialog", sub: "same widgets, other rules", tone: "plumbing", x: 1.5, y: 2.7, compact: { x: 0, y: 3.2 } },
+    ],
+    arrows: [
+      { from: "list", to: "entry", n: 1, tone: "fail", shift: -12, note: "<b>Rule:</b> picking a font fills the field. So the list holds a reference to the entry field." },
+      { from: "entry", to: "list", n: 2, tone: "fail", shift: -12, note: "<b>Rule:</b> typing selects the matching font. So the entry field holds a reference to the list." },
+      { from: "entry", to: "ok", n: 3, tone: "fail", route: "fan", note: "<b>Rule:</b> text in the field enables the buttons. Three more references, all held by the entry field." },
+      { from: "entry", to: "demi", n: 3, tone: "fail", route: "fan" },
+      { from: "entry", to: "obl", n: 3, tone: "fail", route: "fan" },
+      { from: "demi", to: "obl", n: 4, tone: "fail", style: "dashed", note: "<b>A new rule</b> between two buttons: another reference, and two more classes to edit." },
+      { from: "other", to: "entry", n: 5, style: "blocked", note: "<b>Another dialog</b> cannot take this entry field: it expects a font list and these three buttons." },
+    ],
+    badges: [{ on: "other", mark: "warn" }],
+    steps: [
+      { title: "Each rule is a reference", text: "\"Selecting fills the field\", \"typing selects a match\", \"text enables the buttons\": every rule makes one widget hold a pointer to another.", highlight: ["list", "entry", "ok", "demi", "obl", 1, 2, 3], hide: [4, "other", 5] },
+      { title: "The classes only work in this dialog", text: "A list box that knows an entry field is no longer a list box: it is a <code>FontList</code>. In the refactor example (two buttons instead of three): references between widgets: 4 · widget classes written for this dialog: 2.", highlight: ["list", "entry", 1, 2], hide: [4, "other", 5] },
+      { title: "A new rule touches several classes", text: "Say demibold should also affect oblique. One button class gets a new pointer and a new call, the other a new way to be changed, and a plain button has become a class for this dialog. Nobody can read the dialog's rules in one place.", highlight: ["demi", "obl", 4], hide: ["other", 5] },
+      { title: "Another dialog needs new subclasses", text: "The same widgets with other rules: you cannot reuse <code>FontEntry</code>, so you subclass or copy it. Many classes, one per dialog.", highlight: ["other", "entry", 5] },
+      { title: "The whole problem", text: "Many-to-many references: the widgets cannot be reused, and the behavior of the dialog as a whole is written nowhere." },
+    ],
+  });
+
+  /* ── ① the solution (numbers: the last lines of examples/05-05/meshed-to-mediated and font-dialog) ── */
+  GofLab.infographic($("solution-picture"), {
+    id: "solution-picture", title: "The solution: the widgets know one director", sub: "they report to it · it updates the others · the rules are in it",
+    label: "A list box and an entry field report changes to a director; the director sets the entry field, the list and three buttons; no widget refers to another widget",
+    items: [
+      { id: "list", icon: "list", label: "List box", sub: "a stock widget", tone: "instance", x: 0, y: 1.2, compact: { x: 0, y: 0 } },
+      { id: "dir", icon: "gear", label: "Director", sub: "FontDialogDirector", tone: "concrete", x: 1.5, y: 1.2, compact: { x: 0, y: 1.5 } },
+      { id: "entry", icon: "text", label: "Entry field", sub: "a stock widget", tone: "instance", x: 1.5, y: 2.7, compact: { x: 0, y: 3 } },
+      { id: "ok", icon: "check", label: "OK", tone: "instance", x: 3, y: 0.2, compact: { x: 1, y: 0.5 } },
+      { id: "demi", icon: "square", label: "demibold", tone: "instance", x: 3, y: 1.2, compact: { x: 1, y: 1.5 } },
+      { id: "obl", icon: "square", label: "oblique", tone: "instance", x: 3, y: 2.2, compact: { x: 1, y: 2.5 } },
+    ],
+    arrows: [
+      { from: "list", to: "dir", n: 1, shift: -12, note: "<b>In: \"I changed\".</b> A widget tells the director that something happened to it. It does not say what that means for anyone else." },
+      { from: "entry", to: "dir", n: 1, shift: -12 },
+      { from: "dir", to: "list", n: 2, shift: -12, style: "dashed", note: "<b>Out: plain setters.</b> The director reads what it needs and sets the others: the field's text, the list's selection, the buttons' enabled state." },
+      { from: "dir", to: "entry", n: 2, shift: -12, style: "dashed" },
+      { from: "dir", to: "ok", n: 2, route: "fan", style: "dashed" },
+      { from: "dir", to: "demi", n: 2, route: "fan", style: "dashed" },
+      { from: "dir", to: "obl", n: 2, route: "fan", style: "dashed" },
+    ],
+    badges: [{ on: "dir", mark: "3 rules", tone: "state" }, { on: "list", mark: "ok" }, { on: "entry", mark: "ok" }],
+    steps: [
+      { title: "Widgets report to the director", text: "The list box and the entry field each hold one reference: their director. After a user action they call it: \"I changed\".", highlight: ["list", "entry", "dir", 1] },
+      { title: "The director updates the others", text: "It asks the sender what it needs (the selection, the text) and calls plain setters on the widgets that must follow.", highlight: ["dir", "list", "entry", "ok", "demi", "obl", 2] },
+      { title: "The rules live in one class", text: "Selection fills the field. Typing selects a match. Text enables the buttons. All three are a few lines of <code>FontDialogDirector</code>, and nowhere else.", highlight: ["dir"] },
+      { title: "Stock widgets, reusable in any dialog", text: "No widget names another widget. Another dialog takes the same list box and entry field and brings its own director.", highlight: ["list", "entry", "ok", "demi", "obl"] },
+      { title: "The whole solution", text: "The example's last line (its dialog has a Cancel button too): widgets that report to this director: 6 of 6 (no widget class has a field for another widget)." },
+    ],
+  });
+
+  /* ── ① analogy ── */
+  GofLab.infographic($("analogy-picture"), {
+    id: "analogy-picture", title: "Real-world analogy: a control tower", sub: "pilots talk to the tower, never to each other",
+    label: "Three aircraft each talk only to the control tower; the tower holds the rules; a new aircraft needs only the tower's frequency; when the tower is overloaded, everyone waits",
+    items: [
+      { id: "a", icon: "person", label: "Pilot 1", sub: "an airliner", tone: "instance", x: 0, y: 0, compact: { x: 0, y: 0.4 } },
+      { id: "b", icon: "person", label: "Pilot 2", sub: "a cargo plane", tone: "instance", x: 0, y: 1, compact: { x: 0, y: 1.4 } },
+      { id: "c", icon: "person", label: "Pilot 3", sub: "a small jet", tone: "instance", x: 0, y: 2, compact: { x: 0, y: 2.4 } },
+      { id: "tower", icon: "home", label: "Tower", sub: "knows every plane", tone: "concrete", x: 1.5, y: 1, compact: { x: 1, y: 1.4 } },
+      { id: "new", icon: "star", label: "A new arrival", sub: "knows one frequency", tone: "creation", x: 3, y: 1, compact: { x: 1, y: 0 } },
+      { id: "wait", icon: "clock", label: "Everyone waits", sub: "a busy tower is a bottleneck", tone: "fail", x: 1.5, y: 2.5, compact: { x: 1, y: 2.8 } },
+    ],
+    arrows: [
+      { from: "tower", to: "a", n: 1, route: "fan", note: "<b>Radio</b> runs only between the tower and each aircraft, in both directions. No pilot calls another pilot." },
+      { from: "tower", to: "b", n: 1, route: "fan" },
+      { from: "tower", to: "c", n: 1, route: "fan" },
+      { from: "new", to: "tower", n: 2, tone: "creation", style: "dashed", note: "<b>A new aircraft</b> tunes in to the tower. It needs no call signs of the others, and they change nothing." },
+      { from: "tower", to: "wait", n: 3, style: "blocked", note: "<b>The cost.</b> Everything goes through one place. If it is overloaded or wrong, all of them feel it." },
+    ],
+    badges: [{ on: "tower", mark: "rules", tone: "state" }],
+    steps: [
+      { title: "Every pilot talks only to the tower", text: "Three aircraft, three radio links. Without the tower it would be three links between them, six with four planes, ten with five.", highlight: ["a", "b", "c", "tower", 1], hide: ["new", 2, "wait", 3] },
+      { title: "The tower holds the rules", text: "Runway order and spacing are decided in one place. Pilots follow instructions; they do not negotiate.", highlight: ["tower"], hide: ["new", 2, "wait", 3] },
+      { title: "A new aircraft needs only the frequency", text: "One new link. The other aircraft do not even learn that it arrived.", highlight: ["new", "tower", 2], hide: ["wait", 3] },
+      { title: "A busy tower makes everyone wait", text: "Centralizing the rules also centralizes the load and the complexity. This is the pattern's one liability.", highlight: ["tower", "wait", 3] },
+      { title: "The whole picture", text: "Tower = mediator, aircraft = colleagues, the frequency = the one reference each colleague holds." },
+    ],
+  });
+
+  /* ── ① Motivation: the dialog and its dependencies (lines of examples/05-05/font-dialog; "…" = cut short) ── */
+  GofLab.infographic($("dialog-picture"), {
+    id: "dialog-picture", title: "The font dialog: what depends on what", sub: "solid: the user acts · dashed: what must follow",
+    label: "A font dialog with a list box, an entry field and buttons; selecting in the list fills the entry field, typing selects a match in the list, text in the field enables the buttons; beside it the lines the example prints",
+    items: [
+      { id: "user", icon: "person", label: "User", tone: "client", x: 0, y: 1, compact: { x: 0, y: 1 } },
+      { id: "list", icon: "list", label: "List box", sub: "Courier · Helvetica · Times", tone: "instance", x: 1.5, y: 0, compact: { x: 1, y: 0 } },
+      { id: "entry", icon: "text", label: "Entry field", sub: "the chosen name", tone: "instance", x: 1.5, y: 1, compact: { x: 1, y: 1 } },
+      { id: "btns", icon: "check", label: "Buttons", sub: "demibold · oblique · OK · Cancel", tone: "instance", x: 1.5, y: 2, compact: { x: 1, y: 2 } },
+      { id: "run", label: "The run", tone: "plumbing", x: 2.5, y: 0.6, span: 2, compact: { x: 0, y: 3.2, span: 2 },
+        screen: ["show dialog: entry \"\" · ok off · …", "user selects \"Times\" in the list", "  entry \"Times\" · ok on · …", "user types \"Helv\" in the entry", "  list selects \"Helvetica\" · ok on · …", "user clears the entry", "  list selects nothing · ok off · …",
+          "user selects \"Courier\" in the list", "  entry \"Courier\" · ok on · …", "user presses ok", "  apply font \"Courier\"", "  and dismiss the dialog"] },
+    ],
+    frames: [{ id: "dialog", label: "Font", tone: "plumbing", items: ["list", "entry", "btns"] }],
+    arrows: [
+      { from: "user", to: "list", n: 1, route: "fan", tone: "client", note: "<b>The user picks a font</b> in the list." },
+      { from: "list", to: "entry", n: 2, style: "dashed", shift: -12, note: "<b>Then the entry field must show it.</b>" },
+      { from: "entry", to: "btns", n: 3, style: "dashed", note: "<b>Then the buttons must follow the field:</b> on while it has text, off while it is empty." },
+      { from: "user", to: "entry", n: 4, route: "fan", tone: "client", note: "<b>The user types</b> in the field, or clears it." },
+      { from: "entry", to: "list", n: 5, style: "dashed", shift: -12, note: "<b>Then the list must select the font that matches</b>, or nothing." },
+      { from: "user", to: "btns", n: 6, route: "fan", tone: "client", note: "<b>The user presses OK:</b> the dialog applies the font and closes." },
+    ],
+    steps: [
+      { title: "The dialog opens", text: "The entry field is empty, so OK, demibold and oblique are off. Nothing has happened yet, and a rule already applies.", highlight: ["dialog", "run.1"], screen: { run: 1 } },
+      { title: "Select Times", text: "The entry field shows \"Times\", and now that it has text the buttons turn on. One click, three widgets changed.", highlight: ["user", "list", "entry", "btns", 1, 2, 3, "run.2", "run.3"], screen: { run: 3 } },
+      { title: "Type Helv", text: "The other direction: the list selects \"Helvetica\", the font that starts with what was typed.", highlight: ["user", "entry", "list", 4, 5, "run.4", "run.5"], screen: { run: 5 } },
+      { title: "Clear the field", text: "The list selects nothing and the buttons turn off again.", highlight: ["user", "entry", "list", "btns", 4, 5, 3, "run.6", "run.7"], screen: { run: 7 } },
+      { title: "Select Courier, press OK", text: "The field fills again, OK is on, and pressing it applies the font \"Courier\" and dismisses the dialog.", highlight: ["user", "list", "entry", "btns", 1, 2, 6, "run.8", "run.9", "run.10", "run.11", "run.12"] },
+      { title: "The whole run", text: "Three dashed arrows are three rules of <b>this</b> dialog. The question of the lesson: where does the code for them live?" },
+    ],
+  });
+
+  /* ── ① Motivation: the objects (p. 306) ── */
+  GofLab.infographic($("director-hub"), {
+    id: "director-hub", title: "The director is the hub of communication", sub: "objects at run time · every line is two references",
+    label: "A font dialog director object in the middle refers to a list box, an entry field and two buttons; each of them refers back only to the director",
+    items: [
+      { id: "dir", icon: "gear", label: "director", sub: "aFontDialogDirector", tone: "instance", x: 0, y: 1.5, compact: { x: 0, y: 1.5 } },
+      { id: "list", icon: "list", label: "aListBox", sub: "its link: director", tone: "instance", x: 1.6, y: 0, compact: { x: 1, y: 0 } },
+      { id: "entry", icon: "text", label: "anEntryField", sub: "its link: director", tone: "instance", x: 1.6, y: 1, compact: { x: 1, y: 1 } },
+      { id: "ok", icon: "check", label: "aButton", sub: "ok · its link: director", tone: "instance", x: 1.6, y: 2, compact: { x: 1, y: 2 } },
+      { id: "cancel", icon: "cross", label: "aButton", sub: "cancel · its link: director", tone: "instance", x: 1.6, y: 3, compact: { x: 1, y: 3 } },
+    ],
+    arrows: [
+      { from: "dir", to: "list", n: 1, route: "fan", note: "<b>The director knows every widget</b> of its dialog, and every widget knows its <b>director</b>: each line stands for a reference in both directions." },
+      { from: "dir", to: "entry", n: 1, route: "fan" },
+      { from: "dir", to: "ok", n: 1, route: "fan" },
+      { from: "dir", to: "cancel", n: 1, route: "fan" },
+    ],
+  });
+
+  /* ── ① Motivation: one selection, in time (p. 307; values of examples/05-05/font-dialog) ── */
+  GofLab.lanes($("selection-lanes"), {
+    id: "selection-lanes", title: "The user selects \"Times\"", sub: "aDirector = aFontDialogDirector · buttons = ok, demibold, oblique · the user lane is ours",
+    label: "The user selects Times in the list box; the list box tells the director it changed; the director asks it for the selection, puts it into the entry field and enables the buttons",
+    lanes: [
+      { id: "user", label: "user", sub: "(ours)", kind: "client", icon: "person" },
+      { id: "list", label: "aListBox", kind: "object", icon: "list", short: "list" },
+      { id: "dir", label: "aDirector", sub: "font dialog", kind: "concrete", short: "dir" },
+      { id: "entry", label: "anEntryField", kind: "object", icon: "text", short: "entry" },
+      { id: "btns", label: "buttons", sub: "3 of them", kind: "object", short: "btns" },
+    ],
+    messages: [
+      { from: "user", to: "list", label: "userSelects()", note: "\"Times\"", text: "The user clicks a font name. The list box stores its new selection. (This lane is ours; the book's diagram starts at ②.)" },
+      { from: "list", to: "dir", label: "widgetChanged()", note: "sender: list", text: "<b>Book step 1.</b> The list box reports the change to its director. It passes itself along, so the director knows who is talking. The run prints: list box -&gt; director: changed." },
+      { from: "dir", to: "list", label: "selection()", note: "\"Times\"", text: "<b>Book step 2.</b> The director asks the list box for its selection and gets \"Times\"." },
+      { from: "dir", to: "entry", label: "setText()", note: "\"Times\"", text: "<b>Book step 3.</b> The director hands the selection to the entry field. A plain setter: in this example the field does not report back (the lab's setters report a real change)." },
+      { from: "dir", to: "btns", label: "setEnabled(true)", text: "<b>Book step 4.</b> The field now has text, so the director enables the buttons that act on it: ok on · demibold on · oblique on." },
+    ],
+    doneTitle: "The whole exchange",
+    done: "One user action, one report (②), one question (③), two kinds of update (④ ⑤). The list box, the entry field and the buttons never meet: every arrow starts or ends at the director.",
+  });
+
+  /* ── ① Motivation: the classes (p. 308) ── */
+  GofLab.classDiagram($("director-classes"), {
+    id: "director-classes", label: "DialogDirector with FontDialogDirector; Widget with ListBox and EntryField; every widget refers to its director, the font dialog director holds a list box and an entry field",
+    classes: [
+      { id: "DialogDirector", name: "DialogDirector", abstract: true, role: "<b>Mediator.</b> Defines a dialog's overall behavior and the operation widgets report to.",
+        methods: ["showDialog()", { sig: "createWidgets()", abstract: true }, { sig: "widgetChanged(Widget)", abstract: true }] },
+      { id: "Widget", name: "Widget", abstract: true, role: "<b>Colleague.</b> Every widget knows its director and can report a change to it.",
+        methods: [{ sig: "changed()", note: "<code>director-&gt;widgetChanged(this)</code>" }] },
+      { id: "FontDialogDirector", name: "FontDialogDirector", role: "<b>ConcreteMediator.</b> Builds this dialog's widgets and holds this dialog's rules.", methods: ["createWidgets()", "widgetChanged(Widget)"] },
+      { id: "ListBox", name: "ListBox", kind: "instance", role: "<b>ConcreteColleague.</b> A stock list box.", methods: ["getSelection()"] },
+      { id: "EntryField", name: "EntryField", kind: "instance", role: "<b>ConcreteColleague.</b> A stock entry field.", methods: ["setText()"] },
+    ],
+    relations: [
+      { from: "FontDialogDirector", to: "DialogDirector", type: "inherits" },
+      { from: "ListBox", to: "Widget", type: "inherits" },
+      { from: "EntryField", to: "Widget", type: "inherits" },
+      { from: "Widget", to: "DialogDirector", type: "associates", label: "director" },
+      { from: "FontDialogDirector", to: "ListBox", type: "composes", label: "list" },
+      { from: "FontDialogDirector", to: "EntryField", type: "composes", label: "field" },
+    ],
+    callouts: [{ on: "DialogDirector", n: 1 }, { on: "FontDialogDirector", n: 2 }, { on: "Widget", n: 3 }, { on: "ListBox", n: 4 }, { on: "EntryField", n: 4 }],
+    layout: { rows: [["DialogDirector", "Widget"], ["FontDialogDirector", "ListBox"], [null, "EntryField"]], grid: true, gapX: 90 },
+    compact: [["Widget"], ["DialogDirector"], ["FontDialogDirector"], ["ListBox", "EntryField"]],
+    steps: [
+      { title: "① DialogDirector: what every dialog's director offers", text: "Clients call <code>showDialog()</code>. Subclasses fill in <code>createWidgets()</code> and <code>widgetChanged()</code>, the operation widgets report to.", highlight: ["DialogDirector"] },
+      { title: "③ Widget: knows its director", text: "<code>changed()</code> is one line: tell the director, and pass yourself. That is all a widget knows about the rest of the dialog.", highlight: ["Widget", "DialogDirector", "Widget.changed"], relations: [3] },
+      { title: "④ ListBox, EntryField: stock widgets", text: "They inherit the link and <code>changed()</code>. Nothing in them mentions fonts, or each other.", highlight: ["Widget", "ListBox", "EntryField"], relations: [1, 2] },
+      { title: "② FontDialogDirector: this dialog's rules", text: "It creates the widgets of the font dialog, keeps them (<code>list</code>, <code>field</code>) and decides in <code>widgetChanged()</code> what follows from a change. Ours: the filled diamonds, because our director owns its widgets.",
+        highlight: ["FontDialogDirector", "DialogDirector", "ListBox", "EntryField"], relations: [0, 4, 5] },
+      { title: "The font dialog, as classes", text: "Left: directors. Right: widgets. One reference up from every widget, one down from the concrete director to each concrete widget it steers." },
+    ],
+  });
+
+  /* ── ① Structure (p. 309) ── */
+  GofLab.classDiagram($("structure-diagram"), {
+    id: "structure", label: "Mediator: Colleague classes refer to a Mediator; a ConcreteMediator refers to the concrete colleagues",
+    classes: [
+      { id: "Mediator", name: "Mediator", abstract: true, role: "<b>Mediator</b> (DialogDirector). Defines an interface for communicating with Colleague objects." },
+      { id: "Colleague", name: "Colleague", abstract: true, role: "<b>Colleague</b> (Widget). Knows its Mediator object and talks to it whenever it would otherwise have talked to another colleague." },
+      { id: "ConcreteMediator", name: "ConcreteMediator", role: "<b>ConcreteMediator</b> (FontDialogDirector). Implements the cooperative behavior by coordinating the colleagues; knows and maintains them." },
+      { id: "ConcreteColleague1", name: "ConcreteColleague1", kind: "instance", role: "<b>A Colleague class</b> (ListBox)." },
+      { id: "ConcreteColleague2", name: "ConcreteColleague2", kind: "instance", role: "<b>A Colleague class</b> (EntryField)." },
+    ],
+    relations: [
+      { from: "ConcreteMediator", to: "Mediator", type: "inherits" },
+      { from: "ConcreteColleague1", to: "Colleague", type: "inherits" },
+      { from: "ConcreteColleague2", to: "Colleague", type: "inherits" },
+      { from: "Colleague", to: "Mediator", type: "associates", label: "mediator" },
+      { from: "ConcreteMediator", to: "ConcreteColleague1", type: "associates" },
+      { from: "ConcreteMediator", to: "ConcreteColleague2", type: "associates" },
+    ],
+    callouts: [{ on: "Mediator", n: 1 }, { on: "ConcreteMediator", n: 2 }, { on: "Colleague", n: 3 }, { on: "ConcreteColleague1", n: 3 }, { on: "ConcreteColleague2", n: 3 }],
+    layout: { rows: [["Mediator", "Colleague"], ["ConcreteMediator", "ConcreteColleague1"], [null, "ConcreteColleague2"]], grid: true, gapX: 90 },
+    compact: { rows: [["Mediator", "Colleague"], ["ConcreteMediator"], ["ConcreteColleague1"], ["ConcreteColleague2"]], gapX: 40 },
+    steps: [
+      { title: "① Mediator: what colleagues may say", text: "The interface colleagues use to report. With one mediator only, this abstract class can be left out (<a href=\"#impl-1\">issue 1</a>).", highlight: ["Mediator"] },
+      { title: "③ Colleague: one reference, to the mediator", text: "Each colleague class knows its mediator. Whenever it would have talked to another colleague, it talks to the mediator instead.", highlight: ["Colleague", "Mediator", "ConcreteColleague1", "ConcreteColleague2"], relations: [1, 2, 3] },
+      { title: "② ConcreteMediator: knows them all", text: "It implements the cooperation: it knows its colleagues, keeps track of them and coordinates them. Plain references: a mediator only has to know its colleagues.", highlight: ["ConcreteMediator", "Mediator", "ConcreteColleague1", "ConcreteColleague2"], relations: [0, 4, 5] },
+      { title: "The whole pattern", text: "No line joins ConcreteColleague1 and ConcreteColleague2. Whatever they do together goes up to the mediator and down again." },
+    ],
+  });
+
+  /* ── ① Structure: a typical object structure (p. 309) ── */
+  GofLab.infographic($("structure-objects"), {
+    id: "structure-objects", title: "At run time: one mediator, colleagues around it", sub: "every line is two references: mediator → colleague, colleague → mediator",
+    label: "A concrete mediator object in the middle of five colleague objects; each colleague is linked with the mediator and with no other colleague",
+    items: [
+      { id: "m", icon: "gear", label: "mediator", sub: "aConcreteMediator", tone: "concrete", x: 1.5, y: 1, compact: { x: 0, y: 2 } },
+      { id: "c1", icon: "square", label: "aColleague", tone: "instance", x: 0, y: 0, compact: { x: 1, y: 0 } },
+      { id: "c2", icon: "square", label: "aColleague", tone: "instance", x: 0, y: 1, compact: { x: 1, y: 1 } },
+      { id: "c3", icon: "square", label: "aColleague", tone: "instance", x: 0, y: 2, compact: { x: 1, y: 2 } },
+      { id: "c4", icon: "square", label: "aColleague", tone: "instance", x: 3, y: 0.5, compact: { x: 1, y: 3 } },
+      { id: "c5", icon: "square", label: "aColleague", tone: "instance", x: 3, y: 1.5, compact: { x: 1, y: 4 } },
+    ],
+    arrows: [
+      { from: "m", to: "c1", n: 1, route: "fan", note: "<b>Mediator ↔ colleague.</b> The mediator holds a reference to every colleague; every colleague holds one reference, to the mediator. No colleague refers to another." },
+      { from: "m", to: "c2", n: 1, route: "fan" }, { from: "m", to: "c3", n: 1, route: "fan" }, { from: "m", to: "c4", n: 1, route: "fan" }, { from: "m", to: "c5", n: 1, route: "fan" },
+    ],
+  });
+
+  /* ── ④ issue 2: two ways to report (numbers: examples/05-05/form-viewmodel and font-dialog) ── */
+  const mini = (items, arrows) => ({ compact: "same", items, arrows });
+  GofLab.compare($("report-compare"), {
+    id: "report-compare", title: "Two ways a colleague reports", cols: 2,
+    cards: [
+      { title: "Observer-style", sub: "colleagues publish, the mediator subscribes", tone: "message", icon: "bell",
+        mini: mini([{ id: "f", label: "Field", sub: "notifies its listeners", tone: "instance", x: 0, y: 0 }, { id: "vm", label: "View model", sub: "subscribed", tone: "concrete", x: 1, y: 0 }], [{ from: "f", to: "vm" }]),
+        rows: [
+          { label: "Purpose", items: ["Colleagues announce every change to whoever subscribed; the mediator subscribes to all of them"] },
+          { label: "Who knows whom", items: ["A colleague knows a <b>list of listeners</b>, not the mediator by name"] },
+          { label: "Use when", items: ["The colleagues are observable already: UI frameworks, reactive state"] },
+          { label: "Watch out", items: ["The order of notifications", "Unsubscribing"] },
+          { label: "In the example", items: ["The form view model subscribed to 3 fields", "Subscribers per field: 1", "Fields that know the view model: 0"] },
+        ], link: { href: "05-07-observer.html", label: "05-07 Observer" } },
+      { title: "Specialized interface", sub: "the colleague calls its mediator and passes itself", tone: "concrete", icon: "chat",
+        mini: mini([{ id: "w", label: "Widget", sub: "widgetChanged(this)", tone: "instance", x: 0, y: 0 }, { id: "d", label: "Director", sub: "checks the sender", tone: "concrete", x: 1, y: 0 }], [{ from: "w", to: "d" }]),
+        rows: [
+          { label: "Purpose", items: ["One direct call on the mediator; the sender passes itself so the mediator knows who is talking"] },
+          { label: "Who knows whom", items: ["A colleague knows <b>its mediator</b>"] },
+          { label: "Use when", items: ["A small, fixed group, like a dialog"] },
+          { label: "Watch out", items: ["The dispatch on the sender grows with the group"] },
+          { label: "In the example", items: ["The font dialog: 6 of 6 widgets report to the director", "No widget class has a field for another widget"] },
+        ], link: { href: "#sample-code", label: "Sample code" } },
+    ],
+  });
+
+  /* ── ④ refactor: the code is examples/05-05/meshed-to-mediated/cpp/main.cpp ── */
+  GofLab.refactor($("mediator-refactor"), {
+    id: "mediator", lang: "cpp",
+    before: { title: "Widgets hold pointers to each other", code: `
+      // BEFORE: every widget holds pointers to the widgets it affects. The rules are spread over them,
+      // so these list and entry classes only work in THIS dialog.
+      namespace before {
+      struct FontEntry;
+
+      struct FontList {                                   // written for this dialog
+          FontEntry* entry = nullptr;                     // knows the entry
+          std::string selection;
+          void userSelects(const std::string& font);
+          int links() const { return 1; }
+      };
+
+      struct FontEntry {                                  // written for this dialog
+          FontList* list = nullptr;                       // knows the list
+          Button* ok = nullptr;                           // knows both buttons
+          Button* bold = nullptr;
+          std::string text;
+          void setText(const std::string& t) {
+              text = t;
+              ok->enabled = bold->enabled = !text.empty();
+          }
+          void userTypes(const std::string& t) {
+              setText(t);
+              list->selection = (!t.empty() && std::string("Times").starts_with(t)) ? "Times" : "";
+          }
+          int links() const { return 3; }
+      };
+
+      void FontList::userSelects(const std::string& font) {
+          selection = font;
+          entry->setText(font);
+      }
+      }  // namespace before` },
+    after: { title: "Widgets know one director", code: `
+      // AFTER: widgets know only their director; the director knows them all and holds the rules.
+      namespace after {
+      class Director;
+
+      struct Widget {
+          Director* director = nullptr;                   // the only link a widget has
+          int links() const { return 0; }                 // links to other widgets
+      };
+
+      struct ListBox : Widget {                           // a stock widget: reusable in any dialog
+          std::string selection;
+          void userSelects(const std::string& font);
+      };
+
+      struct EntryField : Widget {                        // a stock widget: reusable in any dialog
+          std::string text;
+          void userTypes(const std::string& t);
+      };
+
+      class Director {
+      public:
+          Director() { list.director = this; entry.director = this; }
+          void listChanged() {
+              entry.text = list.selection;
+              updateButtons();
+          }
+          void entryChanged() {
+              list.selection = (!entry.text.empty() && std::string("Times").starts_with(entry.text)) ? "Times" : "";
+              updateButtons();
+          }
+          ListBox list;
+          EntryField entry;
+          Button ok{"ok"}, bold{"bold"};
+
+      private:
+          void updateButtons() { ok.enabled = bold.enabled = !entry.text.empty(); }
+      };
+
+      void ListBox::userSelects(const std::string& font) { selection = font; director->listChanged(); }
+      void EntryField::userTypes(const std::string& t) { text = t; director->entryChanged(); }
+      }  // namespace after` },
+    moved: [
+      { from: 7, to: 6, label: "A widget's links become one link", text: "<code>FontList</code> knew the entry; <code>FontEntry</code> knew the list and both buttons. A <code>Widget</code> now has a single pointer: its director.", kind: "message" },
+      { from: [14, 16], to: [31, 33], label: "The director knows them all", text: "The pointers that sat in <code>FontEntry</code> turn into members of <code>Director</code>: the list, the entry, the buttons.", kind: "concrete" },
+      { from: 20, to: 36, label: "Rule: text enables the buttons", text: "It was hidden in <code>FontEntry::setText</code>. Now it has a name, <code>updateButtons()</code>, in the director.", kind: "state" },
+      { from: 24, to: 28, label: "Rule: typing selects a match", text: "The entry field no longer reaches into the list. The director does it in <code>entryChanged()</code>.", kind: "instance" },
+      { from: [29, 32], to: [23, 26], label: "Rule: a selection fills the field", text: "<code>FontList::userSelects</code> called the entry directly. Now <code>listChanged()</code> copies the selection over.", kind: "abstract" },
+      { from: null, to: [39, 40], label: "The widgets only report", text: "Store the new value, tell the director. <code>ListBox</code> and <code>EntryField</code> contain nothing about fonts: they are stock widgets.", kind: "client" },
+    ],
+    note: "The same behavior before and after: select \"Times\" → entry \"Times\" · ok on · bold on; type \"\" → list selects nothing · ok off · bold off. References between widgets: 4 → 0. Widget classes written for this dialog: 2 → 0 (the rules: 1 director).",
+  });
+
+  /* ── ④ Related patterns ── */
+  GofLab.compare($("related-compare"), {
+    id: "related-compare", title: "Mediator · Façade · Observer",
+    cards: [
+      { title: "Mediator", sub: "this lesson: both ways, rules in the middle", tone: "concrete", icon: "gear", picked: "This lesson",
+        mini: mini([{ id: "a", label: "Colleague", tone: "instance", x: 0, y: 0 }, { id: "m", label: "Mediator", tone: "concrete", x: 1, y: 0 }, { id: "b", label: "Colleague", tone: "instance", x: 1, y: 1 }], [{ from: "a", to: "m" }, { from: "m", to: "b" }]),
+        rows: [
+          { label: "Purpose", items: ["Hold the rules by which a group of objects cooperates"] },
+          { label: "Direction", items: ["<b>Both ways:</b> colleagues call the mediator, the mediator calls colleagues"] },
+          { label: "Where the rules are", items: ["In the <b>mediator</b>"] },
+          { label: "Use when", items: ["Objects must react to each other in complex ways"] },
+          { label: "Watch out", items: ["A god object", "Re-entrancy"] },
+        ], link: { href: "#structure", label: "Structure" } },
+      { title: "Façade", sub: "04-05: one way, a simpler front door", tone: "abstract", icon: "window",
+        mini: mini([{ id: "c", label: "Client", tone: "client", x: 0, y: 0 }, { id: "f", label: "Façade", tone: "abstract", x: 1, y: 0 }, { id: "s", label: "Subsystem", tone: "concrete", x: 1, y: 1 }], [{ from: "c", to: "f" }, { from: "f", to: "s" }]),
+        rows: [
+          { label: "Purpose", items: ["Give a subsystem a simpler front door"] },
+          { label: "Direction", items: ["<b>One way:</b> the façade calls the subsystem classes, never the reverse"] },
+          { label: "Where the rules are", items: ["Nowhere new: it adds no cooperation"] },
+          { label: "Use when", items: ["Clients need a few common operations"] },
+          { label: "Watch out", items: ["The subsystem classes don't know the façade"] },
+        ], link: { href: "../04-structural/04-05-facade.html", label: "04-05 Façade" } },
+      { title: "Observer", sub: "05-07: one-to-many notifications", tone: "message", icon: "bell",
+        mini: mini([{ id: "s", label: "Subject", tone: "concrete", x: 0.5, y: 0 }, { id: "o1", label: "Observer", tone: "instance", x: 0, y: 1 }, { id: "o2", label: "Observer", tone: "instance", x: 1, y: 1 }], [{ from: "s", to: "o1" }, { from: "s", to: "o2" }]),
+        rows: [
+          { label: "Purpose", items: ["Notify dependents when one object changes"] },
+          { label: "Direction", items: ["<b>One-to-many:</b> the subject broadcasts"] },
+          { label: "Where the rules are", items: ["In each observer"] },
+          { label: "Use when", items: ["One-to-many updates without rules between the receivers"] },
+          { label: "Watch out", items: ["The order of notifications", "Lapsed listeners"] },
+        ], link: { href: "05-07-observer.html", label: "05-07 Observer" } },
+    ],
+  });
+
+  /* ── one picture ── */
+  GofLab.onePicture($("one-picture-figure"), "05-05");
+
+  /* ── ③ the quiz ── */
+  /* In the data the right option is written first. PLACES[k] = where question k shows it (0 = A, 1 = B, 2 = C). */
+  const PLACES = [1, 0, 2, 1, 2, 0, 2, 1, 0, 1];
+  const placed = (questions) => { let k = 0; return questions.map((q) => { if (!q.options) return q; const [right, ...rest] = q.options; const at = PLACES[k++ % PLACES.length]; rest.splice(at, 0, right); return { ...q, options: rest }; }); };
+  GofLab.quiz($("mediator-quiz"), placed([
+    { tag: "what", prompt: "In the font dialog, what does the list box know?", options: [
+      { text: "Only its director.", correct: true, explain: "It reports \"I changed\" and passes itself; the director decides that the entry field must follow." },
+      { text: "The entry field it must fill.", explain: "That is the tangle the pattern removes: then ListBox only works in this dialog." },
+      { text: "Every widget in the dialog.", explain: "The worst case of distributed behavior, the problem in the Motivation." }] },
+    { tag: "what", prompt: "Which participant holds the rule \"text in the entry field enables the OK button\"?", options: [
+      { text: "The ConcreteMediator, <code>FontDialogDirector</code>.", correct: true, explain: "All cooperative behavior lives there. The widgets stay stock widgets." },
+      { text: "The entry field.", explain: "It would then need a pointer to the button." },
+      { text: "The abstract <code>DialogDirector</code>.", explain: "It defines the interface; the rules of one dialog are in its subclass." }] },
+    { tag: "why", prompt: "Why does a mediator reduce subclassing?", options: [
+      { text: "Changing how objects cooperate means subclassing the mediator only; the colleague classes are reused as they are.", correct: true, explain: "Consequence 1. Without it, every dialog would need its own subclass of each widget." },
+      { text: "Because colleagues cannot have subclasses.", explain: "They can; they just don't need dialog-specific ones." },
+      { text: "Because the mediator uses templates.", explain: "No templates involved." }] },
+    { tag: "why", prompt: "What is consequence 5, \"it centralizes control\", warning about?", options: [
+      { text: "The mediator can grow more complex than any colleague and become a hard-to-maintain monolith.", correct: true, explain: "Complexity of interaction is traded for complexity in one class: today's god object." },
+      { text: "Colleagues can no longer run on different threads.", explain: "The book says nothing about threads here." },
+      { text: "The mediator must be a Singleton.", explain: "Each dialog has its own director." }] },
+    { tag: "where", prompt: "Which is closest to the book's Mediator?", options: [
+      { text: "A form view model that decides when the submit button is enabled from three fields.", correct: true, explain: "The fields know nothing of each other; the rules live in one object (the form-viewmodel example)." },
+      { text: "A façade class that wraps a compiler subsystem.", explain: "One-way, no cooperative rules: Façade." },
+      { text: "A <code>Comparator</code> passed to a sort.", explain: "An interchangeable algorithm: Strategy." }] },
+    { tag: "where", prompt: "A message broker routes events between services but holds no rules. In the book's terms it is…", options: [
+      { text: "closer to Observer: decoupled publishing, but no cooperative behavior in the middle.", correct: true, explain: "A mediator adds rules; an orchestrator that decides \"after payment, reserve stock\" would be one." },
+      { text: "exactly a Mediator.", explain: "It shares \"no references between colleagues\", but not the rules." },
+      { text: "a Façade.", explain: "A façade is a simpler interface to a subsystem, called by clients." }] },
+    { tag: "how", prompt: "In <code>WidgetChanged(Widget* w)</code>, how does the director know which widget changed?", options: [
+      { text: "The widget passed itself; the director compares the pointer with its members (<code>w == _fontList</code>).", correct: true, explain: "The \"specialized notification interface\" of issue 2, as in Smalltalk/V." },
+      { text: "It asks every widget whether it changed.", explain: "Polling is not needed: the sender identifies itself." },
+      { text: "It reads a global \"last widget\" variable.", explain: "No globals: the argument carries the sender." }] },
+    { tag: "how", prompt: "The director sets the entry field's text. Why must that <b>not</b> make the field report a change again?", options: [
+      { text: "The report would run the director's rules again from inside its own update: an echo, possibly an endless loop.", correct: true, explain: "Report user actions or real changes only (the lab's \"no echo\" test)." },
+      { text: "Because entry fields cannot hold text set by code.", explain: "They can; the question is whether that should notify." },
+      { text: "It must report; the director needs to know its own changes.", explain: "It already knows: it made them." }] },
+    { tag: "notfor", prompt: "Two objects: a temperature sensor and a display that shows its value. Mediator?", options: [
+      { text: "No: one simple one-way dependency; a direct call or an Observer subscription is enough.", correct: true, explain: "A hub for two objects adds a class and an indirection for one rule." },
+      { text: "Yes: every dependency needs a mediator.", explain: "Over-use." },
+      { text: "Yes, because the display might change one day.", explain: "Then an interface for the display is enough." }] },
+    { tag: "notfor", prompt: "The book contrasts Mediator with Façade. Which describes Façade?", options: [
+      { text: "One-way: the façade calls the subsystem, the subsystem never calls the façade, and it adds no new cooperation.", correct: true, explain: "Mediator's protocol is multidirectional and it adds cooperative behavior." },
+      { text: "Both ways, with rules between the parts.", explain: "That is Mediator." },
+      { text: "One-to-many notifications.", explain: "That is Observer." }] },
+    { tag: "scenario", prompt: "A checkout screen: changing the country updates the shipping options; the shipping option changes the price; a coupon field can make shipping free; the pay button is enabled when everything is valid. Today each component calls the others. Design it.",
+      hint: "Colleagues, one hub, and what each colleague reports.",
+      reveal: "<p>Make each component a colleague that reports only its own user changes (<code>countryChanged</code>, <code>shippingPicked</code>, <code>couponEntered</code>) to a <b>CheckoutMediator</b> (or view model). The mediator holds the rules: recompute shipping options for the country, recompute the price from option and coupon, enable pay when all are valid.</p><p>Components lose their references to each other and can be reused on other screens. Watch re-entrancy: when the mediator sets the shipping option for the new country, that set must not report as a user change. And keep the price calculation itself in a domain service: the mediator coordinates, it should not become the god object.</p>" },
+    { tag: "scenario", prompt: "Your <code>GameMode</code>-style mediator has grown to 2,000 lines: rules for scoring, respawning, doors, the scoreboard UI and voice lines. What do you do?",
+      hint: "Consequence 5 and the over-use list.",
+      reveal: "<p>Split by group of colleagues that really cooperate: a scoring mediator, a respawn/doors coordinator, a UI view model for the scoreboard, an announcer that listens to game events (Observer). Let them talk to each other through a few clear events, not through each other's internals.</p><p>Each piece is then a small mediator with a handful of rules you can test alone. The pattern's benefit (one place per set of rules) is back; the god object is gone.</p>" },
+  ]));
+</script>
+</body>
+</html>

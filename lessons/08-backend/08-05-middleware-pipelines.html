@@ -1,0 +1,1379 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>08-05 Middleware pipelines (Chain of Responsibility) · GoF Lab</title>
+  <link rel="stylesheet" href="../../assets/style.css">
+  <style>
+    /* page-local: the step badge in a section title, the memory hook, issue numbers, then/now cards */
+    h2 .step { display: inline-block; margin-right: 8px; padding: 1px 9px; border-radius: 99px; font: 700 12px var(--mono); letter-spacing: .06em;
+      text-transform: uppercase; vertical-align: 3px; color: var(--accent); border: 1px solid var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
+    .hook { margin: 18px 0; padding: 16px 20px; border: 1px solid var(--abstract); border-radius: var(--radius); text-align: center;
+      background: color-mix(in srgb, var(--abstract) 8%, var(--bg-raised)); }
+    .hook b { display: block; font-size: 1.25rem; line-height: 1.35; }
+    .hook span { color: var(--text-dim); font-size: 14.5px; }
+    .cd-roles ul { margin: 4px 0 2px; padding-left: 1.15em; }
+    .fields.plain td:first-child { font-family: var(--sans); font-size: 14px; font-weight: 600; }
+    .issue-n { display: inline-block; min-width: 1.7em; margin-right: 6px; padding: 0 6px; border-radius: 6px; text-align: center; font: 700 13px/1.6 var(--mono);
+      color: var(--on-color); background: var(--plumbing); vertical-align: 1px; }
+    .then-now { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); }
+    .then-now > .card { margin: 0; }
+    .card h4 .chip { margin-left: 6px; vertical-align: 1px; }
+    pre[data-sketch] { white-space: pre; overflow-x: auto; }
+  </style>
+  <link rel="manifest" href="../../manifest.webmanifest">
+  <meta name="theme-color" content="#0f1419">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="GoF Lab">
+  <link rel="icon" type="image/svg+xml" href="../../assets/pwa/icon.svg">
+  <link rel="apple-touch-icon" href="../../assets/pwa/apple-touch-icon.png">
+  <link rel="stylesheet" href="../../assets/pwa/pwa.css">
+  <script defer src="../../assets/pwa/pwa.js"></script>
+</head>
+<body>
+<nav class="topbar">
+  <a class="brand" href="../../index.html">GoF Lab</a>
+  <a href="../../index.html#roadmap">Course map</a>
+  <a href="../glossary.html">Glossary</a>
+  <a href="../../index.html#m08">08 Backend</a>
+  <a href="08-05-middleware-pipelines.html">08-05 Middleware pipelines</a>
+</nav>
+
+<main>
+  <span class="lesson-tag">Module 08 · Lesson 05 · ~50 min</span>
+  <h1>Middleware pipelines: Chain of Responsibility in every web server</h1>
+  <p class="lede">Every request to your service passes the same checks before it reaches a controller: log it, give it an id, check the token, parse the body, catch whatever blows up. Written into each endpoint, that code is copied a hundred times.
+    A <b>middleware pipeline</b> puts each concern into one small link. A link gets the request and <code>next</code>, the rest of the chain: it may answer by itself and stop, or call <code>next</code> and work on the request going in and on the response coming back. Express's <code>app.use</code>, Koa, Jakarta Servlet filters and Spring interceptors are all this pattern.</p>
+
+  <div class="grid lesson-head">
+    <div class="card"><h4>Goals</h4><ul>
+      <li>Draw a pipeline as nested layers (the "onion") and trace a request in and its response out</li>
+      <li>Write <code>compose</code>, which turns a list of middlewares and an endpoint into one handler</li>
+      <li>Write middlewares that short-circuit, change the request, change the response, and catch errors</li>
+      <li>Explain why the order of <code>app.use</code> calls matters, with an example that goes wrong</li>
+      <li>Compare a servlet <code>FilterChain</code>, a functional pipeline and nested decorators</li>
+    </ul></div>
+    <div class="card"><h4>Needs</h4><ul>
+      <li><a href="../05-behavioral/05-01-chain-of-responsibility.html">05-01</a> Chain of Responsibility (successors, the first middleware code)</li>
+      <li><a href="../04-structural/04-04-decorator.html">04-04</a> Decorator (wrapping with the same interface)</li>
+      <li><a href="08-01-dependency-injection.html">08-01</a> composition root (where the pipeline is assembled)</li>
+      <li><a href="08-04-null-object.html">08-04</a> Null Object (the terminal handler)</li>
+    </ul></div>
+    <div class="card"><h4>New words</h4><ul>
+      <li><a href="../glossary.html#middleware">middleware</a>: a function in a request pipeline that may answer or pass the request on to the rest</li>
+      <li><a href="../glossary.html#pipeline">pipeline</a>: the ordered list of middlewares plus the endpoint at its end</li>
+      <li><a href="../glossary.html#next-middleware"><code>next</code></a>: the handler a middleware receives that runs everything after it</li>
+      <li><a href="../glossary.html#short-circuit">short-circuit</a>: answering without calling <code>next</code>, so the rest never runs</li>
+      <li><a href="../glossary.html#cross-cutting-concern">cross-cutting concern</a>: a need shared by many endpoints (logging, auth, errors) that belongs to none of them</li>
+      <li><a href="../glossary.html#onion-model">onion model</a>: each middleware wraps the ones after it, so it runs before them and again after them</li>
+      <li><a href="../glossary.html#filter-chain">filter chain</a>: the servlet form: filter objects and a chain object that calls the next filter or the servlet</li>
+    </ul></div>
+  </div>
+
+  <div class="colorkey">
+    <span class="chip c-client">the client, the incoming request</span>
+    <span class="chip c-abstract">the handler / middleware interface</span>
+    <span class="chip c-concrete">a middleware, the endpoint</span>
+    <span class="chip c-message">the request going in, the response coming out</span>
+    <span class="chip c-instance">a request or response object</span>
+    <span class="chip c-plumbing">the framework: compose, the chain object</span>
+    <span class="chip c-state">headers, ids, the cache</span>
+    <span class="chip c-fail">what breaks (only in problem steps)</span>
+  </div>
+  <p class="muted small">Beyond the book, built on it: Chain of Responsibility is a GoF pattern (lesson 05-01, book pp. 251–262); middleware pipelines are its main use in today's servers, and the book's idea of passing a request along a chain until one link handles it is the core. This lesson retells the Jakarta Servlet, Express, Koa and Spring documentation in our own words, with our own examples.
+    Order: <b>① See it → ② Why → ③ Check it → ④ Do it</b>.</p>
+
+  <!-- ═══════════════════════════════ ① SEE IT -->
+  <h2 id="problem"><span class="step">① See it</span>The problem: the same checks inside every endpoint</h2>
+  <p>Without a pipeline, each endpoint starts with the same lines: log the request, check the token, wrap the body in <code>try</code> to turn a crash into a 500, log the response. Twenty endpoints, twenty copies.
+    One endpoint forgets the token check; another catches errors differently; adding a request id means editing all twenty. The concerns are real, but they belong to <b>every</b> endpoint and to <b>none</b> of them: they are <b>cross-cutting</b>.</p>
+  <div id="problem-picture"></div>
+  <div class="grid">
+    <div class="card comp c-fail"><h4>Copied concerns</h4><p>Logging, auth and error handling are written again in each endpoint, and drift apart.</p></div>
+    <div class="card comp c-fail"><h4>Security by memory</h4><p>Auth works only where someone remembered it. A new endpoint is open until someone notices.</p></div>
+    <div class="card comp c-fail"><h4>No single place to change</h4><p>A new concern (rate limits, request ids, CORS) touches every endpoint instead of one list.</p></div>
+  </div>
+
+  <h2 id="solution"><span class="step">① See it</span>The solution: a list of links, each wrapping the rest</h2>
+  <p>Write each concern once, as a <b>middleware</b>: a function <code>(request, next) → response</code>. Register them in an ordered list, with the endpoint (a router) at the end. <code>compose</code> builds one handler from the list, <b>from the back</b>: the last middleware's <code>next</code> is the endpoint, the one before gets "that middleware plus the endpoint" as its <code>next</code>, and so on.
+    The result is an onion: the first middleware wraps all the others, so its code before <code>next</code> runs first on the way in, and its code after <code>next</code> runs last on the way out.</p>
+  <div id="solution-picture"></div>
+  <div class="grid">
+    <div class="card comp c-concrete"><h4>1. One concern, one link</h4><p>Auth is one function. Every route behind it is protected because of where it sits, not because someone remembered.</p></div>
+    <div class="card comp c-message"><h4>2. In and out</h4><p>Code before <code>next</code> sees the request; code after sees the response (Express differs: <a href="#impl-1">issue 1</a>). A logger, a timer or a header writer uses both halves.</p></div>
+    <div class="card comp c-plumbing"><h4>3. Order is the design</h4><p>The list order is the nesting order. Put error handling outside what can fail, auth before what must be protected.</p></div>
+  </div>
+
+  <h2 id="analogy"><span class="step">① See it</span>Real-world analogy: airport security, in and back out</h2>
+  <p>On the way to your flight you pass check-in, then the security check, then passport control, then the gate. Each station either lets you continue or stops you right there: a missing boarding pass ends the trip at check-in, and passport control never sees you.
+    On the way back, you meet stations again in reverse: passport control, baggage claim, customs. The airport can add a station (a health check) without changing the plane.</p>
+  <div id="analogy-picture"></div>
+  <div class="table-scroll">
+    <table class="fields plain stack">
+      <tr><th>At the airport</th><th>In the code</th><th>Role</th></tr>
+      <tr><td>The traveler</td><td>the request (and later the response)</td><td><b class="s-instance">request / response</b></td></tr>
+      <tr><td>A station</td><td><code>logger</code>, <code>auth</code>, <code>errors</code></td><td><b class="s-concrete">middleware</b> (the book's ConcreteHandler)</td></tr>
+      <tr><td>"Go on to the next station"</td><td><code>next(request)</code></td><td><b class="s-message">the successor</b></td></tr>
+      <tr><td>The plane</td><td>the router / controller</td><td><b class="s-concrete">endpoint</b></td></tr>
+      <tr><td>The airport's floor plan</td><td><code>compose([...], router)</code>, <code>app.use</code> order</td><td><b class="s-plumbing">pipeline</b></td></tr>
+    </table>
+  </div>
+  <p class="muted small"><b>Where the analogy stops.</b> A traveler is one person moving along; in code, each middleware is a function call still waiting on the stack while the inner ones run, which is why it can act again on the way out.</p>
+
+  <h2 id="motivation"><span class="step">① See it</span>The run: four requests through one pipeline</h2>
+  <p>The pipeline is <code>[errors, logger, auth]</code> with a router at the end. With a token, the request goes all the way in and out. Without one, auth answers 401 and the router never runs. When the router throws, nothing between it and <code>errors</code> catches it, so the logger's "<code>&lt;-</code>" line never prints, and <code>errors</code> turns the exception into a 500. Last: the same middlewares in the wrong order let a request without a token reach the orders.</p>
+  <div id="run-scene"></div>
+<pre class="out" data-example="08-05/pipeline">GET /orders with a token:
+  logger: -&gt; GET /orders
+  auth: ok
+  router: 200
+  logger: &lt;- 200
+  response: 200 2 orders
+GET /orders without a token:
+  logger: -&gt; GET /orders
+  auth: no valid token, answers 401
+  logger: &lt;- 401
+  response: 401 unauthorized
+GET /crash with a token:
+  logger: -&gt; GET /crash
+  auth: ok
+  router: throws "database down"
+  errors: caught "database down", answers 500
+  response: 500 internal error
+the router placed before auth, GET /orders without a token:
+  logger: -&gt; GET /orders
+  router: 200
+  logger: &lt;- 200
+  response: 200 2 orders</pre>
+  <p class="muted small">In the third request the logger misses the response because the exception passed through it. A logger that must see every outcome uses <code>try</code>/<code>finally</code>, or sits outside <code>errors</code>. The code is in <a href="#sample-code">④ Sample code</a>.</p>
+
+  <h2 id="structure"><span class="step">① See it</span>The structure: handlers, middlewares, compose</h2>
+  <p>Our class diagram (drawn for this lesson), with the book's Chain of Responsibility roles in the callouts.</p>
+  <div id="structure-diagram"></div>
+
+  <h3 id="participants">Participants</h3>
+  <ol class="cd-roles" data-for="structure">
+    <li><b>Handler / Middleware</b> (the book's Handler) <code>Handler</code>, <code>Middleware</code>
+      <ul><li>one call signature for "answer this request"; a middleware's version also receives the rest of the chain.</li></ul></li>
+    <li><b>Middleware</b> (ConcreteHandler) <code>errors</code>, <code>logger</code>, <code>auth</code>
+      <ul><li>handles its own concern; answers itself (short-circuit) or calls <code>next</code>, before and after.</li></ul></li>
+    <li><b><code>next</code></b> (the successor)
+      <ul><li>in the book, a field each handler stores; here, a parameter: the composed rest of the chain, passed in on every call.</li></ul></li>
+    <li><b>Endpoint</b> <code>router</code>
+      <ul><li>the last handler; it always answers (a 404 for unknown paths), so no request falls off the end: a terminal handler, the chain's null object (<a href="08-04-null-object.html">08-04</a>).</li></ul></li>
+    <li><b>Client</b> the server loop
+      <ul><li>calls the composed handler once per request and knows nothing about its links.</li></ul></li>
+    <li><b>Pipeline</b> <code>compose</code>, <code>app.use</code>, the servlet container
+      <ul><li>links the chain from configuration; the book leaves linking to the handlers themselves (05-01's implementation issue on successor links).</li></ul></li>
+  </ol>
+
+  <h2 id="collaborations"><span class="step">① See it</span>Collaborations: in, out, and the turn-back</h2>
+  <p>Two requests from the run, as calls: the request with a token travels all the way in and out; the one without turns back at auth.</p>
+  <div id="pipeline-lanes"></div>
+
+  <div class="hook" id="hook">
+    <b>Each link: answer, or call <code>next</code> and wrap it.</b>
+    <span>The list order is the nesting order: errors outside what can fail, auth before what it protects.</span>
+  </div>
+
+  <!-- ═══════════════════════════════ ② WHY -->
+  <h2 id="intent"><span class="step">② Why</span>Intent, and when to use it</h2>
+  <div class="callout why">
+    <strong>Intent (our summary)</strong>
+    Put each cross-cutting step of request handling into its own small link, and run every request through an ordered chain of these links in which each one can answer by itself or pass the request on, and act again on the answer coming back, so that concerns can be added, removed or reordered without touching the endpoints or each other.
+  </div>
+  <p class="muted small">This is our statement for the modern form. The book's intent for Chain of Responsibility (lesson <a href="../05-behavioral/05-01-chain-of-responsibility.html#intent">05-01</a>) is about decoupling a sender from the object that finally handles its request; pipelines keep that, and add the second half: every link may also work on the way back.</p>
+  <div class="grid">
+    <div class="card"><h4>From the book to the server</h4><p>The book's handlers store a successor and forward requests they can't handle; usually one handler answers. Middleware differs in two ways: <b>most links pass the request on</b> (they add something, they don't "handle" it), and each link sees the <b>response</b> too, because <code>next</code> returns it (Koa: <code>ctx</code> holds it once <code>await next()</code> is done; Express is the exception, <a href="#impl-1">issue 1</a>). The chain became a wrapper stack.</p></div>
+    <div class="card"><h4>Why functions</h4><p>A middleware has one method, so a function is enough; "the successor" becomes a parameter instead of a stored field, so one middleware object can sit in many pipelines, and the framework links the chain from a list.</p></div>
+    <div class="card"><h4>Also known as</h4><p><b>Filters</b> and the <b>filter chain</b> (Jakarta Servlet), <b>interceptors</b> (Spring MVC, gRPC, Axios), <b>pipes and filters</b> (an older architecture style with a similar picture, where each step transforms a stream), <b>handlers</b> (ASP.NET Core calls its pipeline "middleware" too).</p></div>
+  </div>
+
+  <h3 id="applicability">Use it when</h3>
+  <div class="pair">
+    <div class="card"><h4>✅ Any of these is true</h4>
+      <ul>
+        <li>A concern applies to <b>many endpoints</b>: logging, tracing, request ids, auth, rate limits, CORS, compression, error mapping.</li>
+        <li>A step may need to <b>stop</b> the request (auth, rate limit, a cache hit) before expensive work.</li>
+        <li>A step must act <b>before and after</b> the rest (timing, transactions, adding headers).</li>
+        <li>Different deployments need <b>different stacks</b> (extra tracing in staging), assembled from configuration.</li>
+      </ul></div>
+    <div class="card"><h4 id="not-for">🚫 Not for</h4>
+      <ul>
+        <li><b>Business logic of one endpoint.</b> "An order needs a positive amount" belongs in the order code, not in a middleware every request pays for.</li>
+        <li><b>Passing data around in hidden fields.</b> A middleware that sets <code>req.user</code> and an endpoint that silently depends on it couples them; make it explicit (a typed context, a documented attribute).</li>
+        <li><b>Long chains nobody can read.</b> Thirty middlewares with order dependencies are a debugging trap; group them, document the order, test it.</li>
+        <li><b>Branching workflows.</b> A pipeline is linear; a process with decisions and parallel steps wants a workflow or state machine (05-08).</li>
+      </ul></div>
+  </div>
+
+  <h2 id="known-uses"><span class="step">② Why</span>Where it is used</h2>
+  <div class="book-vs"><b>The book; today</b> The book's known uses for Chain of Responsibility are GUI help and event handling (05-01). Today: Jakarta Servlet, Express, Koa and Spring pages checked 2026-12-14; the other cards say when they were not re-checked.</div>
+  <div class="then-now">
+    <div class="card"><h4>Jakarta Servlet filters <span class="chip c-concrete">Java</span></h4><p>A <code>Filter</code> has one required method, <code>doFilter(request, response, chain)</code>, plus <code>init</code> and <code>destroy</code> as default methods. Its documented steps: look at the request, optionally wrap request or response, then either call <code>chain.doFilter</code> to continue or skip it to block the request, and set headers afterwards. The docs list authentication, logging, compression and encryption as typical filters.</p></div>
+    <div class="card"><h4>Express <span class="chip c-concrete">Node.js</span></h4><p>A middleware gets <code>(req, res, next)</code> and may run code, change <code>req</code>/<code>res</code>, end the cycle, or call <code>next()</code>; if it does neither, the request hangs. <code>app.use</code> registers in order; error handlers take four parameters <code>(err, req, res, next)</code>. In Express 5, a rejected promise from a handler is passed to <code>next(err)</code> automatically.</p></div>
+    <div class="card"><h4>Koa <span class="chip c-concrete">Node.js</span></h4><p><code>async (ctx, next)</code>: <code>await next()</code> runs everything downstream and then resumes, so code after it runs on the way back: the onion in its purest form, and the shape of our JavaScript example.</p></div>
+    <div class="card"><h4>Spring <code>HandlerInterceptor</code> <span class="chip c-concrete">Java</span></h4><p><code>preHandle</code> (return <code>false</code> to stop the chain), <code>postHandle</code>, <code>afterCompletion</code> (runs on any outcome, if this interceptor's <code>preHandle</code> returned <code>true</code>). Its Javadoc contrasts it with filters: a filter can replace the request and response objects, an interceptor can't, and it advises against interceptors as a security layer. Spring Security itself is a servlet filter chain. <span class="muted small">(Spring Security not re-checked.)</span></p></div>
+    <div class="card"><h4>ASP.NET Core, gRPC, HTTP clients <span class="chip c-concrete">elsewhere</span></h4><p>ASP.NET Core builds its request pipeline from middleware with <code>app.Use</code>; gRPC has server and client interceptors; Axios and OkHttp have interceptors on the client side. <span class="muted small">(Not re-checked for this lesson.)</span></p></div>
+  </div>
+
+  <h2 id="consequences"><span class="step">② Why</span>What you get, and what it costs</h2>
+  <div class="grid">
+    <div class="card comp c-concrete"><h4>✅ One place per concern</h4><p>Auth is written once and protects every route behind it; adding request ids is one line in the list.</p></div>
+    <div class="card comp c-concrete"><h4>✅ Reorder and recombine</h4><p>Pipelines are lists: different stacks per route group or environment, built from the same parts.</p></div>
+    <div class="card comp c-concrete"><h4>✅ Testable links</h4><p>A middleware is a function: call it with a request and a fake <code>next</code> (the lab does exactly this).</p></div>
+    <div class="card comp c-fail"><h4>⚠️ Order bugs</h4><p>Auth after the router, a body parser after the code that reads the body, errors inside instead of outside: our last request reached the orders without a token.</p></div>
+    <div class="card comp c-fail"><h4>⚠️ Hidden flow</h4><p>Reading an endpoint no longer shows what happens to its requests; you need the pipeline's list, and the stack traces get deep.</p></div>
+    <div class="card comp c-fail"><h4>⚠️ Implicit contracts</h4><p>"Auth sets <code>req.user</code>, the controller reads it" is a dependency no compiler checks.</p></div>
+  </div>
+
+  <h3 id="overuse">🚫 Over-use and pitfalls</h3>
+  <ul>
+    <li><b>Forgetting <code>next</code></b> (Express): neither answering nor calling <code>next()</code> leaves the request hanging until the client times out.</li>
+    <li><b>Calling <code>next</code> twice</b>, or answering and then calling <code>next</code>: the endpoint runs twice, or a second response is written to a finished one.</li>
+    <li><b>Missing <code>await</code></b> in an async middleware's <code>try</code>: the error escapes the handler that was meant to catch it (the lab's break-it).</li>
+    <li><b>Everything as middleware.</b> Business rules for one route in a global middleware slow every request and hide the rule.</li>
+    <li><b>Interceptors as the security layer</b> (Spring's own warning): their path matching can differ from the controllers'; put security in the filter chain, as early as possible.</li>
+  </ul>
+
+  <!-- ═══════════════════════════════ ③ CHECK IT -->
+  <h2 id="check"><span class="step">③ Check it</span>Eleven questions</h2>
+  <p>Nine to choose, two to think through. No score. Every option explains itself after you choose.</p>
+  <div id="mw-quiz"></div>
+
+  <!-- ═══════════════════════════════ ④ DO IT -->
+  <h2 id="how-to-implement"><span class="step">④ Do it</span>How to implement it: 6 steps</h2>
+  <ol class="howto">
+    <li class="c-abstract"><b>Fix the two signatures</b>
+      <p>A handler: request → response. A middleware: (request, next) → response. In Node, both async.</p></li>
+    <li class="c-plumbing"><b>Write <code>compose</code></b>
+      <p>From the back: start with the endpoint; wrap it with the last middleware, then the one before (<a href="#impl-1">issue 1</a>).</p></li>
+    <li class="c-concrete"><b>One concern per middleware</b>
+      <p>Each answers itself (short-circuit), or changes the request, calls <code>next</code>, and maybe changes the response.</p></li>
+    <li class="c-fail"><b>Put error handling outside</b>
+      <p>The error middleware goes outside everything that can throw. Only links that must see every outcome (ids, an access log with <code>finally</code>) go further out (<a href="#impl-3">issue 3</a>).</p></li>
+    <li class="c-client"><b>Order the list on purpose</b>
+      <p>Ids and logging outermost, then errors, auth, rate limits, parsing, then routes. Write the order down; test it (<a href="#impl-2">issue 2</a>).</p></li>
+    <li class="c-state"><b>Make the hand-offs explicit</b>
+      <p>What one link adds for later ones (a user, an id) goes in a documented header, attribute or typed context.</p></li>
+  </ol>
+
+  <h2 id="implementation"><span class="step">④ Do it</span>Four design questions</h2>
+
+  <h3 id="impl-1"><span class="issue-n">1</span>Who links the chain: a stored successor, a chain object, or compose?</h3>
+  <p><b>Stored successor</b> (the book, 05-01): each handler holds the next one; the chain is built by constructing handlers in order. <b>A chain object</b> (servlets, Express): the links don't know each other; something remembers the position in the list. A servlet <code>FilterChain</code> calls the next filter or, at the end, the servlet. Express's router keeps its links in an array and an index for each request; every <code>next()</code> moves on to the next link that matches the path. <b>Compose</b> (Koa, our examples): one function made from the list. Ours links the list once into nested closures. Koa's checks the list once, then walks it by index on each request and creates each <code>next</code> on the way.</p>
+  <p><b>Express's <code>next()</code> does not hand back the response.</b> Handlers write to <code>res</code>, maybe later, after an <code>await</code>. Code after <code>next()</code> runs, but the answer may not exist yet, so the Express logger in <a href="#frameworks">the sketch</a> waits for the <code>finish</code> event of <code>res</code>.</p>
+  <p>All three give the same order of calls; our <code>chain-vs-decorator</code> example shows a filter chain and nested decorators producing identical traces.</p>
+
+  <h3 id="impl-2"><span class="issue-n">2</span>Order is part of the design</h3>
+  <p>Because the list is the nesting, each position has a meaning: what runs <b>before</b> auth runs for everyone, including attackers; what runs <b>after</b> the router never runs for matched routes; what sits <b>outside</b> <code>errors</code> doesn't get its exceptions mapped. In our run, putting the router before auth answered "2 orders" to a request without a token. Express's docs make the same point about body parsers: the first one registered reads the body. Treat the order as configuration that deserves a test (the lab's last test).</p>
+
+  <h3 id="impl-3"><span class="issue-n">3</span>Errors, and async errors</h3>
+  <p>An exception thrown in the router travels <b>outward</b> through every link that called <code>next</code>, skipping their "after" code, until a link catches it. So the error middleware goes outermost (or nearly). In async JavaScript, the "exception" is a rejected promise: a <code>try</code> only catches it if you <code>await</code> inside the <code>try</code>. Express 5 forwards rejected promises returned by handlers to <code>next(err)</code> for you; a promise you start but don't return is invisible to it. Map known errors to statuses (a 404 for "no such order") and everything else to a 500 without leaking internals.</p>
+
+  <h3 id="impl-4"><span class="issue-n">4</span>Short-circuits and state</h3>
+  <p>A middleware that answers without <code>next</code> (auth, a rate limiter, a cache hit) saves the work behind it, so put such links as early as their own needs allow. State that lives across requests (a counter, a cache, a token bucket) belongs to the middleware instance: a closure variable in the factory that creates it (the lab's <code>requestIds()</code> and <code>cacheGets()</code>), never a global, and it must be safe for concurrent requests on a multi-threaded server.</p>
+
+  <h2 id="sample-code"><span class="step">④ Do it</span>Sample code</h2>
+  <h3 id="code-pipeline">A pipeline with compose</h3>
+  <p>The program behind <a href="#motivation">the run</a>. It extends lesson <a href="../05-behavioral/05-01-chain-of-responsibility.html#middleware-code">05-01's middleware code</a> with an error-mapping link and the wrong-order pipeline. The JavaScript version is async, as in Node servers: each link <code>await</code>s <code>next</code>.</p>
+<div class="code-tabs" data-example="08-05/pipeline">
+<pre data-lang="cpp">// Middleware pipeline: a chain of responsibility where each link is a function (request, next) -&gt; response.
+// A link may answer itself (and stop the chain), or call next and work on the way in AND on the way back out.
+#include &lt;functional&gt;
+#include &lt;iostream&gt;
+#include &lt;map&gt;
+#include &lt;stdexcept&gt;
+#include &lt;string&gt;
+#include &lt;vector&gt;
+
+struct Request {
+    std::string method;
+    std::string path;
+    std::map&lt;std::string, std::string&gt; headers;
+};
+struct Response {
+    int status;
+    std::string body;
+};
+
+using Handler = std::function&lt;Response(const Request&amp;)&gt;;
+using Middleware = std::function&lt;Response(const Request&amp;, const Handler&amp;)&gt;;
+
+// Builds the chain from the back: each link's `next` is everything after it; the endpoint is the end.
+Handler compose(const std::vector&lt;Middleware&gt;&amp; middlewares, Handler endpoint) {
+    Handler chain = std::move(endpoint);
+    for (auto link = middlewares.rbegin(); link != middlewares.rend(); ++link) {
+        chain = [middleware = *link, rest = chain](const Request&amp; request) { return middleware(request, rest); };
+    }
+    return chain;
+}
+
+Response errors(const Request&amp; request, const Handler&amp; next) {   // outermost: turns an exception into a 500
+    try {
+        return next(request);
+    } catch (const std::runtime_error&amp; failure) {
+        std::cout &lt;&lt; "  errors: caught \"" &lt;&lt; failure.what() &lt;&lt; "\", answers 500\n";
+        return {500, "internal error"};
+    }
+}
+
+Response logger(const Request&amp; request, const Handler&amp; next) {   // works before AND after the rest
+    std::cout &lt;&lt; "  logger: -&gt; " &lt;&lt; request.method &lt;&lt; ' ' &lt;&lt; request.path &lt;&lt; '\n';
+    Response response = next(request);
+    std::cout &lt;&lt; "  logger: &lt;- " &lt;&lt; response.status &lt;&lt; '\n';
+    return response;
+}
+
+Response auth(const Request&amp; request, const Handler&amp; next) {     // may answer itself and never call next
+    const auto token = request.headers.find("token");
+    if (token == request.headers.end() || token-&gt;second != "secret") {
+        std::cout &lt;&lt; "  auth: no valid token, answers 401\n";
+        return {401, "unauthorized"};
+    }
+    std::cout &lt;&lt; "  auth: ok\n";
+    return next(request);
+}
+
+Response router(const Request&amp; request) {                        // the endpoint: the end of the chain
+    if (request.path == "/orders") {
+        std::cout &lt;&lt; "  router: 200\n";
+        return {200, "2 orders"};
+    }
+    if (request.path == "/crash") {
+        std::cout &lt;&lt; "  router: throws \"database down\"\n";
+        throw std::runtime_error("database down");
+    }
+    std::cout &lt;&lt; "  router: no route, 404\n";
+    return {404, "not found"};
+}
+
+void send(const Handler&amp; app, const std::string&amp; title, const Request&amp; request) {
+    std::cout &lt;&lt; title &lt;&lt; '\n';
+    const Response response = app(request);
+    std::cout &lt;&lt; "  response: " &lt;&lt; response.status &lt;&lt; ' ' &lt;&lt; response.body &lt;&lt; '\n';
+}
+
+int main() {
+    const std::map&lt;std::string, std::string&gt; withToken{{"token", "secret"}};
+    const Handler app = compose({errors, logger, auth}, router);
+    send(app, "GET /orders with a token:", {"GET", "/orders", withToken});
+    send(app, "GET /orders without a token:", {"GET", "/orders", {}});
+    send(app, "GET /crash with a token:", {"GET", "/crash", withToken});
+
+    const Handler wrongOrder = compose({logger, [](const Request&amp; request, const Handler&amp;) { return router(request); }, auth}, router);
+    send(wrongOrder, "the router placed before auth, GET /orders without a token:", {"GET", "/orders", {}});
+}</pre>
+<pre data-lang="java">// Middleware pipeline: a chain of responsibility where each link is a function (request, next) -&gt; response.
+// A link may answer itself (and stop the chain), or call next and work on the way in AND on the way back out.
+import java.util.List;
+import java.util.Map;
+
+public final class Main {
+    record Request(String method, String path, Map&lt;String, String&gt; headers) {}
+    record Response(int status, String body) {}
+
+    @FunctionalInterface interface Handler { Response handle(Request request); }
+    @FunctionalInterface interface Middleware { Response handle(Request request, Handler next); }
+
+    // Builds the chain from the back: each link's `next` is everything after it; the endpoint is the end.
+    static Handler compose(List&lt;Middleware&gt; middlewares, Handler endpoint) {
+        Handler chain = endpoint;
+        for (int i = middlewares.size() - 1; i &gt;= 0; i--) {
+            Middleware link = middlewares.get(i);
+            Handler rest = chain;
+            chain = request -&gt; link.handle(request, rest);
+        }
+        return chain;
+    }
+
+    static Response errors(Request request, Handler next) {        // outermost: turns an exception into a 500
+        try {
+            return next.handle(request);
+        } catch (IllegalStateException failure) {
+            System.out.println("  errors: caught \"" + failure.getMessage() + "\", answers 500");
+            return new Response(500, "internal error");
+        }
+    }
+
+    static Response logger(Request request, Handler next) {        // works before AND after the rest
+        System.out.println("  logger: -&gt; " + request.method() + " " + request.path());
+        Response response = next.handle(request);
+        System.out.println("  logger: &lt;- " + response.status());
+        return response;
+    }
+
+    static Response auth(Request request, Handler next) {          // may answer itself and never call next
+        if (!"secret".equals(request.headers().get("token"))) {
+            System.out.println("  auth: no valid token, answers 401");
+            return new Response(401, "unauthorized");
+        }
+        System.out.println("  auth: ok");
+        return next.handle(request);
+    }
+
+    static Response router(Request request) {                      // the endpoint: the end of the chain
+        switch (request.path()) {
+            case "/orders" -&gt; {
+                System.out.println("  router: 200");
+                return new Response(200, "2 orders");
+            }
+            case "/crash" -&gt; {
+                System.out.println("  router: throws \"database down\"");
+                throw new IllegalStateException("database down");
+            }
+            default -&gt; {
+                System.out.println("  router: no route, 404");
+                return new Response(404, "not found");
+            }
+        }
+    }
+
+    static void send(Handler app, String title, Request request) {
+        System.out.println(title);
+        Response response = app.handle(request);
+        System.out.println("  response: " + response.status() + " " + response.body());
+    }
+
+    public static void main(String[] args) {
+        Map&lt;String, String&gt; withToken = Map.of("token", "secret");
+        Handler app = compose(List.of(Main::errors, Main::logger, Main::auth), Main::router);
+        send(app, "GET /orders with a token:", new Request("GET", "/orders", withToken));
+        send(app, "GET /orders without a token:", new Request("GET", "/orders", Map.of()));
+        send(app, "GET /crash with a token:", new Request("GET", "/crash", withToken));
+
+        Handler wrongOrder = compose(List.of(Main::logger, (request, next) -&gt; router(request), Main::auth), Main::router);
+        send(wrongOrder, "the router placed before auth, GET /orders without a token:", new Request("GET", "/orders", Map.of()));
+    }
+}</pre>
+<pre data-lang="js">// Middleware pipeline: a chain of responsibility where each link is a function (request, next) -&gt; response.
+// A link may answer itself (and stop the chain), or call next and work on the way in AND on the way back out.
+// Node servers are asynchronous, so here every link is an async function and `await next(request)` runs the rest.
+
+// Builds the chain from the back: each link's `next` is everything after it; the endpoint is the end.
+function compose(middlewares, endpoint) {
+  return middlewares.reduceRight((rest, link) =&gt; (request) =&gt; link(request, rest), endpoint);
+}
+
+async function errors(request, next) {               // outermost: turns an exception into a 500
+  try {
+    return await next(request);                      // await: a rejected promise is caught here too
+  } catch (failure) {
+    console.log(`  errors: caught "${failure.message}", answers 500`);
+    return { status: 500, body: "internal error" };
+  }
+}
+
+async function logger(request, next) {               // works before AND after the rest
+  console.log(`  logger: -&gt; ${request.method} ${request.path}`);
+  const response = await next(request);
+  console.log(`  logger: &lt;- ${response.status}`);
+  return response;
+}
+
+async function auth(request, next) {                 // may answer itself and never call next
+  if (request.headers.token !== "secret") {
+    console.log("  auth: no valid token, answers 401");
+    return { status: 401, body: "unauthorized" };
+  }
+  console.log("  auth: ok");
+  return next(request);
+}
+
+async function router(request) {                     // the endpoint: the end of the chain
+  switch (request.path) {
+    case "/orders":
+      console.log("  router: 200");
+      return { status: 200, body: "2 orders" };
+    case "/crash":
+      console.log('  router: throws "database down"');
+      throw new Error("database down");
+    default:
+      console.log("  router: no route, 404");
+      return { status: 404, body: "not found" };
+  }
+}
+
+async function send(app, title, request) {
+  console.log(title);
+  const response = await app(request);
+  console.log(`  response: ${response.status} ${response.body}`);
+}
+
+const withToken = { token: "secret" };
+const app = compose([errors, logger, auth], router);
+await send(app, "GET /orders with a token:", { method: "GET", path: "/orders", headers: withToken });
+await send(app, "GET /orders without a token:", { method: "GET", path: "/orders", headers: {} });
+await send(app, "GET /crash with a token:", { method: "GET", path: "/crash", headers: withToken });
+
+const wrongOrder = compose([logger, (request) =&gt; router(request), auth], router);
+await send(wrongOrder, "the router placed before auth, GET /orders without a token:", { method: "GET", path: "/orders", headers: {} });</pre>
+</div>
+<pre class="out" data-example="08-05/pipeline">GET /orders with a token:
+  logger: -&gt; GET /orders
+  auth: ok
+  router: 200
+  logger: &lt;- 200
+  response: 200 2 orders
+GET /orders without a token:
+  logger: -&gt; GET /orders
+  auth: no valid token, answers 401
+  logger: &lt;- 401
+  response: 401 unauthorized
+GET /crash with a token:
+  logger: -&gt; GET /crash
+  auth: ok
+  router: throws "database down"
+  errors: caught "database down", answers 500
+  response: 500 internal error
+the router placed before auth, GET /orders without a token:
+  logger: -&gt; GET /orders
+  router: 200
+  logger: &lt;- 200
+  response: 200 2 orders</pre>
+
+  <h3 id="code-chain-vs-decorator">Filter chain vs decorators</h3>
+  <p>The same two steps (a request id and a token check) in front of the same endpoint, built two ways: servlet style, with filters and a chain object that keeps the position (a new chain per request); and as nested decorators (04-04), where each step owns the next handler. The traces are identical.</p>
+<div class="code-tabs" data-example="08-05/chain-vs-decorator">
+<pre data-lang="cpp">// The same two steps (stamp a request id, check a token) in front of the same endpoint, built two ways:
+// (a) servlet style: Filter objects and a FilterChain object that remembers how far the request has come;
+// (b) Decorator: each step wraps the next handler, so the nesting itself is the chain.
+#include &lt;functional&gt;
+#include &lt;iostream&gt;
+#include &lt;memory&gt;
+#include &lt;string&gt;
+#include &lt;vector&gt;
+
+struct Request {
+    std::string token;
+    int requestId = 0;                               // set by a step, read by later ones (like a servlet attribute)
+};
+struct Response {
+    int status = 0;
+    std::string body;
+};
+
+using Trace = std::vector&lt;std::string&gt;;
+
+// (a) Servlet style: filters get the chain and decide whether to continue.
+class FilterChain;
+class Filter {
+public:
+    virtual ~Filter() = default;
+    virtual void doFilter(Request&amp; request, Response&amp; response, FilterChain&amp; chain) = 0;
+};
+using Endpoint = std::function&lt;void(Request&amp;, Response&amp;)&gt;;
+
+class FilterChain {
+public:
+    FilterChain(const std::vector&lt;Filter*&gt;&amp; filters, Endpoint endpoint) : filters_(filters), endpoint_(std::move(endpoint)) {}
+    void doFilter(Request&amp; request, Response&amp; response) {
+        if (position_ &lt; filters_.size()) filters_[position_++]-&gt;doFilter(request, response, *this);
+        else endpoint_(request, response);
+    }
+private:
+    const std::vector&lt;Filter*&gt;&amp; filters_;
+    Endpoint endpoint_;
+    std::size_t position_ = 0;                       // which filter runs next (one chain object per request)
+};
+
+class RequestIdFilter : public Filter {
+public:
+    explicit RequestIdFilter(Trace&amp; trace) : trace_(trace) {}
+    void doFilter(Request&amp; request, Response&amp; response, FilterChain&amp; chain) override {
+        request.requestId = nextId_++;
+        trace_.push_back("id: request " + std::to_string(request.requestId) + " in");
+        chain.doFilter(request, response);
+        trace_.push_back("id: request " + std::to_string(request.requestId) + " out, status " + std::to_string(response.status));
+    }
+private:
+    Trace&amp; trace_;
+    int nextId_ = 1;
+};
+
+class AuthFilter : public Filter {
+public:
+    explicit AuthFilter(Trace&amp; trace) : trace_(trace) {}
+    void doFilter(Request&amp; request, Response&amp; response, FilterChain&amp; chain) override {
+        if (request.token != "secret") {
+            trace_.push_back("auth: 401, the chain stops");
+            response.status = 401;
+            return;
+        }
+        trace_.push_back("auth: ok");
+        chain.doFilter(request, response);
+    }
+private:
+    Trace&amp; trace_;
+};
+
+// (b) Decorator: every step IS a handler and owns the next one.
+class Handler {
+public:
+    virtual ~Handler() = default;
+    virtual void handle(Request&amp; request, Response&amp; response) = 0;
+};
+
+class RequestIdDecorator : public Handler {
+public:
+    RequestIdDecorator(std::unique_ptr&lt;Handler&gt; inner, Trace&amp; trace) : inner_(std::move(inner)), trace_(trace) {}
+    void handle(Request&amp; request, Response&amp; response) override {
+        request.requestId = nextId_++;
+        trace_.push_back("id: request " + std::to_string(request.requestId) + " in");
+        inner_-&gt;handle(request, response);
+        trace_.push_back("id: request " + std::to_string(request.requestId) + " out, status " + std::to_string(response.status));
+    }
+private:
+    std::unique_ptr&lt;Handler&gt; inner_;
+    Trace&amp; trace_;
+    int nextId_ = 1;
+};
+
+class AuthDecorator : public Handler {
+public:
+    AuthDecorator(std::unique_ptr&lt;Handler&gt; inner, Trace&amp; trace) : inner_(std::move(inner)), trace_(trace) {}
+    void handle(Request&amp; request, Response&amp; response) override {
+        if (request.token != "secret") {
+            trace_.push_back("auth: 401, the chain stops");
+            response.status = 401;
+            return;
+        }
+        trace_.push_back("auth: ok");
+        inner_-&gt;handle(request, response);
+    }
+private:
+    std::unique_ptr&lt;Handler&gt; inner_;
+    Trace&amp; trace_;
+};
+
+void orders(const Request&amp; request, Response&amp; response, Trace&amp; trace) {
+    trace.push_back("orders: 200 for request " + std::to_string(request.requestId));
+    response.status = 200;
+    response.body = "2 orders";
+}
+
+class OrdersEndpoint : public Handler {
+public:
+    explicit OrdersEndpoint(Trace&amp; trace) : trace_(trace) {}
+    void handle(Request&amp; request, Response&amp; response) override { orders(request, response, trace_); }
+private:
+    Trace&amp; trace_;
+};
+
+int main() {
+    Trace chainTrace;
+    RequestIdFilter requestIds(chainTrace);
+    AuthFilter auth(chainTrace);
+    const std::vector&lt;Filter*&gt; filters{&amp;requestIds, &amp;auth};
+    const Endpoint chainEndpoint = [&amp;chainTrace](Request&amp; request, Response&amp; response) { orders(request, response, chainTrace); };
+
+    Trace decoratorTrace;
+    RequestIdDecorator decorated(std::make_unique&lt;AuthDecorator&gt;(std::make_unique&lt;OrdersEndpoint&gt;(decoratorTrace), decoratorTrace), decoratorTrace);
+
+    for (const std::string token : {"secret", "wrong"}) {
+        const std::string title = token == "secret" ? "with a token" : "without a valid token";
+        chainTrace.clear();
+        Request chainRequest{token};
+        Response chainResponse;
+        FilterChain(filters, chainEndpoint).doFilter(chainRequest, chainResponse);   // a new chain object per request
+        std::cout &lt;&lt; "filter chain (servlet style), " &lt;&lt; title &lt;&lt; ":\n";
+        for (const std::string&amp; line : chainTrace) std::cout &lt;&lt; "  " &lt;&lt; line &lt;&lt; '\n';
+
+        decoratorTrace.clear();
+        Request decoratedRequest{token};
+        Response decoratedResponse;
+        decorated.handle(decoratedRequest, decoratedResponse);                       // one nested object for all requests
+        std::cout &lt;&lt; "decorators, " &lt;&lt; title &lt;&lt; ":\n";
+        for (const std::string&amp; line : decoratorTrace) std::cout &lt;&lt; "  " &lt;&lt; line &lt;&lt; '\n';
+        std::cout &lt;&lt; std::boolalpha &lt;&lt; "same trace both ways? " &lt;&lt; (chainTrace == decoratorTrace) &lt;&lt; '\n';
+    }
+}</pre>
+<pre data-lang="java">// The same two steps (stamp a request id, check a token) in front of the same endpoint, built two ways:
+// (a) servlet style: Filter objects and a FilterChain object that remembers how far the request has come;
+// (b) Decorator: each step wraps the next handler, so the nesting itself is the chain.
+import java.util.ArrayList;
+import java.util.List;
+
+public final class Main {
+    static final class Request {
+        final String token;
+        int requestId;                                   // set by a step, read by later ones (like a servlet attribute)
+        Request(String token) { this.token = token; }
+    }
+
+    static final class Response {
+        int status;
+        String body = "";
+    }
+
+    // (a) Servlet style: filters get the chain and decide whether to continue.
+    interface Filter { void doFilter(Request request, Response response, FilterChain chain); }
+    interface Endpoint { void service(Request request, Response response); }
+
+    static final class FilterChain {
+        private final List&lt;Filter&gt; filters;
+        private final Endpoint endpoint;
+        private int position = 0;                        // which filter runs next (one chain object per request)
+
+        FilterChain(List&lt;Filter&gt; filters, Endpoint endpoint) { this.filters = filters; this.endpoint = endpoint; }
+
+        void doFilter(Request request, Response response) {
+            if (position &lt; filters.size()) filters.get(position++).doFilter(request, response, this);
+            else endpoint.service(request, response);
+        }
+    }
+
+    static final class RequestIdFilter implements Filter {
+        private final List&lt;String&gt; trace;
+        private int nextId = 1;
+        RequestIdFilter(List&lt;String&gt; trace) { this.trace = trace; }
+
+        @Override public void doFilter(Request request, Response response, FilterChain chain) {
+            request.requestId = nextId++;
+            trace.add("id: request " + request.requestId + " in");
+            chain.doFilter(request, response);
+            trace.add("id: request " + request.requestId + " out, status " + response.status);
+        }
+    }
+
+    static final class AuthFilter implements Filter {
+        private final List&lt;String&gt; trace;
+        AuthFilter(List&lt;String&gt; trace) { this.trace = trace; }
+
+        @Override public void doFilter(Request request, Response response, FilterChain chain) {
+            if (!"secret".equals(request.token)) {
+                trace.add("auth: 401, the chain stops");
+                response.status = 401;
+                return;
+            }
+            trace.add("auth: ok");
+            chain.doFilter(request, response);
+        }
+    }
+
+    // (b) Decorator: every step IS a handler and holds the next one.
+    interface Handler { void handle(Request request, Response response); }
+
+    static final class RequestIdDecorator implements Handler {
+        private final Handler inner;
+        private final List&lt;String&gt; trace;
+        private int nextId = 1;
+        RequestIdDecorator(Handler inner, List&lt;String&gt; trace) { this.inner = inner; this.trace = trace; }
+
+        @Override public void handle(Request request, Response response) {
+            request.requestId = nextId++;
+            trace.add("id: request " + request.requestId + " in");
+            inner.handle(request, response);
+            trace.add("id: request " + request.requestId + " out, status " + response.status);
+        }
+    }
+
+    static final class AuthDecorator implements Handler {
+        private final Handler inner;
+        private final List&lt;String&gt; trace;
+        AuthDecorator(Handler inner, List&lt;String&gt; trace) { this.inner = inner; this.trace = trace; }
+
+        @Override public void handle(Request request, Response response) {
+            if (!"secret".equals(request.token)) {
+                trace.add("auth: 401, the chain stops");
+                response.status = 401;
+                return;
+            }
+            trace.add("auth: ok");
+            inner.handle(request, response);
+        }
+    }
+
+    static void orders(Request request, Response response, List&lt;String&gt; trace) {
+        trace.add("orders: 200 for request " + request.requestId);
+        response.status = 200;
+        response.body = "2 orders";
+    }
+
+    public static void main(String[] args) {
+        List&lt;String&gt; chainTrace = new ArrayList&lt;&gt;();
+        List&lt;Filter&gt; filters = List.of(new RequestIdFilter(chainTrace), new AuthFilter(chainTrace));
+        Endpoint chainEndpoint = (request, response) -&gt; orders(request, response, chainTrace);
+
+        List&lt;String&gt; decoratorTrace = new ArrayList&lt;&gt;();
+        Handler decorated = new RequestIdDecorator(
+                new AuthDecorator((request, response) -&gt; orders(request, response, decoratorTrace), decoratorTrace), decoratorTrace);
+
+        for (String token : new String[] {"secret", "wrong"}) {
+            String title = token.equals("secret") ? "with a token" : "without a valid token";
+            chainTrace.clear();
+            new FilterChain(filters, chainEndpoint).doFilter(new Request(token), new Response());   // a new chain object per request
+            System.out.println("filter chain (servlet style), " + title + ":");
+            chainTrace.forEach(line -&gt; System.out.println("  " + line));
+
+            decoratorTrace.clear();
+            decorated.handle(new Request(token), new Response());                                    // one nested object for all requests
+            System.out.println("decorators, " + title + ":");
+            decoratorTrace.forEach(line -&gt; System.out.println("  " + line));
+            System.out.println("same trace both ways? " + chainTrace.equals(decoratorTrace));
+        }
+    }
+}</pre>
+<pre data-lang="js">// The same two steps (stamp a request id, check a token) in front of the same endpoint, built two ways:
+// (a) servlet style: filter objects and a FilterChain object that remembers how far the request has come;
+// (b) Decorator: each step wraps the next handler, so the nesting itself is the chain.
+
+// (a) Servlet style: filters get the chain and decide whether to continue.
+class FilterChain {
+  #filters;
+  #endpoint;
+  #position = 0;                                     // which filter runs next (one chain object per request)
+  constructor(filters, endpoint) { this.#filters = filters; this.#endpoint = endpoint; }
+
+  doFilter(request, response) {
+    if (this.#position &lt; this.#filters.length) this.#filters[this.#position++].doFilter(request, response, this);
+    else this.#endpoint(request, response);
+  }
+}
+
+class RequestIdFilter {
+  #trace;
+  #nextId = 1;
+  constructor(trace) { this.#trace = trace; }
+  doFilter(request, response, chain) {
+    request.requestId = this.#nextId++;
+    this.#trace.push(`id: request ${request.requestId} in`);
+    chain.doFilter(request, response);
+    this.#trace.push(`id: request ${request.requestId} out, status ${response.status}`);
+  }
+}
+
+class AuthFilter {
+  #trace;
+  constructor(trace) { this.#trace = trace; }
+  doFilter(request, response, chain) {
+    if (request.token !== "secret") {
+      this.#trace.push("auth: 401, the chain stops");
+      response.status = 401;
+      return;
+    }
+    this.#trace.push("auth: ok");
+    chain.doFilter(request, response);
+  }
+}
+
+// (b) Decorator: every step IS a handler and holds the next one.
+class RequestIdDecorator {
+  #inner;
+  #trace;
+  #nextId = 1;
+  constructor(inner, trace) { this.#inner = inner; this.#trace = trace; }
+  handle(request, response) {
+    request.requestId = this.#nextId++;
+    this.#trace.push(`id: request ${request.requestId} in`);
+    this.#inner.handle(request, response);
+    this.#trace.push(`id: request ${request.requestId} out, status ${response.status}`);
+  }
+}
+
+class AuthDecorator {
+  #inner;
+  #trace;
+  constructor(inner, trace) { this.#inner = inner; this.#trace = trace; }
+  handle(request, response) {
+    if (request.token !== "secret") {
+      this.#trace.push("auth: 401, the chain stops");
+      response.status = 401;
+      return;
+    }
+    this.#trace.push("auth: ok");
+    this.#inner.handle(request, response);
+  }
+}
+
+function orders(request, response, trace) {
+  trace.push(`orders: 200 for request ${request.requestId}`);
+  response.status = 200;
+  response.body = "2 orders";
+}
+
+const chainTrace = [];
+const filters = [new RequestIdFilter(chainTrace), new AuthFilter(chainTrace)];
+const chainEndpoint = (request, response) =&gt; orders(request, response, chainTrace);
+
+const decoratorTrace = [];
+const decorated = new RequestIdDecorator(
+  new AuthDecorator({ handle: (request, response) =&gt; orders(request, response, decoratorTrace) }, decoratorTrace), decoratorTrace);
+
+for (const token of ["secret", "wrong"]) {
+  const title = token === "secret" ? "with a token" : "without a valid token";
+  chainTrace.length = 0;
+  new FilterChain(filters, chainEndpoint).doFilter({ token }, { status: 0, body: "" });   // a new chain object per request
+  console.log(`filter chain (servlet style), ${title}:`);
+  for (const line of chainTrace) console.log(`  ${line}`);
+
+  decoratorTrace.length = 0;
+  decorated.handle({ token }, { status: 0, body: "" });                                  // one nested object for all requests
+  console.log(`decorators, ${title}:`);
+  for (const line of decoratorTrace) console.log(`  ${line}`);
+  console.log(`same trace both ways? ${chainTrace.join("\n") === decoratorTrace.join("\n")}`);
+}</pre>
+</div>
+<pre class="out" data-example="08-05/chain-vs-decorator">filter chain (servlet style), with a token:
+  id: request 1 in
+  auth: ok
+  orders: 200 for request 1
+  id: request 1 out, status 200
+decorators, with a token:
+  id: request 1 in
+  auth: ok
+  orders: 200 for request 1
+  id: request 1 out, status 200
+same trace both ways? true
+filter chain (servlet style), without a valid token:
+  id: request 2 in
+  auth: 401, the chain stops
+  id: request 2 out, status 401
+decorators, without a valid token:
+  id: request 2 in
+  auth: 401, the chain stops
+  id: request 2 out, status 401
+same trace both ways? true</pre>
+
+  <h3 id="frameworks">The same ideas in Express and Jakarta Servlet <span class="muted small">(sketch, not compiled)</span></h3>
+  <p>Sketches, not run by the course checker (no frameworks are downloaded). They show where our pieces live in the real APIs.</p>
+<pre data-sketch>// sketch, not compiled: Express 5 (Node.js)
+const app = express();
+app.use((req, res, next) => {                      // a logger: before and after
+  console.log(`-> ${req.method} ${req.path}`);
+  res.on("finish", () => console.log(`<- ${res.statusCode}`));   // next() returns no response
+  next();
+});
+app.use((req, res, next) => {                      // auth: answer, or pass on
+  if (req.get("authorization") !== "secret") return res.status(401).send("unauthorized");
+  next();
+});
+app.get("/orders", async (req, res) => res.send("2 orders"));   // a rejected promise here goes to the error handler
+app.use((err, req, res, next) => res.status(500).send("internal error"));   // four parameters = error handler</pre>
+<pre data-sketch>// sketch, not compiled: Jakarta Servlet 6 filter
+public class AuthFilter implements Filter {
+    @Override
+    public void doFilter(ServletRequest request, ServletResponse response, FilterChain chain)
+            throws IOException, ServletException {
+        String token = ((HttpServletRequest) request).getHeader("Authorization");
+        if (!"secret".equals(token)) {
+            ((HttpServletResponse) response).sendError(401);   // block: do not call the chain
+            return;
+        }
+        chain.doFilter(request, response);                      // the next filter, or the servlet
+    }
+}</pre>
+  <p class="muted small">Express: middleware signature, <code>app.use</code> order, four-parameter error handlers and Express 5 promise forwarding checked in "Using middleware" and "Error handling", 2026-12-14. Jakarta Servlet 6.0 <code>Filter</code> API checked 2026-12-14; <code>res.on("finish")</code>, <code>req.get</code>, <code>getHeader</code> and <code>sendError</code> are standard Node, Express and Servlet calls not re-checked here.</p>
+
+  <h2 id="across-languages"><span class="step">④ Do it</span>🔀 Across languages</h2>
+  <div class="table-scroll">
+    <table class="fields plain stack" style="min-width: 720px">
+      <tr><th></th><th>C++20</th><th>Java 21+</th><th>JavaScript</th></tr>
+      <tr><td>A middleware</td><td><code>std::function&lt;Response(const Request&amp;, const Handler&amp;)&gt;</code></td><td>a functional interface + lambdas or method references</td><td>an <code>async</code> function</td></tr>
+      <tr><td>Compose</td><td>a loop from the back, lambdas capturing "the rest" by value</td><td>a loop from the back</td><td><code>reduceRight</code></td></tr>
+      <tr><td>Working after <code>next</code></td><td>code after the call (and destructors: RAII guards run on throw too)</td><td>code after the call; <code>finally</code> for every outcome</td><td>code after <code>await next()</code>; <code>finally</code></td></tr>
+      <tr><td>Errors</td><td>exceptions; catch the most specific type first</td><td>exceptions; catch the most specific first</td><td>rejected promises: <code>await</code> inside <code>try</code></td></tr>
+      <tr><td>State per middleware</td><td><code>std::shared_ptr</code> captured by the lambda (copies share it)</td><td>a local captured by the lambda (a one-element array or an object for counters)</td><td>a closure variable</td></tr>
+      <tr><td>Servers using it</td><td>Drogon, Crow (filters, middleware) <span class="muted small">(not re-checked)</span></td><td>Servlet filters, Spring interceptors</td><td>Express, Koa, Fastify hooks</td></tr>
+    </table>
+  </div>
+
+  <h2 id="refactor"><span class="step">④ Do it</span>Refactor: the wrong order → the right order</h2>
+  <div id="order-refactor"></div>
+
+  <h2 id="related"><span class="step">④ Do it</span>Related patterns</h2>
+  <div id="related-compare"></div>
+  <div class="grid">
+    <div class="card"><h4>Chain of Responsibility <span class="muted small"><a href="../05-behavioral/05-01-chain-of-responsibility.html">05-01</a></span></h4><p>The ancestor: requests travel along handlers until one deals with them. Auth's 401 is pure CoR (it handles the request and the rest never sees it). Most middleware, though, does its part and passes on.</p></div>
+    <div class="card"><h4>Decorator <span class="muted small"><a href="../04-structural/04-04-decorator.html">04-04</a></span></h4><p>A middleware that always calls <code>next</code> and adds something (a header, a log line, timing) is a decorator of "the rest of the chain". Our second example builds the same pipeline as nested decorators. The difference: a decorator is linked at construction time and always forwards; a middleware is linked by <code>compose</code> and may stop.</p></div>
+    <div class="card"><h4>Template Method <span class="muted small"><a href="../05-behavioral/05-10-template-method.html">05-10</a></span></h4><p>Spring's <code>HandlerInterceptor</code> offers fixed hooks (<code>preHandle</code>, <code>postHandle</code>, <code>afterCompletion</code>) that the framework calls in its own algorithm: the before and after halves of a middleware, split into named steps.</p></div>
+    <div class="card"><h4>Null Object <span class="muted small"><a href="08-04-null-object.html">08-04</a></span></h4><p>The terminal handler that answers 404 is the chain's null object: no link ever checks whether there is a next one.</p></div>
+    <div class="card"><h4>Command <span class="muted small"><a href="../05-behavioral/05-02-command.html">05-02</a></span></h4><p>The request object traveling the chain is a command-like message: data plus intent, inspected and changed by each link.</p></div>
+    <div class="card"><h4>Dependency Injection <span class="muted small"><a href="08-01-dependency-injection.html">08-01</a></span></h4><p>The pipeline list lives in the composition root; middlewares that need services (a token verifier, a cache store) receive them through their factories.</p></div>
+  </div>
+
+  <!-- ═══════════════════════════════ one picture -->
+  <h2 id="one-picture">One picture</h2>
+  <div id="one-picture-figure"></div>
+
+  <div class="recap">
+    <h2>Recap</h2>
+    <ul>
+      <li><b>Middleware</b> = <code>(request, next) → response</code>: answer yourself (short-circuit), or call <code>next</code> and work before and after it.</li>
+      <li><b>Compose from the back:</b> the first middleware in the list is the outermost layer of the onion.</li>
+      <li><b>Order is design:</b> errors outside what can fail, auth before what it protects, cheap short-circuits early.</li>
+      <li><b>Async errors:</b> <code>await</code> inside the <code>try</code>, or the rejection escapes.</li>
+      <li><b>Three linkings, one idea:</b> the book's stored successor, a chain object (the servlet <code>FilterChain</code>, Express's router) and compose (Koa, ours); nested decorators give the same trace.</li>
+      <li><b>CoR + Decorator:</b> a link may stop the request (Chain of Responsibility) or wrap the rest (Decorator).</li>
+    </ul>
+  </div>
+
+  <div class="callout">
+    <strong>🧪 Lab: <code>labs/08-05_middleware_pipelines/</code></strong>
+    You write it twice, in Java and in async JavaScript: <code>compose</code>, then four middlewares: <code>requireToken</code> (short-circuits with 401), <code>errorsToStatus</code> (maps <code>HttpError</code> to its status and everything else to 500), <code>requestIds</code> (on the request in and the response out), and <code>cacheGets</code> (answers repeated GETs without calling <code>next</code>). The last test checks that the list order is the nesting order.
+    Break it → fix it: drop one <code>await</code> and the error handler catches nothing.
+    The finished C++ version sits next to yours. Check it with <code>node tools/check-code.mjs labs --only 08-05</code>: ⏳ until done, ✓ when right.
+    <p class="muted small lab-private">The labs and the runnable example projects are part of the private course repo and aren't included on this site. Every example's code is on the page.</p>
+  </div>
+
+  <div class="callout book">
+    <strong>Sources: beyond the book, built on it</strong>
+    Chain of Responsibility is in <i>Design Patterns</i> (pp. 251–262, lesson 05-01); middleware pipelines are beyond the book. This lesson retells the sources below in our own words, with our own examples and code.
+    Added here: the copied-concerns problem, our compose function and its runs (errors, order), the filter-chain vs decorator comparison, the quiz and the lab. Credited, not ours: the cascading "onion" behavior (Koa), the middleware capabilities list and error-handler signature (Express), the filter steps (Jakarta Servlet), the interceptor hooks and the filter comparison (Spring Javadoc).
+    <p class="small"><b>Sources.</b> Jakarta Servlet 6.0, <a href="https://jakarta.ee/specifications/servlet/6.0/apidocs/jakarta.servlet/jakarta/servlet/Filter.html"><code>Filter</code> API</a> (read 2026-12-14) ·
+      Express, <a href="https://expressjs.com/en/guide/using-middleware.html">"Using middleware"</a> and <a href="https://expressjs.com/en/guide/error-handling.html">"Error handling"</a> (read 2026-12-14) ·
+      Koa, <a href="https://koajs.com/">koajs.com</a> (cascading middleware; read 2026-12-14) ·
+      how they run the list: the source of Express's <a href="https://github.com/pillarjs/router/blob/master/index.js"><code>router</code></a> and Koa's <a href="https://github.com/koajs/compose/blob/master/index.js"><code>compose</code></a> (both read 2026-12-16) ·
+      Spring Framework, <a href="https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/web/servlet/HandlerInterceptor.html"><code>HandlerInterceptor</code> Javadoc</a> (read 2026-12-14).
+      Page numbers follow the electronic edition of the book; printed editions number pages differently.</p>
+  </div>
+  <div class="next-prev">
+    <a href="08-04-null-object.html"><small>◀ Back</small>08-04 · Null Object and Optional</a>
+    <a class="next" href="08-06-mvc-mvvm.html"><small>Next ▶</small>08-06 · MVC, MVP and MVVM today</a>
+  </div>
+</main>
+
+<script src="../../assets/lab.js"></script>
+<script src="08-05-picture.js"></script>
+<script>
+  GofLab.markCurrentNav();
+  const { $ } = GofLab;
+
+  /* ── ① the problem: the same lines in every endpoint (our sketch; no program behind it) ── */
+  const strip = (id, label, sub, tone, x, y) => ({ id, label, sub, tone, x, y });
+  GofLab.infographic($("problem-picture"), {
+    id: "problem-picture", title: "The problem: the same checks inside every endpoint", sub: "three endpoints (<code>GET /orders</code>, <code>POST /orders</code>, <code>GET /invoices</code>), read top to bottom · our sketch",
+    label: "Three endpoints, each a column of the same lines: log the request, check the token, try and catch, then the real work; one endpoint has no token check; each catches errors its own way; a new concern, a request id, must be added to all three",
+    compact: "same", dense: true,
+    items: [
+      strip("o1", "log", "the request", "plumbing", 0, 0), strip("p1", "log", "the request", "plumbing", 1, 0), strip("i1", "log", "the request", "plumbing", 2, 0),
+      strip("o2", "check token", "else 401", "plumbing", 0, 1), strip("p2", "check token", "else 401", "plumbing", 1, 1), strip("i2", "no check", "forgotten", "fail", 2, 1),
+      strip("o3", "try / catch", "variant A", "plumbing", 0, 2), strip("p3", "try / catch", "variant B", "plumbing", 1, 2), strip("i3", "try / catch", "variant C", "plumbing", 2, 2),
+      strip("o4", "the work", "list orders", "concrete", 0, 3), strip("p4", "the work", "add an order", "concrete", 1, 3), strip("i4", "the work", "list invoices", "concrete", 2, 3),
+      strip("o5", "request id", "new: add it", "creation", 0, 4), strip("p5", "request id", "new: add it", "creation", 1, 4), strip("i5", "request id", "new: add it", "creation", 2, 4),
+    ],
+    frames: [{ id: "fo", label: "orders", tone: "concrete", items: ["o1", "o2", "o3", "o4", "o5"] }, { id: "fp", label: "add order", tone: "concrete", items: ["p1", "p2", "p3", "p4", "p5"] }, { id: "fi", label: "invoices", tone: "concrete", items: ["i1", "i2", "i3", "i4", "i5"] }],
+    badges: [{ on: "i2", mark: "warn" }],
+    steps: [
+      { title: "Every endpoint repeats the same lines", text: "Log, check the token, wrap the work in <code>try</code>. Only the fourth row is the endpoint's own job.", highlight: ["o1", "p1", "i1", "o2", "p2", "o3", "p3", "i3"], hide: ["o5", "p5", "i5"] },
+      { title: "One endpoint forgot the token check", text: "The invoices endpoint is open to everyone until someone notices. Security by memory.", highlight: ["o2", "p2", "i2"], hide: ["o5", "p5", "i5"] },
+      { title: "Errors are handled three different ways", text: "Three copies, written at three times, drift apart.", highlight: ["o3", "p3", "i3"], hide: ["o5", "p5", "i5"] },
+      { title: "A new concern = edit every endpoint", text: "A request id (or a rate limit, or CORS) is one more line in each column.", highlight: ["o5", "p5", "i5"] },
+      { title: "The whole problem", text: "These concerns belong to every endpoint and to none of them: they are cross-cutting. With twenty endpoints, twenty copies." },
+    ],
+  });
+
+  /* ── ① the solution: the onion. The screen = the first run of examples/08-05/pipeline (expected.txt) ── */
+  GofLab.infographic($("solution-picture"), {
+    id: "solution-picture", title: "The solution: each link wraps the rest", sub: "the list <code>[errors, logger, auth]</code> and a router, composed · <code>examples/08-05/pipeline</code>",
+    label: "An onion of three middlewares around a router: errors outermost, then logger, then auth, the router in the middle; the request passes each layer's code before next on the way in, and each layer's code after next on the way out; auth may answer 401 itself, and then the router never runs",
+    items: [
+      { id: "server", icon: "server", label: "The server", sub: "one call per request", tone: "client", x: 0, y: 0.5 },
+      { id: "e1", label: "try", sub: "run the rest", tone: "concrete", x: 1, y: 0 },
+      { id: "e2", label: "catch", sub: "an exception: 500", tone: "concrete", x: 1, y: 1 },
+      { id: "l1", label: "log in", sub: "-> GET /orders", tone: "concrete", x: 2, y: 0 },
+      { id: "l2", label: "log out", sub: "<- 200", tone: "concrete", x: 2, y: 1 },
+      { id: "a1", label: "token?", sub: "ok: call next", tone: "concrete", x: 3, y: 0 },
+      { id: "a2", label: "pass on", sub: "or its own 401", tone: "concrete", x: 3, y: 1 },
+      { id: "router", icon: "branch", label: "router", sub: "the endpoint", tone: "concrete", x: 4, y: 0.5 },
+      { id: "out", label: "GET /orders with a token", tone: "plumbing", x: 1, y: 2, span: 2, compact: { x: 0, y: 5, span: 2 }, screen: ["  logger: -> GET /orders", "  auth: ok", "  router: 200", "  logger: <- 200", ["  response: ", { text: "200 2 orders", tone: "ok", id: "ok" }]] },
+    ],
+    frames: [
+      { id: "auth", label: "auth", tone: "abstract", items: ["a1", "a2", "router"] },
+      { id: "logger", label: "logger", tone: "abstract", items: ["l1", "l2", "auth"] },
+      { id: "errors", label: "errors", tone: "abstract", items: ["e1", "e2", "logger", "auth"] },
+    ],
+    arrows: [
+      { from: "server", to: "e1", n: 1, route: "fan", note: "<b>In.</b> Each layer's code <i>before</i> <code>next</code>, from the outside to the middle: errors, logger, auth, router." },
+      { from: "e1", to: "l1", n: 1 }, { from: "l1", to: "a1", n: 1 }, { from: "a1", to: "router", n: 1, route: "fan" },
+      { from: "router", to: "a2", n: 2, route: "fan", tone: "instance", note: "<b>Out.</b> Each layer's code <i>after</i> <code>next</code>, in reverse: auth, logger, errors. The response is the return value." },
+      { from: "a2", to: "l2", n: 2, tone: "instance" }, { from: "l2", to: "e2", n: 2, tone: "instance" }, { from: "e2", to: "server", n: 2, route: "fan", tone: "instance" },
+      { from: "a1", to: "a2", n: 3, style: "dashed", tone: "state", label: "401", note: "<b>The turn-back.</b> Without a valid token auth answers 401 itself and never calls <code>next</code>: the router does not run." },
+    ],
+    steps: [
+      { title: "Each concern is one middleware", text: "A function <code>(request, next) → response</code>: it may do something before calling <code>next</code>, and something after.", highlight: ["e1", "e2", "l1", "l2", "a1", "a2"], screen: { out: 0 } },
+      { title: "compose builds from the back", text: "The router first; then auth around it; then logger around that; then errors around everything. The list order is the nesting order.", highlight: ["router", "auth", "logger", "errors"], screen: { out: 0 } },
+      { title: "In: errors → logger → auth → router", text: "The logger prints <code>-&gt; GET /orders</code>, auth prints <code>ok</code>, the router answers.", highlight: ["server", "e1", "l1", "a1", "router", 1], screen: { out: 3 } },
+      { title: "Out: router → auth → logger → errors", text: "Every layer is still waiting in its call to <code>next</code>, so it sees the response on the way back: <code>&lt;- 200</code>.", highlight: ["router", "a2", "l2", "e2", "server", 2] },
+      { title: "auth may answer itself", text: "<code>auth: no valid token, answers 401</code>, and the next line is already <code>logger: &lt;- 401</code>. The inner layers never ran.", highlight: ["a1", "a2", 3], screen: { out: 1 } },
+      { title: "The whole onion", text: "One list, one composed handler. The first middleware in the list is the outermost layer: first in, last out." },
+    ],
+  });
+
+  /* ── ① analogy: the airport ── */
+  GofLab.infographic($("analogy-picture"), {
+    id: "analogy-picture", title: "Real-world analogy: the stations of an airport", sub: "each station lets you continue, or stops you right there",
+    label: "A traveler passes check-in, security and passport control on the way to the plane; without a boarding pass the trip ends at check-in and the later stations never see the traveler; a new station, a health check, can be added without changing the plane",
+    items: [
+      { id: "traveler", icon: "person", label: "The traveler", sub: "the request", tone: "client", x: 0, y: 0 },
+      { id: "checkin", icon: "file", label: "Check-in", sub: "boarding pass?", tone: "concrete", x: 1, y: 0 },
+      { id: "security", icon: "shield", label: "Security", sub: "bags", tone: "concrete", x: 2, y: 0 },
+      { id: "passport", icon: "lock", label: "Passport control", sub: "papers", tone: "concrete", x: 3, y: 0 },
+      { id: "plane", icon: "cloud", label: "The plane", sub: "the endpoint", tone: "concrete", x: 4, y: 0 },
+      { id: "stop", icon: "home", label: "Back home", sub: "no boarding pass", tone: "plumbing", x: 1, y: 1 },
+      { id: "health", icon: "eye", label: "A health check", sub: "a new station", tone: "creation", x: 2, y: 1 },
+    ],
+    arrows: [
+      { from: "traveler", to: "checkin", n: 1, note: "<b>Each station handles one thing, then sends you on.</b> On the way back you meet stations again, in reverse: passport control, baggage claim, customs." },
+      { from: "checkin", to: "security", n: 1 }, { from: "security", to: "passport", n: 1 }, { from: "passport", to: "plane", n: 1 },
+      { from: "checkin", to: "stop", n: 2, style: "dashed", tone: "plumbing", note: "<b>No boarding pass: stopped at check-in.</b> Security and passport control never see you: a short-circuit." },
+      { from: "health", to: "security", n: 3, style: "dashed", tone: "creation", note: "<b>A new station slots into the corridor.</b> The plane does not change." },
+    ],
+    steps: [
+      { title: "Each station handles one thing, then sends you on", text: "“Go on to the next station” is <code>next(request)</code>.", highlight: ["traveler", "checkin", "security", "passport", "plane", 1] },
+      { title: "No boarding pass: stopped at check-in", text: "The later stations never see you. A station can end the trip by itself.", highlight: ["traveler", "checkin", "stop", 2] },
+      { title: "The way back passes stations again, in reverse", text: "Arriving, you go through passport control, baggage claim and customs: the code after <code>next</code>.", highlight: ["plane", "passport", "security", "checkin", "traveler"] },
+      { title: "A new station, the same plane", text: "The airport adds a health check to the corridor. Nothing about the flight changes.", highlight: ["health", "security", "plane", 3] },
+      { title: "The order matters", text: "Security <i>after</i> the gate would be useless. The floor plan is part of the design.", highlight: ["security", "passport", "plane"] },
+      { title: "The whole airport", text: "A corridor of stations in a fixed order; each one passes you on or stops you." },
+    ],
+  });
+
+  /* ── ① the four runs of examples/08-05/pipeline as a scene: every step's box is one request's output (expected.txt) ── */
+  GofLab.scene($("run-scene"), {
+    id: "request", label: "A request travels from the server through errors, logger and auth to the router, and the response travels back; without a token it turns back at auth; an exception from the router is caught by errors; with the router placed before auth a request without a token gets the orders", narrow: "column", labelFit: "wrap",
+    size: { w: 640, h: 300 },
+    nodes: [
+      { id: "server", x: 60, y: 160, type: "client", icon: "server", label: "Server", sub: "sends a request" },
+      { id: "errors", x: 190, y: 160, type: "concrete", icon: "shield", label: "errors", sub: "try, catch" },
+      { id: "logger", x: 320, y: 160, type: "concrete", icon: "doc", label: "logger", sub: "before and after" },
+      { id: "auth", x: 450, y: 160, type: "concrete", icon: "lock", label: "auth", sub: "token?" },
+      { id: "router", x: 580, y: 160, type: "concrete", icon: "switch", label: "router", sub: "the endpoint" },
+    ],
+    wires: [
+      { id: "se", from: "server", to: "errors", both: true },
+      { id: "el", from: "errors", to: "logger", both: true },
+      { id: "la", from: "logger", to: "auth", both: true },
+      { id: "ar", from: "auth", to: "router", both: true },
+      { id: "sl", from: "server", to: "logger", both: true, narrow: { straight: true } },
+      { id: "lr", from: "logger", to: "router", both: true, via: [[320, 70], [580, 70]], labelOffset: [0, -12] },
+    ],
+    packets: { req: { kind: "message", label: "the request, going in" }, res: { kind: "instance", label: "a response, coming out" }, boom: { kind: "fail", label: "an exception" } },
+    legend: [{ kind: "plumbing", label: "next is not called (on purpose)", shape: "stop" }],
+    metrics: [
+      { id: "token", label: "Token" },
+      { id: "status", label: "Status", digits: 0 },
+      { id: "ran", label: "Router ran" },
+      { id: "log", label: "Logger printed" },
+    ],
+    detailTitle: "The program prints", detailClass: "wire",
+    state: { wires: { sl: { hidden: true }, lr: { hidden: true } } },
+    steps: [
+      { name: "200", title: "With a token: all the way in, all the way out",
+        body: ["The request passes errors, logger and auth, each calling <code>next</code>; the router answers.", "The response is the return value of each <code>next</code> call, so it passes the same layers in reverse. The logger prints both of its lines."],
+        changes: [["+", "in: errors → logger → auth → router"], ["+", "out: router → auth → logger → errors"]],
+        metrics: { token: "yes", status: 200, ran: "yes", log: "-> and <-" },
+        detail: "GET /orders with a token:\n  logger: -&gt; GET /orders\n  auth: ok\n  router: 200\n  logger: &lt;- 200\n  response: 200 2 orders",
+        state: { wires: { ar: { label: "next", narrow: { label: "" } } },
+          flows: [{ path: ["se", "el", "la", "ar"], packet: "req", once: true, period: 2.4 }, { path: ["-ar", "-la", "-el", "-se"], packet: "res", once: true, delay: 2.6, period: 2.4 }], cycle: 7 } },
+      { name: "401", title: "Without a token: auth answers, the router never runs",
+        body: ["auth finds no valid token and returns a 401 itself. It does not call <code>next</code>: a <b>short-circuit</b>.", "The logger still prints its second line, because the 401 comes back through it."],
+        changes: [["~", "Status 200 → 401"], ["-", "the router is not called"]],
+        metrics: { token: "no", status: 401, ran: "no", log: "-> and <-" },
+        detail: "GET /orders without a token:\n  logger: -&gt; GET /orders\n  auth: no valid token, answers 401\n  logger: &lt;- 401\n  response: 401 unauthorized",
+        state: { focus: ["server", "errors", "logger", "auth"], nodes: { auth: { badge: "answers 401", badgeTone: "state" } }, wires: { ar: { blocked: true } },
+          flows: [{ path: ["se", "el", "la"], packet: "req", once: true, period: 2 }, { path: ["-la", "-el", "-se"], packet: "res", once: true, delay: 2.2, period: 2 }], cycle: 6 } },
+      { name: "500", title: "The router throws: errors catches it",
+        body: ["<code>GET /crash</code>: the router throws “database down”. An exception is not a return value: it flies out through auth and the logger without running their code after <code>next</code>.", "errors, the outermost layer, catches it and answers 500. The logger's <code>&lt;-</code> line is missing."],
+        tip: { label: "Why errors is outermost", html: "It can only catch what happens inside it. A logger that must see every outcome uses <code>try</code>/<code>finally</code>." },
+        changes: [["!", "the router throws"], ["~", "Status → 500"], ["-", "the logger's second line"]],
+        metrics: { token: "yes", status: 500, ran: "yes", log: { value: "-> only", tone: "fail" } },
+        detail: "GET /crash with a token:\n  logger: -&gt; GET /crash\n  auth: ok\n  <span class=\"bad\">router: throws \"database down\"</span>\n  errors: caught \"database down\", answers 500\n  response: 500 internal error",
+        state: { nodes: { router: { badge: "throws", tone: "fail" }, errors: { badge: "caught: 500", badgeTone: "concrete" } },
+          flows: [{ path: ["se", "el", "la", "ar"], packet: "req", once: true, period: 2.4 }, { path: ["-ar", "-la", "-el"], packet: "boom", once: true, delay: 2.6, period: 1.8 }, { wire: "-se", packet: "res", once: true, delay: 4.6, period: 0.8 }], cycle: 8 } },
+      { name: "Bad order", tag: "problem", title: "The router placed before auth: no token, and the orders go out",
+        body: ["Another list: <code>[logger, router, auth]</code>. The router answers every request it sees and never calls <code>next</code>, so auth, behind it, is never asked.", "Nothing crashes and nothing warns. The order of a list decided who may read the orders."],
+        changes: [["!", "auth is never reached"], ["!", "Status 200 without a token"]],
+        metrics: { token: "no", status: { value: 200, tone: "fail" }, ran: { value: "yes", tone: "fail" }, log: "-> and <-" },
+        detail: "the router placed before auth, GET /orders without a token:\n  logger: -&gt; GET /orders\n  router: 200\n  logger: &lt;- 200\n  <span class=\"bad\">response: 200 2 orders</span>",
+        state: { focus: ["server", "logger", "router"], nodes: { errors: { hidden: true }, auth: { badge: "never asked", tone: "fail" } },
+          wires: { sl: { hidden: false }, lr: { hidden: false, label: "next = the router", tone: "fail", narrow: { label: "" } }, se: { hidden: true }, el: { hidden: true } },
+          flows: [{ path: ["sl", "lr"], packet: "req", once: true, period: 2.2 }, { path: ["-lr", "-sl"], packet: "res", once: true, delay: 2.4, period: 2.2 }], cycle: 6 } },
+      { name: "Good order", tag: "fix", title: "errors outermost, auth before the router",
+        body: ["The list <code>[errors, logger, auth]</code> with the router as the endpoint. The same request without a token stops at auth again.", "Put error handling outside what can fail, and auth before everything it protects."],
+        changes: [["~", "Status 200 → 401"], ["-", "the router is not called"]],
+        metrics: { token: "no", status: 401, ran: "no", log: "-> and <-" },
+        detail: "GET /orders without a token:\n  logger: -&gt; GET /orders\n  auth: no valid token, answers 401\n  logger: &lt;- 401\n  response: 401 unauthorized",
+        state: { focus: ["server", "errors", "logger", "auth"], nodes: { auth: { badge: "answers 401", badgeTone: "state" } }, wires: { ar: { blocked: true } },
+          flows: [{ path: ["se", "el", "la"], packet: "req", once: true, period: 2 }, { path: ["-la", "-el", "-se"], packet: "res", once: true, delay: 2.2, period: 2 }], cycle: 6 } },
+    ],
+  });
+
+  /* ── ① the structure (our diagram): the types and functions of examples/08-05/pipeline ── */
+  GofLab.classDiagram($("structure-diagram"), {
+    id: "structure", label: "A Server refers to a Handler; a Middleware takes a request and the next Handler; the functions errors, logger and auth are middlewares; the function router is a handler; compose wraps each middleware around the rest and returns one Handler",
+    classes: [
+      { id: "Server", name: "Server", kind: "client", role: "<b>Client:</b> the server loop. Calls the composed handler once per request and knows nothing about its links.", methods: ["receive(request)"] },
+      { id: "Handler", name: "Handler", stereotype: "interface", kind: "abstract", role: "<b>The book's Handler.</b> One call: answer this request.", methods: [{ sig: "handle(request)", abstract: true }] },
+      { id: "Middleware", name: "Middleware", stereotype: "interface", kind: "abstract", role: "<b>A handler that also receives the rest of the chain.</b>",
+        methods: [{ sig: "handle(request, next)", abstract: true, note: "<code>next</code> is a <code>Handler</code>: the composed rest of the chain. The book's handler stores its successor in a field; here it arrives as a parameter on every call" }] },
+      { id: "compose", name: "compose", stereotype: "function", kind: "plumbing", role: "<b>The pipeline.</b> <code>compose(middlewares, endpoint)</code> links the chain from a list and returns one <code>Handler</code>." },
+      { id: "router", name: "router", stereotype: "function", role: "<b>The endpoint:</b> the last handler. It always answers (a 404 for an unknown path), so no request falls off the end." },
+      { id: "errors", name: "errors", stereotype: "function", role: "<b>ConcreteHandler.</b> Calls <code>next</code> inside <code>try</code>; an exception becomes a 500." },
+      { id: "logger", name: "logger", stereotype: "function", role: "<b>ConcreteHandler.</b> Prints a line before <code>next</code> and one after." },
+      { id: "auth", name: "auth", stereotype: "function", role: "<b>ConcreteHandler.</b> No valid token: answers 401 and never calls <code>next</code>." },
+    ],
+    relations: [
+      { from: "Server", to: "Handler", type: "associates", label: "app" },
+      { from: "Middleware", to: "Handler", type: "uses", label: "next" },
+      { from: "compose", to: "Middleware", type: "uses" },
+      { from: "router", to: "Handler", type: "implements" },
+      { from: "errors", to: "Middleware", type: "implements" },
+      { from: "logger", to: "Middleware", type: "implements" },
+      { from: "auth", to: "Middleware", type: "implements" },
+    ],
+    notes: [{ id: "compose(middlewares, endpoint)", on: "compose", html: "works from the back: <code>chain = endpoint</code>; then, for each link from last to first, <code>chain = request → link.handle(request, chain)</code>" }],
+    layout: { rows: [["compose", "Middleware", "Handler", "Server"], ["errors", "logger", "auth", "router"]], gapX: 28 },
+    compact: [["Server", "Handler"], ["router", "compose"], ["Middleware"], ["errors", "logger", "auth"]],
+    callouts: [{ on: "Handler", n: 1 }, { on: "Middleware", n: 1 }, { on: "errors", n: 2 }, { on: "logger", n: 2 }, { on: "auth", n: 2 }, { on: "Middleware.handle", n: 3 }, { on: "router", n: 4 }, { on: "Server", n: 5 }, { on: "compose", n: 6 }],
+    steps: [
+      { title: "Handler and Middleware", text: "Two call signatures. A <code>Handler</code> answers a request; a <code>Middleware</code> answers it with the rest of the chain in hand.", highlight: ["Handler", "Middleware"] },
+      { title: "The middlewares", text: "Three functions with the <code>Middleware</code> signature, one concern each. (In the example they are functions, not classes; the boxes are ours.)", highlight: ["Middleware", "errors", "logger", "auth"] },
+      { title: "next: the successor", text: "The second parameter. Calling it runs everything further in; not calling it ends the request here.", highlight: ["Middleware", "Middleware.handle", "Handler"], relations: [1] },
+      { title: "The endpoint", text: "<code>router</code> has the plain <code>Handler</code> signature: there is nothing after it to call.", highlight: ["Handler", "router"] },
+      { title: "The client", text: "The server holds one <code>Handler</code>, <code>app</code>. Whether that is a bare router or ten layers around one, it can't tell.", highlight: ["Server", "Handler"] },
+      { title: "The pipeline", text: "<code>compose</code> turns a list of middlewares and an endpoint into that one handler.", highlight: ["compose", "Middleware", "Handler"] },
+      { title: "The whole structure", text: "Everything on the page is one of two shapes, and <code>compose</code> turns a list of the second shape into one of the first." },
+    ],
+  });
+
+  /* ── ① collaborations: requests 1 and 2 of examples/08-05/pipeline ── */
+  GofLab.lanes($("pipeline-lanes"), {
+    id: "pipeline-lanes", title: "Collaborations: in, out, and the turn-back", sub: "<code>GET /orders</code> with a token, then without · <code>examples/08-05/pipeline</code>",
+    label: "With a token the request is passed from the server through errors, logger and auth to the router and the response 200 returns through each of them; without a token auth returns 401 itself, the router's lane stays empty, and the 401 returns through logger and errors",
+    lanes: [
+      { id: "server", label: "server", kind: "client", icon: "server", short: "srv" },
+      { id: "errors", label: "errors", kind: "concrete", icon: "shield", short: "err" },
+      { id: "logger", label: "logger", kind: "concrete", icon: "file", short: "log" },
+      { id: "auth", label: "auth", kind: "concrete", icon: "lock" },
+      { id: "router", label: "router", sub: "the endpoint", kind: "concrete", icon: "branch", short: "rtr" },
+    ],
+    messages: [
+      { from: "server", to: "errors", label: "handle(req)", text: "<code>GET /orders</code> with a token. The server calls the composed handler; its outermost layer is errors." },
+      { from: "errors", to: "logger", label: "next(req)", note: "inside try", text: "errors does nothing visible on the way in; it calls the rest inside <code>try</code>." },
+      { from: "logger", to: "auth", label: "next(req)", text: "The logger prints <code>logger: -&gt; GET /orders</code>, then calls on." },
+      { from: "auth", to: "router", label: "next(req)", text: "<code>auth: ok</code>. The token is valid, so auth calls the rest: the router." },
+      { from: "router", to: "auth", kind: "return", label: "200", note: "2 orders", text: "<code>router: 200</code>. The response is the return value." },
+      { from: "auth", to: "logger", kind: "return", label: "200", text: "auth has nothing to do on the way out." },
+      { from: "logger", to: "errors", kind: "return", label: "200", text: "The logger's code after <code>next</code> runs: <code>logger: &lt;- 200</code>." },
+      { from: "errors", to: "server", kind: "return", label: "200", text: "Nothing was thrown. <code>response: 200 2 orders</code>." },
+      { from: "server", to: "errors", label: "handle(req)", note: "no token", text: "The second request: <code>GET /orders</code> without a token." },
+      { from: "errors", to: "logger", label: "next(req)", text: "As before." },
+      { from: "logger", to: "auth", label: "next(req)", text: "<code>logger: -&gt; GET /orders</code>." },
+      { from: "auth", to: "logger", kind: "return", label: "401", note: "next not called", text: "<code>auth: no valid token, answers 401</code>. auth returns its own response. The router's lane stays empty." },
+      { from: "logger", to: "errors", kind: "return", label: "401", text: "<code>logger: &lt;- 401</code>: the logger sees the 401 like any other response." },
+      { from: "errors", to: "server", kind: "return", label: "401", text: "<code>response: 401 unauthorized</code>." },
+    ],
+    groups: [{ from: 1, to: 8, kind: "frame", label: "with a token" }, { from: 9, to: 14, kind: "frame", label: "without a token" }],
+    doneTitle: "Both requests",
+    done: "With a token: four calls in ① to ④, four returns out ⑤ to ⑧. Without: three calls in, and the turn-back at auth ⑫. Nothing reaches the router.",
+  });
+
+  /* ── ④ refactor: both panes are examples/08-05/pipeline/java/Main.java, verbatim ── */
+  GofLab.refactor($("order-refactor"), {
+    id: "order-refactor", lang: "java",
+    before: { title: "Before: the router sits before auth", code: `
+        Handler wrongOrder = compose(List.of(Main::logger, (request, next) -> router(request), Main::auth), Main::router);
+        send(wrongOrder, "the router placed before auth, GET /orders without a token:", new Request("GET", "/orders", Map.of()));` },
+    after: { title: "After: errors outermost, auth before the router", code: `
+        Handler app = compose(List.of(Main::errors, Main::logger, Main::auth), Main::router);
+
+        send(app, "GET /orders without a token:", new Request("GET", "/orders", Map.of()));` },
+    moved: [
+      { from: 1, to: 1, kind: "state", label: "The list is the design", text: "Before, a router that never calls <code>next</code> is the second link, and auth comes after it. After: <code>errors</code>, <code>logger</code>, <code>auth</code>, and the router as the endpoint." },
+      { from: 2, to: 3, kind: "client", label: "The same request now stops at auth", text: "Before: <code>router: 200</code>, <code>response: 200 2 orders</code>, without a token. After: <code>auth: no valid token, answers 401</code>, <code>response: 401 unauthorized</code>." },
+    ],
+    note: "Not one middleware changed. Only its place in the list did.",
+  });
+
+  /* ── ④ related patterns ── */
+  const mini = (items, arrows) => ({ compact: "same", items, arrows });
+  GofLab.compare($("related-compare"), {
+    id: "related-compare", title: "Middleware · Chain of Responsibility · Decorator · interceptor hooks", cols: 2,
+    cards: [
+      { title: "Middleware pipeline", sub: "this lesson", tone: "concrete", icon: "layers", picked: "This lesson",
+        mini: mini([{ id: "a", label: "errors", tone: "concrete", x: 0, y: 0 }, { id: "b", label: "auth", tone: "concrete", x: 1, y: 0 }, { id: "c", label: "router", tone: "concrete", x: 2, y: 0 }], [{ from: "a", to: "b" }, { from: "b", to: "c" }]),
+        rows: [
+          { label: "Purpose", items: ["Cross-cutting steps around every request, from one ordered list"] },
+          { label: "A link", items: ["<b>May answer itself, or call next and wrap it</b>"] },
+          { label: "Watch out", items: ["Order bugs", "Control flow hidden in configuration"] },
+        ], link: { href: "#structure", label: "Structure" } },
+      { title: "Chain of Responsibility", sub: "05-01: find the one handler", tone: "abstract", icon: "list",
+        mini: mini([{ id: "a", label: "handler", tone: "concrete", x: 0, y: 0 }, { id: "b", label: "handler", tone: "concrete", x: 1, y: 0 }, { id: "c", label: "handler", tone: "concrete", x: 2, y: 0 }], [{ from: "a", to: "b" }, { from: "b", to: "c" }]),
+        rows: [
+          { label: "Purpose", items: ["Pass a request along a chain until one object handles it"] },
+          { label: "A link", items: ["Handles the request <b>or</b> passes it to its successor: usually one handler answers"] },
+          { label: "Watch out", items: ["A request may fall off the end unhandled"] },
+        ], link: { href: "../05-behavioral/05-01-chain-of-responsibility.html", label: "05-01 Chain of Responsibility" } },
+      { title: "Decorator", sub: "04-04: every layer adds and forwards", tone: "concrete", icon: "gift",
+        mini: mini([{ id: "a", label: "decorator", tone: "concrete", x: 0, y: 0 }, { id: "b", label: "decorator", tone: "concrete", x: 1, y: 0 }, { id: "c", label: "component", tone: "abstract", x: 2, y: 0 }], [{ from: "a", to: "b" }, { from: "b", to: "c" }]),
+        rows: [
+          { label: "Purpose", items: ["Add responsibilities to an object by wrapping it"] },
+          { label: "A link", items: ["<b>Always</b> calls the object it wraps, and adds something before or after"] },
+          { label: "Watch out", items: ["Many small wrappers that look alike"] },
+        ], link: { href: "../04-structural/04-04-decorator.html", label: "04-04 Decorator" } },
+      { title: "Interceptor hooks", sub: "05-10: Template Method's fixed slots", tone: "abstract", icon: "plug",
+        mini: mini([{ id: "a", label: "preHandle", tone: "abstract", x: 0, y: 0 }, { id: "b", label: "handler", tone: "concrete", x: 1, y: 0 }, { id: "c", label: "postHandle", tone: "abstract", x: 2, y: 0 }], [{ from: "a", to: "b" }, { from: "b", to: "c" }]),
+        rows: [
+          { label: "Purpose", items: ["The framework owns the loop and calls your hooks at fixed points"] },
+          { label: "A link", items: ["Fills named slots (<code>preHandle</code>, <code>postHandle</code>, <code>afterCompletion</code>); it does not call next itself"] },
+          { label: "Watch out", items: ["Before and after are separate methods: no local variable spans the call"] },
+        ], link: { href: "../05-behavioral/05-10-template-method.html", label: "05-10 Template Method" } },
+    ],
+  });
+
+  /* ── one picture ── */
+  GofLab.onePicture($("one-picture-figure"), "08-05");
+
+  /* ── ③ the quiz ── */
+  /* In the data the right option is written first. PLACES[k] = where question k shows it (0 = A, 1 = B, 2 = C). */
+  const PLACES = [2, 1, 0, 1, 2, 0, 2, 0, 1];
+  const placed = (questions) => { let k = 0; return questions.map((q) => { if (!q.options) return q; const [right, ...rest] = q.options; const at = PLACES[k++ % PLACES.length]; rest.splice(at, 0, right); return { ...q, options: rest }; }); };
+  GofLab.quiz($("mw-quiz"), placed([
+    { tag: "what", prompt: "What may a middleware do with a request?", options: [
+      { text: "Answer it itself and stop, or pass it (maybe changed) to <code>next</code> and work on the response that comes back.", correct: true, explain: "Both halves: short-circuit like a chain link, or wrap like a decorator." },
+      { text: "Only pass it on: answering is the endpoint's job.", explain: "Auth answers 401 itself; a cache answers hits itself." },
+      { text: "Only answer it: calling other middlewares is the framework's job.", explain: "The middleware calls <code>next</code> itself; that is how it can act before and after." }] },
+    { tag: "what", prompt: "<code>compose([a, b], endpoint)</code>: which order of calls does a request see?", options: [
+      { text: "a, then b, then the endpoint; back out through b, then a.", correct: true, explain: "The first in the list is the outermost layer: \"a in, b in, endpoint, b out, a out\"." },
+      { text: "b, then a, then the endpoint.", explain: "That is what you get if you build from the front by mistake." },
+      { text: "a, b and the endpoint, each called once by compose.", explain: "compose calls nothing; it only builds nested functions." }] },
+    { tag: "why", prompt: "In the run, why does the logger print no \"&lt;-\" line for <code>GET /crash</code>?", options: [
+      { text: "The router's exception passed through the logger (skipping its code after <code>next</code>) up to <code>errors</code>.", correct: true, explain: "Use <code>finally</code> or put the logger outside <code>errors</code> if it must see every outcome." },
+      { text: "The logger is turned off for errors.", explain: "There is no such setting; the exception simply skipped its \"after\" code." },
+      { text: "Because auth stopped the request.", explain: "Auth said \"ok\"; the router threw." }] },
+    { tag: "why", prompt: "Why did the last request in the run get \"200 2 orders\" without a token?", options: [
+      { text: "The router sat before auth in the list, so it answered before auth could run.", correct: true, explain: "Order is the design: auth must wrap what it protects." },
+      { text: "Auth has a bug for GET requests.", explain: "The same auth returned 401 in the correct pipeline." },
+      { text: "Because the logger called the router directly.", explain: "The logger called <code>next</code>, which at that position was the router." }] },
+    { tag: "where", prompt: "In a Jakarta Servlet filter, how do you block a request?", options: [
+      { text: "Don't call <code>chain.doFilter(request, response)</code>; write the response (e.g. 401) instead.", correct: true, explain: "In the Filter docs, calling the chain is what lets a request continue; a filter that skips the call blocks it and must write the response itself." },
+      { text: "Return <code>false</code> from <code>doFilter</code>.", explain: "<code>doFilter</code> returns <code>void</code>; returning <code>false</code> is Spring's <code>preHandle</code>." },
+      { text: "Throw <code>ServletException</code>, the only way to stop the chain.", explain: "Not calling the chain is the normal way; exceptions are for failures." }] },
+    { tag: "where", prompt: "In Express, how does a function become an error-handling middleware?", options: [
+      { text: "It declares four parameters: <code>(err, req, res, next)</code>.", correct: true, explain: "Express's docs: with fewer, it is treated as a normal middleware." },
+      { text: "It is registered with <code>app.error()</code>.", explain: "No such method; it is <code>app.use</code> with a four-parameter function." },
+      { text: "It throws instead of returning.", explain: "Throwing sends the error <i>to</i> error handlers; it doesn't make one." }] },
+    { tag: "how", prompt: "An async error middleware has <code>try { return next(req); } catch …</code> and never catches anything. Why?", options: [
+      { text: "Without <code>await</code>, the promise is returned before it rejects, so the rejection happens outside the <code>try</code>.", correct: true, explain: "Write <code>return await next(req)</code> (the lab's break-it)." },
+      { text: "<code>catch</code> doesn't work in async functions.", explain: "It does, for awaited promises." },
+      { text: "Because the error middleware must be last in the list.", explain: "It belongs outside everything that can throw, so near the start of the list; position isn't the problem here." }] },
+    { tag: "how", prompt: "Where should a middleware that counts requests keep its counter?", options: [
+      { text: "In the closure (or object) created by the factory, e.g. a variable inside <code>requestIds()</code>.", correct: true, explain: "Each middleware instance counts on its own; no globals." },
+      { text: "In a global variable, so every pipeline shares it.", explain: "Two pipelines would mix their counts; tests would depend on each other." },
+      { text: "In the request object.", explain: "The request lives for one request only; a counter must survive across requests." }] },
+    { tag: "notfor", prompt: "Which of these does NOT belong in a global middleware?", options: [
+      { text: "\"An order must contain at least one item\", which matters only to <code>POST /orders</code>.", correct: true, explain: "A rule of one endpoint belongs in that endpoint's code (or its validator)." },
+      { text: "Adding a request id to every request.", explain: "A cross-cutting concern: the classic middleware." },
+      { text: "Turning uncaught exceptions into 500 responses.", explain: "Also a classic middleware." }] },
+    { tag: "scenario", prompt: "Users report that the API sometimes hangs until their client times out, always on <code>/export</code>. The route has a custom middleware that checks a quota. What do you look for, and how do you make it impossible?",
+      hint: "What must every Express middleware do with each request?",
+      reveal: "<p>A path through the quota middleware that neither sends a response nor calls <code>next()</code> (for example an early <code>return</code> after a failed lookup, or an <code>if</code> without an <code>else</code>). Express then leaves the request hanging. Fix that path to answer (429 or 500) or call <code>next(err)</code>. To make it impossible: write middlewares in the return-a-response style (our <code>compose</code>: every path must return something, and tests catch a missing return), add a test per branch with a fake <code>next</code>, and keep an outer timeout middleware that answers 503 if nothing did.</p>" },
+    { tag: "scenario", prompt: "You need: request ids, access logs with the final status, auth, JSON body parsing, rate limiting per user, error mapping, and the routes. Propose an order and justify each position.",
+      hint: "What does each one need to see, and what should it protect?",
+      reveal: "<p>One reasonable order: (1) <b>request id</b> outermost, so everything (including logs and errors) carries it; (2) <b>access log</b>, with its \"after\" part in <code>finally</code> so it records every final status; (3) <b>error mapping</b>, outside everything that can throw; (4) <b>auth</b>, before anything expensive or protected; (5) <b>rate limit per user</b>, after auth because it needs the user (a per-IP limit could go before auth); (6) <b>body parsing</b>, after auth and limits so rejected requests don't cost parsing; (7) <b>routes</b>. Write the order in one place (the composition root) and test the critical pairs (no-token request never reaches a route; errors are mapped).</p>" },
+  ]));
+</script>
+</body>
+</html>

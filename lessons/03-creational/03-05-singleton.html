@@ -1,0 +1,2007 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>03-05 Singleton · GoF Lab</title>
+  <link rel="stylesheet" href="../../assets/style.css">
+  <style>
+    /* page-local: the step badge in a section title, the memory hook */
+    h2 .step { display: inline-block; margin-right: 8px; padding: 1px 9px; border-radius: 99px; font: 700 12px var(--mono); letter-spacing: .06em;
+      text-transform: uppercase; vertical-align: 3px; color: var(--accent); border: 1px solid var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
+    .hook { margin: 18px 0; padding: 16px 20px; border: 1px solid var(--abstract); border-radius: var(--radius); text-align: center;
+      background: color-mix(in srgb, var(--abstract) 8%, var(--bg-raised)); }
+    .hook b { display: block; font-size: 1.25rem; line-height: 1.35; }
+    .hook span { color: var(--text-dim); font-size: 14.5px; }
+    .cd-roles ul { margin: 4px 0 2px; padding-left: 1.15em; }
+    .fields.plain td:first-child { font-family: var(--sans); font-size: 14px; font-weight: 600; }
+    .issue-n { display: inline-block; min-width: 1.7em; margin-right: 6px; padding: 0 6px; border-radius: 6px; text-align: center; font: 700 13px/1.6 var(--mono);
+      color: var(--on-color); background: var(--plumbing); vertical-align: 1px; }
+    .then-now { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); }
+    .then-now > .card { margin: 0; }
+    .card h4 .chip { margin-left: 6px; vertical-align: 1px; }
+  </style>
+  <link rel="manifest" href="../../manifest.webmanifest">
+  <meta name="theme-color" content="#0f1419">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="GoF Lab">
+  <link rel="icon" type="image/svg+xml" href="../../assets/pwa/icon.svg">
+  <link rel="apple-touch-icon" href="../../assets/pwa/apple-touch-icon.png">
+  <link rel="stylesheet" href="../../assets/pwa/pwa.css">
+  <script defer src="../../assets/pwa/pwa.js"></script>
+</head>
+<body>
+<nav class="topbar">
+  <a class="brand" href="../../index.html">GoF Lab</a>
+  <a href="../../index.html#roadmap">Course map</a>
+  <a href="../glossary.html">Glossary</a>
+  <a href="../../index.html#m03">03 Creational patterns</a>
+  <a href="03-05-singleton.html">03-05 Singleton</a>
+</nav>
+
+<main>
+  <span class="lesson-tag">Module 03 · Lesson 05 · ~50 min</span>
+  <h1>Singleton: one object, and one known way to reach it</h1>
+  <p class="lede">Some things exist once per program: the print spooler, the settings, the maze factory of a game. A global variable lets everyone reach the object,
+    but it does not stop anyone from making a second one. <b>Singleton</b> makes the class itself guard its only instance and hand it out.
+    It is the simplest pattern in the book, and the most argued about: you will also learn what it costs and what replaced it in most code today.</p>
+
+  <div class="grid lesson-head">
+    <div class="card"><h4>Goals</h4><ul>
+      <li>Draw the Singleton structure from memory: one class, a class operation <code>instance()</code>, a hidden constructor</li>
+      <li>Explain why a global variable is not enough, and the five things the book says you gain</li>
+      <li>Write a lazy, thread-safe singleton in C++ (a function-local <code>static</code>), Java (holder or <code>enum</code>) and JavaScript (a module)</li>
+      <li>Spot a hidden singleton dependency and refactor it into an injected one</li>
+      <li>Choose between a Singleton, plain class operations and a DI container's singleton scope</li></ul></div>
+    <div class="card"><h4>Needs</h4><ul>
+      <li><a href="../00-oo-foundations/00-02-classes-and-class-diagrams.html">00-02</a> classes, class operations and the class diagram</li>
+      <li><a href="../00-oo-foundations/00-01-objects-interfaces-dispatch.html">00-01</a> objects, interfaces and dynamic binding</li>
+      <li><a href="../01-introduction/01-04-program-to-an-interface.html">01-04</a> program to an interface</li>
+      <li><a href="03-01-abstract-factory.html">03-01</a> the maze and Abstract Factory (its <code>MazeFactory</code> becomes the singleton here)</li>
+      <li><a href="03-03-factory-method.html">03-03</a> <a href="../glossary.html#lazy-initialization">lazy initialization</a> (creating on first use)</li></ul></div>
+    <div class="card"><h4>New words</h4><ul>
+      <li><a href="../glossary.html#singleton">singleton</a>: a class with exactly one instance, reached through the class</li>
+      <li><a href="../glossary.html#class-operation">class operation</a>: an operation of the class, not of an instance (C++ <code>static</code> member function)</li>
+      <li><a href="../glossary.html#metaclass">metaclass</a>: in Smalltalk, the class of a class object</li>
+      <li><a href="../glossary.html#static-initialization-order-fiasco">static initialization order fiasco</a>: C++ globals in different files built in an order you cannot control</li>
+      <li><a href="../glossary.html#magic-static">magic static</a>: a C++ function-local <code>static</code>, built once on first use, thread-safe since C++11</li>
+      <li><a href="../glossary.html#registry-of-singletons">registry of singletons</a>: a name → instance table that <code>instance()</code> consults</li>
+      <li><a href="../glossary.html#dependency-injection">dependency injection</a>: handing an object what it needs (through its constructor) instead of letting it fetch it</li></ul></div>
+  </div>
+
+  <div class="colorkey">
+    <span class="chip c-client">client code: the caller</span>
+    <span class="chip c-abstract">the access point: <code>instance()</code></span>
+    <span class="chip c-concrete">concrete class: the Singleton</span>
+    <span class="chip c-message">a call between objects</span>
+    <span class="chip c-instance">the one live object</span>
+    <span class="chip c-state">its data (a queue, a counter)</span>
+    <span class="chip c-creation">creation (first use only)</span>
+    <span class="chip c-fail">what breaks (only in problem steps)</span>
+  </div>
+  <p class="muted small">Replaces the book's Singleton chapter (pages 144–152): every section of it is here, in the order <b>① See it → ② Why → ③ Check it → ④ Do it</b>.
+    Code is in C++, Java and JavaScript: pick a tab once and every listing on the page follows.</p>
+
+  <!-- ═══════════════════════════════ ① SEE IT -->
+  <h2 id="problem"><span class="step">① See it</span>The problem: "use the global one, please"</h2>
+  <p>A program has one printer queue. The team agrees: there is a global <code>theSpooler</code>, and everyone sends jobs to it.
+    The report module does. The photo module, written later by someone else, creates its own <code>PrintSpooler</code>. It compiles, it runs, and now two queues feed one printer.</p>
+  <div id="problem-picture"></div>
+  <p>The global variable did one job (everyone <b>can</b> reach the spooler) and missed the other (nobody <b>can make another</b>). A convention in a wiki page is not a guarantee.</p>
+
+  <h2 id="solution"><span class="step">① See it</span>The solution: the class keeps its only instance</h2>
+  <p>Move the responsibility into the class. Its constructor is hidden, so a client cannot create one. A class operation hands out the one instance, creating it the first time it is asked.</p>
+  <div id="solution-picture"></div>
+  <div class="grid">
+    <div class="card comp c-plumbing"><h4>1. Hide the constructor</h4><p>C++: <code>private</code> (or <code>protected</code>, to allow subclasses). A client that writes <code>PrintSpooler s;</code> gets a <b>compile error</b>.</p></div>
+    <div class="card comp c-abstract"><h4>2. One way in</h4><p>A <b>class operation</b>, <code>instance()</code>, is the well-known access point. Clients never name a variable.</p></div>
+    <div class="card comp c-creation"><h4>3. Create on first use</h4><p>The first call builds the object; every later call returns the same one. That is <b>lazy initialization</b>.</p></div>
+  </div>
+
+  <h2 id="analogy"><span class="step">① See it</span>Real-world analogy: an airport's control tower</h2>
+  <p>An airport has one control tower. A pilot does not build a tower, or look for one: she calls the tower on the frequency printed on every chart. Whoever sits in the tower today, the frequency is the same.</p>
+  <div id="analogy-picture"></div>
+  <div class="table-scroll">
+    <table class="fields plain stack">
+      <tr><th>In the picture</th><th>In the code</th><th>Role</th></tr>
+      <tr><td>A pilot who needs the tower</td><td>code that calls <code>PrintSpooler::instance()</code></td><td><b class="s-client">Client</b></td></tr>
+      <tr><td>The frequency printed on every chart</td><td>the class operation <code>instance()</code>: well known, the same for everyone</td><td><b class="s-abstract">access point</b></td></tr>
+      <tr><td>The one tower; you cannot build your own</td><td>the class with a hidden constructor and its one object</td><td><b class="s-concrete">Singleton</b></td></tr>
+      <tr><td>A new crew on the night shift</td><td><code>instance()</code> returns a subclass object; clients do not change</td><td>refinement (consequence 3)</td></tr>
+    </table>
+  </div>
+  <p class="muted small"><b>Where the analogy stops.</b> A tower is visible: a pilot knows she depends on it. In code, a call to <code>instance()</code> deep inside a method is <b>invisible</b>
+    from the outside: nothing in the class's constructor or interface says it needs the spooler. That hidden dependency is the pattern's biggest cost today (<a href="#consequences">consequences</a>, <a href="#refactor">refactor</a>).</p>
+
+  <h2 id="motivation"><span class="step">① See it</span>Watch it run: one spooler, two modules</h2>
+  <p>The book's Motivation lists things that should exist once: a printer spooler, a file system, a window manager, the A/D converter of a digital filter,
+    the company an accounting system serves. Here is the first one as a running program, before and after.</p>
+  <div id="spooler-lanes"></div>
+  <div class="code-tabs" data-example="03-05/spooler">
+<pre data-lang="cpp">// Singleton, the book's Motivation: one printer spooler for the whole program.
+// Before: a global variable. After: the class itself keeps its sole instance.
+#include &lt;iostream&gt;
+#include &lt;string&gt;
+#include &lt;vector&gt;
+
+namespace before {
+
+class PrintSpooler {
+public:
+    PrintSpooler() : number_(++created) {}
+    void submit(const std::string&amp; document) { queue_.push_back(document); }
+    int number() const { return number_; }
+    std::size_t waiting() const { return queue_.size(); }
+
+    static inline int created = 0;
+
+private:
+    int number_;
+    std::vector&lt;std::string&gt; queue_;
+};
+
+PrintSpooler theSpooler;   // the global everyone is supposed to use
+
+}  // namespace before
+
+namespace after {
+
+class PrintSpooler {
+public:
+    // The only way in. The first call creates the object; every later call returns the same one.
+    static PrintSpooler&amp; instance() {
+        static PrintSpooler sole;   // a function-local static: built once, on first use
+        return sole;
+    }
+
+    PrintSpooler(const PrintSpooler&amp;) = delete;              // no copies: a copy would be a second spooler
+    PrintSpooler&amp; operator=(const PrintSpooler&amp;) = delete;
+
+    void submit(const std::string&amp; document) { queue_.push_back(document); }
+    int number() const { return number_; }
+    std::size_t waiting() const { return queue_.size(); }
+
+    static inline int created = 0;
+
+private:
+    PrintSpooler() : number_(++created) {}   // private: only instance() may call it
+
+    int number_;
+    std::vector&lt;std::string&gt; queue_;
+};
+
+}  // namespace after
+
+template &lt;typename Spooler&gt;
+void print(const std::string&amp; document, Spooler&amp; spooler) {
+    spooler.submit(document);
+    std::cout &lt;&lt; "  " &lt;&lt; document &lt;&lt; " -&gt; spooler #" &lt;&lt; spooler.number() &lt;&lt; ", jobs waiting: " &lt;&lt; spooler.waiting() &lt;&lt; '\n';
+}
+
+int main() {
+    std::cout &lt;&lt; "before: a global spooler, and nothing stops a second one\n";
+    print("report.pdf", before::theSpooler);          // the report module uses the global
+    before::PrintSpooler mySpooler;                    // the photo module makes its own: it compiles
+    print("photo.png", mySpooler);
+    std::cout &lt;&lt; "  spoolers created: " &lt;&lt; before::PrintSpooler::created &lt;&lt; '\n';
+
+    std::cout &lt;&lt; "after: the class keeps its sole instance\n";
+    print("report.pdf", after::PrintSpooler::instance());
+    print("photo.png", after::PrintSpooler::instance());
+    std::cout &lt;&lt; "  spoolers created: " &lt;&lt; after::PrintSpooler::created &lt;&lt; '\n';
+    // after::PrintSpooler another;   // does not compile: the constructor is private
+    const bool same = &amp;after::PrintSpooler::instance() == &amp;after::PrintSpooler::instance();
+    std::cout &lt;&lt; "  same object: " &lt;&lt; (same ? "true" : "false") &lt;&lt; '\n';
+}</pre>
+<pre data-lang="java">// Singleton, the book's Motivation: one printer spooler for the whole program.
+// Before: a global variable. After: the class itself keeps its sole instance.
+import java.util.ArrayList;
+import java.util.List;
+
+interface Spooler {
+    void submit(String document);
+    int number();
+    int waiting();
+}
+
+final class Before {
+    private Before() {}
+
+    static final class PrintSpooler implements Spooler {
+        static int created = 0;
+        private final int number = ++created;
+        private final List&lt;String&gt; queue = new ArrayList&lt;&gt;();
+
+        @Override public void submit(String document) { queue.add(document); }
+        @Override public int number() { return number; }
+        @Override public int waiting() { return queue.size(); }
+    }
+
+    static final PrintSpooler THE_SPOOLER = new PrintSpooler();   // the global everyone is supposed to use
+}
+
+// After: an enum with one constant. The language allows no other instance:
+// no `new`, no reflective construction, no clone, and deserialization returns the same constant.
+enum PrintSpooler implements Spooler {
+    INSTANCE;
+
+    private final int number = Created.next();   // runs once, when the enum class is first used
+    private final List&lt;String&gt; queue = new ArrayList&lt;&gt;();
+
+    @Override public void submit(String document) { queue.add(document); }
+    @Override public int number() { return number; }
+    @Override public int waiting() { return queue.size(); }
+
+    // The count lives in a nested class: an enum's constructor may not read the enum's own static fields.
+    static final class Created {
+        private static int count = 0;
+        private Created() {}
+        static int next() { return ++count; }
+        static int count() { return count; }
+    }
+}
+
+public final class Main {
+    private Main() {}
+
+    static void print(String document, Spooler spooler) {
+        spooler.submit(document);
+        System.out.println("  " + document + " -&gt; spooler #" + spooler.number() + ", jobs waiting: " + spooler.waiting());
+    }
+
+    public static void main(String[] args) {
+        System.out.println("before: a global spooler, and nothing stops a second one");
+        print("report.pdf", Before.THE_SPOOLER);                    // the report module uses the global
+        Before.PrintSpooler mySpooler = new Before.PrintSpooler();  // the photo module makes its own: it compiles
+        print("photo.png", mySpooler);
+        System.out.println("  spoolers created: " + Before.PrintSpooler.created);
+
+        System.out.println("after: the class keeps its sole instance");
+        print("report.pdf", PrintSpooler.INSTANCE);
+        print("photo.png", PrintSpooler.INSTANCE);
+        System.out.println("  spoolers created: " + PrintSpooler.Created.count());
+        // new PrintSpooler();   // does not compile: an enum class cannot be instantiated
+        System.out.println("  same object: " + (PrintSpooler.INSTANCE == PrintSpooler.valueOf("INSTANCE")));
+    }
+}</pre>
+<pre data-lang="js">// excerpt: print-spooler.mjs
+// After: the module is the singleton. The class stays private to this file;
+// the module exports one instance, and a module is evaluated only once.
+let created = 0;
+
+class PrintSpooler {
+  #number = ++created;
+  #queue = [];
+
+  submit(document) { this.#queue.push(document); }
+  get number() { return this.#number; }
+  get waiting() { return this.#queue.length; }
+}
+
+export const spooler = new PrintSpooler();
+export const spoolersCreated = () =&gt; created;
+
+// excerpt: main.mjs
+// Singleton, the book's Motivation: one printer spooler for the whole program.
+// Before: a global variable. After: the module print-spooler.mjs keeps the sole instance.
+import { spooler, spoolersCreated } from "./print-spooler.mjs";
+
+class BeforePrintSpooler {
+  static created = 0;
+  #number = ++BeforePrintSpooler.created;
+  #queue = [];
+
+  submit(document) { this.#queue.push(document); }
+  get number() { return this.#number; }
+  get waiting() { return this.#queue.length; }
+}
+
+const theSpooler = new BeforePrintSpooler();   // the global everyone is supposed to use
+
+function print(document, target) {
+  target.submit(document);
+  console.log(`  ${document} -&gt; spooler #${target.number}, jobs waiting: ${target.waiting}`);
+}
+
+console.log("before: a global spooler, and nothing stops a second one");
+print("report.pdf", theSpooler);                  // the report module uses the global
+const mySpooler = new BeforePrintSpooler();       // the photo module makes its own: it runs
+print("photo.png", mySpooler);
+console.log(`  spoolers created: ${BeforePrintSpooler.created}`);
+
+console.log("after: the class keeps its sole instance");
+print("report.pdf", spooler);
+const again = await import("./print-spooler.mjs");   // a second import: the same module, not evaluated again
+print("photo.png", again.spooler);
+console.log(`  spoolers created: ${spoolersCreated()}`);
+console.log(`  same object: ${spooler === again.spooler}`);</pre>
+</div>
+  <pre class="out" data-example="03-05/spooler">before: a global spooler, and nothing stops a second one
+  report.pdf -&gt; spooler #1, jobs waiting: 1
+  photo.png -&gt; spooler #2, jobs waiting: 1
+  spoolers created: 2
+after: the class keeps its sole instance
+  report.pdf -&gt; spooler #1, jobs waiting: 1
+  photo.png -&gt; spooler #1, jobs waiting: 2
+  spoolers created: 1
+  same object: true</pre>
+  <div class="grid">
+    <div class="card"><h4>C++: <code>static</code> inside <code>instance()</code></h4><p>A function-local <code>static</code> is built the first time control reaches it, and never again.
+      The deleted copy operations stop <code>auto s = PrintSpooler::instance();</code> from quietly making a second spooler.</p></div>
+    <div class="card"><h4>Java: an <code>enum</code> with one constant</h4><p>The language allows no other instance: <code>new</code> on an enum is a compile error,
+      reflection may not create one, its <code>clone()</code> is final, and deserialization returns the same constant (JLS §8.9).</p></div>
+    <div class="card"><h4>JavaScript: the module is the singleton</h4><p>A module is evaluated <b>once</b>; every <code>import</code> of it, even a later <code>await import()</code>, gets the same module and the same exported object.
+      The class itself is never exported, so nobody else can call <code>new</code>.</p></div>
+  </div>
+  <div class="book-vs"><b>The book; here</b> The book's Motivation has no code; it goes straight to a class with a static <code>Instance()</code>. The spooler program, the before/after comparison
+    and the counters are this course's. The book's own sample (the maze factory) is in <a href="#sample-code">Sample code</a>.</div>
+
+  <h2 id="structure"><span class="step">① See it</span>The structure: one class</h2>
+  <p>The book's Structure diagram (p. 145) is a single box. The numbers ①–② match the list below.</p>
+  <div id="structure-diagram"></div>
+
+  <h3 id="participants">Participants</h3>
+  <ol class="cd-roles" data-for="structure">
+    <li><b>Singleton</b> <code>PrintSpooler</code>, <code>MazeFactory</code>
+      <ul>
+        <li>defines <code>instance()</code>, the operation clients use to reach its unique instance;</li>
+        <li><code>instance()</code> is a <b>class operation</b>: a <code>static</code> member function in C++ and Java, a class method in Smalltalk;</li>
+        <li>often <b>creates</b> that one instance itself, on first use (the book says it <i>may</i>).</li>
+      </ul></li>
+    <li><b>Client</b> <code>the report and photo modules</code>
+      <ul>
+        <li>reaches the singleton <b>only</b> through <code>instance()</code>: never through a variable, never with <code>new</code>.</li>
+      </ul></li>
+  </ol>
+  <p class="muted small">The book lists one participant, Singleton; its Collaborations sentence is about clients, so the Client is drawn too.</p>
+
+  <h2 id="collaborations"><span class="step">① See it</span>The first call creates, every call returns</h2>
+  <p>The book's Collaborations in one sentence: clients get the instance <b>only</b> through <code>instance()</code>. In time, there are two kinds of call.</p>
+  <div id="collab-lanes"></div>
+  <div class="grid">
+    <div class="card comp c-creation"><h4>The first call</h4><p>Finds no instance, creates it, stores it, returns it. Only this call pays the cost of construction.</p></div>
+    <div class="card comp c-message"><h4>Every later call</h4><p>Finds the instance and returns it. Cheap: in C++ a magic static costs one flag check.</p></div>
+    <div class="card comp c-fail"><h4>Two "first" calls at once</h4><p>Two threads can both find "no instance yet". The book's code then builds two. Modern C++, Java and JS close that gap (<a href="#impl-1">issue 1</a>).</p></div>
+  </div>
+
+  <div class="hook" id="hook">
+    <b>One object, one door, and the class holds the key.</b>
+    <span>A global gives access. Singleton gives access <i>and</i> uniqueness, by hiding the constructor behind <code>instance()</code>.</span>
+  </div>
+
+  <!-- ═══════════════════════════════ ② WHY -->
+  <h2 id="intent"><span class="step">② Why</span>Intent, and when to use it</h2>
+  <div class="callout why">
+    <strong>Intent</strong>
+    Allow <b>exactly one instance</b> of a class to exist, enforced by the class itself, and make that instance <b>reachable from anywhere</b> through one well-known access point.
+  </div>
+  <div class="grid">
+    <div class="card"><h4>The problem before</h4><p>Global variables gave access but no guarantee. Any module could construct another object of the class, and the "one" became two without a warning.</p></div>
+    <div class="card"><h4>Why it was built this way</h4><p>The only code that can create an object is its class's constructor. Hide it, and the class controls how many exist. A class operation is reachable without an object, so it can be the door.</p></div>
+    <div class="card"><h4>Also known as</h4><p>The book lists <b>no other name</b>. You will hear "the Meyers singleton" for the C++ function-local static version, and "a service" or "a singleton-scoped bean" in DI containers.</p></div>
+  </div>
+
+  <h3 id="applicability">Use it when</h3>
+  <div class="pair">
+    <div class="card"><h4>✅ The book's two cases</h4>
+      <ul>
+        <li>A class must have <b>exactly one</b> instance, and every client needs to find it through a <b>well-known access point</b>.</li>
+        <li>You want to <b>extend</b> that one instance <b>by subclassing</b>, and clients must keep working with the subclass object without any change to their code (the maze factory below picks <code>BombedMazeFactory</code>).</li>
+      </ul></div>
+    <div class="card"><h4 id="not-for">🚫 Not for</h4>
+      <ul>
+        <li>"I only need one <b>right now</b>." One instance today is a decision for the <b>composition root</b> (the startup code), not a rule to bake into the class.</li>
+        <li>Saving the trouble of <b>passing a parameter</b>. If ten classes need the logger, put it in their constructors; that is what the <a href="#refactor">refactor</a> does.</li>
+        <li><b>Mutable shared state</b> that tests must reset. Every test then shares it (the lab's break-it).</li>
+        <li>Stateless helpers: <code>Math.max</code> needs no object at all. Use a free function or a class operation.</li>
+        <li>"One per user / per request / per level": that is not one per program. Use a scope (a DI container's request scope, an object owned by the level).</li>
+      </ul></div>
+  </div>
+
+  <h2 id="known-uses"><span class="step">② Why</span>Where it is used</h2>
+  <h3 id="uses-then">Then: the book's Known Uses (pp. 151–152)</h3>
+  <div class="then-now">
+    <div class="card"><h4>Smalltalk-80 <span class="chip c-plumbing">language</span></h4><p>The set of changes made to the code is one object, reached as <code>ChangeSet current</code>.</p></div>
+    <div class="card"><h4>Metaclasses <span class="chip c-plumbing">language</span></h4><p>The subtle case. In Smalltalk a class is itself an object, and its class is its <b>metaclass</b>. Each metaclass has exactly one instance (its class), has no name of its own
+      except through that instance, keeps track of it, and normally never makes another. A built-in singleton.</p></div>
+    <div class="card"><h4>InterViews <span class="chip c-plumbing">UI toolkit</span></h4><p><code>Session</code> is unique: it runs the main event loop, holds the user's style preferences and manages the connections to one or more displays.
+      A similar operation on <code>Session</code> checks for a monochrome or color display and configures the one Session accordingly.</p></div>
+    <div class="card"><h4>InterViews <code>WidgetKit</code> <span class="chip c-plumbing">UI toolkit</span></h4><p>An Abstract Factory for the look and feel (lesson <a href="03-01-abstract-factory.html">03-01</a>). <code>WidgetKit::instance()</code> picks <b>which subclass</b> to create from an environment variable that <code>Session</code> defines:
+      exactly this lesson's <a href="#sample-code">sample code</a>.</p></div>
+  </div>
+
+  <h3 id="uses-today">Today</h3>
+  <div class="book-vs"><b>The book; today</b> The classic Singleton is still in the standard libraries, but in application code it has mostly been replaced by a <b>container that creates one instance and injects it</b>
+    (drift D-K6). Sources are in the book callout at the end.</div>
+  <div class="then-now">
+    <div class="card"><h4><code>Runtime.getRuntime()</code> <span class="chip c-plumbing">Java</span></h4><p>Its javadoc says every Java application has a single <code>Runtime</code> instance, obtained from the static <code>getRuntime()</code>. The textbook shape.</p></div>
+    <div class="card"><h4>DI containers <span class="chip c-plumbing">backend</span></h4><p>Spring's default bean scope is <b>singleton</b>, but Spring's own docs contrast it with the GoF one: the GoF singleton is one per <code>ClassLoader</code>, hard-coded in the class;
+      Spring's is one per container and per bean definition. The class stays an ordinary class; <b>the wiring</b> decides "one". Lesson <a href="../08-backend/08-01-dependency-injection.html">08-01</a> goes deeper.</p></div>
+    <div class="card"><h4>JavaScript modules <span class="chip c-plumbing">JS</span></h4><p><code>export const db = createPool(…)</code> in a module is a singleton per realm: the module is evaluated once and every importer shares it. A new worker evaluates it again (its own copy).</p></div>
+    <div class="card"><h4>Unreal subsystems <span class="chip c-instance">Unreal</span></h4><p>Instead of hand-written singletons, Unreal offers <b>subsystems</b>: classes the engine instances automatically with a managed lifetime tied to the engine, the editor,
+      a game instance or a local player (<code>GEngine-&gt;GetEngineSubsystem&lt;T&gt;()</code>, <code>GameInstance-&gt;GetSubsystem&lt;T&gt;()</code>). "One per game instance" is a scope, not a global. Lesson <a href="../07-games-and-modern-cpp/07-08-type-erasure.html">07-08</a> goes deeper.</p></div>
+    <div class="card"><h4>Loggers, config, clocks <span class="chip c-plumbing">everywhere</span></h4><p><code>LoggerFactory.getLogger(…)</code> returns shared loggers; a process has one configuration and one wall clock.
+      These are the classic candidates, and the classic test pain: a test that needs a fixed time must be able to <b>replace</b> the clock.</p></div>
+  </div>
+
+  <h2 id="consequences"><span class="step">② Why</span>What you get, and what it costs</h2>
+  <p>The book lists five benefits. Each is real, and each is measured against the global variable it replaces.</p>
+  <div class="grid">
+    <div class="card comp c-concrete"><h4>✅ 1. Controlled access</h4><p>The class holds its sole instance, so it decides how and when clients reach it (lazily, with a lock, after a check).</p></div>
+    <div class="card comp c-concrete"><h4>✅ 2. A smaller name space</h4><p>No global variables holding sole instances. The name is the class, which exists anyway.</p></div>
+    <div class="card comp c-concrete"><h4>✅ 3. Refinement</h4><p>The class can be subclassed, and the program can be configured, even at run time, with an instance of the subclass it needs (the <a href="#sample-code">maze factory</a>).</p></div>
+    <div class="card comp c-concrete"><h4>✅ 4. A variable number</h4><p>Changed your mind, two instances, or a pool of five? Only the access operation changes; clients still call <code>instance()</code>.</p></div>
+    <div class="card comp c-concrete"><h4>✅ 5. Better than class operations</h4><p>Putting everything in <code>static</code> functions makes "more than one" hard later, and C++ static members are never virtual: no subclass can override them.</p></div>
+  </div>
+  <p>The book lists no liabilities. Thirty years of use added these:</p>
+  <div class="grid">
+    <div class="card comp c-fail"><h4>🚫 A hidden dependency</h4><p>A class that calls <code>ScoreBoard::instance()</code> inside a method needs a scoreboard, but its constructor does not say so. You learn it when something breaks.</p></div>
+    <div class="card comp c-fail"><h4>🚫 Tests share state</h4><p>Test 2 sees the points test 1 scored (<a href="#refactor">refactor</a>: <code>score 20 (expected 10)</code>). Tests then pass or fail depending on their order.</p></div>
+    <div class="card comp c-fail"><h4>🚫 Hard to replace</h4><p>A test that wants a fake clock or an in-memory database cannot swap what the class fetches for itself, unless you add a setter "for tests only".</p></div>
+    <div class="card comp c-fail"><h4>🚫 Concurrency and lifetime</h4><p>Shared mutable state needs locking. In C++, singletons are destroyed at exit in reverse order of construction: one that uses another during its destructor may touch a dead object.</p></div>
+  </div>
+
+  <h3 id="overuse">🚫 Over-use</h3>
+  <ul>
+    <li><b>Singleton as a global variable with a nicer name.</b> If the reason is "so I don't have to pass it", you kept every problem of globals and added a class.</li>
+    <li><b>Singletons that use singletons.</b> <code>A::instance()</code> calls <code>B::instance()</code> in its constructor; the order of creation (and of destruction) is now spread over the code base.</li>
+    <li><b>"Manager" singletons.</b> <code>GameManager</code>, <code>DataManager</code>, <code>UIManager</code>: one object that everything reaches for becomes the place where everything lives.</li>
+    <li><b>A reset method for tests.</b> If tests need <code>Settings::resetForTests()</code>, the design is asking for injection.</li>
+  </ul>
+
+  <!-- ═══════════════════════════════ ③ CHECK IT -->
+  <h2 id="check"><span class="step">③ Check it</span>Twelve questions</h2>
+  <p>Ten to choose, two to think through. No score. Every option explains itself after you choose.</p>
+  <div id="singleton-quiz"></div>
+
+  <!-- ═══════════════════════════════ ④ DO IT -->
+  <h2 id="how-to-implement"><span class="step">④ Do it</span>How to implement it: 7 steps</h2>
+  <p>The order to follow when you decide a class really must exist once. Each step names where this lesson shows it.</p>
+  <ol class="howto">
+    <li class="c-plumbing"><b>Ask whether "one" belongs to the class</b>
+      <p>Would a second instance be a <b>bug</b> (two spoolers for one printer), or just unusual? If it is only "we need one today", create one at startup and pass it around instead (<a href="#not-for">not for</a>, <a href="#refactor">refactor</a>).</p></li>
+    <li class="c-concrete"><b>Hide the constructor</b>
+      <p><code>private</code>, or <code>protected</code> if subclasses must be possible. In C++ also <code>= delete</code> the copy constructor and copy assignment. (<a href="#motivation">spooler</a>)</p></li>
+    <li class="c-abstract"><b>Add the class operation <code>instance()</code></b>
+      <p>C++: return a reference to a function-local <code>static</code>. Java: a holder class or an <code>enum</code>. JS: export the instance from a module. (<a href="#impl-1">issue 1</a>)</p></li>
+    <li class="c-creation"><b>Make the first call safe</b>
+      <p>Lazy creation must happen once even when threads (or async callers) arrive together. The languages' own mechanisms do it; the book's <code>if (_instance == 0)</code> does not. (<a href="#first-use">first use</a>)</p></li>
+    <li class="c-message"><b>If a subclass must be chosen, decide where</b>
+      <p>A condition in <code>instance()</code>, a link-time choice, or a registry of names. (<a href="#impl-2">issue 2</a>, <a href="#sample-code">sample code</a>)</p></li>
+    <li class="c-client"><b>Let clients depend on an interface, and pass the instance in</b>
+      <p>Call <code>instance()</code> in one place (the startup code) and give the object to the classes that need it. Tests can then pass their own. (<a href="#refactor">refactor</a>, the lab)</p></li>
+    <li class="c-instance"><b>Test it</b>
+      <p>Same object twice · created once with 8 concurrent callers · a client works with a fresh fake. (the lab)</p></li>
+  </ol>
+
+  <h2 id="implementation"><span class="step">④ Do it</span>Two implementation questions</h2>
+  <p>The book discusses two issues (pp. 146–149). Short answer first, then the code.</p>
+  <div class="table-scroll">
+    <table class="fields plain stack">
+      <tr><th>Issue</th><th>The question</th><th>Short answer</th></tr>
+      <tr><td><a href="#impl-1">1 A unique instance</a></td><td>How do you make sure only one is ever created?</td><td>Hide the constructor; create it in a class operation on first use. Not as a global object.</td></tr>
+      <tr><td><a href="#impl-2">2 Subclassing</a></td><td>How does the program get a <b>subclass</b> instance as "the one"?</td><td>Choose in <code>instance()</code>, at link time, or through a registry of singletons.</td></tr>
+    </table>
+  </div>
+
+  <h3 id="impl-1"><span class="issue-n">1</span>Ensuring a unique instance</h3>
+  <ul>
+    <li><b>What:</b> the sole instance is a normal object of a normal class. The class is written so that a second one cannot be made.</li>
+    <li><b>How (the book):</b> a static member <code>_instance</code> holds a pointer, initialized to 0. The static <code>Instance()</code> creates the object if the pointer is still 0, then returns it.
+      The constructor is <code>protected</code>, so <code>new Singleton</code> outside the class is a compile-time error.</li>
+    <li><b>Lazy:</b> nothing exists until the first <code>Instance()</code> call. So the object is always fully built <b>before</b> anyone uses it.</li>
+    <li><b>A subclass fits:</b> <code>_instance</code> is a <code>Singleton*</code>, so it may point to a subclass object (issue 2).</li>
+  </ul>
+  <div class="code-tabs" data-example="03-05/maze-factory">
+<pre data-lang="book-cpp" data-label="C++98, as in the book (pp. 146–151)">// excerpt: main.cpp
+// ---- Singleton -------------------------------------------------------------------
+class MazeFactory {
+public:
+    static MazeFactory* Instance();
+
+    // existing interface goes here
+    virtual Maze* MakeMaze() const { return new Maze; }
+    virtual Wall* MakeWall() const { return new Wall; }
+    virtual Room* MakeRoom(int n) const { return new Room(n); }
+    virtual Door* MakeDoor(Room* r1, Room* r2) const { return new Door(r1, r2); }
+
+    virtual const char* Kind() const { return "MazeFactory"; }   // ours
+    static int Created() { return _created; }                    // ours
+    virtual ~MazeFactory() { }
+protected:
+    MazeFactory() { ++_created; }
+private:
+    static MazeFactory* _instance;
+    static int _created;
+};
+
+// excerpt: main.cpp
+MazeFactory* MazeFactory::_instance = 0;
+int MazeFactory::_created = 0;
+
+MazeFactory* MazeFactory::Instance () {
+    if (_instance == 0) {
+        const char* mazeStyle = getenv("MAZESTYLE");
+        if (mazeStyle == 0) mazeStyle = "";             // ours: the book passes a null pointer to strcmp when unset
+
+        if (strcmp(mazeStyle, "bombed") == 0) {
+            _instance = new BombedMazeFactory;
+
+        } else if (strcmp(mazeStyle, "enchanted") == 0) {
+            _instance = new EnchantedMazeFactory;
+
+        // ... other possible subclasses
+
+        } else {        // default
+            _instance = new MazeFactory;
+        }
+    }
+    return _instance;
+}</pre>
+</div>
+  <p class="muted small">This is the book's pointer version, applied to the maze factory as in the book's Sample Code. The full program is in <a href="#sample-code">Sample code</a>.</p>
+
+  <h4 id="why-not-global">Why not just a global (or static) object?</h4>
+  <p>The book gives three reasons, plus a small fourth:</p>
+  <ol>
+    <li>Nothing guarantees that only <b>one</b> static object of the class will ever be declared.</li>
+    <li>The program may not have the <b>information</b> to build every singleton when static objects are built, before <code>main</code>: values computed later are not there yet.</li>
+    <li>C++ does not define the <b>order</b> in which global objects in different translation units (.cpp files) are constructed. A singleton that uses another one built in another file may find it not built yet.</li>
+    <li>(Small) every static singleton is created at startup, <b>used or not</b>.</li>
+  </ol>
+  <div class="book-vs"><b>The book; today</b> Reason 3 now has a name: the <b>static initialization order fiasco</b>. The usual fix is the book's own idea, "construct on first use", and since C++11 the language makes it
+    thread-safe: a function-local <code>static</code> is initialized the first time control passes through its declaration, and if several threads arrive at once, exactly one initializes it while the others wait
+    (cppreference, storage duration; drift D-C7). That is the "magic static" or <b>Meyers singleton</b>. The book's pointer version is <b>not</b> thread-safe: two threads can both see 0 and both call <code>new</code>.</div>
+
+  <h4 id="first-use">First use, from eight threads at once</h4>
+  <p>Eight callers ask for the instance at the same moment; the constructor is slow (50 ms) to make a race likely. The output must say <b>constructed: 1</b>.</p>
+  <div id="first-use-compare"></div>
+  <div class="code-tabs" data-example="03-05/first-use">
+<pre data-lang="cpp">// Singleton: created on first use, exactly once, even when many threads ask at the same moment.
+// C++11 and later: a function-local static is initialized once; concurrent callers wait for it.
+#include &lt;array&gt;
+#include &lt;atomic&gt;
+#include &lt;chrono&gt;
+#include &lt;iostream&gt;
+#include &lt;thread&gt;
+
+class Settings {
+public:
+    static Settings&amp; instance() {
+        static Settings sole;   // "magic static": the compiler adds the once-only guard
+        return sole;
+    }
+
+    Settings(const Settings&amp;) = delete;
+    Settings&amp; operator=(const Settings&amp;) = delete;
+
+    static int constructed() { return constructed_.load(); }
+
+private:
+    Settings() {
+        ++constructed_;
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));   // a slow start: loading a file, say
+    }
+
+    static inline std::atomic&lt;int&gt; constructed_{0};
+};
+
+int main() {
+    std::cout &lt;&lt; "program started, constructed: " &lt;&lt; Settings::constructed() &lt;&lt; '\n';
+
+    constexpr int callers = 8;
+    std::array&lt;const Settings*, callers&gt; seen{};
+    {
+        std::array&lt;std::jthread, callers&gt; threads;
+        for (int i = 0; i &lt; callers; ++i) {
+            threads[i] = std::jthread([&amp;seen, i] { seen[i] = &amp;Settings::instance(); });
+        }
+    }   // jthread joins here
+
+    bool allSame = true;
+    for (const Settings* each : seen) allSame = allSame &amp;&amp; each == seen[0];
+    std::cout &lt;&lt; callers &lt;&lt; " callers asked at once\n";
+    std::cout &lt;&lt; "constructed: " &lt;&lt; Settings::constructed() &lt;&lt; ", all got the same object: " &lt;&lt; (allSame ? "true" : "false") &lt;&lt; '\n';
+    Settings::instance();
+    std::cout &lt;&lt; "asked again, constructed: " &lt;&lt; Settings::constructed() &lt;&lt; '\n';
+}</pre>
+<pre data-lang="java">// Singleton: created on first use, exactly once, even when many threads ask at the same moment.
+// Java: the "holder" idiom. The JVM initializes a class once, on first use, under a lock (JLS 12.4).
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.atomic.AtomicInteger;
+
+final class Settings {
+    private static final AtomicInteger CONSTRUCTED = new AtomicInteger();
+
+    private Settings() {
+        CONSTRUCTED.incrementAndGet();
+        try {
+            Thread.sleep(50);   // a slow start: loading a file, say
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    // Holder is initialized only when instance() first reads Holder.SOLE, not when Settings is loaded.
+    private static final class Holder {
+        static final Settings SOLE = new Settings();
+    }
+
+    static Settings instance() { return Holder.SOLE; }
+
+    static int constructed() { return CONSTRUCTED.get(); }
+}
+
+public final class Main {
+    private Main() {}
+
+    public static void main(String[] args) throws InterruptedException {
+        System.out.println("program started, constructed: " + Settings.constructed());
+
+        final int callers = 8;
+        Settings[] seen = new Settings[callers];
+        CountDownLatch go = new CountDownLatch(1);
+        Thread[] threads = new Thread[callers];
+        for (int i = 0; i &lt; callers; i++) {
+            final int slot = i;
+            threads[i] = new Thread(() -&gt; {
+                try {
+                    go.await();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+                seen[slot] = Settings.instance();
+            });
+            threads[i].start();
+        }
+        go.countDown();   // release all eight at once
+        for (Thread thread : threads) thread.join();
+
+        boolean allSame = true;
+        for (Settings each : seen) allSame = allSame &amp;&amp; each == seen[0];
+        System.out.println(callers + " callers asked at once");
+        System.out.println("constructed: " + Settings.constructed() + ", all got the same object: " + allSame);
+        Settings.instance();
+        System.out.println("asked again, constructed: " + Settings.constructed());
+    }
+}</pre>
+<pre data-lang="js">// Singleton: created on first use, exactly once, even when many callers ask at the same moment.
+// JavaScript runs one thread per realm, so "at once" means 8 async tasks started together.
+// The danger here is an async start: without care, every early caller would start its own.
+let constructed = 0;
+
+class Settings {
+  static #pending = null;   // the one promise every caller shares
+
+  static instance() {
+    Settings.#pending ??= Settings.#create();
+    return Settings.#pending;
+  }
+
+  static async #create() {
+    constructed += 1;
+    await new Promise((resolve) =&gt; setTimeout(resolve, 50));   // a slow start: loading a file, say
+    return new Settings();
+  }
+}
+
+console.log(`program started, constructed: ${constructed}`);
+
+const callers = 8;
+const seen = await Promise.all(Array.from({ length: callers }, () =&gt; Settings.instance()));
+
+const allSame = seen.every((each) =&gt; each === seen[0]);
+console.log(`${callers} callers asked at once`);
+console.log(`constructed: ${constructed}, all got the same object: ${allSame}`);
+await Settings.instance();
+console.log(`asked again, constructed: ${constructed}`);</pre>
+</div>
+  <pre class="out" data-example="03-05/first-use">program started, constructed: 0
+8 callers asked at once
+constructed: 1, all got the same object: true
+asked again, constructed: 1</pre>
+  <div class="table-scroll">
+    <table class="fields plain stack">
+      <tr><th>Language</th><th>What makes the first call safe</th><th>Source</th></tr>
+      <tr><td>C++11+</td><td>the function-local <code>static</code>: exactly one thread initializes it, the others wait; later calls cost one flag check</td><td>cppreference, storage duration; <code>std::call_once</code> page</td></tr>
+      <tr><td>Java</td><td>class initialization: <code>Holder</code> is initialized right before <code>Holder.SOLE</code> is first read, and the JVM synchronizes it on the class's initialization lock</td><td>JLS §12.4.1, §12.4.2</td></tr>
+      <tr><td>JavaScript</td><td>one thread per realm, so no data race; but an <b>async</b> start can still run twice. Cache the <b>promise</b>, not the result: <code>#pending ??= create()</code></td><td>MDN, JavaScript modules / module graph</td></tr>
+    </table>
+  </div>
+
+  <h4 id="smalltalk">In Smalltalk</h4>
+  <p>The access point is a <b>class method</b> (say <code>default</code>) that creates the instance into a class variable, <code>SoleInstance</code>, the first time it finds it empty, and returns it.
+    To stop anyone else, the class also overrides <code>new</code> to raise an error ("cannot create new object"). Same idea, different lock: Smalltalk cannot hide a constructor, so it makes <code>new</code> refuse.
+    JavaScript is in the same position: the lab's JS version makes its constructor refuse callers without a private key.</p>
+
+  <h3 id="impl-2"><span class="issue-n">2</span>Subclassing the Singleton</h3>
+  <p>Defining a subclass is easy. The hard part is making <b>its</b> object the one that <code>instance()</code> returns, without the clients knowing. The book offers three ways:</p>
+  <div class="table-scroll">
+    <table class="fields plain stack">
+      <tr><th>Where the choice is made</th><th>How</th><th>Flexible?</th></tr>
+      <tr><td><b>In <code>instance()</code></b>, with conditions</td><td>read a setting (the book: an environment variable) and <code>new</code> the matching subclass</td><td>run-time choice, but the set of subclasses is <b>hard-wired</b> in one function (<a href="#sample-code">sample code</a>)</td></tr>
+      <tr><td><b>At link time</b></td><td>move <code>instance()</code>'s definition out of the parent into the subclass's .cpp file; link the file you want</td><td>clients see nothing, but the choice is fixed when the program is linked</td></tr>
+      <tr><td><b>A registry of singletons</b></td><td>each subclass <b>registers</b> its instance under a name; <code>instance()</code> <b>looks up</b> the configured name</td><td>the most flexible: <code>instance()</code> knows no subclass at all</td></tr>
+    </table>
+  </div>
+  <p>The registry needs a common interface with two class operations: <code>Register(name, instance)</code> and <code>Lookup(name)</code> (null when the name is unknown).
+    Where do subclasses register? The book suggests their constructor, and a <b>static object</b> of each subclass in its .cpp file, so the constructor runs before <code>main</code>.
+    The catch, which the book admits: then <b>every</b> possible singleton is created, or it never registers. Here it is, with log destinations as the singletons:</p>
+  <div class="code-tabs" data-example="03-05/registry">
+<pre data-lang="cpp">// Singleton, implementation issue 2: a registry of singletons.
+// Each subclass registers its one instance under a name; instance() looks up the chosen name.
+#include &lt;iostream&gt;
+#include &lt;map&gt;
+#include &lt;string&gt;
+#include &lt;utility&gt;
+
+class Log {
+public:
+    virtual ~Log() = default;
+    Log(const Log&amp;) = delete;
+    Log&amp; operator=(const Log&amp;) = delete;
+
+    virtual void write(const std::string&amp; message) = 0;
+
+    // The book's Register and Lookup.
+    static void registerAs(const std::string&amp; name, Log&amp; log) { registry()[name] = &amp;log; }
+    static Log* lookup(const std::string&amp; name) {
+        const auto found = registry().find(name);
+        return found == registry().end() ? nullptr : found-&gt;second;
+    }
+
+    // Stands in for the book's environment variable: set once at startup, before the first instance().
+    static void choose(std::string name) { chosenName() = std::move(name); }
+
+    static Log* instance() {
+        static Log* const sole = lookup(chosenName());   // looked up once, on first use
+        return sole;
+    }
+
+    static std::string registeredNames() {
+        std::string names;
+        for (const auto&amp; [name, log] : registry()) names += (names.empty() ? "" : ", ") + name;
+        return names;
+    }
+
+protected:
+    Log() = default;
+
+private:
+    // Function-local statics: built on first use, so other static objects can register safely
+    // whatever order the translation units are initialized in.
+    static std::map&lt;std::string, Log*&gt;&amp; registry() {
+        static std::map&lt;std::string, Log*&gt; byName;
+        return byName;
+    }
+    static std::string&amp; chosenName() {
+        static std::string name = "console";
+        return name;
+    }
+};
+
+class ConsoleLog : public Log {
+public:
+    ConsoleLog() { registerAs("console", *this); }   // registers itself, as in the book
+    void write(const std::string&amp; message) override { std::cout &lt;&lt; "[log] " &lt;&lt; message &lt;&lt; '\n'; }
+};
+
+class JsonLog : public Log {
+public:
+    JsonLog() { registerAs("json", *this); }
+    void write(const std::string&amp; message) override { std::cout &lt;&lt; "{\"log\": \"" &lt;&lt; message &lt;&lt; "\"}\n"; }
+};
+
+// The book's trick: one static object per subclass, so each constructor runs (and registers) before main().
+// The cost the book names: every possible singleton is created, used or not.
+static ConsoleLog theConsoleLog;
+static JsonLog theJsonLog;
+
+int main() {
+    std::cout &lt;&lt; "registered: " &lt;&lt; Log::registeredNames() &lt;&lt; '\n';
+    std::cout &lt;&lt; "lookup(\"syslog\"): " &lt;&lt; (Log::lookup("syslog") ? "found" : "no such singleton") &lt;&lt; '\n';
+
+    Log::choose("json");   // the environment's job in the book
+    Log::instance()-&gt;write("maze built");
+    Log::instance()-&gt;write("game saved");
+    std::cout &lt;&lt; "same object twice: " &lt;&lt; (Log::instance() == Log::instance() ? "true" : "false") &lt;&lt; '\n';
+}</pre>
+<pre data-lang="java">// Singleton, implementation issue 2: a registry of singletons.
+// Each subclass registers its one instance under a name; instance() looks up the chosen name.
+import java.util.Map;
+import java.util.TreeMap;
+
+abstract class Log {
+    private static final Map&lt;String, Log&gt; REGISTRY = new TreeMap&lt;&gt;();
+    private static String chosenName = "console";
+    private static Log sole;
+
+    protected Log() {}
+
+    abstract void write(String message);
+
+    // The book's Register and Lookup.
+    static void registerAs(String name, Log log) { REGISTRY.put(name, log); }
+    static Log lookup(String name) { return REGISTRY.get(name); }   // null if there is no such singleton
+
+    // Stands in for the book's environment variable: set once at startup, before the first instance().
+    static void choose(String name) { chosenName = name; }
+
+    static synchronized Log instance() {
+        if (sole == null) sole = lookup(chosenName);   // looked up once, on first use
+        return sole;
+    }
+
+    static String registeredNames() { return String.join(", ", REGISTRY.keySet()); }
+}
+
+final class ConsoleLog extends Log {
+    ConsoleLog() { registerAs("console", this); }   // registers itself, as in the book
+    @Override void write(String message) { System.out.println("[log] " + message); }
+}
+
+final class JsonLog extends Log {
+    JsonLog() { registerAs("json", this); }
+    @Override void write(String message) { System.out.println("{\"log\": \"" + message + "\"}"); }
+}
+
+public final class Main {
+    private Main() {}
+
+    public static void main(String[] args) {
+        // Java runs no constructor before main() unless something uses the class,
+        // so the startup code creates one object per subclass (the book's static objects).
+        new ConsoleLog();
+        new JsonLog();
+
+        System.out.println("registered: " + Log.registeredNames());
+        System.out.println("lookup(\"syslog\"): " + (Log.lookup("syslog") != null ? "found" : "no such singleton"));
+
+        Log.choose("json");   // the environment's job in the book
+        Log.instance().write("maze built");
+        Log.instance().write("game saved");
+        System.out.println("same object twice: " + (Log.instance() == Log.instance()));
+    }
+}</pre>
+<pre data-lang="js">// Singleton, implementation issue 2: a registry of singletons.
+// Each subclass registers its one instance under a name; instance() looks up the chosen name.
+class Log {
+  static #registry = new Map();
+  static #chosenName = "console";
+  static #sole = null;
+
+  write(_message) { throw new Error("subclass responsibility"); }
+
+  // The book's Register and Lookup.
+  static registerAs(name, log) { Log.#registry.set(name, log); }
+  static lookup(name) { return Log.#registry.get(name) ?? null; }   // null if there is no such singleton
+
+  // Stands in for the book's environment variable: set once at startup, before the first instance().
+  static choose(name) { Log.#chosenName = name; }
+
+  static instance() {
+    Log.#sole ??= Log.lookup(Log.#chosenName);   // looked up once, on first use
+    return Log.#sole;
+  }
+
+  static registeredNames() { return [...Log.#registry.keys()].sort().join(", "); }
+}
+
+class ConsoleLog extends Log {
+  constructor() { super(); Log.registerAs("console", this); }   // registers itself, as in the book
+  write(message) { console.log(`[log] ${message}`); }
+}
+
+class JsonLog extends Log {
+  constructor() { super(); Log.registerAs("json", this); }
+  write(message) { console.log(`{"log": "${message}"}`); }
+}
+
+// Top-level code of a module runs once, when it is first imported: the book's static objects.
+new ConsoleLog();
+new JsonLog();
+
+console.log(`registered: ${Log.registeredNames()}`);
+console.log(`lookup("syslog"): ${Log.lookup("syslog") ? "found" : "no such singleton"}`);
+
+Log.choose("json");   // the environment's job in the book
+Log.instance().write("maze built");
+Log.instance().write("game saved");
+console.log(`same object twice: ${Log.instance() === Log.instance()}`);</pre>
+</div>
+  <pre class="out" data-example="03-05/registry">registered: console, json
+lookup("syslog"): no such singleton
+{"log": "maze built"}
+{"log": "game saved"}
+same object twice: true</pre>
+  <div class="book-vs"><b>The book; here</b> The book stores a <code>List&lt;NameSingletonPair&gt;</code> and reads the name with <code>getenv("SINGLETON")</code>. Here a <code>std::map</code> holds the pairs, and the startup code
+    calls <code>Log::choose("json")</code> before the first <code>instance()</code>, so all three languages print the same output wherever they run. The registry itself is a function-local static: a static
+    <code>ConsoleLog</code> in another file may register before or after it would otherwise be built, and construct-on-first-use makes that order irrelevant. Java and JavaScript have no "static object constructed before <code>main</code>":
+    the startup code creates one of each.</div>
+
+  <h2 id="sample-code"><span class="step">④ Do it</span>Sample code: the maze game's one MazeFactory</h2>
+  <p>The maze of lesson <a href="03-01-abstract-factory.html">03-01</a> is built by a <code>MazeFactory</code>, an Abstract Factory. A game needs <b>one</b> factory, and any code that builds part of the maze must reach it.
+    The book makes <code>MazeFactory</code> a singleton: a static <code>Instance()</code>, a static <code>_instance</code>, a protected constructor. First without subclasses, then the real case: <code>Instance()</code>
+    picks <code>BombedMazeFactory</code>, <code>EnchantedMazeFactory</code> or plain <code>MazeFactory</code> from the environment variable <code>MAZESTYLE</code>.</p>
+  <div id="maze-factory-diagram"></div>
+  <div class="book-vs"><b>The book; here</b> The "C++98, as in the book" tab is <b>this course's code</b> in the book's style with the book's class names, built on lesson <a href="03-01-abstract-factory.html">03-01</a>'s C++98 maze. The book shows <code>Instance()</code> and the class declaration;
+    the factory bodies, <code>Kind()</code>, <code>Created()</code> and <code>main</code> are ours. The book's <code>CreateMaze</code> takes the factory as a parameter (<a href="03-01-abstract-factory.html">03-01</a>); here it asks <code>Instance()</code>, which is the point of making the factory global.
+    The modern tabs replace <code>getenv("MAZESTYLE")</code> with <code>MazeFactory::useStyle("bombed")</code>, called once at startup (so the three languages print the same thing), and refuse a change after the factory exists.</div>
+
+  <h4 id="sample-singleton">1. <code>MazeFactory</code> becomes a singleton</h4>
+  <p>Three additions to the factory of <a href="03-01-abstract-factory.html">03-01</a>: the class operation, the stored instance, and a constructor clients cannot call. In the modern C++ tab the instance is a function-local
+    <code>static const std::unique_ptr&lt;MazeFactory&gt;</code>: built once, thread-safe, and deleted at exit.</p>
+  <div class="code-tabs" data-example="03-05/maze-factory">
+<pre data-lang="cpp">// ---- MazeFactory: an Abstract Factory that is also a Singleton ----
+
+class MazeFactory {
+public:
+    virtual ~MazeFactory() = default;
+    MazeFactory(const MazeFactory&amp;) = delete;
+    MazeFactory&amp; operator=(const MazeFactory&amp;) = delete;
+
+    // The book reads the environment variable MAZESTYLE inside Instance(). Here the program's startup
+    // code passes the style in, once, before anyone asks for the factory.
+    static void useStyle(std::string style) {
+        if (created_ &gt; 0) throw std::logic_error("too late: the maze factory already exists");
+        style_() = std::move(style);
+    }
+
+    static const MazeFactory&amp; instance() {
+        static const std::unique_ptr&lt;MazeFactory&gt; sole = makeFor(style_());   // once, on first use
+        return *sole;
+    }
+
+    virtual std::string kind() const { return "MazeFactory"; }
+    virtual std::unique_ptr&lt;Maze&gt; makeMaze() const { return std::make_unique&lt;Maze&gt;(); }
+    virtual std::unique_ptr&lt;Wall&gt; makeWall() const { return std::make_unique&lt;Wall&gt;(); }
+    virtual std::unique_ptr&lt;Room&gt; makeRoom(int n) const { return std::make_unique&lt;Room&gt;(n); }
+    virtual std::unique_ptr&lt;Door&gt; makeDoor(Room&amp; r1, Room&amp; r2) const { return std::make_unique&lt;Door&gt;(&amp;r1, &amp;r2); }
+
+    static int created() { return created_; }
+
+protected:
+    MazeFactory() { ++created_; }   // protected: subclasses may call it, clients may not
+
+private:
+    // The book's if / else-if chain on the style name. Every new subclass means editing this function.
+    static std::unique_ptr&lt;MazeFactory&gt; makeFor(const std::string&amp; style);
+
+    static std::string&amp; style_() {
+        static std::string style = "plain";
+        return style;
+    }
+    static inline int created_ = 0;
+};
+
+class EnchantedMazeFactory : public MazeFactory {
+public:
+    std::string kind() const override { return "EnchantedMazeFactory"; }
+    std::unique_ptr&lt;Room&gt; makeRoom(int n) const override { return std::make_unique&lt;EnchantedRoom&gt;(n, Spell{"open sesame"}); }
+    std::unique_ptr&lt;Door&gt; makeDoor(Room&amp; r1, Room&amp; r2) const override { return std::make_unique&lt;DoorNeedingSpell&gt;(&amp;r1, &amp;r2); }
+};
+
+class BombedMazeFactory : public MazeFactory {
+public:
+    std::string kind() const override { return "BombedMazeFactory"; }
+    std::unique_ptr&lt;Wall&gt; makeWall() const override { return std::make_unique&lt;BombedWall&gt;(); }
+    std::unique_ptr&lt;Room&gt; makeRoom(int n) const override { return std::make_unique&lt;RoomWithABomb&gt;(n); }
+};
+
+std::unique_ptr&lt;MazeFactory&gt; MazeFactory::makeFor(const std::string&amp; style) {
+    if (style == "bombed") return std::make_unique&lt;BombedMazeFactory&gt;();
+    if (style == "enchanted") return std::make_unique&lt;EnchantedMazeFactory&gt;();
+    struct PlainMazeFactory final : MazeFactory {};   // the default; a local subclass may call the protected constructor
+    return std::make_unique&lt;PlainMazeFactory&gt;();
+}</pre>
+<pre data-lang="java">// ---- MazeFactory: an Abstract Factory that is also a Singleton ----
+
+class MazeFactory {
+    private static String style = "plain";
+    private static int created = 0;
+    private static MazeFactory sole;
+
+    protected MazeFactory() { created++; }   // protected: subclasses may call it, clients outside the package may not
+
+    // The book reads the environment variable MAZESTYLE inside Instance(). Here the program's startup
+    // code passes the style in, once, before anyone asks for the factory.
+    static synchronized void useStyle(String newStyle) {
+        if (sole != null) throw new IllegalStateException("too late: the maze factory already exists");
+        style = newStyle;
+    }
+
+    static synchronized MazeFactory instance() {
+        if (sole == null) sole = makeFor(style);   // once, on first use
+        return sole;
+    }
+
+    // The book's if / else-if chain on the style name. Every new subclass means editing this method.
+    private static MazeFactory makeFor(String style) {
+        return switch (style) {
+            case "bombed" -&gt; new BombedMazeFactory();
+            case "enchanted" -&gt; new EnchantedMazeFactory();
+            default -&gt; new MazeFactory();
+        };
+    }
+
+    String kind() { return "MazeFactory"; }
+    Maze makeMaze() { return new Maze(); }
+    Wall makeWall() { return new Wall(); }
+    Room makeRoom(int n) { return new Room(n); }
+    Door makeDoor(Room r1, Room r2) { return new Door(r1, r2); }
+
+    static int created() { return created; }
+}
+
+class EnchantedMazeFactory extends MazeFactory {
+    @Override String kind() { return "EnchantedMazeFactory"; }
+    @Override Room makeRoom(int n) { return new EnchantedRoom(n, new Spell("open sesame")); }
+    @Override Door makeDoor(Room r1, Room r2) { return new DoorNeedingSpell(r1, r2); }
+}
+
+class BombedMazeFactory extends MazeFactory {
+    @Override String kind() { return "BombedMazeFactory"; }
+    @Override Wall makeWall() { return new BombedWall(); }
+    @Override Room makeRoom(int n) { return new RoomWithABomb(n); }
+}</pre>
+<pre data-lang="js">// ---- MazeFactory: an Abstract Factory that is also a Singleton ----
+
+let style = "plain";
+let created = 0;
+let sole = null;
+
+class MazeFactory {
+  constructor() { created += 1; }   // JS cannot hide a constructor: the module does not export the classes instead
+
+  kind() { return "MazeFactory"; }
+  makeMaze() { return new Maze(); }
+  makeWall() { return new Wall(); }
+  makeRoom(n) { return new Room(n); }
+  makeDoor(r1, r2) { return new Door(r1, r2); }
+}
+
+class EnchantedMazeFactory extends MazeFactory {
+  kind() { return "EnchantedMazeFactory"; }
+  makeRoom(n) { return new EnchantedRoom(n, { words: "open sesame" }); }
+  makeDoor(r1, r2) { return new DoorNeedingSpell(r1, r2); }
+}
+
+class BombedMazeFactory extends MazeFactory {
+  kind() { return "BombedMazeFactory"; }
+  makeWall() { return new BombedWall(); }
+  makeRoom(n) { return new RoomWithABomb(n); }
+}
+
+// The book's if / else-if chain on the style name. Every new subclass means editing this function.
+function makeFor(name) {
+  if (name === "bombed") return new BombedMazeFactory();
+  if (name === "enchanted") return new EnchantedMazeFactory();
+  return new MazeFactory();
+}
+
+// The book reads the environment variable MAZESTYLE inside Instance(). Here the program's startup
+// code passes the style in, once, before anyone asks for the factory.
+function useStyle(newStyle) {
+  if (sole) throw new Error("too late: the maze factory already exists");
+  style = newStyle;
+}
+
+function instance() {
+  sole ??= makeFor(style);   // once, on first use
+  return sole;
+}</pre>
+<pre data-lang="book-cpp" data-label="C++98, as in the book (pp. 150–151)">// ---- Singleton -------------------------------------------------------------------
+class MazeFactory {
+public:
+    static MazeFactory* Instance();
+
+    // existing interface goes here
+    virtual Maze* MakeMaze() const { return new Maze; }
+    virtual Wall* MakeWall() const { return new Wall; }
+    virtual Room* MakeRoom(int n) const { return new Room(n); }
+    virtual Door* MakeDoor(Room* r1, Room* r2) const { return new Door(r1, r2); }
+
+    virtual const char* Kind() const { return "MazeFactory"; }   // ours
+    static int Created() { return _created; }                    // ours
+    virtual ~MazeFactory() { }
+protected:
+    MazeFactory() { ++_created; }
+private:
+    static MazeFactory* _instance;
+    static int _created;
+};
+
+class BombedMazeFactory : public MazeFactory {
+public:
+    virtual Wall* MakeWall() const { return new BombedWall; }
+    virtual Room* MakeRoom(int n) const { return new RoomWithABomb(n); }
+    virtual const char* Kind() const { return "BombedMazeFactory"; }
+};
+
+class EnchantedMazeFactory : public MazeFactory {
+public:
+    virtual Room* MakeRoom(int n) const { return new EnchantedRoom(n, "open sesame"); }
+    virtual Door* MakeDoor(Room* r1, Room* r2) const { return new DoorNeedingSpell(r1, r2); }
+    virtual const char* Kind() const { return "EnchantedMazeFactory"; }
+};
+
+MazeFactory* MazeFactory::_instance = 0;
+int MazeFactory::_created = 0;
+
+MazeFactory* MazeFactory::Instance () {
+    if (_instance == 0) {
+        const char* mazeStyle = getenv("MAZESTYLE");
+        if (mazeStyle == 0) mazeStyle = "";             // ours: the book passes a null pointer to strcmp when unset
+
+        if (strcmp(mazeStyle, "bombed") == 0) {
+            _instance = new BombedMazeFactory;
+
+        } else if (strcmp(mazeStyle, "enchanted") == 0) {
+            _instance = new EnchantedMazeFactory;
+
+        // ... other possible subclasses
+
+        } else {        // default
+            _instance = new MazeFactory;
+        }
+    }
+    return _instance;
+}</pre>
+</div>
+  <p class="muted small"><b>Our note on the book's code.</b> <code>getenv</code> returns a null pointer when <code>MAZESTYLE</code> is not set, and the book passes it straight to <code>strcmp</code>: undefined behavior,
+    usually a crash. The C++98 tab adds the missing check (marked "ours").</p>
+  <p>The book's own verdict on this version: <code>Instance()</code> must be <b>edited for every new subclass</b>. Acceptable in one application; a problem for an abstract factory shipped in a framework,
+    whose users add subclasses the framework cannot know. The fixes are the <a href="#impl-2">registry</a> above, or dynamic linking, which would also avoid loading subclasses nobody uses.</p>
+
+  <h4 id="sample-client">2. The client asks the one factory</h4>
+  <div class="code-tabs" data-example="03-05/maze-factory">
+<pre data-lang="cpp">// ---- The client: no factory parameter any more; it asks the one factory ----
+
+class MazeGame {
+public:
+    std::unique_ptr&lt;Maze&gt; createMaze() const {
+        const MazeFactory&amp; factory = MazeFactory::instance();
+        auto aMaze = factory.makeMaze();
+        Room&amp; r1 = aMaze-&gt;addRoom(factory.makeRoom(1));
+        Room&amp; r2 = aMaze-&gt;addRoom(factory.makeRoom(2));
+        std::shared_ptr&lt;Door&gt; aDoor = factory.makeDoor(r1, r2);
+
+        r1.setSide(Direction::North, factory.makeWall());
+        r1.setSide(Direction::East, aDoor);
+        r1.setSide(Direction::South, factory.makeWall());
+        r1.setSide(Direction::West, factory.makeWall());
+
+        r2.setSide(Direction::North, factory.makeWall());
+        r2.setSide(Direction::East, factory.makeWall());
+        r2.setSide(Direction::South, factory.makeWall());
+        r2.setSide(Direction::West, aDoor);
+
+        return aMaze;
+    }
+};
+
+int main() {
+    MazeFactory::useStyle("bombed");   // startup: what MAZESTYLE=bombed does in the book
+    std::cout &lt;&lt; "maze style: bombed\n";
+
+    MazeGame game;
+    game.createMaze()-&gt;print();
+    std::cout &lt;&lt; "instance() is a " &lt;&lt; MazeFactory::instance().kind() &lt;&lt; '\n';
+
+    const bool same = &amp;MazeFactory::instance() == &amp;MazeFactory::instance();
+    std::cout &lt;&lt; "same factory on every call: " &lt;&lt; (same ? "true" : "false") &lt;&lt; '\n';
+    std::cout &lt;&lt; "factories created: " &lt;&lt; MazeFactory::created() &lt;&lt; '\n';
+
+    try {
+        MazeFactory::useStyle("enchanted");
+    } catch (const std::logic_error&amp; error) {
+        std::cout &lt;&lt; "change the style later: " &lt;&lt; error.what() &lt;&lt; '\n';
+    }
+}</pre>
+<pre data-lang="java">// ---- The client: no factory parameter any more; it asks the one factory ----
+
+class MazeGame {
+    Maze createMaze() {
+        MazeFactory factory = MazeFactory.instance();
+        Maze aMaze = factory.makeMaze();
+        Room r1 = aMaze.addRoom(factory.makeRoom(1));
+        Room r2 = aMaze.addRoom(factory.makeRoom(2));
+        Door aDoor = factory.makeDoor(r1, r2);
+
+        r1.setSide(Direction.NORTH, factory.makeWall());
+        r1.setSide(Direction.EAST, aDoor);
+        r1.setSide(Direction.SOUTH, factory.makeWall());
+        r1.setSide(Direction.WEST, factory.makeWall());
+
+        r2.setSide(Direction.NORTH, factory.makeWall());
+        r2.setSide(Direction.EAST, factory.makeWall());
+        r2.setSide(Direction.SOUTH, factory.makeWall());
+        r2.setSide(Direction.WEST, aDoor);
+
+        return aMaze;
+    }
+}
+
+public class Main {
+    public static void main(String[] args) {
+        MazeFactory.useStyle("bombed");   // startup: what MAZESTYLE=bombed does in the book
+        System.out.println("maze style: bombed");
+
+        MazeGame game = new MazeGame();
+        game.createMaze().print();
+        System.out.println("instance() is a " + MazeFactory.instance().kind());
+
+        System.out.println("same factory on every call: " + (MazeFactory.instance() == MazeFactory.instance()));
+        System.out.println("factories created: " + MazeFactory.created());
+
+        try {
+            MazeFactory.useStyle("enchanted");
+        } catch (IllegalStateException error) {
+            System.out.println("change the style later: " + error.getMessage());
+        }
+    }
+}</pre>
+<pre data-lang="js">// ---- The client: no factory parameter any more; it asks the one factory ----
+
+class MazeGame {
+  createMaze() {
+    const factory = instance();
+    const aMaze = factory.makeMaze();
+    const r1 = aMaze.addRoom(factory.makeRoom(1));
+    const r2 = aMaze.addRoom(factory.makeRoom(2));
+    const aDoor = factory.makeDoor(r1, r2);
+
+    r1.setSide(Direction.North, factory.makeWall());
+    r1.setSide(Direction.East, aDoor);
+    r1.setSide(Direction.South, factory.makeWall());
+    r1.setSide(Direction.West, factory.makeWall());
+
+    r2.setSide(Direction.North, factory.makeWall());
+    r2.setSide(Direction.East, factory.makeWall());
+    r2.setSide(Direction.South, factory.makeWall());
+    r2.setSide(Direction.West, aDoor);
+
+    return aMaze;
+  }
+}
+
+useStyle("bombed");   // startup: what MAZESTYLE=bombed does in the book
+console.log("maze style: bombed");
+
+const game = new MazeGame();
+game.createMaze().print();
+console.log(`instance() is a ${instance().kind()}`);
+
+console.log(`same factory on every call: ${instance() === instance()}`);
+console.log(`factories created: ${created}`);
+
+try {
+  useStyle("enchanted");
+} catch (error) {
+  console.log(`change the style later: ${error.message}`);
+}</pre>
+<pre data-lang="book-cpp" data-label="C++98, as in the book (p. 151)">// ---- the client: CreateMaze asks the one factory ----------------------------------
+class MazeGame {
+public:
+    Maze* CreateMaze();
+};
+
+Maze* MazeGame::CreateMaze () {
+    MazeFactory* factory = MazeFactory::Instance();
+    Maze* aMaze = factory-&gt;MakeMaze();
+    Room* r1 = factory-&gt;MakeRoom(1);
+    Room* r2 = factory-&gt;MakeRoom(2);
+    Door* aDoor = factory-&gt;MakeDoor(r1, r2);
+
+    aMaze-&gt;AddRoom(r1);
+    aMaze-&gt;AddRoom(r2);
+
+    r1-&gt;SetSide(North, factory-&gt;MakeWall());
+    r1-&gt;SetSide(East, aDoor);
+    r1-&gt;SetSide(South, factory-&gt;MakeWall());
+    r1-&gt;SetSide(West, factory-&gt;MakeWall());
+
+    r2-&gt;SetSide(North, factory-&gt;MakeWall());
+    r2-&gt;SetSide(East, factory-&gt;MakeWall());
+    r2-&gt;SetSide(South, factory-&gt;MakeWall());
+    r2-&gt;SetSide(West, aDoor);
+
+    return aMaze;
+}
+
+int main() {
+    setenv("MAZESTYLE", "bombed", 1);                   // ours: normally the shell sets it (POSIX setenv)
+    cout &lt;&lt; "maze style: " &lt;&lt; getenv("MAZESTYLE") &lt;&lt; "\n";
+
+    MazeGame game;
+    Maze* maze = game.CreateMaze();
+    maze-&gt;Print();
+    cout &lt;&lt; "instance() is a " &lt;&lt; MazeFactory::Instance()-&gt;Kind() &lt;&lt; "\n";
+    cout &lt;&lt; "same factory on every call: " &lt;&lt; (MazeFactory::Instance() == MazeFactory::Instance() ? "true" : "false") &lt;&lt; "\n";
+    cout &lt;&lt; "factories created: " &lt;&lt; MazeFactory::Created() &lt;&lt; "\n";
+
+    delete maze;
+    return 0;                                           // the factory is never deleted: it lives until the program ends
+}</pre>
+</div>
+  <pre class="out" data-example="03-05/maze-factory">maze style: bombed
+room 1 with a bomb: north bombed wall, south bombed wall, east door 1-2, west bombed wall
+room 2 with a bomb: north bombed wall, south bombed wall, east bombed wall, west door 1-2
+instance() is a BombedMazeFactory
+same factory on every call: true
+factories created: 1
+change the style later: too late: the maze factory already exists</pre>
+  <p class="muted small" id="book-output"><b>Which tab prints what.</b> The output above is the modern tabs': 7 lines. The "C++98, as in the book" tab sets <code>MAZESTYLE</code> with POSIX <code>setenv</code> (ours; normally the shell does it)
+    and prints the <b>first 6</b>: it has no <code>useStyle</code> to refuse.</p>
+
+  <h2 id="across-languages"><span class="step">④ Do it</span>🔀 Across languages</h2>
+  <p>"One per program" means something slightly different in each runtime, and each has its own idiomatic shape.</p>
+  <div class="table-scroll">
+    <table class="fields plain stack" style="min-width: 760px">
+      <tr><th>Question</th><th>C++20</th><th>Java 21+</th><th>JavaScript</th></tr>
+      <tr><td>The idiomatic shape</td><td>a function-local <code>static</code> in <code>static T&amp; instance()</code> (Meyers singleton)</td><td>an <code>enum</code> with one constant (created on first use, like a holder); or a holder class when the class has other static members that must not trigger creation, or the instance is a subclass</td><td>a module that exports one object (and not its class)</td></tr>
+      <tr><td>"One" per what?</td><td>per process (per shared library, if the code is linked into several)</td><td>per class loader (Spring's docs make the same point)</td><td>per realm: each worker or page evaluates the module again</td></tr>
+      <tr><td>Stopping <code>new</code></td><td><code>private</code> constructor; <code>= delete</code> copies</td><td><code>private</code> constructor, or <code>enum</code> (no <code>new</code>, no reflection, no clone, safe deserialization)</td><td>impossible on a class; don't export it, or make the constructor throw without a private key</td></tr>
+      <tr><td>Thread-safe first use</td><td>built in since C++11</td><td>class initialization (holder, enum) is synchronized by the JVM</td><td>single-threaded; cache a promise for async starts</td></tr>
+      <tr><td>Destruction</td><td>at exit, in reverse order of construction; a static used by another static's destructor may be gone</td><td>never (garbage collected only when the class loader is)</td><td>never, while the realm lives</td></tr>
+      <tr><td>Choosing a subclass</td><td>in <code>instance()</code>, a registry, or link time</td><td>in the holder's initializer, a registry, or <code>ServiceLoader</code> (not covered here)</td><td>the module decides what it exports</td></tr>
+      <tr><td>Replacing it in a test</td><td>hard: inject an interface instead (the lab)</td><td>hard: inject an interface; DI containers do it for you</td><td>module mocking in test runners, or inject</td></tr>
+    </table>
+  </div>
+  <div class="callout">
+    <strong>Heading to Unreal C++?</strong>
+    Engine code avoids hand-written singletons for game state: a <b>subsystem</b> gives "one per engine / game instance / local player" with a lifetime the engine manages, and is reached through its owner
+    (<code>GetGameInstance()-&gt;GetSubsystem&lt;T&gt;()</code>). <code>GEngine</code> itself is a global pointer. <span class="chip c-instance">Unreal</span> <span class="muted small">Lesson <a href="../07-games-and-modern-cpp/07-08-type-erasure.html">07-08</a> goes there.</span>
+  </div>
+
+  <h2 id="refactor"><span class="step">④ Do it</span>Refactor: a hidden singleton → an injected dependency</h2>
+  <p>The smell: a class reaches for <code>X::instance()</code> inside its methods, and its tests start failing depending on which test ran first. The fix keeps "one" (the program still shares a board) but
+    moves that decision to the startup code, where it is visible.</p>
+  <div id="hidden-dependency-refactor"></div>
+  <div class="code-tabs" data-example="03-05/hidden-dependency">
+<pre data-lang="cpp">// Refactor: a class that reaches for a Singleton -&gt; a class that is given its dependency.
+// The cost of the Singleton shows up in tests: they share its state.
+#include &lt;iostream&gt;
+#include &lt;string&gt;
+
+namespace before {
+
+class ScoreBoard {
+public:
+    static ScoreBoard&amp; instance() {
+        static ScoreBoard sole;
+        return sole;
+    }
+    ScoreBoard(const ScoreBoard&amp;) = delete;
+    ScoreBoard&amp; operator=(const ScoreBoard&amp;) = delete;
+
+    void add(int points) { total_ += points; }
+    int total() const { return total_; }
+
+private:
+    ScoreBoard() = default;
+    int total_ = 0;
+};
+
+class Game {
+public:
+    void finishLevel() { ScoreBoard::instance().add(10); }   // hidden: the signature does not show it
+    int score() const { return ScoreBoard::instance().total(); }
+};
+
+}  // namespace before
+
+namespace after {
+
+class ScoreBoard {   // an ordinary class: whoever needs one, makes one
+public:
+    void add(int points) { total_ += points; }
+    int total() const { return total_; }
+
+private:
+    int total_ = 0;
+};
+
+class Game {
+public:
+    explicit Game(ScoreBoard&amp; scores) : scores_(scores) {}   // the dependency is in the constructor
+    void finishLevel() { scores_.add(10); }
+    int score() const { return scores_.total(); }
+
+private:
+    ScoreBoard&amp; scores_;
+};
+
+}  // namespace after
+
+void report(int test, int score) {
+    std::cout &lt;&lt; "  test " &lt;&lt; test &lt;&lt; " finishes a level: score " &lt;&lt; score &lt;&lt; " (expected 10) "
+              &lt;&lt; (score == 10 ? "pass" : "FAIL: an earlier test's points leaked in") &lt;&lt; '\n';
+}
+
+int main() {
+    std::cout &lt;&lt; "before: Game reaches for ScoreBoard::instance()\n";
+    for (int test = 1; test &lt;= 2; ++test) {
+        before::Game game;
+        game.finishLevel();
+        report(test, game.score());
+    }
+
+    std::cout &lt;&lt; "after: Game is given its scoreboard\n";
+    for (int test = 1; test &lt;= 2; ++test) {
+        after::ScoreBoard fresh;   // each test makes its own
+        after::Game game(fresh);
+        game.finishLevel();
+        report(test, game.score());
+    }
+
+    after::ScoreBoard shared;   // the program still decides to share ONE, in one place
+    after::Game first(shared);
+    after::Game second(shared);
+    first.finishLevel();
+    second.finishLevel();
+    std::cout &lt;&lt; "  the program shares one board between two games: score " &lt;&lt; shared.total() &lt;&lt; '\n';
+}</pre>
+<pre data-lang="java">// Refactor: a class that reaches for a Singleton -&gt; a class that is given its dependency.
+// The cost of the Singleton shows up in tests: they share its state.
+final class Before {
+    private Before() {}
+
+    enum ScoreBoard {
+        INSTANCE;
+        private int total = 0;
+        void add(int points) { total += points; }
+        int total() { return total; }
+    }
+
+    static final class Game {
+        void finishLevel() { ScoreBoard.INSTANCE.add(10); }   // hidden: the signature does not show it
+        int score() { return ScoreBoard.INSTANCE.total(); }
+    }
+}
+
+final class After {
+    private After() {}
+
+    static final class ScoreBoard {   // an ordinary class: whoever needs one, makes one
+        private int total = 0;
+        void add(int points) { total += points; }
+        int total() { return total; }
+    }
+
+    static final class Game {
+        private final ScoreBoard scores;
+        Game(ScoreBoard scores) { this.scores = scores; }   // the dependency is in the constructor
+        void finishLevel() { scores.add(10); }
+        int score() { return scores.total(); }
+    }
+}
+
+public final class Main {
+    private Main() {}
+
+    static void report(int test, int score) {
+        System.out.println("  test " + test + " finishes a level: score " + score + " (expected 10) "
+                + (score == 10 ? "pass" : "FAIL: an earlier test's points leaked in"));
+    }
+
+    public static void main(String[] args) {
+        System.out.println("before: Game reaches for ScoreBoard::instance()");
+        for (int test = 1; test &lt;= 2; test++) {
+            Before.Game game = new Before.Game();
+            game.finishLevel();
+            report(test, game.score());
+        }
+
+        System.out.println("after: Game is given its scoreboard");
+        for (int test = 1; test &lt;= 2; test++) {
+            After.ScoreBoard fresh = new After.ScoreBoard();   // each test makes its own
+            After.Game game = new After.Game(fresh);
+            game.finishLevel();
+            report(test, game.score());
+        }
+
+        After.ScoreBoard shared = new After.ScoreBoard();   // the program still decides to share ONE, in one place
+        After.Game first = new After.Game(shared);
+        After.Game second = new After.Game(shared);
+        first.finishLevel();
+        second.finishLevel();
+        System.out.println("  the program shares one board between two games: score " + shared.total());
+    }
+}</pre>
+<pre data-lang="js">// Refactor: a class that reaches for a Singleton -&gt; a class that is given its dependency.
+// The cost of the Singleton shows up in tests: they share its state.
+
+// before: a module-level instance that every Game imports and uses
+const scoreBoard = { total: 0, add(points) { this.total += points; } };
+
+class BeforeGame {
+  finishLevel() { scoreBoard.add(10); }   // hidden: the signature does not show it
+  get score() { return scoreBoard.total; }
+}
+
+// after: an ordinary class; whoever needs one, makes one
+class ScoreBoard {
+  total = 0;
+  add(points) { this.total += points; }
+}
+
+class Game {
+  #scores;
+  constructor(scores) { this.#scores = scores; }   // the dependency is in the constructor
+  finishLevel() { this.#scores.add(10); }
+  get score() { return this.#scores.total; }
+}
+
+function report(test, score) {
+  console.log(`  test ${test} finishes a level: score ${score} (expected 10) ${score === 10 ? "pass" : "FAIL: an earlier test's points leaked in"}`);
+}
+
+console.log("before: Game reaches for ScoreBoard::instance()");
+for (let test = 1; test &lt;= 2; test++) {
+  const game = new BeforeGame();
+  game.finishLevel();
+  report(test, game.score);
+}
+
+console.log("after: Game is given its scoreboard");
+for (let test = 1; test &lt;= 2; test++) {
+  const fresh = new ScoreBoard();   // each test makes its own
+  const game = new Game(fresh);
+  game.finishLevel();
+  report(test, game.score);
+}
+
+const shared = new ScoreBoard();   // the program still decides to share ONE, in one place
+const first = new Game(shared);
+const second = new Game(shared);
+first.finishLevel();
+second.finishLevel();
+console.log(`  the program shares one board between two games: score ${shared.total}`);</pre>
+</div>
+  <pre class="out" data-example="03-05/hidden-dependency">before: Game reaches for ScoreBoard::instance()
+  test 1 finishes a level: score 10 (expected 10) pass
+  test 2 finishes a level: score 20 (expected 10) FAIL: an earlier test's points leaked in
+after: Game is given its scoreboard
+  test 1 finishes a level: score 10 (expected 10) pass
+  test 2 finishes a level: score 10 (expected 10) pass
+  the program shares one board between two games: score 20</pre>
+  <p class="muted small">Line 3 is the testing cost: test 2 inherits test 1's points. The last line is the point of the refactor: nothing forces two boards; the program <b>chooses</b> to share one, in one visible place.
+    A DI container (lesson <a href="../08-backend/08-01-dependency-injection.html">08-01</a>) does that wiring for you, and its "singleton scope" is exactly this.</p>
+
+  <h2 id="related"><span class="step">④ Do it</span>Related patterns</h2>
+  <p>Three ways to get "one of something" that look alike in code, and differ in who decides.</p>
+  <div id="related-compare"></div>
+
+  <h3 id="related-book">How the book connects them (p. 152)</h3>
+  <div class="grid">
+    <div class="card"><h4>Abstract Factory <span class="muted small"><a href="03-01-abstract-factory.html">03-01</a></span></h4><p>A program usually needs one concrete factory per product family, so the factory is often a singleton: this lesson's sample code.</p></div>
+    <div class="card"><h4>Builder <span class="muted small"><a href="03-02-builder.html">03-02</a></span></h4><p>Can be implemented as a singleton when one builder object serves the whole program.</p></div>
+    <div class="card"><h4>Prototype <span class="muted small"><a href="03-04-prototype.html">03-04</a></span></h4><p>A prototype manager (the registry of prototypes) is often one per program.</p></div>
+    <div class="card"><h4>Also met in this lesson</h4><p>Façade objects are often singletons (<a href="../04-structural/04-05-facade.html">04-05</a>). Flyweight factories keep one pool per program (<a href="../04-structural/04-06-flyweight.html">04-06</a>). The registry of singletons is a small Flyweight-like lookup by name.</p></div>
+  </div>
+
+  <!-- ═══════════════════════════════ one picture -->
+  <h2 id="one-picture">One picture</h2>
+  <p>The whole lesson on one page. Screenshot it or print it. The numbers follow the picture's own reading order.</p>
+  <div id="one-picture-figure"></div>
+
+  <div class="recap">
+    <h2>Recap</h2>
+    <ul>
+      <li><b>Singleton</b> = a class with <b>one instance</b> and a <b>global access point</b>, <code>instance()</code>. The class itself guards both.</li>
+      <li><b>How:</b> hide the constructor (C++ also deletes copies); a class operation creates the instance on first use and returns it ever after.</li>
+      <li><b>Not a global:</b> a global gives access, not uniqueness; static objects in C++ also hit the initialization order fiasco and are all built, used or not.</li>
+      <li><b>Today's shapes:</b> C++ function-local static (thread-safe since C++11) · Java <code>enum</code> or holder class · a JS module.</li>
+      <li><b>Subclasses:</b> choose in <code>instance()</code> (hard-wired set), at link time (fixed), or through a registry of names (flexible).</li>
+      <li><b>You get</b> controlled access, no global names, refinement by subclass, a variable number, more than static functions give. <b>You pay</b> with hidden dependencies and shared state in tests.</li>
+      <li><b>Today's default:</b> make "one" a decision of the startup code or DI container, and inject the instance. Keep the class ordinary.</li>
+    </ul>
+  </div>
+
+  <div class="callout">
+    <strong>🧪 Lab: <code>labs/03-05_singleton/</code></strong>
+    You write an id generator in C++20: a thread-safe <code>instance()</code> with a function-local static, an atomic <code>next()</code> that never gives an id twice from 8 threads, and a <code>TicketOffice</code>
+    that is given its id source. Break it → fix it: write the "convenient" version that calls <code>IdGenerator::instance()</code> and watch a test turn ✗ because the tests share ids.
+    Finished Java (holder + <code>AtomicLong</code>) and JavaScript (module) versions sit next to yours. Check it with <code>node tools/check-code.mjs labs --only 03-05</code>: ⏳ until done, ✓ when right.
+    <p class="muted small lab-private">The labs and the runnable example projects are part of the private course repo and aren't included on this site. Every example's code is on the page.</p>
+  </div>
+
+  <div class="callout book">
+    <strong>The book: Singleton (pages 144–152)</strong>
+    This lesson covers every section: Intent, Motivation, Applicability, Structure, Participants, Collaborations, the five Consequences, both Implementation issues (with the Smalltalk version and the registry),
+    Sample Code, Known Uses and Related Patterns. The book has no "Also Known As" for this pattern. The glossary term <i>metaclass</i> (p. 401) is taught in Known Uses.
+    A print-edition page number left in the text (drift S13): the Sample Code refers to <code>MazeFactory</code> "as described on page 92"; in the edition this course follows it is on p. 105.
+    Added here, beyond the book: the problem → solution pictures, the control-tower analogy, the how-to steps, thread safety in three languages, the liabilities and over-use list, today's known uses,
+    the refactor to dependency injection, Java and JavaScript versions of everything, the lab.
+    <p class="small"><b>Sources.</b> Gamma, Helm, Johnson, Vlissides, <i>Design Patterns</i> (1994), pp. 144–152, 401 ·
+      <a href="https://en.cppreference.com/w/cpp/language/storage_duration">cppreference: storage duration</a> (static block variables, C++11 concurrent initialization) ·
+      <a href="https://en.cppreference.com/w/cpp/language/siof">cppreference: static initialization order fiasco</a> ·
+      <a href="https://en.cppreference.com/w/cpp/thread/call_once">cppreference: std::call_once</a> ·
+      <a href="https://docs.oracle.com/javase/specs/jls/se21/html/jls-8.html#jls-8.9">JLS §8.9 Enum Classes</a> ·
+      <a href="https://docs.oracle.com/javase/specs/jls/se21/html/jls-12.html#jls-12.4">JLS §12.4 Initialization of Classes and Interfaces</a> ·
+      <a href="https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Runtime.html">Oracle: java.lang.Runtime</a> ·
+      <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Guide/Modules/Module_graph">MDN: module graph</a> (evaluated once) ·
+      <a href="https://docs.spring.io/spring-framework/reference/core/beans/factory-scopes.html">Spring: bean scopes</a> ·
+      <a href="https://dev.epicgames.com/documentation/en-us/unreal-engine/programming-subsystems-in-unreal-engine">Epic: Programming Subsystems</a>.</p>
+    <p class="small">Page numbers follow the electronic edition of the book; printed editions number pages differently.</p>
+  </div>
+  <div class="next-prev">
+    <a href="03-04-prototype.html"><small>◀ Back</small>03-04 · Prototype</a>
+    <a class="next" href="03-06-creational-discussion.html"><small>Next ▶</small>03-06 · Discussion of creational patterns</a>
+  </div>
+</main>
+
+<script src="../../assets/lab.js"></script>
+<script src="03-05-picture.js"></script>
+<script>
+  GofLab.markCurrentNav();
+  const { $ } = GofLab;
+
+  /* ═══ visual pass: widgets ═══ */
+  /* ── ① the problem: a global variable does not stop a second object (numbers: examples/03-05/spooler, "before") ── */
+  const PHOTO_SIDE = ["photo", "mk", "s2", 2, 3];
+  GofLab.infographic($("problem-picture"), {
+    id: "problem-picture", title: "The problem: a global is reachable, not unique",
+    sub: "the report module uses the agreed global · the photo module makes its own spooler",
+    label: "The report module sends its job to the global spooler number 1; the photo module creates spooler number 2; two queues feed one printer",
+    items: [
+      { id: "report", icon: "file", label: "Report module", sub: "report.pdf", tone: "client", x: 0, y: 0 },
+      { id: "global", icon: "box", label: "theSpooler", sub: "a global variable", tone: "plumbing", x: 1, y: 0 },
+      { id: "s1", icon: "list", label: "Spooler #1", sub: "jobs waiting: 1", tone: "instance", x: 2, y: 0 },
+      { id: "photo", icon: "picture", label: "Photo module", sub: "photo.png", tone: "client", x: 0, y: 1 },
+      { id: "s2", icon: "list", label: "Spooler #2", sub: "jobs waiting: 1", tone: "instance", x: 2, y: 1 },
+      { id: "mk", label: "PrintSpooler mine;", sub: "a public constructor", tone: "creation", x: 1, y: 2 },
+      { id: "printer", icon: "server", label: "Printer", sub: "one device", tone: "plumbing", x: 3, y: 0.5 },
+    ],
+    arrows: [
+      { from: "report", to: "global", n: 1, note: "<b>As agreed.</b> The report module sends <code>report.pdf</code> to the global: <code>spooler #1, jobs waiting: 1</code>." },
+      { from: "global", to: "s1", tone: "plumbing" },
+      { from: "photo", to: "mk", n: 2, bend: "vh", tone: "creation", note: "<b>Nothing forbids it.</b> The photo module declares its own <code>PrintSpooler</code>. The constructor is public: it compiles and runs." },
+      { from: "mk", to: "s2", bend: "hv", tone: "creation" },
+      { from: "photo", to: "s2", n: 3, note: "<b>A second queue.</b> <code>photo.png</code> goes to <code>spooler #2, jobs waiting: 1</code>. Each spooler believes it has the only job." },
+      { from: "s1", to: "printer", n: 4, tone: "fail", note: "<b>One printer, two masters.</b> Both queues send to the same device. The program's own count: <code>spoolers created: 2</code>." },
+      { from: "s2", to: "printer", n: 4, tone: "fail" },
+    ],
+    badges: [{ on: "s2", mark: "warn" }],
+    steps: [
+      { title: "The agreed global", text: "One variable, <code>theSpooler</code>, that everyone is supposed to use. The report module does: spooler #1 has 1 job waiting.", highlight: ["report", "global", "s1", 1], hide: [...PHOTO_SIDE, 4, "printer"] },
+      { title: "Nothing stops a second one", text: "The photo module was written later. It creates its own spooler, because the class lets anybody create one.", highlight: ["photo", "mk", "s2", 2], hide: [3, 4, "printer"] },
+      { title: "Two queues", text: "The photo job lands in spooler #2. Each queue shows <b>1</b> job waiting; the program has 2.", highlight: ["photo", "s2", "s1", 3], hide: [4, "printer"] },
+      { title: "One printer, two masters", text: "Two spoolers feed one printer, and neither knows the other exists. Pages interleave, a job is lost, or worse.", highlight: ["s1", "s2", "printer", 4] },
+      { title: "The whole problem", text: "A global variable makes an object <b>reachable</b>. It does not make it <b>unique</b>. The output says it: <code>spoolers created: 2</code>." },
+    ],
+  });
+
+  /* ── ① the solution: the class keeps its sole instance (numbers: examples/03-05/spooler, "after") ── */
+  GofLab.infographic($("solution-picture"), {
+    id: "solution-picture", title: "The solution: one way in, and the class owns the only object",
+    sub: "both modules call instance() · the constructor is private",
+    label: "Both modules call PrintSpooler::instance(); the first call creates spooler number 1, later calls return it; creating a spooler directly does not compile",
+    items: [
+      { id: "report", icon: "file", label: "Report module", sub: "report.pdf", tone: "client", x: 0, y: 0, compact: { x: 0, y: 0 } },
+      { id: "photo", icon: "picture", label: "Photo module", sub: "photo.png", tone: "client", x: 0, y: 1, compact: { x: 2, y: 0 } },
+      { id: "inst", icon: "key", label: "instance()", sub: "the access point", tone: "abstract", x: 1.35, y: 0.5, compact: { x: 1, y: 1.2 } },
+      { id: "ctor", icon: "lock", label: "constructor", sub: "private", tone: "plumbing", x: 1.35, y: 1.9, compact: { x: 2, y: 2.4 } },
+      { id: "s1", icon: "list", label: "Spooler #1", sub: "the sole instance", tone: "instance", x: 2.55, y: 0.5, compact: { x: 1, y: 2.4 } },
+      { id: "queue", label: "its queue", sub: "report.pdf, photo.png", tone: "state", x: 2.55, y: 1.9, compact: { x: 0, y: 2.4 } },
+    ],
+    frames: [{ id: "cls", label: "class PrintSpooler", tone: "concrete", items: ["inst", "ctor", "s1", "queue"] }],
+    arrows: [
+      { from: "report", to: "inst", n: 1, style: "fat", tone: "client", bend: "hv", compact: { bend: "vh" }, note: "<b>Ask the class.</b> The report module calls <code>PrintSpooler::instance()</code>. No variable to know, no object to make." },
+      { from: "inst", to: "s1", n: 2, tone: "creation", note: "<b>First call only:</b> <code>instance()</code> creates the spooler. <code>report.pdf -&gt; spooler #1, jobs waiting: 1</code>." },
+      { from: "photo", to: "inst", n: 3, bend: "hv", compact: { bend: "vh", shift: -14 }, note: "<b>Every later call</b> returns the same object: <code>photo.png -&gt; spooler #1, jobs waiting: 2</code>. <code>spoolers created: 1</code>, <code>same object: true</code>." },
+      { from: "photo", to: "ctor", n: 4, style: "blocked", bend: "vh", compact: { shift: 14 }, note: "<b>No side door.</b> The photo module's own <code>PrintSpooler mine;</code> is a compile error: the constructor is private." },
+      { from: "s1", to: "queue", tone: "state" },
+    ],
+    badges: [{ on: "s1", mark: "ok" }],
+    steps: [
+      { title: "Hide the constructor", text: "Private (or protected). Code outside the class can no longer create a <code>PrintSpooler</code>; the compiler refuses.", highlight: ["cls", "ctor", "photo", 4], hide: [1, 2, 3, "s1", "queue"] },
+      { title: "One way in: instance()", text: "A class operation (a <code>static</code> member function) is the access point. It is as easy to reach as a global, and it belongs to the class.", highlight: ["report", "inst", 1], hide: [2, 3, "s1", "queue"] },
+      { title: "The first call creates", text: "<code>instance()</code> builds the one object the first time it is asked: lazy initialization. The report's job waits in spooler #1.", highlight: ["inst", "s1", "report", 2], hide: [3] },
+      { title: "Every later call returns the same object", text: "The photo module gets spooler #1 too. Its job joins the same queue: <b>jobs waiting: 2</b>.", highlight: ["photo", "inst", "s1", "queue", 3] },
+      { title: "The whole solution", text: "The class guarantees \"one\" (④ is refused) and gives everyone the same access point (① ③). Output: <code>spoolers created: 1</code>, <code>same object: true</code>." },
+    ],
+  });
+
+  /* ── ① analogy: one control tower, one published frequency ── */
+  GofLab.infographic($("analogy-picture"), {
+    id: "analogy-picture", title: "One control tower, one published frequency", sub: "pilots do not build towers · they call the frequency on the chart",
+    label: "Two planes call the published frequency and reach the same control tower; the tower keeps one picture of the sky; a new crew in the tower changes nothing for the pilots",
+    items: [
+      { id: "planeA", icon: "truck", label: "Plane A", sub: "a pilot", tone: "client", x: 0, y: 0, compact: { x: 0, y: 2.3 } },
+      { id: "planeB", icon: "truck", label: "Plane B", sub: "another pilot", tone: "client", x: 0, y: 1.25, compact: { x: 2, y: 2.3 } },
+      { id: "freq", icon: "phone", label: "118.3", sub: "on every chart", tone: "abstract", x: 1.15, y: 0, compact: { x: 1, y: 1.15 } },
+      { id: "tower", icon: "home", label: "The tower", sub: "one per airport", tone: "concrete", x: 2.3, y: 0, compact: { x: 1, y: 0 } },
+      { id: "crew", icon: "team", label: "Crew", sub: "changes at night", tone: "instance", x: 3.45, y: 0, compact: { x: 2, y: 0 } },
+      { id: "radar", icon: "eye", label: "One picture", sub: "of the whole sky", tone: "message", x: 2.3, y: 1.25, compact: { x: 0, y: 0 } },
+      { id: "sign", icon: "lock", label: "Your own tower?", sub: "not possible", tone: "plumbing", x: 3.45, y: 1.25, compact: { x: 2, y: 1.15 } },
+    ],
+    frames: [{ id: "sky", label: "The sky", tone: "client", items: ["planeA", "planeB"] }],
+    arrows: [
+      { from: "planeA", to: "freq", n: 1, tone: "client", compact: { bend: "hv" }, note: "<b>Plane A</b> calls the frequency printed on every chart. It reaches the tower." },
+      { from: "planeB", to: "freq", n: 2, bend: "hv", tone: "client", note: "<b>Plane B</b> calls the same frequency and reaches the <b>same</b> tower." },
+      { from: "freq", to: "tower", style: "fat", tone: "abstract" },
+      { from: "tower", to: "radar", n: 3, note: "<b>One picture of the sky.</b> Because everyone talks to one tower, it can keep the planes apart." },
+      { from: "crew", to: "tower", n: 4, tone: "instance", note: "<b>A new crew</b> takes over inside. The frequency is the same; no pilot changes anything." },
+    ],
+    badges: [{ on: "sign", mark: "no" }],
+    steps: [
+      { title: "One tower per airport", text: "Nobody builds a second one, and a pilot could not if she wanted to.", highlight: ["tower", "sign"] },
+      { title: "Everyone uses the published frequency", text: "The access point is well known and the same for all. In code: <code>instance()</code>.", highlight: ["planeA", "planeB", "freq", "tower", 1, 2] },
+      { title: "One view of the sky", text: "Two towers would each see half the traffic. One tower sees all of it: the reason to insist on \"exactly one\".", highlight: ["tower", "radar", "sky", 3] },
+      { title: "New staff, same frequency", text: "What answers can be refined or replaced (a subclass object) without touching the callers.", highlight: ["crew", "tower", "freq", 4] },
+      { title: "The whole analogy", text: "One instance, one well-known way to reach it, and freedom to change what is behind it." },
+    ],
+  });
+
+  /* ── ① Motivation as a sequence (numbers: examples/03-05/spooler, "after", lines 6 to 9) ── */
+  GofLab.lanes($("spooler-lanes"), {
+    id: "spooler-lanes", title: "Two modules, one spooler",
+    label: "The report module's first call to instance() creates spooler number 1; the photo module's call returns the same object, so its job joins the same queue",
+    lanes: [
+      { id: "report", label: "report", sub: "module", kind: "client", icon: "file" },
+      { id: "photo", label: "photo", sub: "module", kind: "client", icon: "picture" },
+      { id: "cls", label: "the class", sub: "PrintSpooler", kind: "abstract", icon: "key", short: "class" },
+      { id: "s1", label: "spooler #1", sub: "the sole instance", kind: "object", icon: "list", short: "#1" },
+    ],
+    messages: [
+      { from: "report", to: "cls", label: "instance()", text: "The report module asks the <b>class</b> for the spooler. Nobody has asked before." },
+      { from: "cls", to: "s1", kind: "create", label: "", text: "No instance yet: <code>instance()</code> creates it. This happens once in the life of the program, and prints nothing." },
+      { from: "cls", to: "report", kind: "return", label: "spooler #1", text: "The report module gets a reference to the new object." },
+      { from: "report", to: "s1", label: "submit(doc)", note: "report.pdf · waiting: 1", text: "Output: <code>report.pdf -&gt; spooler #1, jobs waiting: 1</code>." },
+      { from: "photo", to: "cls", label: "instance()", text: "The photo module asks the same question, later." },
+      { from: "cls", to: "photo", kind: "return", label: "spooler #1", note: "the same one", text: "No create this time. The class returns the instance it already has." },
+      { from: "photo", to: "s1", label: "submit(doc)", note: "photo.png · waiting: 2", text: "Output: <code>photo.png -&gt; spooler #1, jobs waiting: 2</code>. Both jobs are in one queue." },
+    ],
+    doneTitle: "The whole run",
+    done: "One create (②), two returns of the same object (③ ⑥). The program's last two lines: <code>spoolers created: 1</code> and <code>same object: true</code>.",
+  });
+
+  /* ── ① Structure (book p. 145) ── */
+  GofLab.classDiagram($("structure-diagram"), {
+    id: "structure", label: "Singleton: one class with a static instance() operation and a static uniqueInstance field; a client reaches it only through instance()",
+    classes: [
+      { id: "client", name: "Client", kind: "client", role: "<b>Client.</b> Reaches the singleton only through <code>instance()</code>." },
+      { id: "singleton", name: "Singleton", kind: "concrete",
+        role: "<b>Singleton</b> (PrintSpooler, MazeFactory). Defines the class operation <code>instance()</code> and may create its own unique instance.",
+        fields: [{ sig: "uniqueInstance", static: true }, "singletonData"],
+        methods: [{ sig: "instance()", static: true, note: "return <code>uniqueInstance</code> (created on the first call)" }, "singletonOperation()", "getSingletonData()", "Singleton() «hidden»"] },
+    ],
+    relations: [
+      { from: "client", to: "singleton", type: "associates", label: "instance()" },
+      { from: "singleton", to: "singleton", type: "associates", many: "0..1" },
+    ],
+    callouts: [{ on: "singleton", n: 1 }, { on: "client", n: 2 }],
+    layout: { rows: [["client", "singleton"]], gapX: 110 },
+    compact: [["client"], ["singleton"]],
+    legend: { associates: "refers to" },
+    steps: [
+      { title: "The class operation", text: "<code>instance()</code> and <code>uniqueInstance</code> are <b>underlined</b>: UML for static, class-scope members. They belong to the class, not to an object, so a client can call <code>instance()</code> before any object exists.",
+        highlight: ["singleton", "singleton.instance", "singleton.uniqueInstance"], relations: [1] },
+      { title: "The hidden constructor", text: "<code>Singleton()</code> is private or protected. Only the class itself (inside <code>instance()</code>) can create the object, so there is at most one: the loop arrow, 0..1.",
+        highlight: ["singleton", "singleton.Singleton"], relations: [1] },
+      { title: "An ordinary object otherwise", text: "<code>singletonOperation()</code> and <code>singletonData</code> are normal members. Being a singleton is about <b>how many</b>, not about what the object does.",
+        highlight: ["singleton", "singleton.singletonOperation", "singleton.getSingletonData", "singleton.singletonData"], relations: [] },
+      { title: "The client", text: "It has one way to the object: <code>Singleton::instance()</code>. No variable, no <code>new</code>.", highlight: ["client", "singleton", "singleton.instance"], relations: [0] },
+      { title: "The whole pattern", text: "One class that holds its own only instance and hands it out. Underlined = static." },
+    ],
+  });
+
+  /* ── ① Collaborations ── */
+  GofLab.lanes($("collab-lanes"), {
+    id: "collab-lanes", title: "Collaborations: the first call and a later call",
+    label: "Client A's first call to instance() creates the instance and returns it; client B's later call returns the same instance without creating anything",
+    lanes: [
+      { id: "a", label: "client A", kind: "client", icon: "laptop", short: "A" },
+      { id: "b", label: "client B", kind: "client", icon: "laptop", short: "B" },
+      { id: "cls", label: "Singleton", sub: "the class", kind: "abstract", icon: "key", short: "class" },
+      { id: "obj", label: "instance", sub: "the only object", kind: "object", icon: "star", short: "object" },
+    ],
+    messages: [
+      { from: "a", to: "cls", label: "instance()", text: "Client A asks the class. This is the first call in the program." },
+      { from: "cls", to: "obj", kind: "create", label: "", text: "The class creates its unique instance. <b>C++11 and later:</b> if A and B arrive together, B waits here until the object is built (the <a href=\"#first-use\">first-use example</a>: 8 callers at once, <code>constructed: 1</code>)." },
+      { from: "cls", to: "a", kind: "return", label: "the instance", text: "A gets the object." },
+      { from: "a", to: "obj", label: "operation()", note: "singletonOperation()", text: "From here on it is an ordinary object: A calls its operations." },
+      { from: "b", to: "cls", label: "instance()", text: "Client B asks later, somewhere else in the program." },
+      { from: "cls", to: "b", kind: "return", label: "the instance", note: "the same one", text: "Nothing is created. B gets the <b>same</b> object A has." },
+      { from: "b", to: "obj", label: "operation()", note: "singletonOperation()", text: "B's call lands on the object A used: shared state, for better and for worse." },
+    ],
+    doneTitle: "The whole exchange",
+    done: "Clients reach the instance <b>only</b> through <code>instance()</code>. ② happens once; ③ and ⑥ return the same object.",
+  });
+
+  /* ── ④ issue 1: three C++ ways to make the one instance ── */
+  const mini = (items, arrows, badges) => ({ compact: "same", items, arrows, badges });
+  GofLab.compare($("first-use-compare"), {
+    id: "first-use-compare", title: "Three ways to make the one instance in C++",
+    cards: [
+      { title: "Static pointer + <code>if</code>", sub: "the book (1994): <code>if (_instance == 0) _instance = new Singleton;</code>", tone: "plumbing", icon: "clock",
+        mini: mini([{ id: "p", label: "_instance", sub: "0 ?", tone: "plumbing", x: 0, y: 0 }, { id: "o", label: "new", sub: "on first use", tone: "creation", x: 1, y: 0 }], [{ from: "p", to: "o", tone: "creation" }]),
+        rows: [
+          { label: "Built when", items: ["On <b>first use</b> (lazy)"] },
+          { label: "Many threads at once", items: ["<b>Not safe:</b> two threads can both see 0 and both create one; one object leaks"] },
+          { label: "Destroyed", items: ["Never: nobody deletes it"] },
+          { label: "Good for", items: ["Choosing a <b>subclass</b> at run time inside <code>instance()</code>"] },
+          { label: "Watch out", items: ["A data race if two threads can make the first call at the same time"] },
+        ], link: { href: "#sample-code", label: "The book-style code" } },
+      { title: "A global / static object", sub: "<code>static Singleton theInstance;</code> at file scope", tone: "plumbing", icon: "box",
+        mini: mini([{ id: "a", label: "a.cpp", sub: "first?", tone: "plumbing", x: 0, y: 0 }, { id: "b", label: "b.cpp", sub: "first?", tone: "plumbing", x: 1, y: 0 }], [{ from: "a", to: "b", style: "dashed", tone: "plumbing" }]),
+        rows: [
+          { label: "Built when", items: ["Usually <b>before <code>main</code></b>, used or not"] },
+          { label: "Many threads at once", items: ["Usually not the issue: built during static initialization, before <code>main</code> and before your threads start (exceptions: a static constructor that starts threads, a library loaded later)"] },
+          { label: "Destroyed", items: ["At program exit"] },
+          { label: "Good for", items: ["The simplest to write"] },
+          { label: "Watch out", items: ["The order across .cpp files is undefined: the <b>static initialization order fiasco</b>", "Values computed later, in <code>main</code>, are not there yet", "Nothing stops a second static object of the class"] },
+        ], link: { href: "#why-not-global", label: "Why not a global" } },
+      { title: "Magic static", sub: "<code>static Singleton sole;</code> inside <code>instance()</code>", tone: "concrete", icon: "lock", picked: "Use this",
+        mini: mini([{ id: "f", label: "instance()", sub: "first call", tone: "abstract", x: 0, y: 0 }, { id: "s", label: "sole", sub: "built once", tone: "instance", x: 1, y: 0 }], [{ from: "f", to: "s", tone: "creation" }], [{ on: "s", mark: "ok" }]),
+        rows: [
+          { label: "Built when", items: ["On <b>first use</b> (lazy)"] },
+          { label: "Many threads at once", items: ["<b>Safe since C++11:</b> one thread builds it, the others wait"] },
+          { label: "Destroyed", items: ["At program exit"] },
+          { label: "Good for", items: ["The usual choice today (the Meyers singleton)"] },
+          { label: "Watch out", items: ["Destruction order at exit, if singletons use each other", "A subclass choice needs extra code"] },
+        ], link: { href: "#first-use", label: "Eight threads at once" } },
+    ],
+  });
+
+  /* ── ④ Sample code: the classes of examples/03-05/maze-factory ── */
+  GofLab.classDiagram($("maze-factory-diagram"), {
+    id: "maze-factory", label: "MazeFactory is a singleton with a static instance(); BombedMazeFactory and EnchantedMazeFactory are its subclasses; MazeGame asks instance() instead of taking a factory parameter",
+    classes: [
+      { id: "game", name: "MazeGame", kind: "client", role: "<b>Client.</b> <code>createMaze()</code> has no factory parameter any more: it asks <code>MazeFactory::instance()</code>.", methods: ["createMaze()"] },
+      { id: "factory", name: "MazeFactory", role: "<b>Singleton</b>, and still 03-01's Abstract Factory. <code>instance()</code> builds the factory for the chosen style on its first call.",
+        methods: [{ sig: "instance()", static: true, note: "first call: <code>sole = makeFor(style)</code>; every call: return it" }, { sig: "useStyle(style)", static: true, note: "at startup, before the first <code>instance()</code>; later it is refused" },
+          "makeMaze()", "makeWall()", "makeRoom(n)", "makeDoor(r1, r2)", "MazeFactory() «protected»"] },
+      { id: "bombed", name: "BombedMazeFactory", role: "<b>Subclass.</b> Makes <code>BombedWall</code> and <code>RoomWithABomb</code>. Created only inside <code>instance()</code>.", methods: ["makeWall()", "makeRoom(n)"] },
+      { id: "enchanted", name: "EnchantedMazeFactory", role: "<b>Subclass.</b> Makes <code>EnchantedRoom</code> and <code>DoorNeedingSpell</code>. Created only inside <code>instance()</code>.", methods: ["makeRoom(n)", "makeDoor(r1, r2)"] },
+    ],
+    relations: [
+      { from: "game", to: "factory", type: "uses", label: "instance()" },
+      { from: "factory", to: "factory", type: "associates", many: "0..1" },
+      { from: "bombed", to: "factory", type: "inherits" },
+      { from: "enchanted", to: "factory", type: "inherits" },
+    ],
+    callouts: [{ on: "factory", n: 1 }, { on: "bombed", n: 2 }, { on: "enchanted", n: 2 }, { on: "game", n: 3 }],
+    layout: { rows: [["game", "factory"], ["bombed", "enchanted"]], gapX: 90 },
+    compact: [["game"], ["factory"], ["bombed"], ["enchanted"]],
+    steps: [
+      { title: "The singleton", text: "<code>MazeFactory</code> gets a static <code>instance()</code> and a <b>protected</b> constructor: subclasses may call it, clients may not. The loop arrow is the one stored factory.",
+        highlight: ["factory", "factory.instance", "factory.MazeFactory"], relations: [1] },
+      { title: "The subclasses", text: "The two factories of 03-01, unchanged. Each overrides the <code>make…</code> operations for its kind of maze.", highlight: ["factory", "bombed", "enchanted"], relations: [2, 3] },
+      { title: "The choice, by style", text: "<code>useStyle(\"bombed\")</code> is called once at startup. The first <code>instance()</code> then creates the matching subclass (the book's if / else-if chain on a name). Output: <code>instance() is a BombedMazeFactory</code>.",
+        highlight: ["factory", "bombed", "enchanted", "factory.instance", "factory.useStyle"], relations: [2, 3] },
+      { title: "The client", text: "<code>MazeGame::createMaze()</code> asks <code>instance()</code> wherever it needs a part. It never learns which subclass answers.", highlight: ["game", "factory", "factory.instance"], relations: [0] },
+      { title: "The whole sample", text: "One factory for the program: <code>same factory on every call: true</code>, <code>factories created: 1</code>. Changing the style later is refused: the factory already exists." },
+    ],
+  });
+
+  /* ── ④ Refactor: the hidden singleton becomes a constructor parameter (examples/03-05/hidden-dependency/java/Main.java) ── */
+  GofLab.refactor($("hidden-dependency-refactor"), {
+    id: "hidden-dependency", lang: "java",
+    before: { title: "Game reaches for the singleton", code: `
+      enum ScoreBoard {
+          INSTANCE;
+          private int total = 0;
+          void add(int points) { total += points; }
+          int total() { return total; }
+      }
+
+      static final class Game {
+          void finishLevel() { ScoreBoard.INSTANCE.add(10); }   // hidden: the signature does not show it
+          int score() { return ScoreBoard.INSTANCE.total(); }
+      }
+    ` },
+    after: { title: "Game is given its scoreboard", code: `
+      static final class ScoreBoard {   // an ordinary class: whoever needs one, makes one
+          private int total = 0;
+          void add(int points) { total += points; }
+          int total() { return total; }
+      }
+
+      static final class Game {
+          private final ScoreBoard scores;
+          Game(ScoreBoard scores) { this.scores = scores; }   // the dependency is in the constructor
+          void finishLevel() { scores.add(10); }
+          int score() { return scores.total(); }
+      }
+    ` },
+    moved: [
+      { from: [1, 2], to: 1, label: "The enum becomes a plain class", text: "<code>ScoreBoard</code> no longer decides how many of itself exist. Whoever needs one makes one.", kind: "concrete" },
+      { from: null, to: [8, 9], label: "The dependency moves into the constructor", text: "New lines: <code>Game</code> says what it needs where every caller sees it. A test can hand it a fresh board.", kind: "creation" },
+      { from: [9, 10], to: [10, 11], label: "Calls go to the board it was given", text: "<code>ScoreBoard.INSTANCE</code> inside the methods becomes <code>scores</code>. Nothing in <code>Game</code> names a global any more.", kind: "message" },
+    ],
+    note: "Before, test 2 prints <code>score 20 (expected 10) FAIL</code>: it inherited test 1's points. After, both tests pass, and the program still shares <b>one</b> board between two games (<code>score 20</code>), decided in one visible place: the startup code.",
+  });
+
+  /* ── ④ Related: three ways to have "one of something" ── */
+  GofLab.compare($("related-compare"), {
+    id: "related-compare", title: "Singleton · class operations · a container's singleton scope",
+    cards: [
+      { title: "Singleton", sub: "this lesson: the class guards its instance", tone: "concrete", icon: "lock", picked: "This lesson",
+        mini: mini([{ id: "c", label: "Client", tone: "client", x: 0, y: 0 }, { id: "s", label: "instance()", sub: "1 object", tone: "concrete", x: 1, y: 0 }], [{ from: "c", to: "s" }]),
+        rows: [
+          { label: "Purpose", items: ["The class guarantees one instance and gives a global access point"] },
+          { label: "Who decides \"one\"", items: ["The <b>class itself</b>"] },
+          { label: "Use when", items: ["A second instance would be a bug"] },
+          { label: "Watch out", items: ["A hidden dependency: no signature shows it", "Tests share its state"] },
+        ], link: { href: "#structure", label: "Structure" } },
+      { title: "Class operations", sub: "a static utility: functions, no object", tone: "plumbing", icon: "gear",
+        mini: mini([{ id: "c", label: "Client", tone: "client", x: 0, y: 0 }, { id: "s", label: "Math.max()", sub: "0 objects", tone: "plumbing", x: 1, y: 0 }], [{ from: "c", to: "s" }]),
+        rows: [
+          { label: "Purpose", items: ["Functions that need no object at all"] },
+          { label: "Who decides \"one\"", items: ["<b>Nobody:</b> there is no instance"] },
+          { label: "Use when", items: ["Stateless helpers, like <code>Math.max</code>"] },
+          { label: "Watch out", items: ["No polymorphism: C++ static members are never virtual", "Hard to allow \"more than one\" later"] },
+        ], link: { href: "#consequences", label: "Consequence 5" } },
+      { title: "DI singleton scope", sub: "one per container, injected (08-01)", tone: "client", icon: "plug",
+        mini: mini([{ id: "w", label: "startup", sub: "wires", tone: "client", x: 0, y: 0 }, { id: "s", label: "service", sub: "1 per container", tone: "instance", x: 1, y: 0 }], [{ from: "w", to: "s", tone: "creation" }]),
+        rows: [
+          { label: "Purpose", items: ["One instance per container, handed to whoever needs it"] },
+          { label: "Who decides \"one\"", items: ["The <b>wiring</b> at startup"] },
+          { label: "Use when", items: ["Application services: repositories, clients, clocks"] },
+          { label: "Watch out", items: ["Its lifetime is the container's", "A singleton that holds a request-scoped object is a bug"] },
+        ], link: { href: "#refactor", label: "The refactor above" } },
+    ],
+  });
+
+  /* ── one picture ── */
+  GofLab.onePicture($("one-picture-figure"), "03-05");
+  /* ═══ end of the visual-pass widgets ═══ */
+
+  /* ── ③ the quiz ── */
+  /* In the data the right option is written first. PLACES[k] = where question k shows it (0 = A, 1 = B, 2 = C). */
+  const PLACES = [1, 0, 2, 1, 2, 0, 2, 1, 0, 1];
+  const placed = (questions) => { let k = 0; return questions.map((q) => { if (!q.options) return q; const [right, ...rest] = q.options; const at = PLACES[k++ % PLACES.length]; rest.splice(at, 0, right); return { ...q, options: rest }; }); };
+  GofLab.quiz($("singleton-quiz"), placed([
+    { tag: "what", prompt: "What two things does Singleton promise?", options: [
+      { text: "Exactly one instance of the class, and a well-known way to reach it.", correct: true, explain: "Both halves of the intent. A global variable gives only the second." },
+      { text: "Fast creation, and automatic deletion.", explain: "Neither is the point. The instance is usually created lazily and often lives until the program ends." },
+      { text: "One instance per thread, and no locking.", explain: "That is thread-local storage, a different tool. A singleton is shared by every thread." }] },
+    { tag: "what", prompt: "Why is <code>instance()</code> a <b>class</b> operation (<code>static</code>)?", options: [
+      { text: "A client has no object yet: it must be able to call it on the class.", correct: true, explain: "The access point exists before (and without) any instance. A static member function or a Smalltalk class method fits." },
+      { text: "Static functions are faster than member functions.", explain: "Speed is not the reason; the call needs no object to call it on." },
+      { text: "So that subclasses can override it.", explain: "The opposite: C++ static members are never virtual. That is why the book picks the subclass inside <code>instance()</code> or through a registry." }] },
+    { tag: "why", prompt: "The team already has a global <code>theSpooler</code>. Why is that not enough?", options: [
+      { text: "Nothing stops another module from constructing a second spooler.", correct: true, explain: "The constructor is public. The spooler example does exactly that and prints <code>spoolers created: 2</code>." },
+      { text: "Global variables cannot hold objects in C++.", explain: "They can. That is part of the problem: anyone can declare another one." },
+      { text: "Globals are slower to access than <code>instance()</code>.", explain: "If anything, a global is a little faster. The problem is uniqueness, not speed." }] },
+    { tag: "why", prompt: "Why does the book prefer a static <code>Instance()</code> over a <b>static object</b> of the class in C++?", options: [
+      { text: "Static objects in different files are constructed in an unspecified order, and all of them are built, used or not.", correct: true, explain: "Reasons 3 and 4 of the book. Also: no guarantee there is only one declaration, and the information to build it may not exist yet before <code>main</code>." },
+      { text: "Static objects are never destroyed.", explain: "They are destroyed at exit. Their <i>construction</i> order is the problem." },
+      { text: "A static object cannot have a constructor.", explain: "It can, and it runs before <code>main</code>: in an order across files that C++ does not define." }] },
+    { tag: "how", prompt: "In C++20, what makes <code>static Settings sole; return sole;</code> safe when 8 threads call <code>instance()</code> first at the same moment?", options: [
+      { text: "Since C++11 the language initializes a function-local static exactly once; other threads wait for it.", correct: true, explain: "The \"magic static\". The first-use example prints <code>constructed: 1</code> with 8 concurrent callers." },
+      { text: "Nothing: you must add a mutex yourself.", explain: "That was true of the book's pointer version, not of a function-local static since C++11." },
+      { text: "<code>static</code> variables are copied into each thread.", explain: "That is <code>thread_local</code>. A <code>static</code> is shared by all threads." }] },
+    { tag: "how", prompt: "Which Java form does the language itself protect against reflection, cloning and deserialization making a second instance?", options: [
+      { text: "An <code>enum</code> with one constant.", correct: true, explain: "JLS §8.9: no instances beyond the constants; <code>clone()</code> is final, reflective instantiation is prohibited, deserialization never duplicates." },
+      { text: "A class with a public constructor and a static field.", explain: "Anyone can call the public constructor." },
+      { text: "A class with <code>synchronized</code> on every method.", explain: "That makes methods thread-safe; it does not limit the number of instances." }] },
+    { tag: "where", prompt: "Which of these is a classic Singleton in a standard library?", options: [
+      { text: "Java's <code>Runtime.getRuntime()</code>.", correct: true, explain: "Its javadoc: every Java application has a single instance of <code>Runtime</code>, obtained from <code>getRuntime()</code>." },
+      { text: "<code>new ArrayList&lt;&gt;()</code>.", explain: "Each call creates a new list." },
+      { text: "<code>std::make_unique&lt;T&gt;()</code>.", explain: "Creates a new owned object every time: the opposite of one shared instance." }] },
+    { tag: "where", prompt: "In the sample code, where is the choice between <code>BombedMazeFactory</code> and <code>EnchantedMazeFactory</code> made?", options: [
+      { text: "Inside <code>MazeFactory::instance()</code>, once, from the configured style.", correct: true, explain: "The book's first technique. The cost: <code>instance()</code> must be edited for every new subclass." },
+      { text: "In <code>MazeGame::createMaze()</code>.", explain: "The client only calls <code>instance()</code>. It never names a concrete factory, which is the point." },
+      { text: "In each subclass's constructor.", explain: "That is the registry approach (issue 2), where subclasses register themselves." }] },
+    { tag: "notfor", prompt: "Which is a <b>poor</b> reason to make a class a singleton?", options: [
+      { text: "\"Ten classes need the logger and I don't want to pass it to all of them.\"", correct: true, explain: "That is a global variable with a nicer name. Pass it in (the refactor), or let a DI container do it." },
+      { text: "A second instance would corrupt shared hardware state.", explain: "That is the book's case: one A/D converter, one spooler per printer." },
+      { text: "The class is a metaclass in Smalltalk.", explain: "Metaclasses really have exactly one instance: the book's subtle Known Use." }] },
+    { tag: "notfor", prompt: "Your tests pass alone and fail when run together. <code>OrderService</code> calls <code>IdGenerator::instance()</code>. What is the best fix?", options: [
+      { text: "Give <code>OrderService</code> an id source in its constructor; tests pass a fresh one.", correct: true, explain: "The lab's TODO 3. The program can still pass <code>IdGenerator::instance()</code>; tests are now independent." },
+      { text: "Add <code>IdGenerator::resetForTests()</code> and call it in every test.", explain: "It works until someone forgets it, and it puts test code into the production class (over-use list)." },
+      { text: "Run the tests in a fixed order.", explain: "That hides the shared state; it does not remove it." }] },
+    { tag: "scenario", prompt: "A game has <code>AudioManager::instance()</code>, called from 140 places. You need two audio managers: one for the game, one muted for the replay viewer running in the same process. What do you do?",
+      hint: "Consequence 4 says only the access operation changes. Is that enough here?",
+      reveal: "<p>Consequence 4 helps only if one global choice is enough. Here <b>callers</b> need different instances, so <code>instance()</code> alone cannot answer \"which one?\".</p><p>Introduce an <code>Audio</code> interface and pass it in: first to the classes the replay viewer uses (they get the muted one), keeping <code>AudioManager::instance()</code> as the default for the rest while you migrate. The 140 call sites shrink over time. In Unreal terms: move it from a global to a subsystem of the world or game instance that owns it.</p>" },
+    { tag: "scenario", prompt: "Your C++ <code>Logger::instance()</code> is a function-local static. At exit the program sometimes crashes inside <code>~Database()</code>, which logs a message. Why, and what are your options?",
+      hint: "Statics are destroyed in the reverse order of their construction.",
+      reveal: "<p>If <code>Logger</code> was constructed <b>after</b> <code>Database</code>'s static, it is destroyed <b>before</b> it, so <code>~Database()</code> logs into a dead object: undefined behavior.</p><p>Options: make sure <code>Logger::instance()</code> is called in <code>Database</code>'s constructor (then the logger is built first and destroyed last); or intentionally never destroy it (<code>static Logger&amp; l = *new Logger;</code> is a known \"leaky singleton\" idiom, used in large code bases); or, best, give <code>Database</code> its logger as a constructor parameter so the owner controls both lifetimes.</p>" },
+  ]));
+</script>
+</body>
+</html>

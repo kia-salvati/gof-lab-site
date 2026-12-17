@@ -1,0 +1,1917 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>04-07 Proxy · GoF Lab</title>
+  <link rel="stylesheet" href="../../assets/style.css">
+  <style>
+    /* page-local: the step badge in a section title, the memory hook, issue numbers, then/now cards */
+    h2 .step { display: inline-block; margin-right: 8px; padding: 1px 9px; border-radius: 99px; font: 700 12px var(--mono); letter-spacing: .06em;
+      text-transform: uppercase; vertical-align: 3px; color: var(--accent); border: 1px solid var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
+    .hook { margin: 18px 0; padding: 16px 20px; border: 1px solid var(--abstract); border-radius: var(--radius); text-align: center;
+      background: color-mix(in srgb, var(--abstract) 8%, var(--bg-raised)); }
+    .hook b { display: block; font-size: 1.25rem; line-height: 1.35; }
+    .hook span { color: var(--text-dim); font-size: 14.5px; }
+    .cd-roles ul { margin: 4px 0 2px; padding-left: 1.15em; }
+    .fields.plain td:first-child { font-family: var(--sans); font-size: 14px; font-weight: 600; }
+    .issue-n { display: inline-block; min-width: 1.7em; margin-right: 6px; padding: 0 6px; border-radius: 6px; text-align: center; font: 700 13px/1.6 var(--mono);
+      color: var(--on-color); background: var(--plumbing); vertical-align: 1px; }
+    .then-now { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); }
+    .then-now > .card { margin: 0; }
+    .card h4 .chip { margin-left: 6px; vertical-align: 1px; }
+  </style>
+  <link rel="manifest" href="../../manifest.webmanifest">
+  <meta name="theme-color" content="#0f1419">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="GoF Lab">
+  <link rel="icon" type="image/svg+xml" href="../../assets/pwa/icon.svg">
+  <link rel="apple-touch-icon" href="../../assets/pwa/apple-touch-icon.png">
+  <link rel="stylesheet" href="../../assets/pwa/pwa.css">
+  <script defer src="../../assets/pwa/pwa.js"></script>
+</head>
+<body>
+<nav class="topbar">
+  <a class="brand" href="../../index.html">GoF Lab</a>
+  <a href="../../index.html#roadmap">Course map</a>
+  <a href="../glossary.html">Glossary</a>
+  <a href="../../index.html#m04">04 Structural patterns</a>
+  <a href="04-07-proxy.html">04-07 Proxy</a>
+</nav>
+
+<main>
+  <span class="lesson-tag">Module 04 · Lesson 07 · ~60 min</span>
+  <h1>Proxy: a stand-in that controls the way to the real object</h1>
+  <p class="lede">A big image that loads only when it scrolls into view. A bank account on another server that you call like a local object. A service that checks your role before every call.
+    <b>Proxy</b> puts an object with the <b>same interface</b> in front of the real one, so it can decide <b>when</b>, <b>how</b> and <b>whether</b> a request gets through.</p>
+
+  <div class="grid lesson-head">
+    <div class="card"><h4>Goals</h4><ul>
+      <li>Draw the Proxy structure: Subject, RealSubject, Proxy, and the object chain at run time</li>
+      <li>Name the four kinds (remote, virtual, protection, smart reference) and what each adds</li>
+      <li>Write a virtual proxy, a protection proxy and a caching proxy that stack</li>
+      <li>Explain copy-on-write and why a proxy is not the same object as its subject</li>
+      <li>Choose between a hand-written proxy and a generated one (Java <code>Proxy</code>, JS <code>Proxy</code>)</li>
+    </ul></div>
+    <div class="card"><h4>Needs</h4><ul>
+      <li><a href="../00-oo-foundations/00-01-objects-interfaces-dispatch.html">00-01</a> objects, interfaces and dispatch</li>
+      <li><a href="../00-oo-foundations/00-04-composition-and-delegation.html">00-04</a> composition and delegation</li>
+      <li><a href="04-06-flyweight.html">04-06</a> Flyweight (sharing and reference counts)</li>
+    </ul></div>
+    <div class="card"><h4>New words</h4><ul>
+      <li><a href="../glossary.html#proxy">proxy</a> (surrogate): a stand-in with the subject's interface that controls access to it</li>
+      <li><a href="../glossary.html#virtual-proxy">virtual proxy</a>: creates an expensive object only when it is first needed</li>
+      <li><a href="../glossary.html#remote-proxy">remote proxy</a>: a local representative of an object in another address space</li>
+      <li><a href="../glossary.html#protection-proxy">protection proxy</a>: checks the caller's rights before forwarding</li>
+      <li><a href="../glossary.html#smart-reference">smart reference</a>: a pointer replacement that does extra work on access (counting, loading, locking)</li>
+      <li><a href="../glossary.html#copy-on-write">copy-on-write</a>: copies share one subject until one of them writes</li>
+    </ul></div>
+  </div>
+
+  <div class="colorkey">
+    <span class="chip c-client">client code: the caller</span>
+    <span class="chip c-abstract">abstract type: Subject</span>
+    <span class="chip c-concrete">concrete class: RealSubject, Proxy</span>
+    <span class="chip c-message">a forwarded call</span>
+    <span class="chip c-instance">a live object</span>
+    <span class="chip c-state">data: cached state, a reference count</span>
+    <span class="chip c-creation">creation on demand</span>
+    <span class="chip c-plumbing">the wire, the disk</span>
+    <span class="chip c-fail">what breaks (only in problem steps)</span>
+  </div>
+  <p class="muted small">Replaces the book's Proxy chapter (pages 233–244): every section of it is here, in the order <b>① See it → ② Why → ③ Check it → ④ Do it</b>.
+    Code is in C++, Java and JavaScript: pick a tab once and every listing on the page follows. "Proxy" here is the pattern; JavaScript's built-in <code>Proxy</code> object is one way to build it (<a href="#impl-2">issue 2</a>).</p>
+
+  <!-- ═══════════════════════════════ ① SEE IT -->
+  <h2 id="problem"><span class="step">① See it</span>The problem: opening a document loads every picture</h2>
+  <p>A document editor can embed pictures, and some of them, like big raster images, are expensive to create: the whole file must be read and decoded. Opening a document should be fast.
+    Yet if the document holds <code>Image</code> objects, opening it creates all of them, even those far below the first screen that nobody may ever scroll to.</p>
+  <div id="problem-picture"></div>
+  <p>Two questions follow. What goes into the document <b>instead</b> of the image until it is needed? And how do we hide the on-demand creation, so that the formatter and the renderer, which only want to draw things and ask for sizes, stay exactly as they are?</p>
+
+  <h2 id="solution"><span class="step">① See it</span>The solution: a stand-in with the same interface</h2>
+  <p>Put an <b>image proxy</b> in the document. It has the image's interface, so the editor cannot tell the difference. It creates the real image the first time it is asked to <b>draw</b>, keeps a reference to it, and forwards that request and every later one.</p>
+  <div id="solution-picture"></div>
+  <div class="grid">
+    <div class="card comp c-abstract"><h4>1. Same interface</h4><p>Proxy and real image implement one <b>Subject</b> type. Anywhere an image fits, a proxy fits.</p></div>
+    <div class="card comp c-message"><h4>2. It controls access</h4><p>The proxy decides when the request reaches the real object: here, only once it is really needed.</p></div>
+    <div class="card comp c-state"><h4>3. A reference that works early</h4><p>Before the image exists the proxy holds its <b>file name</b> (and its size), not a pointer. It turns that into a real reference on first use.</p></div>
+  </div>
+
+  <h2 id="analogy"><span class="step">① See it</span>Real-world analogy: a reception desk with a visitor badge</h2>
+  <p>You want to see a manager. You do not walk into her office; you talk to her assistant. The assistant answers simple questions herself ("she is in until five"),
+    checks whether you have an appointment, and only then lets the request through, or carries it in for you.</p>
+  <div id="analogy-picture"></div>
+  <div class="table-scroll">
+    <table class="fields plain stack">
+      <tr><th>In the picture</th><th>In the code</th><th>Role</th></tr>
+      <tr><td>The visitor</td><td>the document editor</td><td><b class="s-client">Client</b></td></tr>
+      <tr><td>"Someone who can handle your request"</td><td><code>Graphic</code>: <code>draw</code>, <code>getExtent</code>, …</td><td><b class="s-abstract">Subject</b></td></tr>
+      <tr><td>The assistant</td><td><code>ImageProxy</code></td><td><b class="s-concrete">Proxy</b></td></tr>
+      <tr><td>The manager</td><td><code>Image</code></td><td><b class="s-concrete">RealSubject</b></td></tr>
+    </table>
+  </div>
+  <p class="muted small"><b>Where the analogy stops.</b> A visitor knows she is talking to an assistant. A client of a proxy should <b>not</b> notice: the interface is identical. And an assistant may decide things on her own;
+    a proxy adds no new behavior to the subject (that would be Decorator, lesson <a href="04-04-decorator.html">04-04</a>), it only controls the way in.</p>
+
+  <h2 id="motivation"><span class="step">① See it</span>Watch it run: the image proxy</h2>
+  <p>The book's design (p. 234): images live in separate files, so the proxy can point at its image by <b>file name</b>. It keeps the image's <b>extent</b> too (width and height),
+    so it can answer the formatter's size requests without creating the image. The editor reaches every embedded image through the abstract <code>Graphic</code> class.</p>
+  <div id="proxy-lanes"></div>
+  <div id="graphic-diagram"></div>
+  <p>The proxy class, in each language. The constructor gets the file name; the image reference stays empty; <code>draw</code> makes sure the image exists, then forwards;
+    <code>getExtent</code> forwards only if the size is not known yet.</p>
+  <div class="code-tabs" data-example="04-07/image-proxy">
+<pre data-lang="cpp">// Proxy: same interface. Holds the file name (a reference that works before the image exists) and the extent.
+class ImageProxy : public Graphic {
+public:
+    explicit ImageProxy(std::string fileName = "") : fileName_(std::move(fileName)) {}
+
+    void draw(Point at) override { image().draw(at); }
+    void handleMouse(const Event&amp; event) override { image().handleMouse(event); }
+    Point getExtent() override {
+        if (extent_ == Point{}) extent_ = image().getExtent();   // unknown yet: only then load
+        return extent_;
+    }
+    void save(std::ostream&amp; to) const override { to &lt;&lt; extent_.x &lt;&lt; ' ' &lt;&lt; extent_.y &lt;&lt; ' ' &lt;&lt; fileName_ &lt;&lt; '\n'; }
+    void load(std::istream&amp; from) override { from &gt;&gt; extent_.x &gt;&gt; extent_.y &gt;&gt; fileName_; }
+
+    bool loaded() const { return image_ != nullptr; }
+
+protected:
+    Image&amp; image() {   // the book's GetImage: create the real subject on first use
+        if (!image_) image_ = std::make_unique&lt;Image&gt;(fileName_);
+        return *image_;
+    }
+
+private:
+    std::unique_ptr&lt;Image&gt; image_;   // empty until needed
+    Point extent_{};                 // 0x0 = not known yet
+    std::string fileName_;
+};</pre>
+<pre data-lang="java">/** Proxy: same interface. Holds the file name (a reference that works before the image exists) and the extent. */
+final class ImageProxy implements Graphic {
+    private Image image;                 // null until needed
+    private Point extent = Point.ZERO;   // 0x0 = not known yet
+    private String fileName;
+
+    ImageProxy(String fileName) { this.fileName = fileName; }
+    ImageProxy() { this(""); }
+
+    @Override public void draw(Point at) { image().draw(at); }
+    @Override public void handleMouse(Event event) { image().handleMouse(event); }
+    @Override public Point getExtent() {
+        if (extent.equals(Point.ZERO)) extent = image().getExtent();   // unknown yet: only then load
+        return extent;
+    }
+    @Override public void save(StringBuilder to) {
+        to.append(extent.x()).append(' ').append(extent.y()).append(' ').append(fileName).append('\n');
+    }
+    @Override public void load(Scanner from) {
+        extent = new Point(from.nextInt(), from.nextInt());
+        fileName = from.next();
+    }
+
+    boolean loaded() { return image != null; }
+
+    /** The book's GetImage: create the real subject on first use. */
+    private Image image() {
+        if (image == null) image = new Image(fileName);
+        return image;
+    }
+}</pre>
+<pre data-lang="js">/** Proxy: same interface. Holds the file name (a reference that works before the image exists) and the extent. */
+class ImageProxy {
+  #image = null;              // null until needed
+  #extent = { x: 0, y: 0 };   // 0x0 = not known yet
+  #fileName;
+
+  constructor(fileName = "") { this.#fileName = fileName; }
+
+  draw(at) { this.#getImage().draw(at); }
+  handleMouse(event) { this.#getImage().handleMouse(event); }
+  getExtent() {
+    if (this.#extent.x === 0 &amp;&amp; this.#extent.y === 0) this.#extent = this.#getImage().getExtent();   // unknown yet: only then load
+    return this.#extent;
+  }
+  save(lines) { lines.push(`${this.#extent.x} ${this.#extent.y} ${this.#fileName}`); }
+  load(lines) {
+    const [x, y, fileName] = lines.shift().split(" ");
+    this.#extent = { x: Number(x), y: Number(y) };
+    this.#fileName = fileName;
+  }
+
+  loaded() { return this.#image !== null; }
+
+  /** The book's GetImage: create the real subject on first use. */
+  #getImage() {
+    this.#image ??= new Image(this.#fileName);
+    return this.#image;
+  }
+}</pre>
+  </div>
+  <pre class="out" data-example="04-07/image-proxy">session 1: a new document with 3 images
+  inserted 3 proxies, images loaded: 0
+  layout asks every size; no size is known yet, so each proxy loads:
+  disk: loading cat.png (1200x800)
+  disk: loading map.png (4000x3000)
+  disk: loading logo.png (64x64)
+  sizes: 1200x800 4000x3000 64x64
+  saved, with the sizes inside
+session 2: reopen the saved document
+  opened 3 images, images loaded: 0
+  sizes: 1200x800 4000x3000 64x64  (from the proxies: loaded 0)
+  draw the first screen (1 image visible):
+  disk: loading cat.png (1200x800)
+  draw cat.png at (0,0)
+  click on it:
+  cat.png: mouse down at (5,5)
+  images loaded in session 2: 1 of 3</pre>
+  <p class="muted small">Session 1: new proxies do not know their sizes yet, so the layout makes each one load (the book's sample code behaves this way too). The document then saves sizes and names.
+    Session 2: reopened proxies answer sizes from the saved data, and only the visible image is ever loaded.</p>
+
+  <h2 id="structure"><span class="step">① See it</span>The structure: one interface, two implementations, one reference</h2>
+  <p>The book's Structure (p. 235), then the objects at run time. The numbers are the roles in the list below.</p>
+  <div id="structure-diagram"></div>
+  <div id="structure-objects"></div>
+
+  <h3 id="participants">Participants</h3>
+  <p class="muted small">In <code>code</code>: who plays the role in the editor.</p>
+  <ol class="cd-roles" data-for="structure">
+    <li><b>Subject</b> <code>Graphic</code>
+      <ul><li>defines the interface RealSubject and Proxy share, so a proxy can be used wherever a real subject is expected.</li></ul></li>
+    <li><b>RealSubject</b> <code>Image</code>
+      <ul><li>the real object the proxy stands for.</li></ul></li>
+    <li><b>Proxy</b> <code>ImageProxy</code>
+      <ul>
+        <li>keeps a reference through which it reaches the real subject (it may refer to a <b>Subject</b> if both interfaces are the same);</li>
+        <li>offers an interface identical to Subject's, so it can be substituted for the real subject;</li>
+        <li>guards the way to the real subject, and may be the one that creates and deletes it;</li>
+        <li>other duties depend on its kind: a <b>remote</b> proxy encodes the request and its arguments and sends them to the subject in another address space;
+          a <b>virtual</b> proxy may cache facts about the subject to put off reaching it (the image's extent); a <b>protection</b> proxy checks that the caller has the rights the request needs.</li>
+      </ul></li>
+    <li><b>Client</b> <code>the document editor</code>
+      <ul><li>works through Subject only. (In the book's diagram, not in its list.)</li></ul></li>
+  </ol>
+  <div class="book-vs"><b>The book; here</b> Book slip S17 (p. 236): the Proxy participant says a proxy "can by substituted"; it means "can <b>be</b> substituted".</div>
+
+  <h2 id="collaborations"><span class="step">① See it</span>Collaborations: forward, when appropriate</h2>
+  <p>One rule: the proxy passes requests on to the RealSubject <b>when appropriate</b>, and what is appropriate depends on the kind of proxy. A virtual proxy forwards once the subject exists; a protection proxy only for allowed callers;
+    a remote proxy over the wire; a smart reference after its housekeeping.</p>
+  <div id="kinds-compare"></div>
+
+  <div class="hook" id="hook">
+    <b>Same interface, different door.</b>
+    <span>A proxy looks exactly like the real thing and decides when, how and whether your call gets through.</span>
+  </div>
+
+  <!-- ═══════════════════════════════ ② WHY -->
+  <h2 id="intent"><span class="step">② Why</span>Intent, and when to use it</h2>
+  <div class="callout why">
+    <strong>Intent</strong>
+    Give another object a <b>surrogate</b> or <b>placeholder</b>, so that access to that object can be <b>controlled</b>.
+  </div>
+  <div class="grid">
+    <div class="card"><h4>The problem before</h4><p>Lazy loading, remote calls and permission checks were written into the clients, or into the real class, again and again.</p></div>
+    <div class="card"><h4>Why it was built this way</h4><p>Because the proxy has the subject's interface, the control can be added or removed without touching either the clients or the subject.</p></div>
+    <div class="card"><h4>Also known as</h4><p><b>Surrogate</b>. Today also "stub" (remote, RPC), "lazy reference", "wrapper", and in C++ "smart pointer" for the smart-reference kind.</p></div>
+  </div>
+
+  <h3 id="applicability">Use it when you need more than a plain pointer</h3>
+  <p>Proxy fits whenever a simple pointer is not enough and you want a more versatile or more sophisticated reference. The book's four common cases:</p>
+  <div class="grid">
+    <div class="card comp c-plumbing"><h4>1. Remote proxy</h4><p>A <b>local representative</b> of an object in another address space. NEXTSTEP uses the class <code>NXProxy</code> for this [Add94]; Coplien calls this kind an "Ambassador" [Cop92].</p></div>
+    <div class="card comp c-creation"><h4>2. Virtual proxy</h4><p>Makes <b>costly objects only when they are needed</b>; the <code>ImageProxy</code> above is an example.</p></div>
+    <div class="card comp c-fail"><h4>3. Protection proxy</h4><p>Controls access to the original object, for objects whose callers have <b>different access rights</b>. The Choices operating system's <code>KernelProxies</code> give protected access to OS objects [CIRM93].</p></div>
+    <div class="card comp c-state"><h4>4. Smart reference</h4><p>A replacement for a bare pointer that does <b>extra work</b> when the object is reached:</p>
+      <ul>
+        <li>counts the references to the real object, so it can be freed when none are left (also called <b>smart pointers</b> [Ede92]);</li>
+        <li>loads a persistent object into memory the first time it is referenced;</li>
+        <li>checks that the real object is locked before it is used, so nothing else can change it meanwhile.</li>
+      </ul></div>
+  </div>
+  <div class="book-vs"><b>The book; today</b> In C++ the first smart reference is in the standard library: <code>std::shared_ptr</code> (C++11) counts its owners and deletes the object when the last one goes; its <code>operator-&gt;</code> makes it act like a pointer. <code>std::unique_ptr</code> is the single-owner version (drift D-C1).
+    cppreference adds a warning that matters for copy-on-write: with several threads, <code>use_count()</code> is only approximate.</div>
+
+  <h3 id="remote-code">A remote proxy, running</h3>
+  <p>The real account lives "elsewhere": it can only be reached by text messages over a channel. The proxy has the account's interface, encodes each call, sends it, and decodes the answer or the error.
+    It holds an <b>indirect</b> reference (the channel), never the account itself.</p>
+  <div class="code-tabs" data-example="04-07/remote-proxy">
+<pre data-lang="cpp">// Remote proxy: same interface as the account; holds an indirect reference (the channel), not the object.
+class RemoteAccount : public Account {
+public:
+    explicit RemoteAccount(Channel&amp; channel) : channel_(channel) {}
+    int balance() override { return decode(channel_.send("balance")); }
+    int withdraw(int amount) override { return decode(channel_.send("withdraw " + std::to_string(amount))); }
+private:
+    static int decode(const std::string&amp; reply) {
+        if (reply.rfind("ok ", 0) == 0) return std::stoi(reply.substr(3));
+        throw std::runtime_error(reply.substr(6));   // after "error "
+    }
+    Channel&amp; channel_;
+};
+
+int main() {
+    BankAccount real(150);
+    AccountServer server(real);
+    Channel channel([&amp;server](const std::string&amp; request) { return server.handle(request); });
+    RemoteAccount account(channel);   // the client only ever sees this
+
+    std::cout &lt;&lt; "client calls account.withdraw(30)\n";
+    const int left = account.withdraw(30);
+    std::cout &lt;&lt; "client got " &lt;&lt; left &lt;&lt; '\n';
+
+    std::cout &lt;&lt; "client calls account.withdraw(500)\n";
+    try {
+        account.withdraw(500);
+    } catch (const std::runtime_error&amp; error) {
+        std::cout &lt;&lt; "client got an error: " &lt;&lt; error.what() &lt;&lt; '\n';
+    }
+
+    std::cout &lt;&lt; "client calls account.balance()\n";
+    const int balance = account.balance();
+    std::cout &lt;&lt; "client got " &lt;&lt; balance &lt;&lt; "; messages sent: " &lt;&lt; channel.messages &lt;&lt; '\n';
+}</pre>
+<pre data-lang="java">/** Remote proxy: same interface as the account; holds an indirect reference (the channel), not the object. */
+final class RemoteAccount implements Account {
+    private final Channel channel;
+
+    RemoteAccount(Channel channel) { this.channel = channel; }
+
+    @Override public int balance() { return decode(channel.send("balance")); }
+    @Override public int withdraw(int amount) { return decode(channel.send("withdraw " + amount)); }
+
+    private static int decode(String reply) {
+        if (reply.startsWith("ok ")) return Integer.parseInt(reply.substring(3));
+        throw new IllegalStateException(reply.substring(6));   // after "error "
+    }
+}
+
+public final class Main {
+    private Main() {}
+
+    public static void main(String[] args) {
+        AccountServer server = new AccountServer(new BankAccount(150));
+        Channel channel = new Channel(server::handle);
+        Account account = new RemoteAccount(channel);   // the client only ever sees this
+
+        System.out.println("client calls account.withdraw(30)");
+        System.out.println("client got " + account.withdraw(30));
+
+        System.out.println("client calls account.withdraw(500)");
+        try {
+            account.withdraw(500);
+        } catch (IllegalStateException error) {
+            System.out.println("client got an error: " + error.getMessage());
+        }
+
+        System.out.println("client calls account.balance()");
+        int balance = account.balance();
+        System.out.println("client got " + balance + "; messages sent: " + channel.messages);
+    }
+}</pre>
+<pre data-lang="js">/** Remote proxy: same interface as the account; holds an indirect reference (the channel), not the object. */
+class RemoteAccount {
+  #channel;
+  constructor(channel) { this.#channel = channel; }
+  balance() { return RemoteAccount.#decode(this.#channel.send("balance")); }
+  withdraw(amount) { return RemoteAccount.#decode(this.#channel.send(`withdraw ${amount}`)); }
+  static #decode(reply) {
+    if (reply.startsWith("ok ")) return Number(reply.slice(3));
+    throw new RangeError(reply.slice(6));   // after "error "
+  }
+}
+
+const server = new AccountServer(new BankAccount(150));
+const channel = new Channel((request) =&gt; server.handle(request));
+const account = new RemoteAccount(channel);   // the client only ever sees this
+
+console.log("client calls account.withdraw(30)");
+console.log(`client got ${account.withdraw(30)}`);
+
+console.log("client calls account.withdraw(500)");
+try {
+  account.withdraw(500);
+} catch (error) {
+  console.log(`client got an error: ${error.message}`);
+}
+
+console.log("client calls account.balance()");
+const balance = account.balance();
+console.log(`client got ${balance}; messages sent: ${channel.messages}`);</pre>
+  </div>
+  <pre class="out" data-example="04-07/remote-proxy">client calls account.withdraw(30)
+  -&gt; wire: "withdraw 30"
+  &lt;- wire: "ok 120"
+client got 120
+client calls account.withdraw(500)
+  -&gt; wire: "withdraw 500"
+  &lt;- wire: "error insufficient funds"
+client got an error: insufficient funds
+client calls account.balance()
+  -&gt; wire: "balance"
+  &lt;- wire: "ok 120"
+client got 120; messages sent: 3</pre>
+  <p class="muted small">The server side (<code>AccountServer</code>, the real <code>BankAccount</code>) and the <code>Channel</code> are in the same file, above this excerpt. In real systems the channel is HTTP or gRPC and the other side is another process.</p>
+
+  <div class="pair">
+    <div class="card"><h4 id="not-for">🚫 Not for</h4>
+      <ul>
+        <li><b>Adding behavior</b> the subject does not have: that is Decorator (lesson <a href="04-04-decorator.html">04-04</a>).</li>
+        <li><b>Changing</b> the interface: that is Adapter (lesson <a href="04-01-adapter.html">04-01</a>). A proxy keeps it identical.</li>
+        <li>Code that relies on <b>identity</b>: a proxy is a different object from its subject (<code>proxy != subject</code>), so identity tests, map keys and <code>this</code> comparisons can break.</li>
+        <li>Hiding <b>slowness</b> that callers must know about: a remote call that looks local still fails and still takes milliseconds.</li>
+      </ul></div>
+    <div class="card"><h4>A sign you need one</h4>
+      <ul>
+        <li>The same check (loaded? allowed? connected?) at the top of many methods or in many callers.</li>
+        <li>A heavy object created at start-up "just in case".</li>
+        <li>A network client that should look like a local service.</li>
+      </ul></div>
+  </div>
+
+  <h2 id="known-uses"><span class="step">② Why</span>Where it is used</h2>
+  <h3 id="uses-then">Then: the book's Known Uses (p. 244)</h3>
+  <div class="then-now">
+    <div class="card"><h4>ET++ <span class="chip c-plumbing">frameworks</span></h4><p>The virtual image proxy of the Motivation comes from ET++'s text building block classes.</p></div>
+    <div class="card"><h4>NEXTSTEP <code>NXProxy</code> <span class="chip c-plumbing">distributed objects</span></h4><p>Local representatives for objects that may be distributed [Add94]. When a client asks for a remote object, the server hands it a proxy.
+      A proxy encodes each message it receives together with its arguments and forwards it to the remote subject; the subject encodes the results and sends them back. (Footnote 6: <code>NXProxy</code> redefines <code>forward</code>, NEXTSTEP's version of Smalltalk's hook in <a href="#impl-2">issue 2</a>.)</p></div>
+    <div class="card"><h4>McCullough, Pascoe <span class="chip c-plumbing">Smalltalk</span></h4><p>McCullough [McC87] uses proxies in Smalltalk to reach remote objects. Pascoe [Pas86] adds side effects and access control to method calls with "Encapsulators".</p></div>
+  </div>
+
+  <h3 id="uses-today">Today</h3>
+  <div class="book-vs"><b>The book; today</b> Drift D-K12 and D-L9. Each claim was checked against the official documentation on 2026-12-13, except where a card says otherwise.</div>
+  <div class="then-now">
+    <div class="card"><h4>gRPC stubs <span class="chip c-plumbing">remote</span></h4><p>The gRPC docs: on the client side there is a <b>stub</b> (just a "client" in some languages) offering the same methods as the server. A generated remote proxy: NXProxy, today.</p></div>
+    <div class="card"><h4>Spring AOP <span class="chip c-plumbing">Java</span></h4><p>Spring wraps beans in proxies to add transactions, security and caching: a JDK dynamic proxy if the target implements an interface, else a generated CGLIB subclass. That is Spring Framework's rule; Spring Boot's auto-configuration switches the default to CGLIB subclasses even for interfaces (<code>spring.aop.proxy-target-class=false</code> brings back JDK proxies).
+      Its docs warn that a method calling another method on <code>this</code> <b>bypasses</b> the proxy, so that inner call gets no transaction: the identity trap, in production.</p></div>
+    <div class="card"><h4>Vue 3 reactivity <span class="chip c-plumbing">frontend</span></h4><p><code>reactive(obj)</code> returns a JS <code>Proxy</code> whose <code>get</code> trap records who read a property and whose <code>set</code> trap notifies them (Observer, lesson <a href="../05-behavioral/05-07-observer.html">05-07</a>).
+      Vue's docs: the proxy has a <b>different identity</b> from the original under <code>===</code>.</p></div>
+    <div class="card"><h4><code>std::shared_ptr</code> <span class="chip c-plumbing">C++</span></h4><p>The smart reference of the book's list, standardized in C++11: a counted reference whose <code>-&gt;</code> and <code>*</code> reach the object (cppreference).</p></div>
+    <div class="card"><h4>ORM lazy loading <span class="chip c-plumbing">persistence</span></h4><p>JPA's <code>getReference</code> and Hibernate return proxy entities that load their state on first access: the book's "load a persistent object when first referenced".
+      <span class="muted small">Not verified on 2026-12-13 (the Jakarta API page did not load).</span></p></div>
+    <div class="card"><h4>Soft references <span class="chip c-instance">Unreal</span></h4><p>Unreal's soft object pointers name an asset by path and load it on demand: a virtual proxy for game assets.
+      <span class="muted small">Not verified against Epic's API reference on 2026-12-13; check the current docs before relying on the details.</span></p></div>
+  </div>
+
+  <h2 id="consequences"><span class="step">② Why</span>What you get, and what it costs</h2>
+  <p>A proxy adds a <b>level of indirection</b> between client and object. What that indirection buys depends on the kind:</p>
+  <div class="grid">
+    <div class="card comp c-concrete"><h4>✅ Remote: location hidden</h4><p>A remote proxy can hide that the object lives in another address space.</p></div>
+    <div class="card comp c-concrete"><h4>✅ Virtual: optimizations</h4><p>A virtual proxy can optimize, for example by creating the object only on demand.</p></div>
+    <div class="card comp c-concrete"><h4>✅ Protection and smart references: housekeeping</h4><p>Both can do extra work whenever the object is accessed: check rights, count, load, lock, log.</p></div>
+    <div class="card comp c-fail"><h4>🚫 One more hop</h4><p>Every call pays for the indirection, and a "local-looking" remote call can fail or be slow. Identity changes: the client holds the proxy, not the subject.</p></div>
+  </div>
+
+  <h3 id="copy-on-write">Copy-on-write: an optimization a proxy can hide</h3>
+  <p>Copying a large, complex object is expensive, and if the copy is never changed the work was wasted. A proxy can <b>postpone</b> the copy: you pay for copying only if somebody modifies it.
+    It needs a <b>reference-counted</b> subject. Copying the proxy only increments the count. When a client asks for an operation that modifies the subject, the proxy copies it then, and decrements the old subject's count.
+    When a count reaches zero, that subject is deleted. For heavyweight subjects this can cut the cost of copying a lot.</p>
+  <div class="formula wrap" id="cow-lanes">
+    <span class="eq">a write copies the text only if its <span class="s-state" data-sym="count">reference count</span> is above 1</span>
+  </div>
+  <div class="code-tabs" data-example="04-07/copy-on-write">
+<pre data-lang="cpp">// Proxy: copy it as often as you like; the Text is copied only when a shared one is about to change.
+class TextRef {
+public:
+    explicit TextRef(std::string characters) : subject_(std::make_shared&lt;Text&gt;(std::move(characters))) {}
+
+    std::size_t length() const { return subject_-&gt;length(); }   // reading never copies
+    void append(const std::string&amp; more) {
+        if (subject_.use_count() &gt; 1) subject_ = std::make_shared&lt;Text&gt;(*subject_);   // copy, and leave the old one to the others
+        subject_-&gt;append(more);
+    }
+    long sharers() const { return subject_.use_count(); }
+
+private:
+    std::shared_ptr&lt;Text&gt; subject_;
+};
+
+int main() {
+    TextRef a(std::string(10000, 'x'));
+    std::cout &lt;&lt; "a: a text of " &lt;&lt; a.length() &lt;&lt; " characters\n";
+
+    TextRef b = a;   // copying the proxy: the count goes up, the Text is not copied
+    TextRef c = a;
+    std::cout &lt;&lt; "b = a, c = a: Text copies made " &lt;&lt; Text::copies &lt;&lt; "; sharers " &lt;&lt; a.sharers() &lt;&lt; '\n';
+
+    b.append(" [edited]");
+    std::cout &lt;&lt; "b.append: Text copies made " &lt;&lt; Text::copies &lt;&lt; "; sharers: a " &lt;&lt; a.sharers() &lt;&lt; ", b " &lt;&lt; b.sharers()
+              &lt;&lt; ", c " &lt;&lt; c.sharers() &lt;&lt; '\n';
+
+    c.append("!");
+    std::cout &lt;&lt; "c.append: Text copies made " &lt;&lt; Text::copies &lt;&lt; "; sharers: a " &lt;&lt; a.sharers() &lt;&lt; ", b " &lt;&lt; b.sharers()
+              &lt;&lt; ", c " &lt;&lt; c.sharers() &lt;&lt; '\n';
+
+    a.append("?");
+    std::cout &lt;&lt; "a.append: Text copies made " &lt;&lt; Text::copies &lt;&lt; " (a was alone: no copy)\n";
+    std::cout &lt;&lt; "lengths: a " &lt;&lt; a.length() &lt;&lt; ", b " &lt;&lt; b.length() &lt;&lt; ", c " &lt;&lt; c.length() &lt;&lt; '\n';
+}</pre>
+<pre data-lang="java">/** Proxy: copy it as often as you like; the Text is copied only when a shared one is about to change. */
+final class TextRef {
+    private Text subject;
+
+    TextRef(String characters) { subject = new Text(characters); }
+    private TextRef(Text shared) {
+        subject = shared;
+        subject.sharers++;
+    }
+
+    /** Copying the proxy: the count goes up, the Text is not copied. */
+    TextRef copy() { return new TextRef(subject); }
+
+    int length() { return subject.length(); }   // reading never copies
+    void append(String more) {
+        if (subject.sharers &gt; 1) {   // copy, and leave the old one to the others
+            subject.sharers--;
+            subject = new Text(subject);
+        }
+        subject.append(more);
+    }
+    int sharers() { return subject.sharers; }
+}
+
+public final class Main {
+    private Main() {}
+
+    public static void main(String[] args) {
+        TextRef a = new TextRef("x".repeat(10000));
+        System.out.println("a: a text of " + a.length() + " characters");
+
+        TextRef b = a.copy();
+        TextRef c = a.copy();
+        System.out.println("b = a, c = a: Text copies made " + Text.copies + "; sharers " + a.sharers());
+
+        b.append(" [edited]");
+        System.out.println("b.append: Text copies made " + Text.copies + "; sharers: a " + a.sharers() + ", b " + b.sharers()
+                + ", c " + c.sharers());
+
+        c.append("!");
+        System.out.println("c.append: Text copies made " + Text.copies + "; sharers: a " + a.sharers() + ", b " + b.sharers()
+                + ", c " + c.sharers());
+
+        a.append("?");
+        System.out.println("a.append: Text copies made " + Text.copies + " (a was alone: no copy)");
+        System.out.println("lengths: a " + a.length() + ", b " + b.length() + ", c " + c.length());
+    }
+}</pre>
+<pre data-lang="js">/** Proxy: copy it as often as you like; the Text is copied only when a shared one is about to change. */
+class TextRef {
+  #subject;
+
+  constructor(characters, shared = null) {
+    this.#subject = shared ?? new Text(characters);
+    if (shared) shared.sharers++;
+  }
+
+  /** Copying the proxy: the count goes up, the Text is not copied. */
+  copy() { return new TextRef(null, this.#subject); }
+
+  length() { return this.#subject.length(); }   // reading never copies
+  append(more) {
+    if (this.#subject.sharers &gt; 1) {   // copy, and leave the old one to the others
+      this.#subject.sharers--;
+      this.#subject = Text.copyOf(this.#subject);
+    }
+    this.#subject.append(more);
+  }
+  sharers() { return this.#subject.sharers; }
+}
+
+const a = new TextRef("x".repeat(10000));
+console.log(`a: a text of ${a.length()} characters`);
+
+const b = a.copy();
+const c = a.copy();
+console.log(`b = a, c = a: Text copies made ${Text.copies}; sharers ${a.sharers()}`);
+
+b.append(" [edited]");
+console.log(`b.append: Text copies made ${Text.copies}; sharers: a ${a.sharers()}, b ${b.sharers()}, c ${c.sharers()}`);
+
+c.append("!");
+console.log(`c.append: Text copies made ${Text.copies}; sharers: a ${a.sharers()}, b ${b.sharers()}, c ${c.sharers()}`);
+
+a.append("?");
+console.log(`a.append: Text copies made ${Text.copies} (a was alone: no copy)`);
+console.log(`lengths: a ${a.length()}, b ${b.length()}, c ${c.length()}`);</pre>
+  </div>
+  <pre class="out" data-example="04-07/copy-on-write">a: a text of 10000 characters
+b = a, c = a: Text copies made 0; sharers 3
+b.append: Text copies made 1; sharers: a 2, b 1, c 2
+c.append: Text copies made 2; sharers: a 1, b 1, c 1
+a.append: Text copies made 2 (a was alone: no copy)
+lengths: a 10001, b 10009, c 10001</pre>
+  <p class="muted small">C++ gets the reference count from <code>std::shared_ptr</code>, and the count goes <b>down</b> by itself when a proxy is destroyed. Java and JavaScript have no destructors, so their count is kept by hand and never drops when a proxy is merely forgotten:
+    it can only over-count, which costs an extra copy now and then but never shares a text by mistake.</p>
+
+  <h3 id="overuse">🚫 Over-use</h3>
+  <ul>
+    <li><b>Proxy layers nobody can see.</b> Three generated proxies around one service make stack traces long and behavior surprising (Spring's self-invocation rule).</li>
+    <li><b>Pretending the network is local.</b> A remote proxy that hides timeouts and retries makes callers write code that assumes calls are cheap and reliable.</li>
+    <li><b>A stale cache.</b> A caching proxy is correct only if every write goes through it (the lab's break-it).</li>
+    <li><b>Lazy everything.</b> Deferring work that will always be needed only moves the wait to a worse moment (a frame drop, a request timeout).</li>
+  </ul>
+
+  <!-- ═══════════════════════════════ ③ CHECK IT -->
+  <h2 id="check"><span class="step">③ Check it</span>Twelve questions</h2>
+  <p>Ten to choose, two to think through. No score. Every option explains itself after you choose.</p>
+  <div id="proxy-quiz"></div>
+
+  <!-- ═══════════════════════════════ ④ DO IT -->
+  <h2 id="how-to-implement"><span class="step">④ Do it</span>How to implement it: 7 steps</h2>
+  <ol class="howto">
+    <li class="c-abstract"><b>Make sure there is a Subject interface</b>
+      <p>Clients must hold the interface, not the concrete class. If they hold the class, extract an interface first. (<a href="#structure">structure</a>)</p></li>
+    <li class="c-plumbing"><b>Name the kind of control</b>
+      <p>Create later (virtual), reach far away (remote), check rights (protection), count/load/lock (smart reference). One proxy, one job. (<a href="#applicability">applicability</a>)</p></li>
+    <li class="c-state"><b>Decide how the proxy refers to the subject</b>
+      <p>A direct reference, or an indirect one (a file name, a URL, an id) that it turns into a direct one later. (<a href="#impl-3">issue 3</a>)</p></li>
+    <li class="c-message"><b>Write the forwarding</b>
+      <p>By hand, one method each; with <code>operator-&gt;</code> in C++; or generated: Java <code>java.lang.reflect.Proxy</code>, JS <code>Proxy</code>. (<a href="#impl-1">issue 1</a>, <a href="#impl-2">issue 2</a>)</p></li>
+    <li class="c-concrete"><b>Put the control before (or after) the forward</b>
+      <p>Check rights <b>before</b> touching the subject; create on first need; update caches after writes. (the lab)</p></li>
+    <li class="c-creation"><b>Decide who creates the proxy</b>
+      <p>A factory or a DI container hands out the proxy where clients used to get the subject; clients do not change. (<a href="#refactor">the refactor</a>)</p></li>
+    <li class="c-fail"><b>Test identity and self-calls</b>
+      <p>Look for <code>==</code> on subjects, objects used as keys, and methods that call <code>this</code>: those calls do not pass through the proxy.</p></li>
+  </ol>
+
+  <h2 id="implementation"><span class="step">④ Do it</span>Three implementation questions</h2>
+  <p>The book lists language features a proxy can use (pp. 237–239), plus one issue about referring to the subject.</p>
+
+  <h3 id="impl-1"><span class="issue-n">1</span>C++: overloading <code>operator-&gt;</code></h3>
+  <p>C++ lets you overload <code>operator-&gt;</code>. Then extra work can run every time the object is dereferenced, and the proxy behaves like a pointer. The book's virtual proxy <code>ImagePtr</code>
+    loads the image (through an external <code>LoadAnImageFile</code>) inside <code>operator-&gt;</code> and <code>operator*</code>, and you call image operations through it without listing them in <code>ImagePtr</code>.</p>
+  <div class="code-tabs" data-example="04-07/image-ptr">
+<pre data-lang="cpp">// A virtual proxy that looks like a pointer: every dereference loads the image first, if needed.
+class ImagePtr {
+public:
+    explicit ImagePtr(std::string imageFile) : imageFile_(std::move(imageFile)) {}
+    Image* operator-&gt;() { return &amp;loadImage(); }
+    Image&amp; operator*() { return loadImage(); }
+private:
+    Image&amp; loadImage() {
+        if (!image_) image_ = std::make_unique&lt;Image&gt;(imageFile_);
+        return *image_;
+    }
+    std::unique_ptr&lt;Image&gt; image_;
+    std::string imageFile_;
+};
+
+int main() {
+    ImagePtr image("cat.png");
+    std::cout &lt;&lt; "an ImagePtr for cat.png exists; loads: " &lt;&lt; loads &lt;&lt; '\n';
+
+    std::cout &lt;&lt; "draw through the proxy:\n";
+    image-&gt;draw({50, 100});   // (image.operator-&gt;())-&gt;draw(...)
+
+    const Point size = (*image).extent();
+    std::cout &lt;&lt; "size through the proxy: " &lt;&lt; size.x &lt;&lt; "x" &lt;&lt; size.y &lt;&lt; "; loads: " &lt;&lt; loads &lt;&lt; '\n';
+
+    std::cout &lt;&lt; "the catch: a second ImagePtr, asked only for its size\n";
+    ImagePtr other("cat.png");
+    const Point otherSize = other-&gt;extent();   // the proxy cannot tell extent() from draw(): it loads anyway
+    std::cout &lt;&lt; "its size: " &lt;&lt; otherSize.x &lt;&lt; "x" &lt;&lt; otherSize.y &lt;&lt; "; loads: " &lt;&lt; loads &lt;&lt; '\n';
+}</pre>
+<pre data-lang="java">/** A virtual proxy that acts like a lazy reference: get() loads the image first, if needed. */
+final class ImagePtr implements Supplier&lt;Image&gt; {
+    private final String imageFile;
+    private Image image;
+
+    ImagePtr(String imageFile) { this.imageFile = imageFile; }
+
+    @Override public Image get() {
+        if (image == null) image = new Image(imageFile);
+        return image;
+    }
+}
+
+public final class Main {
+    private Main() {}
+
+    public static void main(String[] args) {
+        ImagePtr image = new ImagePtr("cat.png");
+        System.out.println("an ImagePtr for cat.png exists; loads: " + Image.loads);
+
+        System.out.println("draw through the proxy:");
+        image.get().draw(new Point(50, 100));
+
+        Point size = image.get().extent();
+        System.out.println("size through the proxy: " + size.x() + "x" + size.y() + "; loads: " + Image.loads);
+
+        System.out.println("the catch: a second ImagePtr, asked only for its size");
+        ImagePtr other = new ImagePtr("cat.png");
+        Point otherSize = other.get().extent();   // get() cannot tell extent() from draw(): it loads anyway
+        System.out.println("its size: " + otherSize.x() + "x" + otherSize.y() + "; loads: " + Image.loads);
+    }
+}</pre>
+<pre data-lang="js">/** A virtual proxy that acts like a lazy reference: get() loads the image first, if needed. */
+class ImagePtr {
+  #imageFile;
+  #image = null;
+  constructor(imageFile) { this.#imageFile = imageFile; }
+  get() {
+    this.#image ??= new Image(this.#imageFile);
+    return this.#image;
+  }
+}
+
+const image = new ImagePtr("cat.png");
+console.log(`an ImagePtr for cat.png exists; loads: ${loads}`);
+
+console.log("draw through the proxy:");
+image.get().draw({ x: 50, y: 100 });
+
+const size = image.get().extent();
+console.log(`size through the proxy: ${size.x}x${size.y}; loads: ${loads}`);
+
+console.log("the catch: a second ImagePtr, asked only for its size");
+const other = new ImagePtr("cat.png");
+const otherSize = other.get().extent();   // get() cannot tell extent() from draw(): it loads anyway
+console.log(`its size: ${otherSize.x}x${otherSize.y}; loads: ${loads}`);</pre>
+  </div>
+  <pre class="out" data-example="04-07/image-ptr">an ImagePtr for cat.png exists; loads: 0
+draw through the proxy:
+  disk: loading cat.png
+  draw cat.png at (50,100)
+size through the proxy: 1200x800; loads: 1
+the catch: a second ImagePtr, asked only for its size
+  disk: loading cat.png
+its size: 1200x800; loads: 2</pre>
+  <p>Two limits, both in the book. First, <code>ImagePtr</code> acts like a pointer but is <b>not declared</b> as a pointer to <code>Image</code>, so clients must treat the two differently. Second, it cannot know <b>which</b> operation is called:
+    the last two lines show a size query loading the whole image, which the Motivation's proxy avoids. When the proxy must react to specific operations, you write each forwarding operation by hand.
+    Those operations look alike (check the request is legal, make sure the subject exists, forward), so writing them is tedious, and people often generate them with a preprocessor.</p>
+  <div class="book-vs"><b>The book; today</b> Java and JavaScript have no operator overloading: the pointer-like proxy needs an explicit <code>get()</code> (Java's <code>Supplier</code>). C++'s standard smart pointers are exactly this technique (<code>std::shared_ptr::operator-&gt;</code>).
+    And the generator the book wished for now ships with the languages: see issue 2.</div>
+
+  <h3 id="impl-2"><span class="issue-n">2</span>Using <code>doesNotUnderstand:</code> in Smalltalk, and its successors</h3>
+  <p>Smalltalk offers a hook for automatic forwarding: when a receiver gets a message it has no method for, the system sends it <code>doesNotUnderstand:</code> with the message. A Proxy class can redefine that hook to forward the message to its subject.
+    To make sure the proxy forwards everything instead of quietly handling some messages itself, give it <b>no superclass</b> (footnote 8: a class not derived from <code>Object</code>), so it understands nothing.</p>
+  <p>Two drawbacks. Most Smalltalk systems handle a few special messages directly in the virtual machine, without the usual lookup; the one usually implemented in <code>Object</code>, and so able to hurt proxies, is <b>identity</b> (<code>==</code>).
+    So a proxy's identity is not its subject's identity: design for that. And <code>doesNotUnderstand:</code> was built for error handling, not for proxies, so it is generally slow.</p>
+  <p>The book's Smalltalk sample: a generic <code>doesNotUnderstand:</code> that asks <code>self realSubject</code> (which, for the image proxy, creates the image if needed) and replays the trapped message on it with <code>perform:withArguments:</code>.
+    A protection variant first checks that the message's selector is in a set <code>legalMessages</code>, else calls <code>error:</code>. Because the proxy understands nothing, <code>error:</code> itself would be trapped and loop forever,
+    so the definition of <code>error:</code> (and whatever it uses) must be copied from <code>Object</code> into the proxy.</p>
+  <div class="book-vs"><b>The book; here</b> Book slip S19 (p. 243): the sample's prose doubles a word ("the the Image"). We do not reproduce the Smalltalk code; the Java and JavaScript tabs below are its modern equivalent.</div>
+  <p>Today's languages build this in (drift D-L9). Java's <code>java.lang.reflect.Proxy</code> (since 1.3) creates at run time an object that implements given interfaces and sends <b>every</b> call to one <code>InvocationHandler.invoke</code>
+    (including <code>hashCode</code>, <code>equals</code> and <code>toString</code>). JavaScript's <code>Proxy</code> (ES2015; in every browser since September 2016) lets a handler's <b>traps</b> intercept fundamental operations such as property reads.
+    C++ has no run-time reflection: there you still forward by hand. The same protection proxy, three ways:</p>
+  <div class="code-tabs" data-example="04-07/dynamic-proxy">
+<pre data-lang="cpp">// Protection proxy: the same interface; checks the caller's rights, logs, then forwards.
+class ProtectionProxy : public Account {
+public:
+    ProtectionProxy(Account&amp; real, std::string role, std::set&lt;std::string&gt; allowed)
+        : real_(real), role_(std::move(role)), allowed_(std::move(allowed)) {}
+
+    int balance() const override {
+        admit("balance", "balance()");
+        const int value = real_.balance();
+        std::cout &lt;&lt; "  call balance() -&gt; " &lt;&lt; value &lt;&lt; '\n';
+        return value;
+    }
+    void deposit(int amount) override {
+        const std::string call = "deposit(" + std::to_string(amount) + ")";
+        admit("deposit", call);
+        std::cout &lt;&lt; "  call " &lt;&lt; call &lt;&lt; '\n';
+        real_.deposit(amount);
+    }
+    void withdraw(int amount) override {
+        const std::string call = "withdraw(" + std::to_string(amount) + ")";
+        admit("withdraw", call);
+        std::cout &lt;&lt; "  call " &lt;&lt; call &lt;&lt; '\n';
+        real_.withdraw(amount);
+    }
+
+private:
+    void admit(const std::string&amp; operation, const std::string&amp; call) const {
+        if (allowed_.contains(operation)) return;
+        std::cout &lt;&lt; "  call " &lt;&lt; call &lt;&lt; " -&gt; refused: " &lt;&lt; operation &lt;&lt; " is not allowed for " &lt;&lt; role_ &lt;&lt; '\n';
+        throw std::runtime_error("access denied");
+    }
+
+    Account&amp; real_;
+    std::string role_;
+    std::set&lt;std::string&gt; allowed_;
+};</pre>
+<pre data-lang="java">/** The handler: checks the caller's rights, logs, then forwards with reflection. */
+final class ProtectionHandler implements InvocationHandler {
+    private final Object real;
+    private final String role;
+    private final Set&lt;String&gt; allowed;
+
+    ProtectionHandler(Object real, String role, Set&lt;String&gt; allowed) {
+        this.real = real;
+        this.role = role;
+        this.allowed = allowed;
+    }
+
+    @Override public Object invoke(Object proxy, Method method, Object[] args) throws Throwable {
+        String operation = method.getName();
+        String arguments = args == null ? "" : Arrays.stream(args).map(String::valueOf).collect(Collectors.joining(", "));
+        String call = operation + "(" + arguments + ")";
+        if (!allowed.contains(operation)) {
+            System.out.println("  call " + call + " -&gt; refused: " + operation + " is not allowed for " + role);
+            throw new SecurityException("access denied");
+        }
+        boolean returnsValue = method.getReturnType() != void.class;
+        if (!returnsValue) System.out.println("  call " + call);
+        try {
+            Object result = method.invoke(real, args);
+            if (returnsValue) System.out.println("  call " + call + " -&gt; " + result);
+            return result;
+        } catch (InvocationTargetException failure) {
+            throw failure.getCause();   // rethrow what the real subject threw, not the reflection wrapper
+        }
+    }
+
+    /** Any interface, any object: the generic part the book had to write by hand or generate. */
+    static &lt;T&gt; T protect(Class&lt;T&gt; type, T real, String role, Set&lt;String&gt; allowed) {
+        return type.cast(Proxy.newProxyInstance(type.getClassLoader(), new Class&lt;?&gt;[] {type},
+                new ProtectionHandler(real, role, allowed)));
+    }
+}</pre>
+<pre data-lang="js">/** Any object: checks the caller's rights, logs, then forwards. */
+function protect(real, role, allowed) {
+  return new Proxy(real, {
+    get(target, operation) {
+      const value = target[operation];
+      if (typeof value !== "function") return value;
+      return (...args) =&gt; {
+        const call = `${operation}(${args.join(", ")})`;
+        if (!allowed.has(operation)) {
+          console.log(`  call ${call} -&gt; refused: ${operation} is not allowed for ${role}`);
+          throw new AccessDenied("access denied");
+        }
+        const result = value.apply(target, args);   // `this` = the real object: its #private fields only work on it
+        console.log(result === undefined ? `  call ${call}` : `  call ${call} -&gt; ${result}`);
+        return result;
+      };
+    },
+  });
+}</pre>
+  </div>
+  <pre class="out" data-example="04-07/dynamic-proxy">teller:
+  call deposit(50)
+  call withdraw(20)
+  call balance() -&gt; 130
+viewer:
+  call balance() -&gt; 130
+  call deposit(1000) -&gt; refused: deposit is not allowed for viewer
+real account balance: 130</pre>
+  <div class="book-vs"><b>The book; today</b> The Smalltalk identity problem survives. MDN: a JS proxy is an object with a <b>different identity</b> from its target, and the target's <code>#private</code> fields cannot be read through it
+    (a method called with <code>this</code> = the proxy throws a <code>TypeError</code>), which is why the JS tab calls <code>value.apply(target, args)</code>. Java's dynamic proxies work only for <b>interfaces</b>; to proxy a class, frameworks generate a subclass (Spring's CGLIB).</div>
+
+  <h3 id="impl-3"><span class="issue-n">3</span>The proxy does not always need the real subject's type</h3>
+  <p>If the proxy can deal with its subject only through the abstract interface, one proxy class serves <b>every</b> RealSubject class uniformly (the dynamic proxy above protects any interface).
+    But a proxy that must <b>create</b> the subject, like a virtual proxy, has to know the concrete class.</p>
+  <p>A related question: how does a proxy refer to its subject <b>before</b> it exists? Some proxies must refer to it whether it is on disk or in memory, so they need some form of identifier that does not depend on an address space.
+    The Motivation uses a file name; the remote proxy uses a channel; the lab's lazy proxy uses a factory function.</p>
+
+  <h2 id="sample-code"><span class="step">④ Do it</span>Sample code: the virtual image proxy</h2>
+  <p>The book's first sample (pp. 240–243) is the image proxy of the Motivation; its second, the Smalltalk proxies of issue 2. The classes, then the code.</p>
+  <div class="book-vs"><b>The book; here</b> The "C++98, as in the book" tab is <b>this course's code</b> in the book's style, with the book's names (<code>Graphic</code>, <code>Image</code>, <code>ImageProxy</code>, <code>GetImage</code>, <code>Point::Zero</code>, <code>TextDocument</code>).
+    Two repairs: the book copies the file name with <code>strdup</code>, which is POSIX, not standard C++, so the tab copies by hand; and book slip <b>S18</b> (p. 242): <code>Load</code> reads straight into <code>char* _fileName</code>, a buffer sized for the old name,
+    so a longer name overruns it. The tab reads into a <code>std::string</code> and reallocates; the modern tabs simply use <code>std::string</code> (drift D-C2). The book never shows the destructors; ours delete what the proxy owns.</div>
+
+  <h4 id="sample-graphic">1. Subject and RealSubject: <code>Graphic</code> and <code>Image</code></h4>
+  <p><code>Graphic</code> declares <code>Draw(const Point&amp; at)</code>, <code>HandleMouse(Event&amp;)</code>, <code>GetExtent()</code>, <code>Load(istream&amp;)</code> and <code>Save(ostream&amp;)</code>. <code>Image</code> implements them for image files; its constructor loads the file, and it overrides <code>HandleMouse</code> so users can resize the image.</p>
+  <div class="code-tabs" data-example="04-07/image-proxy">
+<pre data-lang="cpp">// Subject: what the document editor knows.
+class Graphic {
+public:
+    virtual ~Graphic() = default;
+    virtual void draw(Point at) = 0;
+    virtual void handleMouse(const Event&amp; event) = 0;
+    virtual Point getExtent() = 0;
+    virtual void load(std::istream&amp; from) = 0;
+    virtual void save(std::ostream&amp; to) const = 0;
+};
+
+// RealSubject: expensive to create, because the constructor reads the whole file.
+class Image : public Graphic {
+public:
+    explicit Image(std::string fileName) : fileName_(std::move(fileName)), extent_(Disk::readImage(fileName_)) {}
+    void draw(Point at) override { std::cout &lt;&lt; "  draw " &lt;&lt; fileName_ &lt;&lt; " at (" &lt;&lt; at.x &lt;&lt; "," &lt;&lt; at.y &lt;&lt; ")\n"; }
+    void handleMouse(const Event&amp; event) override {
+        std::cout &lt;&lt; "  " &lt;&lt; fileName_ &lt;&lt; ": " &lt;&lt; event.kind &lt;&lt; " at (" &lt;&lt; event.at.x &lt;&lt; "," &lt;&lt; event.at.y &lt;&lt; ")\n";
+    }
+    Point getExtent() override { return extent_; }
+    void load(std::istream&amp; from) override {
+        from &gt;&gt; fileName_;
+        extent_ = Disk::readImage(fileName_);
+    }
+    void save(std::ostream&amp; to) const override { to &lt;&lt; fileName_ &lt;&lt; '\n'; }
+
+private:
+    std::string fileName_;
+    Point extent_;
+};</pre>
+<pre data-lang="java">/** Subject: what the document editor knows. */
+interface Graphic {
+    void draw(Point at);
+    void handleMouse(Event event);
+    Point getExtent();
+    void load(Scanner from);
+    void save(StringBuilder to);
+}
+
+/** RealSubject: expensive to create, because the constructor reads the whole file. */
+final class Image implements Graphic {
+    private String fileName;
+    private Point extent;
+
+    Image(String fileName) {
+        this.fileName = fileName;
+        this.extent = Disk.readImage(fileName);
+    }
+
+    @Override public void draw(Point at) { System.out.println("  draw " + fileName + " at (" + at.x() + "," + at.y() + ")"); }
+    @Override public void handleMouse(Event event) {
+        System.out.println("  " + fileName + ": " + event.kind() + " at (" + event.at().x() + "," + event.at().y() + ")");
+    }
+    @Override public Point getExtent() { return extent; }
+    @Override public void load(Scanner from) {
+        fileName = from.next();
+        extent = Disk.readImage(fileName);
+    }
+    @Override public void save(StringBuilder to) { to.append(fileName).append('\n'); }
+}</pre>
+<pre data-lang="js">// Subject (Graphic): draw(at), handleMouse(event), getExtent(), load(lines), save(lines). Both classes below have it.
+
+/** RealSubject: expensive to create, because the constructor reads the whole file. */
+class Image {
+  #fileName;
+  #extent;
+
+  constructor(fileName) {
+    this.#fileName = fileName;
+    this.#extent = disk.readImage(fileName);
+  }
+
+  draw(at) { console.log(`  draw ${this.#fileName} at (${at.x},${at.y})`); }
+  handleMouse(event) { console.log(`  ${this.#fileName}: ${event.kind} at (${event.at.x},${event.at.y})`); }
+  getExtent() { return this.#extent; }
+  load(lines) {
+    this.#fileName = lines.shift();
+    this.#extent = disk.readImage(this.#fileName);
+  }
+  save(lines) { lines.push(this.#fileName); }
+}</pre>
+<pre data-lang="book-cpp" data-label="C++98, as in the book (p. 240)">// ---- Subject ---------------------------------------------------------------------
+class Graphic {
+public:
+    virtual ~Graphic() {}
+
+    virtual void Draw(const Point&amp; at) = 0;
+    virtual void HandleMouse(Event&amp; event) = 0;
+
+    virtual const Point&amp; GetExtent() = 0;
+
+    virtual void Load(istream&amp; from) = 0;
+    virtual void Save(ostream&amp; to) = 0;
+protected:
+    Graphic() {}
+};
+
+// ---- RealSubject -----------------------------------------------------------------
+class Image : public Graphic {
+public:
+    Image(const char* file) : _file(file) {      // loads image from a file
+        ++loads;
+        _extent = string(file) == "cat.png" ? Point(1200, 800) : Point(64, 64);
+        cout &lt;&lt; "disk: loading " &lt;&lt; file &lt;&lt; "\n";
+    }
+    virtual ~Image() {}
+
+    virtual void Draw(const Point&amp; at) { cout &lt;&lt; "draw " &lt;&lt; _file &lt;&lt; " at " &lt;&lt; at &lt;&lt; "\n"; }
+    virtual void HandleMouse(Event&amp;) { cout &lt;&lt; _file &lt;&lt; ": mouse event\n"; }
+
+    virtual const Point&amp; GetExtent() { return _extent; }
+
+    virtual void Load(istream&amp; from) { from &gt;&gt; _file; }
+    virtual void Save(ostream&amp; to) { to &lt;&lt; _file; }
+private:
+    string _file;
+    Point _extent;
+};</pre>
+  </div>
+
+  <h4 id="sample-proxy">2. The Proxy: <code>ImageProxy</code></h4>
+  <p>Same interface as <code>Image</code>, plus a protected <code>GetImage</code>, and three members: <code>_image</code>, <code>_extent</code>, <code>_fileName</code>. The constructor keeps its own copy of the file name, sets the extent to <code>Point::Zero</code> ("not known yet") and the image to null.
+    <code>GetImage</code> creates the <code>Image</code> the first time. <code>GetExtent</code> returns the cached extent if there is one, else asks the image (loading it). <code>Draw</code> and <code>HandleMouse</code> forward through <code>GetImage</code>.
+    <code>Save</code> writes the cached extent and the file name; <code>Load</code> reads them back, so a reloaded proxy knows its size without the image.</p>
+  <div class="code-tabs" data-example="04-07/image-proxy">
+<pre data-lang="cpp">// Proxy: same interface. Holds the file name (a reference that works before the image exists) and the extent.
+class ImageProxy : public Graphic {
+public:
+    explicit ImageProxy(std::string fileName = "") : fileName_(std::move(fileName)) {}
+
+    void draw(Point at) override { image().draw(at); }
+    void handleMouse(const Event&amp; event) override { image().handleMouse(event); }
+    Point getExtent() override {
+        if (extent_ == Point{}) extent_ = image().getExtent();   // unknown yet: only then load
+        return extent_;
+    }
+    void save(std::ostream&amp; to) const override { to &lt;&lt; extent_.x &lt;&lt; ' ' &lt;&lt; extent_.y &lt;&lt; ' ' &lt;&lt; fileName_ &lt;&lt; '\n'; }
+    void load(std::istream&amp; from) override { from &gt;&gt; extent_.x &gt;&gt; extent_.y &gt;&gt; fileName_; }
+
+    bool loaded() const { return image_ != nullptr; }
+
+protected:
+    Image&amp; image() {   // the book's GetImage: create the real subject on first use
+        if (!image_) image_ = std::make_unique&lt;Image&gt;(fileName_);
+        return *image_;
+    }
+
+private:
+    std::unique_ptr&lt;Image&gt; image_;   // empty until needed
+    Point extent_{};                 // 0x0 = not known yet
+    std::string fileName_;
+};</pre>
+<pre data-lang="java">/** Proxy: same interface. Holds the file name (a reference that works before the image exists) and the extent. */
+final class ImageProxy implements Graphic {
+    private Image image;                 // null until needed
+    private Point extent = Point.ZERO;   // 0x0 = not known yet
+    private String fileName;
+
+    ImageProxy(String fileName) { this.fileName = fileName; }
+    ImageProxy() { this(""); }
+
+    @Override public void draw(Point at) { image().draw(at); }
+    @Override public void handleMouse(Event event) { image().handleMouse(event); }
+    @Override public Point getExtent() {
+        if (extent.equals(Point.ZERO)) extent = image().getExtent();   // unknown yet: only then load
+        return extent;
+    }
+    @Override public void save(StringBuilder to) {
+        to.append(extent.x()).append(' ').append(extent.y()).append(' ').append(fileName).append('\n');
+    }
+    @Override public void load(Scanner from) {
+        extent = new Point(from.nextInt(), from.nextInt());
+        fileName = from.next();
+    }
+
+    boolean loaded() { return image != null; }
+
+    /** The book's GetImage: create the real subject on first use. */
+    private Image image() {
+        if (image == null) image = new Image(fileName);
+        return image;
+    }
+}</pre>
+<pre data-lang="js">/** Proxy: same interface. Holds the file name (a reference that works before the image exists) and the extent. */
+class ImageProxy {
+  #image = null;              // null until needed
+  #extent = { x: 0, y: 0 };   // 0x0 = not known yet
+  #fileName;
+
+  constructor(fileName = "") { this.#fileName = fileName; }
+
+  draw(at) { this.#getImage().draw(at); }
+  handleMouse(event) { this.#getImage().handleMouse(event); }
+  getExtent() {
+    if (this.#extent.x === 0 &amp;&amp; this.#extent.y === 0) this.#extent = this.#getImage().getExtent();   // unknown yet: only then load
+    return this.#extent;
+  }
+  save(lines) { lines.push(`${this.#extent.x} ${this.#extent.y} ${this.#fileName}`); }
+  load(lines) {
+    const [x, y, fileName] = lines.shift().split(" ");
+    this.#extent = { x: Number(x), y: Number(y) };
+    this.#fileName = fileName;
+  }
+
+  loaded() { return this.#image !== null; }
+
+  /** The book's GetImage: create the real subject on first use. */
+  #getImage() {
+    this.#image ??= new Image(this.#fileName);
+    return this.#image;
+  }
+}</pre>
+<pre data-lang="book-cpp" data-label="C++98, as in the book (pp. 241–242)">// ---- Proxy -----------------------------------------------------------------------
+class ImageProxy : public Graphic {
+public:
+    ImageProxy(const char* imageFile);
+    virtual ~ImageProxy();
+
+    virtual void Draw(const Point&amp; at);
+    virtual void HandleMouse(Event&amp; event);
+
+    virtual const Point&amp; GetExtent();
+
+    virtual void Load(istream&amp; from);
+    virtual void Save(ostream&amp; to);
+protected:
+    Image* GetImage();
+private:
+    Image* _image;
+    Point _extent;
+    char* _fileName;
+};
+
+static char* CopyOf (const char* text) {         // the book uses strdup(), which is POSIX, not C++98
+    char* copy = new char[strlen(text) + 1];
+    strcpy(copy, text);
+    return copy;
+}
+
+ImageProxy::ImageProxy (const char* fileName) {
+    _fileName = CopyOf(fileName);
+    _extent = Point::Zero;                       // don't know extent yet
+    _image = 0;
+}
+
+ImageProxy::~ImageProxy () {                     // the book does not show it; the proxy owns both
+    delete _image;
+    delete[] _fileName;
+}
+
+Image* ImageProxy::GetImage () {
+    if (_image == 0) {
+        _image = new Image(_fileName);
+    }
+    return _image;
+}
+
+const Point&amp; ImageProxy::GetExtent () {
+    if (_extent == Point::Zero) {
+        _extent = GetImage()-&gt;GetExtent();
+    }
+    return _extent;
+}
+
+void ImageProxy::Draw (const Point&amp; at) {
+    GetImage()-&gt;Draw(at);
+}
+
+void ImageProxy::HandleMouse (Event&amp; event) {
+    GetImage()-&gt;HandleMouse(event);
+}
+
+void ImageProxy::Save (ostream&amp; to) {
+    to &lt;&lt; _extent &lt;&lt; ' ' &lt;&lt; _fileName;
+}
+
+void ImageProxy::Load (istream&amp; from) {          // book slip S18: it reads straight into _fileName,
+    string name;                                 // a buffer of the old name's size. Read into a string,
+    from &gt;&gt; _extent &gt;&gt; name;                     // then reallocate.
+    delete[] _fileName;
+    _fileName = CopyOf(name.c_str());
+}</pre>
+  </div>
+
+  <h4 id="sample-client">3. The client: <code>TextDocument</code></h4>
+  <p>A <code>TextDocument</code> holds <code>Graphic</code>s. The book inserts a proxy with one line: <code>text-&gt;Insert(new ImageProxy("anImageFileName"))</code>. The document never learns it holds a proxy.</p>
+  <div class="code-tabs" data-example="04-07/image-proxy">
+<pre data-lang="cpp">// The client: it holds Graphics and never asks which kind.
+class TextDocument {
+public:
+    void insert(std::unique_ptr&lt;Graphic&gt; graphic) { graphics_.push_back(std::move(graphic)); }
+
+    std::string sizes() {
+        std::string text;
+        for (const auto&amp; graphic : graphics_) {
+            std::ostringstream size;
+            size &lt;&lt; graphic-&gt;getExtent();
+            text += " " + size.str();
+        }
+        return text;
+    }
+    void drawFirst(int visible) {
+        for (int i = 0; i &lt; visible; ++i) graphics_[i]-&gt;draw(Point{0, 0});
+    }
+    void click(int index, Point at) { graphics_[index]-&gt;handleMouse(Event{"mouse down", at}); }
+
+    void save(std::ostream&amp; to) const {
+        to &lt;&lt; graphics_.size() &lt;&lt; '\n';
+        for (const auto&amp; graphic : graphics_) graphic-&gt;save(to);
+    }
+    static TextDocument open(std::istream&amp; from) {
+        TextDocument document;
+        std::size_t count = 0;
+        from &gt;&gt; count;
+        for (std::size_t i = 0; i &lt; count; ++i) {
+            auto proxy = std::make_unique&lt;ImageProxy&gt;();
+            proxy-&gt;load(from);
+            document.insert(std::move(proxy));
+        }
+        return document;
+    }
+
+private:
+    std::vector&lt;std::unique_ptr&lt;Graphic&gt;&gt; graphics_;
+};
+
+int main() {
+    std::stringstream file;   // the saved document
+
+    std::cout &lt;&lt; "session 1: a new document with 3 images\n";
+    {
+        TextDocument text;
+        for (const char* name : {"cat.png", "map.png", "logo.png"}) text.insert(std::make_unique&lt;ImageProxy&gt;(name));
+        std::cout &lt;&lt; "  inserted 3 proxies, images loaded: " &lt;&lt; Disk::loads &lt;&lt; '\n';
+        std::cout &lt;&lt; "  layout asks every size; no size is known yet, so each proxy loads:\n";
+        const std::string sizes = text.sizes();
+        std::cout &lt;&lt; "  sizes:" &lt;&lt; sizes &lt;&lt; '\n';
+        text.save(file);
+        std::cout &lt;&lt; "  saved, with the sizes inside\n";
+    }
+
+    std::cout &lt;&lt; "session 2: reopen the saved document\n";
+    Disk::loads = 0;
+    TextDocument text = TextDocument::open(file);
+    std::cout &lt;&lt; "  opened 3 images, images loaded: " &lt;&lt; Disk::loads &lt;&lt; '\n';
+    const std::string sizes = text.sizes();
+    std::cout &lt;&lt; "  sizes:" &lt;&lt; sizes &lt;&lt; "  (from the proxies: loaded " &lt;&lt; Disk::loads &lt;&lt; ")\n";
+    std::cout &lt;&lt; "  draw the first screen (1 image visible):\n";
+    text.drawFirst(1);
+    std::cout &lt;&lt; "  click on it:\n";
+    text.click(0, Point{5, 5});
+    std::cout &lt;&lt; "  images loaded in session 2: " &lt;&lt; Disk::loads &lt;&lt; " of 3\n";
+}</pre>
+<pre data-lang="java">/** The client: it holds Graphics and never asks which kind. */
+final class TextDocument {
+    private final List&lt;Graphic&gt; graphics = new ArrayList&lt;&gt;();
+
+    void insert(Graphic graphic) { graphics.add(graphic); }
+
+    String sizes() {
+        StringBuilder text = new StringBuilder();
+        for (Graphic graphic : graphics) text.append(" ").append(graphic.getExtent());
+        return text.toString();
+    }
+    void drawFirst(int visible) {
+        for (int i = 0; i &lt; visible; i++) graphics.get(i).draw(Point.ZERO);
+    }
+    void click(int index, Point at) { graphics.get(index).handleMouse(new Event("mouse down", at)); }
+
+    void save(StringBuilder to) {
+        to.append(graphics.size()).append('\n');
+        for (Graphic graphic : graphics) graphic.save(to);
+    }
+    static TextDocument open(Scanner from) {
+        TextDocument document = new TextDocument();
+        int count = from.nextInt();
+        for (int i = 0; i &lt; count; i++) {
+            ImageProxy proxy = new ImageProxy();
+            proxy.load(from);
+            document.insert(proxy);
+        }
+        return document;
+    }
+}
+
+public final class Main {
+    private Main() {}
+
+    public static void main(String[] args) {
+        StringBuilder file = new StringBuilder();   // the saved document
+
+        System.out.println("session 1: a new document with 3 images");
+        {
+            TextDocument text = new TextDocument();
+            for (String name : List.of("cat.png", "map.png", "logo.png")) text.insert(new ImageProxy(name));
+            System.out.println("  inserted 3 proxies, images loaded: " + Disk.loads);
+            System.out.println("  layout asks every size; no size is known yet, so each proxy loads:");
+            String sizes = text.sizes();
+            System.out.println("  sizes:" + sizes);
+            text.save(file);
+            System.out.println("  saved, with the sizes inside");
+        }
+
+        System.out.println("session 2: reopen the saved document");
+        Disk.loads = 0;
+        TextDocument text = TextDocument.open(new Scanner(file.toString()));
+        System.out.println("  opened 3 images, images loaded: " + Disk.loads);
+        String sizes = text.sizes();
+        System.out.println("  sizes:" + sizes + "  (from the proxies: loaded " + Disk.loads + ")");
+        System.out.println("  draw the first screen (1 image visible):");
+        text.drawFirst(1);
+        System.out.println("  click on it:");
+        text.click(0, new Point(5, 5));
+        System.out.println("  images loaded in session 2: " + Disk.loads + " of 3");
+    }
+}</pre>
+<pre data-lang="js">/** The client: it holds Graphics and never asks which kind. */
+class TextDocument {
+  #graphics = [];
+
+  insert(graphic) { this.#graphics.push(graphic); }
+
+  sizes() { return this.#graphics.map((graphic) =&gt; ` ${sizeText(graphic.getExtent())}`).join(""); }
+  drawFirst(visible) { this.#graphics.slice(0, visible).forEach((graphic) =&gt; graphic.draw({ x: 0, y: 0 })); }
+  click(index, at) { this.#graphics[index].handleMouse({ kind: "mouse down", at }); }
+
+  save(lines) {
+    lines.push(String(this.#graphics.length));
+    for (const graphic of this.#graphics) graphic.save(lines);
+  }
+  static open(lines) {
+    const document = new TextDocument();
+    const count = Number(lines.shift());
+    for (let i = 0; i &lt; count; i++) {
+      const proxy = new ImageProxy();
+      proxy.load(lines);
+      document.insert(proxy);
+    }
+    return document;
+  }
+}
+
+const file = [];   // the saved document, one entry per line
+
+console.log("session 1: a new document with 3 images");
+{
+  const text = new TextDocument();
+  for (const name of ["cat.png", "map.png", "logo.png"]) text.insert(new ImageProxy(name));
+  console.log(`  inserted 3 proxies, images loaded: ${disk.loads}`);
+  console.log("  layout asks every size; no size is known yet, so each proxy loads:");
+  const sizes = text.sizes();
+  console.log(`  sizes:${sizes}`);
+  text.save(file);
+  console.log("  saved, with the sizes inside");
+}
+
+console.log("session 2: reopen the saved document");
+disk.loads = 0;
+const text = TextDocument.open([...file]);
+console.log(`  opened 3 images, images loaded: ${disk.loads}`);
+const sizes = text.sizes();
+console.log(`  sizes:${sizes}  (from the proxies: loaded ${disk.loads})`);
+console.log("  draw the first screen (1 image visible):");
+text.drawFirst(1);
+console.log("  click on it:");
+text.click(0, { x: 5, y: 5 });
+console.log(`  images loaded in session 2: ${disk.loads} of 3`);</pre>
+<pre data-lang="book-cpp" data-label="C++98, as in the book (p. 242)">// ---- Client ----------------------------------------------------------------------
+class TextDocument {
+public:
+    TextDocument() {}
+    ~TextDocument() {
+        for (size_t i = 0; i &lt; _graphics.size(); ++i) delete _graphics[i];
+    }
+    void Insert(Graphic* graphic) { _graphics.push_back(graphic); }
+    Graphic* At(int i) { return _graphics[i]; }
+private:
+    vector&lt;Graphic*&gt; _graphics;
+};
+
+int main () {
+    TextDocument* text = new TextDocument;
+    // ...
+    text-&gt;Insert(new ImageProxy("cat.png"));
+    cout &lt;&lt; "inserted a proxy, loads: " &lt;&lt; loads &lt;&lt; "\n";
+
+    Point extent = text-&gt;At(0)-&gt;GetExtent();
+    cout &lt;&lt; "GetExtent: " &lt;&lt; extent &lt;&lt; "\n";
+    ostringstream saved;
+    text-&gt;At(0)-&gt;Save(saved);
+    cout &lt;&lt; "Save writes: " &lt;&lt; saved.str() &lt;&lt; "\n";
+    delete text;
+
+    ImageProxy reopened("");
+    istringstream in(saved.str());
+    reopened.Load(in);
+    extent = reopened.GetExtent();
+    cout &lt;&lt; "after Load, GetExtent: " &lt;&lt; extent &lt;&lt; " (loads: " &lt;&lt; loads &lt;&lt; ")\n";
+    reopened.Draw(Point(50, 100));
+    Event click;
+    reopened.HandleMouse(click);
+    cout &lt;&lt; "loads: " &lt;&lt; loads &lt;&lt; "\n";
+    return 0;
+}</pre>
+  </div>
+  <p class="muted small">The modern tabs print the output shown in <a href="#motivation">Watch it run</a>. The C++98 tab prints a shorter run: a new proxy loads on <code>GetExtent</code>; <code>Save</code> writes "1200 800 cat.png";
+    a proxy rebuilt with <code>Load</code> answers <code>GetExtent</code> with no new load, and loads only on <code>Draw</code>.</p>
+
+  <h2 id="across-languages"><span class="step">④ Do it</span>🔀 Across languages</h2>
+  <div class="table-scroll">
+    <table class="fields plain stack" style="min-width: 760px">
+      <tr><th>Question</th><th>C++20</th><th>Java 21+</th><th>JavaScript</th></tr>
+      <tr><td>Hand-written proxy</td><td>a class implementing the abstract Subject; one forwarding function per operation</td><td>a class implementing the interface</td><td>any object with the same methods (duck typing)</td></tr>
+      <tr><td>Generic forwarding</td><td><b>not possible</b>: no run-time reflection. Templates, macros or code generators only</td><td><code>java.lang.reflect.Proxy</code> + <code>InvocationHandler</code> (interfaces only); generated subclasses for classes</td><td>the built-in <code>Proxy</code> with traps (<code>get</code>, <code>set</code>, <code>apply</code>, …), plus <code>Reflect</code></td></tr>
+      <tr><td>Pointer-like proxy</td><td><code>operator-&gt;</code>, <code>operator*</code> (<code>std::shared_ptr</code>, <code>std::unique_ptr</code>)</td><td>no operator overloading: <code>get()</code></td><td>no operator overloading: <code>get()</code>, or a <code>Proxy</code> <code>get</code> trap</td></tr>
+      <tr><td>Who owns the real subject?</td><td>the proxy (<code>unique_ptr</code>) or the sharers (<code>shared_ptr</code>)</td><td>the GC</td><td>the GC</td></tr>
+      <tr><td>Reference counting</td><td>built in (<code>shared_ptr::use_count</code>)</td><td>by hand; the GC cannot tell you when a proxy is gone</td><td>by hand (same)</td></tr>
+      <tr><td>Identity</td><td><code>&amp;proxy != &amp;subject</code></td><td><code>proxy != subject</code>; <code>equals</code> goes through the handler</td><td><code>proxy !== target</code>; <code>#private</code> fields fail through a proxy</td></tr>
+    </table>
+  </div>
+  <div class="callout">
+    <strong>Heading to Unreal C++?</strong>
+    Expect handles and soft references (an asset named by path, loaded on demand) and engine smart pointers instead of <code>std::shared_ptr</code> for engine objects. The questions stay the book's: when is the real object created, who frees it, and what does a stale reference do. <span class="chip c-instance">Unreal</span> <span class="muted small">Module 07 (RAII and ownership) goes there.</span>
+  </div>
+
+  <h2 id="refactor"><span class="step">④ Do it</span>Refactor: eager loading → a virtual proxy</h2>
+  <p>The smell: a heavy object created up front because "someone might need it", or the same "is it loaded yet?" check in every caller. Put a proxy where the object used to be created.</p>
+  <div id="proxy-refactor"></div>
+  <pre class="out" data-example="04-07/eager-to-lazy">before (eager):
+  opened, images loaded: 3
+  draw cat.png
+  after the first screen: 3
+after (proxies):
+  opened, images loaded: 0
+  draw cat.png
+  after the first screen: 1</pre>
+
+  <h2 id="related"><span class="step">④ Do it</span>Related patterns</h2>
+  <p>Proxy, Decorator and Adapter are all "an object that wraps an object". They differ in the <b>interface</b> they offer and in <b>why</b> they wrap.</p>
+  <div id="related-compare"></div>
+
+  <h3 id="related-book">How the book connects them (p. 244)</h3>
+  <div class="grid">
+    <div class="card"><h4>Adapter <span class="muted small"><a href="04-01-adapter.html">04-01</a></span></h4><p>An adapter gives the adapted object a <b>different</b> interface; a proxy gives the <b>same</b> one as its subject. But a protection proxy may refuse operations the subject would perform, so its interface can be effectively a <b>subset</b>.</p></div>
+    <div class="card"><h4>Decorator <span class="muted small"><a href="04-04-decorator.html">04-04</a></span></h4><p>Decorators can be built much like proxies, but serve another purpose: a decorator <b>adds</b> responsibilities, a proxy <b>controls access</b>.
+      How close they are varies: a protection proxy may be built exactly like a decorator; a remote proxy holds only an <b>indirect</b> reference ("host ID and local address on that host"); a virtual proxy starts with an indirect one (a file name) and ends with a direct one.</p></div>
+    <div class="card"><h4>Iterator <span class="muted small"><a href="../05-behavioral/05-04-iterator.html">05-04</a></span></h4><p>Footnote 7: Iterator describes another kind of proxy (on p. 299): a small object that makes sure an iterator gets deleted, a smart reference in today's terms.</p></div>
+    <div class="card"><h4>Also met in this lesson</h4><p><b>Flyweight</b> (<a href="04-06-flyweight.html">04-06</a>): sharing with reference counts, as in copy-on-write. <b>Observer</b> (<a href="../05-behavioral/05-07-observer.html">05-07</a>): Vue's reactive proxies notify readers.
+      <b>Façade</b> (<a href="04-05-facade.html">04-05</a>) also stands in front of something, but with a <b>new, simpler</b> interface.</p></div>
+  </div>
+
+  <!-- ═══════════════════════════════ one picture -->
+  <h2 id="one-picture">One picture</h2>
+  <div id="one-picture-figure"></div>
+
+  <div class="recap">
+    <h2>Recap</h2>
+    <ul>
+      <li><b>Proxy</b> (Surrogate) = a placeholder for another object that controls access to it. Same interface as the subject, so clients cannot tell.</li>
+      <li><b>Roles:</b> Subject (the shared interface), RealSubject (the real object), Proxy (holds a reference, may create and delete the subject, forwards when appropriate).</li>
+      <li><b>Kinds:</b> remote (local representative, encodes and sends), virtual (create on demand, cache facts like the extent), protection (check rights first), smart reference (count, load on first use, lock).</li>
+      <li><b>Consequences:</b> one more level of indirection; hides location, enables lazy creation and housekeeping; can hide copy-on-write (counted subject, copy on first write).</li>
+      <li><b>Issues:</b> C++ <code>operator-&gt;</code> makes a pointer-like proxy but cannot see which operation runs · Smalltalk <code>doesNotUnderstand:</code>, today Java <code>Proxy</code> and JS <code>Proxy</code>: generic forwarding, but identity differs · a proxy needs the concrete type only to create the subject; use address-independent ids before it exists.</li>
+      <li><b>Sample code:</b> <code>ImageProxy</code> with <code>GetImage</code>, a cached extent, <code>Save</code>/<code>Load</code> (slip S18 fixed); <code>TextDocument</code> inserts it like any graphic.</li>
+      <li><b>Not</b> Adapter (different interface) and <b>not</b> Decorator (adds responsibilities), even when built the same way.</li>
+    </ul>
+  </div>
+
+  <div class="callout">
+    <strong>🧪 Lab: <code>labs/04-07_proxy/</code></strong>
+    You write three proxies in C++20 for one slow report store: a virtual proxy that connects on first use and answers titles from a cache, a protection proxy for viewers and editors, and a caching proxy, then stack all three.
+    Break it → fix it: an update that never reaches the cache shows stale rows until you make the cache forget them.
+    Finished Java and JavaScript versions sit next to yours. Check it with <code>node tools/check-code.mjs labs --only 04-07</code>: ⏳ until done, ✓ when right.
+    <p class="muted small lab-private">The labs and the runnable example projects are part of the private course repo and aren't included on this site. Every example's code is on the page.</p>
+  </div>
+
+  <div class="callout book">
+    <strong>The book: Proxy (pages 233–244)</strong>
+    This lesson covers every section: Intent, Also Known As (Surrogate), Motivation (the image proxy, file name and extent, the class diagram), Applicability (remote, virtual, protection, smart reference), Structure (class and object diagrams), Participants,
+    Collaborations, Consequences (indirection, copy-on-write), the three Implementation issues (<code>operator-&gt;</code> with <code>ImagePtr</code>, <code>doesNotUnderstand:</code>, the subject's type and address-independent identifiers), Sample Code (<code>Graphic</code>, <code>Image</code>, <code>ImageProxy</code>, <code>TextDocument</code>, the Smalltalk generic and protection proxies), Known Uses and Related Patterns, with footnotes 6–8.
+    Book slips S17, S18 and S19 and drift D-C1, D-C2, D-L9 and D-K12 are labeled.
+    Added here, beyond the book: the reception-desk analogy, a running remote proxy, copy-on-write as code, the dynamic proxies in Java and JavaScript, today's known uses, the across-languages table, the refactor, the over-use list.
+    <p class="small"><b>Sources.</b> Gamma, Helm, Johnson, Vlissides, <i>Design Patterns</i> (1994), pp. 233–244 ·
+      <a href="https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/reflect/Proxy.html">Oracle: java.lang.reflect.Proxy</a> ·
+      <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Proxy">MDN: Proxy</a> ·
+      <a href="https://en.cppreference.com/w/cpp/memory/shared_ptr">cppreference: std::shared_ptr</a> ·
+      <a href="https://docs.spring.io/spring-framework/reference/core/aop/proxying.html">Spring Framework: Proxying Mechanisms</a> ·
+      <a href="https://docs.spring.io/spring-boot/reference/features/aop.html">Spring Boot: Aspect-Oriented Programming</a> ·
+      <a href="https://vuejs.org/guide/extras/reactivity-in-depth.html">Vue: Reactivity in Depth</a> ·
+      <a href="https://grpc.io/docs/what-is-grpc/introduction/">gRPC: Introduction</a>.</p>
+    <p class="small">Page numbers follow the electronic edition of the book; printed editions number pages differently.</p>
+  </div>
+  <div class="next-prev">
+    <a href="04-06-flyweight.html"><small>◀ Back</small>04-06 · Flyweight</a>
+    <a class="next" href="04-08-structural-discussion.html"><small>Next ▶</small>04-08 · Discussion of structural patterns</a>
+  </div>
+</main>
+
+<script src="../../assets/lab.js"></script>
+<script src="04-07-picture.js"></script>
+<script>
+  GofLab.markCurrentNav();
+  const { $ } = GofLab;
+
+  /* VISUAL PASS: the widgets, in page order (the quiz follows) */
+  /* The three images of examples/04-07/image-proxy and eager-to-lazy. */
+  const IMAGES = [
+    { id: "cat", file: "cat.png", size: "1200x800" },
+    { id: "map", file: "map.png", size: "4000x3000" },
+    { id: "logo", file: "logo.png", size: "64x64" },
+  ];
+
+  /* ── ① the problem: opening the document loads every picture ── */
+  GofLab.infographic($("problem-picture"), {
+    id: "problem-picture", title: "The problem: opening the document loads all three images", sub: "only one of them is on the first screen",
+    label: "Opening a document reads three image files from disk although only cat.png is on the first screen; the editor's formatting and drawing code must not change",
+    items: [
+      { id: "disk", icon: "database", label: "Disk", sub: "3 image files", tone: "plumbing", x: 0, y: 1, compact: { x: 0, y: 1 } },
+      ...IMAGES.map((image, k) => ({ id: image.id, icon: "picture", label: image.file, sub: image.size, tone: "instance", x: 1.4, y: k, compact: { x: 1.2, y: k } })),
+      { id: "editor", icon: "lock", label: "Editor", sub: "formatter, renderer", tone: "client", x: 2.8, y: 0, compact: { x: 2.4, y: 0 } },
+    ],
+    frames: [
+      { id: "screen", label: "Screen", tone: "ok", items: ["cat"] },
+      { id: "below", label: "Below", tone: "plumbing", items: ["map", "logo"] },
+    ],
+    arrows: [
+      { from: "disk", to: "cat", n: 1, route: "fan", tone: "creation", note: "<b>Open the document:</b> every <code>Image</code> is created, so every file is read and decoded. 3 loads." },
+      { from: "disk", to: "map", n: 1, route: "fan", tone: "fail" },
+      { from: "disk", to: "logo", n: 1, route: "fan", tone: "fail" },
+      { from: "editor", to: "cat", n: 2, note: "<b>The editor</b> draws only what is on screen: one image. Its code asks every graphic for its size and draws it; that code must stay as it is." },
+    ],
+    badges: [{ on: "map", mark: "no" }, { on: "logo", mark: "no" }],
+    steps: [
+      { title: "Open the document", text: "Three <code>Image</code> objects are created. Each one reads its whole file: <b>3 loads</b> before anything is shown.", highlight: ["disk", "cat", "map", "logo", 1] },
+      { title: "Only one image is on screen", text: "The first screen shows <code>cat.png</code>. The map and the logo are further down; the user may never scroll there.", highlight: ["editor", "screen", 2] },
+      { title: "Two loads were wasted", text: "And opening waited for all three. The example's count: images loaded after the first screen = <b>3</b>.", highlight: ["disk", "below", 1] },
+      { title: "The editor's code must not change", text: "The formatter and the renderer just ask graphics for sizes and draw them. Whatever fixes the loading has to hide from them.", highlight: ["editor"] },
+      { title: "The whole problem", text: "3 loads for 1 visible image, and no room to put a fix into the clients." },
+    ],
+  });
+
+  /* ── ① the solution: a stand-in with the same interface ── */
+  GofLab.infographic($("solution-picture"), {
+    id: "solution-picture", title: "The solution: three proxies, one load", sub: "each proxy knows its file name and size; the image is created on first draw",
+    label: "The document holds three image proxies; the editor gets sizes from the proxies; drawing the visible one makes its proxy create the real image from disk",
+    items: [
+      { id: "editor", icon: "laptop", label: "Editor", sub: "unchanged", tone: "client", x: 0, y: 1, compact: { x: 0, y: 1 } },
+      ...IMAGES.map((image, k) => ({ id: image.id, label: "ImageProxy", sub: `${image.file} ${image.size}`, tone: "concrete", x: 1.35, y: k, compact: { x: 1.1, y: k } })),
+      { id: "image", icon: "picture", label: "Image", sub: "cat.png, loaded", tone: "instance", x: 2.7, y: 0, compact: { x: 2.2, y: 0 } },
+      { id: "disk", icon: "database", label: "Disk", sub: "1 file read", tone: "plumbing", x: 2.7, y: 1.4, compact: { x: 2.2, y: 1.4 } },
+    ],
+    frames: [{ id: "proxies", label: "Proxies", tone: "plumbing", items: IMAGES.map((image) => image.id) }],
+    arrows: [
+      { from: "editor", to: "proxies", n: 1, note: "<b>Layout asks every size.</b> Each proxy answers from the size it stores: 0 loads." },
+      { from: "editor", to: "cat", n: 2, bend: "vh", note: "<b>Draw the first screen:</b> <code>draw()</code> on the one visible graphic. The editor does not know it is a proxy." },
+      { from: "cat", to: "image", n: 3, tone: "creation", note: "<b>First draw:</b> the proxy creates its <code>Image</code>, then forwards <code>draw()</code>. Later calls go straight through." },
+      { from: "disk", to: "image", n: 4, style: "dashed", tone: "plumbing", note: "<b>1 load</b>, for the one image somebody looked at." },
+    ],
+    badges: [{ on: "editor", mark: "ok" }],
+    steps: [
+      { title: "Open: three proxies, 0 loads", text: "The document holds <code>ImageProxy</code> objects. Each stores a file name and a size. No file is read.", highlight: ["proxies"] },
+      { title: "Layout asks the sizes", text: "The proxies answer from their stored sizes: 1200x800, 4000x3000, 64x64. Still 0 loads.", highlight: ["editor", "proxies", 1] },
+      { title: "Draw the first screen", text: "<code>draw()</code> reaches the cat's proxy. It creates the <code>Image</code> (1 load) and forwards the call.", highlight: ["editor", "cat", "image", "disk", 2, 3, 4] },
+      { title: "Later calls go straight through", text: "The proxy keeps its reference. A mouse click or a second draw is forwarded with no new load.", highlight: ["editor", "cat", "image", 2, 3] },
+      { title: "The whole solution", text: "<b>1 load instead of 3</b> after the first screen, 0 instead of 3 at opening. The editor's code is the same." },
+    ],
+  });
+
+  /* ── ① analogy: the assistant at the desk ── */
+  GofLab.infographic($("analogy-picture"), {
+    id: "analogy-picture", title: "Real-world analogy: the manager's assistant", sub: "the way to the manager goes through the desk",
+    label: "An assistant answers simple questions herself, refuses a visitor without an appointment, phones a manager in another building and calls the manager in only when needed",
+    items: [
+      { id: "visitor", icon: "person", label: "Visitor", sub: "has a question", tone: "client", x: 0, y: 0, compact: { x: 0, y: 0 } },
+      { id: "stranger", icon: "person", label: "Visitor", sub: "no appointment", tone: "client", x: 0, y: 1.3, compact: { x: 0, y: 2.6 } },
+      { id: "assistant", icon: "bell", label: "Assistant", sub: "the proxy", tone: "concrete", x: 1.35, y: 0.65, compact: { x: 1.1, y: 1.3 } },
+      { id: "manager", icon: "person", label: "Manager", sub: "the real subject", tone: "concrete", x: 2.7, y: 0, compact: { x: 2.2, y: 0 } },
+      { id: "far", icon: "phone", label: "Manager", sub: "in another building", tone: "concrete", x: 2.7, y: 1.3, compact: { x: 2.2, y: 2.6 } },
+    ],
+    frames: [{ id: "office", label: "Office", tone: "plumbing", items: ["manager"] }],
+    arrows: [
+      { from: "visitor", to: "assistant", n: 1, note: "<b>Simple questions</b> (\"is she in?\") are answered at the desk. The office door stays shut: the assistant knows the answer." },
+      { from: "stranger", to: "assistant", n: 2, style: "blocked", tone: "warn", note: "<b>No appointment:</b> refused. The request never reaches the manager." },
+      { from: "assistant", to: "far", n: 3, style: "dashed", tone: "plumbing", note: "<b>Another building:</b> the assistant phones. The visitor still talks to the desk." },
+      { from: "assistant", to: "manager", n: 4, tone: "creation", note: "<b>Only when really needed</b> does the assistant call the manager in." },
+    ],
+    steps: [
+      { title: "Simple questions are answered at the desk", text: "The assistant keeps a few facts about the manager. For those, nobody opens the door (a virtual proxy's cached state).", highlight: ["visitor", "assistant", 1] },
+      { title: "No appointment: refused", text: "She checks before she lets anything through (a protection proxy).", highlight: ["stranger", "assistant", 2] },
+      { title: "The manager is elsewhere: she phones", text: "The visitor need not know where the manager sits (a remote proxy).", highlight: ["assistant", "far", 3] },
+      { title: "The manager comes only when needed", text: "Expensive time is spent at the last moment, and only if the request needs it (a virtual proxy).", highlight: ["assistant", "office", 4] },
+      { title: "The whole picture", text: "One desk, four ways to control the way in: answer from what she knows, refuse, phone, or fetch the manager at the last moment." },
+    ],
+  });
+
+  /* ── ① the Motivation as a real run: examples/04-07/image-proxy, session 2 ── */
+  GofLab.lanes($("proxy-lanes"), {
+    id: "proxy-lanes", title: "A reopened document: the proxy answers, then loads, then forwards", sub: "session 2 of the output below",
+    label: "A text document loads an image proxy from a stream, asks its extent, draws it and sends it a mouse event; the proxy creates the image only at the draw",
+    lanes: [
+      { id: "doc", label: "document", sub: "TextDocument", kind: "client", icon: "file", short: "doc" },
+      { id: "proxy", label: "proxy", sub: "ImageProxy", kind: "concrete", icon: "shield" },
+      { id: "image", label: "image", sub: "Image, cat.png", kind: "object", icon: "picture" },
+      { id: "disk", label: "disk", sub: "the image file", kind: "plumbing", icon: "database" },
+    ],
+    messages: [
+      { from: "doc", to: "proxy", label: "load(stream)", note: "1200x800, cat.png" },
+      { from: "doc", to: "proxy", label: "getExtent()" },
+      { from: "proxy", to: "doc", label: "1200x800", kind: "return", note: "from the cache" },
+      { from: "doc", to: "proxy", label: "draw((0,0))" },
+      { from: "proxy", to: "image", label: "", kind: "create" },
+      { from: "image", to: "disk", label: "read", note: "loading cat.png" },
+      { from: "proxy", to: "image", label: "draw((0,0))" },
+      { from: "doc", to: "proxy", label: "handleMouse(e)", note: "down at (5,5)" },
+      { from: "proxy", to: "image", label: "handleMouse(e)", note: "no new load" },
+    ],
+    steps: [
+      { title: "The proxy is read back", text: "<code>load(stream)</code>: the saved extent (1200x800) and the file name. No image yet.", upto: 1 },
+      { title: "The size comes from the cache", text: "<code>getExtent()</code> is answered by the proxy itself. Images loaded: 0.", upto: 3, highlight: [2, 3] },
+      { title: "The document draws the first screen", text: "<code>draw((0,0))</code> on the proxy. Now the real image is needed.", upto: 4 },
+      { title: "The proxy creates the image", text: "The <code>Image</code> constructor reads the file: <code>disk: loading cat.png (1200x800)</code>. This is the only load.", upto: 6, highlight: [5, 6] },
+      { title: "…and forwards", text: "The same <code>draw((0,0))</code>, now on the real image.", upto: 7 },
+      { title: "Later requests go straight through", text: "A mouse event: the proxy forwards it. The image exists, so nothing is loaded.", upto: 9, highlight: [8, 9] },
+      { title: "The whole exchange", text: "One reference that was a file name until ⑤ and an object after. Images loaded in session 2: <b>1 of 3</b>.", all: true },
+    ],
+  });
+
+  /* ── ① the Motivation's classes (our drawing of the book's figure, p. 234) ── */
+  GofLab.classDiagram($("graphic-diagram"), {
+    id: "graphic", label: "DocumentEditor uses Graphic; Image and ImageProxy both implement Graphic; ImageProxy holds a file name, an extent and a reference to an Image",
+    classes: [
+      { id: "editor", name: "DocumentEditor", kind: "client", role: "<b>Client.</b> Reaches every embedded picture through <code>Graphic</code>. It cannot tell an image from its proxy." },
+      { id: "graphic", name: "Graphic", abstract: true, role: "<b>Subject.</b> What the editor asks of anything it can show.",
+        methods: [{ sig: "draw()", abstract: true }, { sig: "getExtent()", abstract: true }, { sig: "store()", abstract: true }, { sig: "load()", abstract: true }] },
+      { id: "image", name: "Image", role: "<b>RealSubject.</b> The decoded picture. Expensive to create: the whole file is read.",
+        fields: ["imageImp", "extent"], methods: ["draw()", "getExtent()", "store()", "load()"] },
+      { id: "ImageProxy", name: "ImageProxy", role: "<b>Proxy.</b> Same operations as <code>Image</code>. Holds the file name, a copy of the extent, and an image reference that is empty until the first <code>draw()</code>.",
+        fields: ["fileName", "extent"],
+        methods: [{ sig: "draw()", note: "if <code>image</code> is empty: <code>image = loadImage(fileName)</code>; then <code>image-&gt;draw()</code>" },
+          { sig: "getExtent()", note: "if <code>image</code> is empty: return <code>extent</code>; else return <code>image-&gt;getExtent()</code>" }, "store()", "load()"] },
+    ],
+    relations: [
+      { from: "editor", to: "graphic", type: "associates" },
+      { from: "image", to: "graphic", type: "inherits" },
+      { from: "ImageProxy", to: "graphic", type: "inherits" },
+      { from: "ImageProxy", to: "image", type: "composes", label: "image", many: "0..1" },
+    ],
+    layout: { rows: [["editor", "graphic", null], [null, "image", "ImageProxy"]], grid: true, gapX: 110 },
+    compact: [["editor"], ["graphic"], ["image", "ImageProxy"]],
+    steps: [
+      { title: "The editor sees Graphic", text: "<code>DocumentEditor</code> holds graphics and calls <code>draw()</code>, <code>getExtent()</code>, <code>store()</code>, <code>load()</code>.", highlight: ["editor", "graphic"], relations: [0] },
+      { title: "Two classes implement it", text: "<code>Image</code> is the real thing. <code>ImageProxy</code> has the same four operations, so it fits wherever an image fits.", highlight: ["graphic", "image", "ImageProxy"], relations: [1, 2] },
+      { title: "The proxy's reference", text: "<code>image</code> is empty at first (0..1). The proxy creates the image and owns it (a <code>std::unique_ptr</code> in the C++ tab): a filled diamond. From the start it holds only the <code>fileName</code> and the <code>extent</code>.", highlight: ["ImageProxy", "image", "ImageProxy.fileName", "ImageProxy.extent"], relations: [3] },
+      { title: "Two operations decide", text: "<code>draw()</code> loads if needed, then forwards. <code>getExtent()</code> answers from the stored extent while there is no image.", highlight: ["ImageProxy", "ImageProxy.draw", "ImageProxy.getExtent"], relations: [] },
+      { title: "The whole picture", text: "The editor depends on <code>Graphic</code> only. Putting a proxy in changes nothing for it." },
+    ],
+  });
+
+  /* ── ① Structure (the book's figure, p. 235), in steps ── */
+  GofLab.classDiagram($("structure-diagram"), {
+    id: "structure", label: "Proxy: a Client uses Subject; RealSubject and Proxy implement Subject; the Proxy refers to the RealSubject",
+    classes: [
+      { id: "client", name: "Client", kind: "client", role: "<b>Client.</b> Works through Subject only." },
+      { id: "subject", name: "Subject", abstract: true, role: "<b>Subject</b> (Graphic). The interface RealSubject and Proxy share.", methods: [{ sig: "request()", abstract: true }] },
+      { id: "real", name: "RealSubject", role: "<b>RealSubject</b> (Image). The real object the proxy stands for.", methods: ["request()"] },
+      { id: "Proxy", name: "Proxy", role: "<b>Proxy</b> (ImageProxy). Same interface; holds the way to the real subject; forwards when appropriate.",
+        methods: [{ sig: "request()", note: "… <code>realSubject-&gt;request()</code> … (its own work may come before or after)" }] },
+    ],
+    relations: [
+      { from: "client", to: "subject", type: "associates" },
+      { from: "real", to: "subject", type: "inherits" },
+      { from: "Proxy", to: "subject", type: "inherits" },
+      { from: "Proxy", to: "real", type: "associates", label: "realSubject" },
+    ],
+    callouts: [{ on: "subject", n: 1 }, { on: "real", n: 2 }, { on: "Proxy", n: 3 }, { on: "client", n: 4 }],
+    layout: { rows: [["client", "subject", null], [null, "real", "Proxy"]], grid: true, gapX: 90 },
+    compact: [["client"], ["subject"], ["real", "Proxy"]],
+    steps: [
+      { title: "① One interface", text: "<b>Subject</b> declares <code>request()</code>. The client knows nothing else.", highlight: ["client", "subject"], relations: [0] },
+      { title: "② The real subject", text: "<b>RealSubject</b> does the actual work.", highlight: ["subject", "real"], relations: [1] },
+      { title: "③ The proxy", text: "<b>Proxy</b> implements the same interface and keeps a reference to the real subject. Its <code>request()</code> forwards, with its own work around the call.", highlight: ["subject", "Proxy", "real", "Proxy.request"], relations: [2, 3] },
+      { title: "④ The whole pattern", text: "Same interface, so a proxy can be put wherever a real subject is expected. The client cannot tell." },
+    ],
+  });
+  GofLab.infographic($("structure-objects"), {
+    id: "structure-objects", title: "At run time: a chain of two references", label: "aClient refers to aProxy, which refers to aRealSubject",
+    items: [
+      { id: "c", label: "aClient", sub: "holds a Subject", tone: "client", x: 0, y: 0 },
+      { id: "p", label: "aProxy", sub: "same interface", tone: "instance", x: 1.3, y: 0 },
+      { id: "r", label: "aRealSubject", sub: "does the work", tone: "instance", x: 2.6, y: 0 },
+    ],
+    arrows: [
+      { from: "c", to: "p", n: 1, label: "subject", note: "The client's <code>subject</code> reference points at the proxy." },
+      { from: "p", to: "r", n: 2, label: "realSubject", compact: { label: "real" }, note: "The proxy's <code>realSubject</code> reference points at the real object (once it exists)." },
+    ],
+  });
+
+  /* ── ① Collaborations: the four kinds, each with its example's real output ── */
+  const kindLanes = (third, messages) => ({ lanes: [{ id: "c", label: "client", kind: "client" }, { id: "p", label: "proxy", kind: "concrete" }, third], messages });
+  GofLab.compare($("kinds-compare"), {
+    id: "kinds-compare", title: "Four kinds of proxy: when does the request get through?", cols: 2,
+    cards: [
+      { title: "Virtual", sub: "create on demand", tone: "creation", icon: "clock",
+        mini: kindLanes({ id: "s", label: "image", kind: "object" }, [
+          { from: "c", to: "p", label: "getExtent()" }, { from: "p", to: "c", label: "size", kind: "return" },
+          { from: "c", to: "p", label: "draw()" }, { from: "p", to: "s", label: "", kind: "create" }, { from: "p", to: "s", label: "draw()" }]),
+        rows: [
+          { label: "The proxy holds", items: ["A file name and the cached size; later the image"] },
+          { label: "It forwards", items: ["From the first <code>draw</code> on; sizes it answers itself"] },
+          { label: "In the examples", items: ["<code>images loaded in session 2: 1 of 3</code>"] },
+        ], link: { href: "#motivation", label: "Watch it run" } },
+      { title: "Remote", sub: "another address space", tone: "plumbing", icon: "cloud",
+        mini: kindLanes({ id: "s", label: "server", kind: "plumbing" }, [
+          { from: "c", to: "p", label: "withdraw(30)" }, { from: "p", to: "s", label: "withdraw 30", kind: "async" },
+          { from: "s", to: "p", label: "ok 120", kind: "return" }, { from: "p", to: "c", label: "120", kind: "return" }]),
+        rows: [
+          { label: "The proxy holds", items: ["A channel: an indirect reference, never the object"] },
+          { label: "It forwards", items: ["Every call, encoded as a message on the wire"] },
+          { label: "In the examples", items: ["<code>-&gt; wire: \"withdraw 30\"</code>, <code>&lt;- wire: \"ok 120\"</code>"] },
+        ], link: { href: "#remote-code", label: "A remote proxy, running" } },
+      { title: "Protection", sub: "check the caller's rights", tone: "warn", icon: "shield",
+        mini: kindLanes({ id: "s", label: "account", kind: "object" }, [
+          { from: "c", to: "p", label: "balance()" }, { from: "p", to: "s", label: "balance()" }, { from: "s", to: "p", label: "130", kind: "return" },
+          { from: "c", to: "p", label: "deposit(…)" }, { from: "p", to: "c", label: "refused", kind: "return", tone: "warn" }]),
+        rows: [
+          { label: "The proxy holds", items: ["A direct reference, and the caller's role"] },
+          { label: "It forwards", items: ["Only what this caller may do; the rest never reaches the subject"] },
+          { label: "In the examples", items: ["<code>call deposit(1000) -&gt; refused: deposit is not allowed for viewer</code>"] },
+        ], link: { href: "#impl-2", label: "The dynamic proxies" } },
+      { title: "Smart reference", sub: "extra work on access", tone: "state", icon: "copy",
+        mini: kindLanes({ id: "s", label: "text", kind: "object" }, [
+          { from: "c", to: "p", label: "copy()", note: "sharers 3" }, { from: "c", to: "p", label: "append(…)" },
+          { from: "p", to: "p", label: "copy text", kind: "self" }, { from: "p", to: "s", label: "append(…)" }]),
+        rows: [
+          { label: "The proxy holds", items: ["A counted reference to a shared subject"] },
+          { label: "It forwards", items: ["After its housekeeping: count, load, lock, or copy before a write"] },
+          { label: "In the examples", items: ["<code>b = a, c = a: Text copies made 0; sharers 3</code>"] },
+        ], link: { href: "#copy-on-write", label: "Copy-on-write" } },
+    ],
+  });
+
+  /* ── ② copy-on-write, with the run of examples/04-07/copy-on-write ── */
+  const APPENDS = { a: 1, b: 9, c: 1 };                      /* the lengths of "?", " [edited]" and "!" */
+  /* Three proxies share one text of 10000 characters; then the proxies named in `order` write, one after the other. */
+  const cow = (order, writes) => {
+    const texts = [{ id: 1, length: 10000, sharers: 3 }], ref = { a: 0, b: 0, c: 0 }, events = [];
+    let copies = 0;
+    [...order].slice(0, writes).forEach((who) => {
+      texts.forEach((text) => { text.fresh = false; });
+      const old = texts[ref[who]];
+      if (old.sharers > 1) {
+        old.sharers--; copies++;
+        texts.push({ id: texts.length + 1, length: old.length, sharers: 1, fresh: true });
+        ref[who] = texts.length - 1;
+        events.push({ who, copied: true });
+      } else events.push({ who, copied: false });
+      texts[ref[who]].length += APPENDS[who];
+    });
+    return { texts, ref, copies, events };
+  };
+  const tell = (order, k) => {
+    const who = order[k - 1];
+    if (!who) return k === 1 ? "No write happens. The three proxies keep sharing one text." : "No further write: nothing changes.";
+    const now = cow(order, k), event = now.events[k - 1];
+    return event.copied
+      ? `<code>${who}.append</code>: the text has other sharers, so <b>${who}</b> gets its own copy first and writes there. Text copies made: <b>${now.copies}</b>.`
+      : `<code>${who}.append</code>: <b>${who}</b> is the only one left on its text (count 1), so it writes in place. No copy: still <b>${now.copies}</b>.`;
+  };
+  GofLab.explain($("cow-lanes"), {
+    says: "Copying a proxy only raises a counter. The expensive copy of the text happens at the first write through a proxy that still shares it.",
+    parts: [{ key: "count", means: "how many proxies refer to this text right now", fig: "texts" }],
+    figureTitle: "Three proxies, one text", open: true, start: "last",
+    figure: { kind: "html", label: "Three proxies a, b and c share a text of 10000 characters; each write copies only if the text is still shared", digits: 0,
+      data: () => ({ order: "bca" }),
+      stages: ["share", "w1", "w2", "w3"],
+      render: (S, shown, h) => {
+        const now = cow(S.order, Math.max(0, shown - 1)), last = now.events[now.events.length - 1];
+        const proxies = ["a", "b", "c"].map((name) => h.card({ fig: "proxies", title: `proxy ${name}`, lines: [`→ text ${now.texts[now.ref[name]].id}`], kind: "concrete", state: last && last.who === name ? "in" : "" }));
+        const texts = now.texts.map((text) => h.card({ fig: "texts", title: `text ${text.id}`, lines: [`${text.length} characters`, { html: `count <b>${text.sharers}</b>`, mark: text.sharers > 1 }],
+          note: text.fresh ? "copied just now" : "", kind: "instance", state: text.fresh ? "new" : "" }));
+        return h.code(shown <= 1 || !last ? "b = a;  c = a;" : `${last.who}.append(…);`)
+          + h.cards(proxies) + h.cards(texts)
+          + h.out({ html: `Text copies made: <b>${now.copies}</b>`, note: `copying eagerly, at b = a and c = a, would have made 2`, tone: now.copies ? "act" : "" });
+      },
+      values: (S) => {
+        const end = cow(S.order, 3), len = (name) => end.texts[end.ref[name]].length;
+        return { copies: end.copies, writers: S.order.length, t1: tell(S.order, 1), t2: tell(S.order, 2), t3: tell(S.order, 3), lenA: len("a"), lenB: len("b"), lenC: len("c") };
+      },
+      results: (S, base) => {
+        const result = { label: "Text copies made", kind: "state", value: cow(S.order, 3).copies };
+        if (base) result.before = cow(base.order, 3).copies;
+        return [result, { label: "eager copying", kind: "plumbing", value: 2 }];
+      } },
+    steps: [
+      { title: "b = a, c = a", html: "Two proxies are copied. The text is not: one text of 10000 characters, count 3, <b>0</b> copies made.", stage: "share" },
+      { title: "The first write", html: "{t1}", stage: "w1" },
+      { title: "The second write", html: "{t2}", stage: "w2" },
+      { title: "The third write", html: "{t3} Final lengths: a {lenA}, b {lenB}, c {lenC}.", stage: "w3" },
+    ],
+    whatIf: [
+      { label: "Nobody writes", set: { order: "" }, step: 3,
+        html: "All three proxies still point at text 1, count 3. Text copies made: <b>{copies}</b>. Copying eagerly would have paid for 2 copies of 10000 characters that nobody needed." },
+      { label: "Only b writes", set: { order: "b" }, step: 3,
+        html: "One copy, for b. a and c go on sharing text 1 (count 2). Text copies made: <b>{copies}</b>." },
+      { label: "a writes first, then b, then c", set: { order: "abc" }, step: 3,
+        html: "Another order, the same bill: the first two writers copy, the last one is alone and writes in place. Text copies made: <b>{copies}</b>. Lengths: a {lenA}, b {lenB}, c {lenC}." },
+    ],
+    whatIfReset: "Back to the example: b, c, then a",
+    why: ["A copy that is never changed was wasted work. Postponing it means paying only for the copies somebody writes to.",
+      "The count must be right: C++ takes it from <code>std::shared_ptr</code>; in Java and JavaScript the proxies keep it by hand."],
+  });
+
+  /* ── ④ refactor: eager loading → a virtual proxy (the code is examples/04-07/eager-to-lazy/cpp/main.cpp) ── */
+  GofLab.refactor($("proxy-refactor"), {
+    id: "proxy-refactor", lang: "cpp",
+    before: { title: "Opening creates every Image", code: `
+      std::vector<std::unique_ptr<Graphic>> openEagerly(const std::vector<std::string>& files) {
+          std::vector<std::unique_ptr<Graphic>> graphics;
+          for (const std::string& file : files) graphics.push_back(std::make_unique<Image>(file));
+          return graphics;
+      }` },
+    after: { title: "Opening creates proxies; a proxy creates its Image", code: `
+      class ImageProxy : public Graphic {
+      public:
+          explicit ImageProxy(std::string file) : file_(std::move(file)) {}
+          void draw() override {
+              if (!image_) image_ = std::make_unique<Image>(file_);
+              image_->draw();
+          }
+      private:
+          std::string file_;
+          std::unique_ptr<Image> image_;
+      };
+
+      std::vector<std::unique_ptr<Graphic>> openLazily(const std::vector<std::string>& files) {
+          std::vector<std::unique_ptr<Graphic>> graphics;
+          for (const std::string& file : files) graphics.push_back(std::make_unique<ImageProxy>(file));
+          return graphics;
+      }` },
+    moved: [
+      { from: null, to: [1, 3], label: "A proxy with the same interface", text: "<code>ImageProxy</code> is a <code>Graphic</code>, so it fits into the same vector. Its constructor only keeps the file name.", kind: "abstract" },
+      { from: null, to: [9, 10], label: "A name now, an image later", text: "The file name is the reference that works before the image exists. <code>image_</code> starts empty.", kind: "state" },
+      { from: 3, to: [4, 7], label: "Creating the Image moves to the first draw", text: "<code>std::make_unique&lt;Image&gt;</code> ran for every file at opening. Now it runs once per image, and only when that image is drawn.", kind: "creation" },
+      { from: [1, 2], to: [13, 15], label: "Opening creates proxies", text: "The open function looks the same and returns the same type. Its callers do not change.", kind: "client" },
+    ],
+    note: "From the example's output: images loaded at opening 3 → 0; after the first screen 3 → 1.",
+  });
+
+  /* ── ④ Related patterns: three wrappers ── */
+  const mini = (items, arrows) => ({ compact: "same", items, arrows });
+  const wrapper = (name, inner, tone) => mini([{ id: "w", label: name, tone, x: 0, y: 0 }, { id: "i", label: inner, tone: "plumbing", x: 1.3, y: 0 }], [{ from: "w", to: "i" }]);
+  GofLab.compare($("related-compare"), {
+    id: "related-compare", title: "Proxy · Decorator · Adapter",
+    cards: [
+      { title: "Proxy", sub: "this lesson: controls access", tone: "concrete", icon: "shield", picked: "This lesson", mini: wrapper("Proxy", "RealSubject", "concrete"),
+        rows: [
+          { label: "Purpose", items: ["Control access: when, where and whether a call gets through"] },
+          { label: "Interface", items: ["The <b>same</b> as its subject", "A protection proxy may refuse operations: effectively a subset"] },
+          { label: "The wrapped object", items: ["Often created or located by the proxy itself"] },
+          { label: "Use when", items: ["Lazy, remote, protected or counted access"] },
+          { label: "Watch out", items: ["Its identity differs from the subject's"] },
+        ], link: { href: "#structure", label: "Structure" } },
+      { title: "Decorator", sub: "04-04: adds responsibilities", tone: "instance", icon: "gift", mini: wrapper("Decorator", "Component", "instance"),
+        rows: [
+          { label: "Purpose", items: ["Add responsibilities to an object"] },
+          { label: "Interface", items: ["The <b>same</b> as its component"] },
+          { label: "The wrapped object", items: ["Usually handed in from outside"] },
+          { label: "Use when", items: ["Features that stack in any combination"] },
+          { label: "Watch out", items: ["Many small wrapper objects", "It adds; it does not refuse"] },
+        ], link: { href: "04-04-decorator.html", label: "04-04 Decorator" } },
+      { title: "Adapter", sub: "04-01: converts an interface", tone: "abstract", icon: "plug", mini: wrapper("Adapter", "Adaptee", "abstract"),
+        rows: [
+          { label: "Purpose", items: ["Make an existing interface fit the one a client expects"] },
+          { label: "Interface", items: ["<b>Different</b> from the adaptee's"] },
+          { label: "The wrapped object", items: ["An existing class with the wrong interface"] },
+          { label: "Use when", items: ["You cannot change the class you need"] },
+          { label: "Watch out", items: ["It converts; it does not control or add"] },
+        ], link: { href: "04-01-adapter.html", label: "04-01 Adapter" } },
+    ],
+  });
+
+  /* ── one picture ── */
+  GofLab.onePicture($("one-picture-figure"), "04-07");
+
+  /* ── ③ the quiz ── */
+  /* In the data the right option is written first. PLACES[k] = where question k shows it (0 = A, 1 = B, 2 = C). */
+  const PLACES = [1, 0, 2, 1, 2, 0, 2, 1, 0, 1];
+  const placed = (questions) => { let k = 0; return questions.map((q) => { if (!q.options) return q; const [right, ...rest] = q.options; const at = PLACES[k++ % PLACES.length]; rest.splice(at, 0, right); return { ...q, options: rest }; }); };
+  GofLab.quiz($("proxy-quiz"), placed([
+    { tag: "what", prompt: "What does a proxy share with its real subject?", options: [
+      { text: "The interface: a proxy can stand anywhere the subject is expected.", correct: true, explain: "That is what lets the client stay unaware. Adapter changes the interface; Proxy keeps it." },
+      { text: "Its identity: <code>proxy == subject</code>.", explain: "They are two objects. Identity tests can tell them apart (issue 2)." },
+      { text: "Its fields: a proxy is a copy of the subject.", explain: "A proxy holds a reference (or an identifier), not a copy." }] },
+    { tag: "what", prompt: "Which kind of proxy is the book's <code>ImageProxy</code>?", options: [
+      { text: "A virtual proxy: it creates the expensive image on demand.", correct: true, explain: "It also caches the extent so size questions need no image." },
+      { text: "A remote proxy.", explain: "The image is on the same machine; nothing is sent over a wire." },
+      { text: "A protection proxy.", explain: "It checks no rights." }] },
+    { tag: "why", prompt: "Why does <code>ImageProxy</code> store the image's extent?", options: [
+      { text: "So the formatter can ask for sizes without the image being created.", correct: true, explain: "Layout needs sizes for every image; drawing needs only the visible ones." },
+      { text: "Because <code>Image</code> cannot compute its own size.", explain: "It can; the point is not to create it just for that." },
+      { text: "To check the caller's rights.", explain: "That would be a protection proxy." }] },
+    { tag: "why", prompt: "Why must a protection proxy check <b>before</b> forwarding?", options: [
+      { text: "Once the subject ran the operation, the damage is done; refusing afterwards protects nothing.", correct: true, explain: "The lab's test counts queries: a refused call must reach the store zero times." },
+      { text: "Because exceptions cannot be thrown after a call.", explain: "They can; it is just too late." },
+      { text: "It does not matter as long as an error is reported.", explain: "The write already happened." }] },
+    { tag: "where", prompt: "Which of these is a remote proxy?", options: [
+      { text: "A generated gRPC client stub with the same methods as the server.", correct: true, explain: "It encodes calls and sends them to another process, like NEXTSTEP's NXProxy." },
+      { text: "A <code>for</code> loop over a list.", explain: "No stand-in object at all." },
+      { text: "A <code>std::unique_ptr</code>.", explain: "A smart reference, in the same address space." }] },
+    { tag: "where", prompt: "In Spring, a <code>@Transactional</code> method <code>a()</code> calls <code>this.b()</code>, also <code>@Transactional(REQUIRES_NEW)</code>. Why is no new transaction started for <code>b</code>?", options: [
+      { text: "The call goes through <code>this</code>, the real object, not through the proxy that adds transactions.", correct: true, explain: "Spring's docs: self-invocation bypasses the advice. A proxy only sees calls made on the proxy." },
+      { text: "Spring does not support nested transactions.", explain: "It does, through the proxy." },
+      { text: "Because <code>b</code> is not public.", explain: "Even a public <code>b</code> called through <code>this</code> skips the proxy." }] },
+    { tag: "how", prompt: "What does copy-on-write need from the subject?", options: [
+      { text: "A reference count: copying the proxy increments it; the first write copies the subject and decrements the old count.", correct: true, explain: "In the example, 3 sharers and 0 copies until the first write." },
+      { text: "A <code>clone</code> method called on every copy of the proxy.", explain: "That is eager copying, the cost copy-on-write avoids." },
+      { text: "Nothing: the proxy copies the subject on every read.", explain: "Reads never copy." }] },
+    { tag: "how", prompt: "Why can't the book's <code>ImagePtr</code> (with <code>operator-&gt;</code>) load the image only on <code>Draw</code>?", options: [
+      { text: "<code>operator-&gt;</code> runs before any operation is chosen, so it cannot tell <code>Draw</code> from a size query.", correct: true, explain: "The example's last line: a size query loads too. Hand-written forwarding can tell them apart." },
+      { text: "Because C++ forbids overloading <code>-&gt;</code>.", explain: "C++ allows it; that is the technique." },
+      { text: "It can, by checking the return type.", explain: "The operator returns a pointer before the call happens." }] },
+    { tag: "notfor", prompt: "You want every account call to be <b>logged and timed</b>, and nothing is ever refused, created lazily or sent away. Which pattern describes this best?", options: [
+      { text: "Decorator: it adds responsibilities around the same interface.", correct: true, explain: "The book: built alike, different intent. A proxy controls access; this one only adds." },
+      { text: "Proxy, because it has the same interface.", explain: "Same interface is shared by both; the purpose decides." },
+      { text: "Adapter.", explain: "No interface changes." }] },
+    { tag: "notfor", prompt: "A JS team wraps every object in <code>new Proxy(obj, {})</code> \"for future flexibility\". What breaks first?", options: [
+      { text: "Identity and private fields: <code>proxy !== obj</code>, and methods using <code>#private</code> fields throw when called through the proxy.", correct: true, explain: "MDN documents both. Proxies are not free and not invisible." },
+      { text: "Nothing; an empty handler changes nothing.", explain: "Identity and internal slots still differ." },
+      { text: "Garbage collection stops working.", explain: "It works; the proxy just holds the target." }] },
+    { tag: "scenario", prompt: "A dashboard shows 40 report tiles; each tile's data comes from a slow service, most users look at only the top 6, and only admins may refresh. Sketch the proxies.",
+      hint: "Which kinds do you need, and in what order do they stack?",
+      reveal: "<p>Give each tile a <b>virtual proxy</b> that fetches its data on first draw (only visible tiles load), a <b>caching proxy</b> so redraws do not refetch, and a <b>protection proxy</b> in front for <code>refresh()</code>: viewers may read, admins may refresh. Stack them protection → cache → lazy, all with the same <code>ReportService</code> interface (the lab does exactly this). Make <code>refresh</code> go through the cache so it can drop the stale entry.</p>" },
+    { tag: "scenario", prompt: "Your remote proxy makes <code>account.balance()</code> look local. A teammate calls it in a loop over 10,000 accounts. What do you change?",
+      hint: "What does the proxy hide that callers should know?",
+      reveal: "<p>Every call is a network round trip; the proxy hides that too well. Add a batch operation (<code>balances(ids)</code>) to the Subject or a separate client API, put timeouts and clear remote errors on the proxy, and document that calls are remote. A cache proxy may help for repeated reads. The book's consequence cuts both ways: hiding the address space is useful, but not to the point of hiding the cost.</p>" },
+  ]));
+</script>
+</body>
+</html>

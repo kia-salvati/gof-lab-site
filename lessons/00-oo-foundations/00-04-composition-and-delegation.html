@@ -1,0 +1,1346 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>00-04 Composition and delegation · GoF Lab</title>
+  <link rel="stylesheet" href="../../assets/style.css">
+  <style>
+    /* page-local: the step badge in a section title, the memory hook, the term list */
+    h2 .step { display: inline-block; margin-right: 8px; padding: 1px 9px; border-radius: 99px; font: 700 12px var(--mono); letter-spacing: .06em;
+      text-transform: uppercase; vertical-align: 3px; color: var(--accent); border: 1px solid var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
+    .hook { margin: 18px 0; padding: 16px 20px; border: 1px solid var(--abstract); border-radius: var(--radius); text-align: center;
+      background: color-mix(in srgb, var(--abstract) 8%, var(--bg-raised)); }
+    .hook b { display: block; font-size: 1.25rem; line-height: 1.35; }
+    .hook span { color: var(--text-dim); font-size: 14.5px; }
+    .fields.plain td:first-child { font-family: var(--sans); font-size: 14px; font-weight: 600; }
+    dl.terms { display: grid; grid-template-columns: minmax(0, 12em) minmax(0, 1fr); gap: 6px 14px; }
+    dl.terms dt { font-weight: 700; } dl.terms dd { margin: 0; color: var(--text-dim); }
+    @media (max-width: 560px) { dl.terms { grid-template-columns: minmax(0, 1fr); } dl.terms dd { margin-bottom: 6px; } }
+  </style>
+  <link rel="manifest" href="../../manifest.webmanifest">
+  <meta name="theme-color" content="#0f1419">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="GoF Lab">
+  <link rel="icon" type="image/svg+xml" href="../../assets/pwa/icon.svg">
+  <link rel="apple-touch-icon" href="../../assets/pwa/apple-touch-icon.png">
+  <link rel="stylesheet" href="../../assets/pwa/pwa.css">
+  <script defer src="../../assets/pwa/pwa.js"></script>
+</head>
+<body>
+<nav class="topbar">
+  <a class="brand" href="../../index.html">GoF Lab</a>
+  <a href="../../index.html#roadmap">Course map</a>
+  <a href="../glossary.html">Glossary</a>
+  <a href="../../index.html#m00">00 OO foundations</a>
+  <a href="00-04-composition-and-delegation.html">00-04 Composition and delegation</a>
+</nav>
+
+<main>
+  <span class="lesson-tag">Module 00 · Lesson 04 · ~55 min</span>
+  <h1>Inheritance vs composition, delegation, generics, and owning vs knowing</h1>
+  <p class="lede">There are three ways to reuse behavior: <b>inherit</b> it, <b>compose</b> objects that have it, or <b>parameterize</b> a type with it. This lesson shows what each costs,
+    why the book leans toward composition, how <b>delegation</b> makes composition as strong as inheritance, and the difference between an object that <b>owns</b> another and one that merely <b>knows</b> it,
+    which C++ writes in its types and Java and JavaScript leave to you.</p>
+
+  <div class="grid lesson-head">
+    <div class="card"><h4>Goals</h4><ul>
+      <li>Explain white-box and black-box reuse, and what each one costs (the fragile base class)</li>
+      <li>Write delegation in C++, Java and JavaScript: forward a request and pass the receiver along</li>
+      <li>Choose between inheritance, composition and a parameterized type for one design</li>
+      <li>Draw the run-time object structure next to the compile-time class structure and tell them apart</li>
+      <li>Spot owning (aggregation) vs knowing (acquaintance) in C++ types, and say why Java and JS cannot show it</li>
+    </ul></div>
+    <div class="card"><h4>Needs</h4><ul>
+      <li><a href="00-02-classes-and-class-diagrams.html">00-02</a> class diagrams, subclasses, abstract classes</li>
+      <li><a href="00-03-class-vs-interface-inheritance.html">00-03</a> class inheritance vs interface inheritance</li>
+    </ul></div>
+    <div class="card"><h4>New words</h4><ul>
+      <li><a href="../glossary.html#white-box-reuse">white-box reuse</a>: reuse by subclassing; the parent's insides are visible</li>
+      <li><a href="../glossary.html#black-box-reuse">black-box reuse</a>: reuse by composing objects through their interfaces</li>
+      <li><a href="../glossary.html#object-composition">object composition</a>: getting behavior by putting objects together</li>
+      <li><a href="../glossary.html#object-reference">object reference</a>: a pointer, reference or handle to another object</li>
+      <li><a href="../glossary.html#delegation">delegation</a>: forwarding a request to a delegate, passing yourself along</li>
+      <li><a href="../glossary.html#parameterized-type">parameterized type</a>: a type with open type parameters (templates, generics)</li>
+      <li><a href="../glossary.html#compile-time-structure">compile-time vs run-time structure</a>: the classes vs the live network of objects</li>
+      <li><a href="../glossary.html#aggregation-relationship">aggregation</a> and <a href="../glossary.html#aggregate-object">aggregate object</a>: owns its parts, same lifetime</li>
+      <li><a href="../glossary.html#acquaintance-relationship">acquaintance</a>: only knows the other object</li>
+    </ul></div>
+  </div>
+
+  <div class="colorkey">
+    <span class="chip c-client">client code: the caller</span>
+    <span class="chip c-abstract">type / interface: Shape</span>
+    <span class="chip c-concrete">concrete class: Window, Rectangle, Bag</span>
+    <span class="chip c-message">delegation / forwarding</span>
+    <span class="chip c-instance">a live object</span>
+    <span class="chip c-state">owned parts (aggregation)</span>
+    <span class="chip c-plumbing">parent internals (white box)</span>
+    <span class="chip c-fail">what breaks (only in problem steps)</span>
+  </div>
+  <p class="muted small">Replaces the book's pages 31–36 ("Inheritance versus Composition" to "Relating Run-Time and Compile-Time Structures", the mechanics) and the matching glossary terms.
+    The two principles the book draws from this ("favor object composition", "program to an interface") and how patterns use delegation are lesson 01-04. Code is in C++, Java and JavaScript.</p>
+
+  <!-- ═══════════════════════════════ ① SEE IT -->
+  <h2 id="problem"><span class="step">① See it</span>The problem: a subclass that counts wrong</h2>
+  <p>You need a bag that counts how many items were ever added. A <code>Bag</code> class exists, so you subclass it and override <code>add</code> and <code>addAll</code> to count. Add three fruits with <code>addAll</code>.
+    The bag holds 3 items; your counter says <b>6</b>.</p>
+  <div id="problem-picture"></div>
+  <div class="code-tabs" data-example="00-04/fragile-base">
+<pre data-lang="cpp">// White-box vs black-box reuse: a counting bag built by inheritance, then by composition.
+#include &lt;cstddef&gt;
+#include &lt;iostream&gt;
+#include &lt;string&gt;
+#include &lt;vector&gt;
+
+// A reusable class. Its addAll happens to call add(): an implementation detail, not in its interface.
+class Bag {
+public:
+    virtual ~Bag() = default;
+    virtual void add(const std::string&amp; item) { items_.push_back(item); }
+    virtual void addAll(const std::vector&lt;std::string&gt;&amp; items) {
+        for (const auto&amp; item : items) add(item);
+    }
+    std::size_t size() const { return items_.size(); }
+
+private:
+    std::vector&lt;std::string&gt; items_;
+};
+
+// White-box reuse: a subclass sees (and depends on) how the parent works inside.
+class CountingBag : public Bag {
+public:
+    void add(const std::string&amp; item) override {
+        ++added_;
+        Bag::add(item);
+    }
+    void addAll(const std::vector&lt;std::string&gt;&amp; items) override {
+        added_ += static_cast&lt;int&gt;(items.size());
+        Bag::addAll(items);            // ...which calls OUR add() for each item: counted twice
+    }
+    int added() const { return added_; }
+
+private:
+    int added_ = 0;
+};
+
+// Black-box reuse: hold a Bag and forward to it. Only its interface matters.
+class CountingBagWrapper {
+public:
+    void add(const std::string&amp; item) {
+        ++added_;
+        bag_.add(item);
+    }
+    void addAll(const std::vector&lt;std::string&gt;&amp; items) {
+        added_ += static_cast&lt;int&gt;(items.size());
+        bag_.addAll(items);            // calls the BAG's add(), not ours
+    }
+    std::size_t size() const { return bag_.size(); }
+    int added() const { return added_; }
+
+private:
+    Bag bag_;                          // composition: a part, reached only through its interface
+    int added_ = 0;
+};
+
+int main() {
+    const std::vector&lt;std::string&gt; fruit{"apple", "fig", "kiwi"};
+
+    CountingBag inherited;
+    inherited.addAll(fruit);
+    std::cout &lt;&lt; "inheritance (white box): " &lt;&lt; inherited.size() &lt;&lt; " items in the bag, counter says " &lt;&lt; inherited.added() &lt;&lt; '\n';
+
+    CountingBagWrapper composed;
+    composed.addAll(fruit);
+    std::cout &lt;&lt; "composition (black box): " &lt;&lt; composed.size() &lt;&lt; " items in the bag, counter says " &lt;&lt; composed.added() &lt;&lt; '\n';
+}</pre>
+<pre data-lang="java">// White-box vs black-box reuse: a counting bag built by inheritance, then by composition.
+import java.util.ArrayList;
+import java.util.List;
+
+// A reusable class. Its addAll happens to call add(): an implementation detail, not in its interface.
+class Bag {
+    private final List&lt;String&gt; items = new ArrayList&lt;&gt;();
+
+    void add(String item) { items.add(item); }
+
+    void addAll(List&lt;String&gt; newItems) {
+        for (String item : newItems) add(item);
+    }
+
+    int size() { return items.size(); }
+}
+
+// White-box reuse: a subclass sees (and depends on) how the parent works inside.
+final class CountingBag extends Bag {
+    private int added = 0;
+
+    @Override void add(String item) {
+        added++;
+        super.add(item);
+    }
+
+    @Override void addAll(List&lt;String&gt; newItems) {
+        added += newItems.size();
+        super.addAll(newItems);        // ...which calls OUR add() for each item: counted twice
+    }
+
+    int added() { return added; }
+}
+
+// Black-box reuse: hold a Bag and forward to it. Only its interface matters.
+final class CountingBagWrapper {
+    private final Bag bag = new Bag();   // composition: a part, reached only through its interface
+    private int added = 0;
+
+    void add(String item) {
+        added++;
+        bag.add(item);
+    }
+
+    void addAll(List&lt;String&gt; newItems) {
+        added += newItems.size();
+        bag.addAll(newItems);          // calls the BAG's add(), not ours
+    }
+
+    int size() { return bag.size(); }
+
+    int added() { return added; }
+}
+
+public final class Main {
+    private Main() {}
+
+    public static void main(String[] args) {
+        List&lt;String&gt; fruit = List.of("apple", "fig", "kiwi");
+
+        CountingBag inherited = new CountingBag();
+        inherited.addAll(fruit);
+        System.out.println("inheritance (white box): " + inherited.size() + " items in the bag, counter says " + inherited.added());
+
+        CountingBagWrapper composed = new CountingBagWrapper();
+        composed.addAll(fruit);
+        System.out.println("composition (black box): " + composed.size() + " items in the bag, counter says " + composed.added());
+    }
+}</pre>
+<pre data-lang="js">// White-box vs black-box reuse: a counting bag built by inheritance, then by composition.
+
+// A reusable class. Its addAll happens to call add(): an implementation detail, not in its interface.
+class Bag {
+  #items = [];
+  add(item) { this.#items.push(item); }
+  addAll(items) {
+    for (const item of items) this.add(item);
+  }
+  size() { return this.#items.length; }
+}
+
+// White-box reuse: a subclass sees (and depends on) how the parent works inside.
+class CountingBag extends Bag {
+  #added = 0;
+  add(item) {
+    this.#added++;
+    super.add(item);
+  }
+  addAll(items) {
+    this.#added += items.length;
+    super.addAll(items);             // ...which calls OUR add() for each item: counted twice
+  }
+  added() { return this.#added; }
+}
+
+// Black-box reuse: hold a Bag and forward to it. Only its interface matters.
+class CountingBagWrapper {
+  #bag = new Bag();                  // composition: a part, reached only through its interface
+  #added = 0;
+  add(item) {
+    this.#added++;
+    this.#bag.add(item);
+  }
+  addAll(items) {
+    this.#added += items.length;
+    this.#bag.addAll(items);         // calls the BAG's add(), not ours
+  }
+  size() { return this.#bag.size(); }
+  added() { return this.#added; }
+}
+
+const fruit = ["apple", "fig", "kiwi"];
+
+const inherited = new CountingBag();
+inherited.addAll(fruit);
+console.log(`inheritance (white box): ${inherited.size()} items in the bag, counter says ${inherited.added()}`);
+
+const composed = new CountingBagWrapper();
+composed.addAll(fruit);
+console.log(`composition (black box): ${composed.size()} items in the bag, counter says ${composed.added()}`);</pre>
+  </div>
+  <pre class="out" data-example="00-04/fragile-base">inheritance (white box): 3 items in the bag, counter says 6
+composition (black box): 3 items in the bag, counter says 3</pre>
+  <p>Nothing in <code>Bag</code>'s <b>interface</b> says that <code>addAll</code> calls <code>add</code>. The subclass broke because it depends on the parent's <b>implementation</b>.
+    If <code>Bag</code>'s author later changes <code>addAll</code> to store items directly, the subclass silently starts counting right, then wrong again the next time. This is known as the <b>fragile base class</b> problem.
+    (Java's own <code>HashSet.addAll</code> calls <code>add</code> the same way, through <code>AbstractCollection.addAll</code>, whose docs say so under "Implementation Requirements":
+    a <b>documented</b> self-use, which is the only safe kind. The classic "instrumented set" example in Bloch's <i>Effective Java</i> is this bug, and his rule next to it is the fix:
+    design and document for inheritance, or else prohibit it.)</p>
+
+  <h2 id="two-reuses"><span class="step">① See it</span>Two ways to reuse: white box and black box</h2>
+  <div class="pair">
+    <div class="card comp c-plumbing"><h4>Class inheritance = white-box reuse</h4><p>Define one class's implementation in terms of another's. "White box" refers to visibility: the parent's internals are often <b>visible</b> to the subclass (protected members, and the order in which its methods call each other).</p></div>
+    <div class="card comp c-message"><h4>Object composition = black-box reuse</h4><p>Get new functionality by <b>assembling objects</b>. The composed objects need well-defined interfaces, and they see <b>no internal details</b> of each other: they are black boxes.</p></div>
+  </div>
+  <dl class="terms">
+    <dt>object composition</dt><dd>Putting objects together so that the whole has richer behavior than any one part. <code>CountingBagWrapper</code> = a <code>Bag</code> + a counter.</dd>
+    <dt>object reference</dt><dd>A value that identifies another object: a C++ pointer or reference, a Java or JS object variable. Composition is built from them.</dd>
+  </dl>
+
+  <h3 id="tradeoffs">What each one costs</h3>
+  <div class="table-scroll">
+    <table class="fields plain stack">
+      <tr><th></th><th>Class inheritance</th><th>Object composition</th></tr>
+      <tr><td>When fixed</td><td><b>statically</b>, at compile time. You cannot change the inherited implementation while the program runs</td><td><b>dynamically</b>, at run time, by objects acquiring references to other objects. Any object of the same type can be swapped in</td></tr>
+      <tr><td>Ease</td><td>straightforward: the language supports it directly; you write only what differs</td><td>more code: you forward requests yourself, and interfaces must be designed with care</td></tr>
+      <tr><td>Modifying the reused code</td><td>easy: override some operations and the inherited ones that call them change too (the same effect that broke <code>CountingBag</code>)</td><td>only through the part's interface</td></tr>
+      <tr><td>Encapsulation</td><td>"inheritance breaks encapsulation" (Snyder, 1986): the parent defines part of the subclass's physical representation; a change in the parent can force a change in the subclass</td><td>kept: objects are reached only through their interfaces</td></tr>
+      <tr><td>Dependencies</td><td>implementation dependencies: if any inherited part does not fit a new problem, the parent must be rewritten or replaced. One cure: inherit only from <b>abstract</b> classes, which have little or no implementation</td><td>far fewer: each class is written against other objects' interfaces</td></tr>
+      <tr><td>Shape of the design</td><td>fewer objects; behavior in one class (and its parents)</td><td>classes stay small and focused on one task; but <b>more objects</b>, and the behavior lives in how they are connected, which is harder to see</td></tr>
+    </table>
+  </div>
+  <p class="muted small">The book turns this table into a principle, "favor object composition over class inheritance", and adds that the two work together: inheritance makes new parts that composition then assembles. That principle, and why designers over-use inheritance, is lesson 01-04.</p>
+
+  <h2 id="delegation"><span class="step">① See it</span>Delegation: composition as strong as inheritance</h2>
+  <p>Under inheritance, code a class inherits can always reach the object that received the call through <code>this</code> (C++, Java, JS) or <code>self</code> (Smalltalk). Plain forwarding loses that:
+    the part does not know who it is working for. <b>Delegation</b> restores it: two objects handle a request, the <b>receiver</b> passes the request to its <b>delegate</b>, <b>and passes itself along</b>,
+    so the delegated operation can refer back to the receiver (p. 32–33).</p>
+  <dl class="terms">
+    <dt>delegation</dt><dd>A way of implementing behavior: an object hands (forwards, delegates) a request it received to another object, and that delegate does the work for the first object.</dd>
+  </dl>
+  <p>The book's example: a <code>Window</code> is rectangular, so why not make it a subclass of <code>Rectangle</code>? Instead, the window <b>has</b> a rectangle and forwards
+    rectangle-specific requests, such as <code>area()</code>, to it. Window is no longer a rectangle; it has one, and it must forward explicitly what it used to inherit.</p>
+  <div id="delegation-diagram"></div>
+  <ol class="cd-roles" data-for="delegation">
+    <li><b>Has-a instead of is-a.</b> <code>Window</code> holds a <code>Shape</code> (the arrow named <code>shape</code>). The book draws a plain arrow named <code>rectangle</code> to <code>Rectangle</code>; here the delegate is an abstract type, so it can be swapped.</li>
+    <li><b>Forwarding.</b> <code>area()</code> hands the request to the delegate: <code>return shape.area()</code>.</li>
+    <li><b>Delegation: the receiver passes itself.</b> <code>frame()</code> calls <code>shape.frame(this)</code>, so the shape can call back for the window's title.</li>
+    <li><b>Swap the delegate at run time.</b> <code>reshape()</code> replaces the <code>Rectangle</code> with a <code>Circle</code>. An inherited base class can never be replaced.</li>
+  </ol>
+  <div class="book-vs"><b>The book; here</b> The book's figure shows <code>Window</code> with a plain arrow named <code>rectangle</code> to <code>Rectangle</code>, and a pseudocode note "return rectangle's area".
+    Here the arrow points to the abstract <code>Shape</code> (so the swap to <code>Circle</code> type-checks) and is an aggregation (the window owns its shape through a <code>std::unique_ptr</code>).
+    <code>frame()</code> is our addition, to show the "passes itself" half of delegation, which the book describes but does not draw.</div>
+  <div id="delegation-lanes"></div>
+  <div class="code-tabs" data-example="00-04/window-delegation">
+<pre data-lang="cpp">// Delegation (the book's Window / Rectangle): a Window HAS a shape and forwards to it,
+// passing itself so the delegate can refer back to the window.
+#include &lt;format&gt;
+#include &lt;iostream&gt;
+#include &lt;memory&gt;
+#include &lt;numbers&gt;
+#include &lt;string&gt;
+#include &lt;utility&gt;
+
+class Window;
+
+class Shape {
+public:
+    virtual ~Shape() = default;
+    virtual double area() const = 0;
+    virtual std::string frame(const Window&amp; owner) const = 0;   // gets the receiver: true delegation
+};
+
+class Window {
+public:
+    Window(std::string title, std::unique_ptr&lt;Shape&gt; shape) : title_(std::move(title)), shape_(std::move(shape)) {}
+
+    const std::string&amp; title() const { return title_; }
+    double area() const { return shape_-&gt;area(); }                  // forwarding
+    std::string frame() const { return shape_-&gt;frame(*this); }      // delegation: "this" goes along
+
+    // Change behavior at run time: swap the delegate.
+    void reshape(std::unique_ptr&lt;Shape&gt; shape) { shape_ = std::move(shape); }
+
+private:
+    std::string title_;
+    std::unique_ptr&lt;Shape&gt; shape_;   // the delegate
+};
+
+class Rectangle : public Shape {
+public:
+    Rectangle(int width, int height) : width_(width), height_(height) {}
+    double area() const override { return width_ * height_; }
+    std::string frame(const Window&amp; owner) const override {
+        return std::format("rectangle {}x{} framing \"{}\"", width_, height_, owner.title());
+    }
+
+private:
+    int width_, height_;
+};
+
+class Circle : public Shape {
+public:
+    explicit Circle(int radius) : radius_(radius) {}
+    double area() const override { return std::numbers::pi * radius_ * radius_; }
+    std::string frame(const Window&amp; owner) const override {
+        return std::format("circle r={} framing \"{}\"", radius_, owner.title());
+    }
+
+private:
+    int radius_;
+};
+
+void show(const Window&amp; window) {
+    std::cout &lt;&lt; std::format("window \"{}\" area {:.1f} -&gt; {}\n", window.title(), window.area(), window.frame());
+}
+
+int main() {
+    Window window("Editor", std::make_unique&lt;Rectangle&gt;(4, 3));
+    show(window);
+    window.reshape(std::make_unique&lt;Circle&gt;(2));   // the window becomes circular while running
+    show(window);
+}</pre>
+<pre data-lang="java">// Delegation (the book's Window / Rectangle): a Window HAS a shape and forwards to it,
+// passing itself so the delegate can refer back to the window.
+import java.util.Locale;
+
+interface Shape {
+    double area();
+
+    String frame(Window owner);   // gets the receiver: true delegation
+}
+
+final class Window {
+    private final String title;
+    private Shape shape;          // the delegate
+
+    Window(String title, Shape shape) {
+        this.title = title;
+        this.shape = shape;
+    }
+
+    String title() { return title; }
+
+    double area() { return shape.area(); }              // forwarding
+
+    String frame() { return shape.frame(this); }        // delegation: "this" goes along
+
+    // Change behavior at run time: swap the delegate.
+    void reshape(Shape newShape) { shape = newShape; }
+}
+
+record Rectangle(int width, int height) implements Shape {
+    @Override public double area() { return width * height; }
+
+    @Override public String frame(Window owner) {
+        return "rectangle " + width + "x" + height + " framing \"" + owner.title() + "\"";
+    }
+}
+
+record Circle(int radius) implements Shape {
+    @Override public double area() { return Math.PI * radius * radius; }
+
+    @Override public String frame(Window owner) { return "circle r=" + radius + " framing \"" + owner.title() + "\""; }
+}
+
+public final class Main {
+    private Main() {}
+
+    static void show(Window window) {
+        System.out.println(String.format(Locale.ROOT, "window \"%s\" area %.1f -&gt; %s", window.title(), window.area(), window.frame()));
+    }
+
+    public static void main(String[] args) {
+        Window window = new Window("Editor", new Rectangle(4, 3));
+        show(window);
+        window.reshape(new Circle(2));   // the window becomes circular while running
+        show(window);
+    }
+}</pre>
+<pre data-lang="js">// Delegation (the book's Window / Rectangle): a Window HAS a shape and forwards to it,
+// passing itself so the delegate can refer back to the window.
+
+class Window {
+  #title;
+  #shape;   // the delegate
+  constructor(title, shape) { this.#title = title; this.#shape = shape; }
+  title() { return this.#title; }
+  area() { return this.#shape.area(); }              // forwarding
+  frame() { return this.#shape.frame(this); }        // delegation: "this" goes along
+  reshape(shape) { this.#shape = shape; }            // change behavior at run time: swap the delegate
+}
+
+class Rectangle {
+  constructor(width, height) { this.width = width; this.height = height; }
+  area() { return this.width * this.height; }
+  frame(owner) { return `rectangle ${this.width}x${this.height} framing "${owner.title()}"`; }
+}
+
+class Circle {
+  constructor(radius) { this.radius = radius; }
+  area() { return Math.PI * this.radius * this.radius; }
+  frame(owner) { return `circle r=${this.radius} framing "${owner.title()}"`; }
+}
+
+const show = (window) =&gt; console.log(`window "${window.title()}" area ${window.area().toFixed(1)} -&gt; ${window.frame()}`);
+
+const window = new Window("Editor", new Rectangle(4, 3));
+show(window);
+window.reshape(new Circle(2));   // the window becomes circular while running
+show(window);</pre>
+  </div>
+  <pre class="out" data-example="00-04/window-delegation">window "Editor" area 12.0 -&gt; rectangle 4x3 framing "Editor"
+window "Editor" area 12.6 -&gt; circle r=2 framing "Editor"</pre>
+  <div class="grid">
+    <div class="card comp c-concrete"><h4>✅ The main advantage</h4><p>Behavior is <b>composed at run time</b> and can be <b>changed</b> at run time: the window becomes circular by swapping in a <code>Circle</code>, provided <code>Rectangle</code> and <code>Circle</code> have the same type.
+      A <code>Window</code> that inherits from <code>Rectangle</code> is a rectangle forever.</p></div>
+    <div class="card comp c-fail"><h4>🚫 The cost</h4><p>Code that is highly parameterized and decided at run time is <b>harder to understand</b> than fixed, static code: to know what <code>window.area()</code> does you must know which shape it holds right now.
+      There is also a run-time cost (an extra call and indirection), but the book says the human cost matters more in the long run.</p></div>
+    <div class="card comp c-message"><h4>When to use it</h4><p>Only when it <b>removes more complexity than it adds</b>. It works best in highly stylized ways, which is what patterns are: State, Strategy and Visitor depend on it (lesson 01-04 lists who uses it and how).</p></div>
+  </div>
+  <div class="callout" id="delegation-origin"><strong>Where delegation comes from, and where you already use it.</strong>
+    The book credits the idea to <b>Lieberman (1986)</b> and <b>Johnson and Zweig (1991)</b> [Lie86, JZ91] (p. 32). Lieberman's paper is about <b>prototype</b> languages: an object that cannot answer a request
+    hands it to its prototype, and <code>this</code> still means the <b>original</b> object. Johnson and Zweig's "Delegation in C++" shows the same idea in a class-based language, where you get it only by passing the receiver yourself.
+    <ul class="small">
+      <li><b>JavaScript is a prototype language: it delegates for you.</b> In lesson 00-01, <code>circle.report()</code> is not found on <code>circle</code>, so the lookup goes to <code>Shape.prototype.report</code>,
+        and inside it <code>this</code> is still <code>circle</code> (that is why <code>this.area()</code> found the circle's version). That is Lieberman's delegation, built into the language.</li>
+      <li><b>C++ and Java: you pass yourself by hand.</b> <code>shape_-&gt;frame(*this)</code> / <code>shape.frame(this)</code> above is the same move, written out, because a member object has no link back to its owner.</li>
+    </ul></div>
+
+  <h2 id="generics"><span class="step">① See it</span>The third way: parameterized types</h2>
+  <p>A not strictly object-oriented technique: <b>parameterized types</b>, also called <b>generics</b> (Ada, Eiffel) and <b>templates</b> (C++). You define a type without specifying all the types it uses;
+    the missing ones are supplied as parameters where the type is used. A <code>List</code> parameterized by its element type gives <code>List&lt;int&gt;</code> and <code>List&lt;std::string&gt;</code> from one definition (p. 34).</p>
+  <div class="grid">
+    <div class="card"><h4>parameterized type</h4><p>A type with some of its component types left open; the code that uses it fills them in as parameters. C++ calls them templates.</p></div>
+  </div>
+  <p>The book's example: to make a sort routine work with any comparison, you can put the comparison in (1) an operation subclasses implement (Template Method, <a href="../05-behavioral/05-10-template-method.html">05-10</a>), (2) an object passed to the sort (Strategy, <a href="../05-behavioral/05-09-strategy.html">05-09</a>),
+    or (3) a template argument. The same three, running. Only C++ can do way 3 literally; the other tabs show their language's nearest move, and the output line says what all three have in common: the comparison is
+    <b>fixed before the sort runs</b>.</p>
+  <div class="code-tabs" data-example="00-04/three-ways">
+<pre data-lang="cpp">// Three ways to parameterize a sort by its comparison (the book, pp. 34-35):
+//   1 an operation subclasses implement (inheritance: Template Method)
+//   2 an object passed to the sort (composition: Strategy)
+//   3 a template argument that names the comparison (parameterized type: the book's way 3, literally)
+#include &lt;algorithm&gt;
+#include &lt;functional&gt;
+#include &lt;iostream&gt;
+#include &lt;string&gt;
+#include &lt;vector&gt;
+
+using Words = std::vector&lt;std::string&gt;;
+
+std::string joined(const Words&amp; words) {
+    std::string line;
+    for (const auto&amp; word : words) line += " " + word;
+    return line;
+}
+
+// 1. Inheritance: the sort is fixed in the base class; subclasses supply before().
+class Sorter {
+public:
+    virtual ~Sorter() = default;
+    Words sort(Words words) const {
+        std::stable_sort(words.begin(), words.end(), [this](const auto&amp; a, const auto&amp; b) { return before(a, b); });
+        return words;
+    }
+
+protected:
+    virtual bool before(const std::string&amp; a, const std::string&amp; b) const = 0;
+};
+
+class ByLengthSorter : public Sorter {
+protected:
+    bool before(const std::string&amp; a, const std::string&amp; b) const override { return a.size() &lt; b.size(); }
+};
+
+// 2. Composition: the comparison is an object handed to the sort; swap it at run time.
+class Comparison {
+public:
+    virtual ~Comparison() = default;
+    virtual bool before(const std::string&amp; a, const std::string&amp; b) const = 0;
+};
+
+class ReverseAlphabetical : public Comparison {
+public:
+    bool before(const std::string&amp; a, const std::string&amp; b) const override { return a &gt; b; }
+};
+
+Words sortWith(Words words, const Comparison&amp; comparison) {
+    std::stable_sort(words.begin(), words.end(), [&amp;](const auto&amp; a, const auto&amp; b) { return comparison.before(a, b); });
+    return words;
+}
+
+// 3. Parameterized type: the comparison is a TYPE, fixed when the code is compiled.
+template &lt;typename Less&gt;
+Words sortBy(Words words) {
+    std::stable_sort(words.begin(), words.end(), Less{});
+    return words;
+}
+
+int main() {
+    const Words fruit{"kiwi", "fig", "banana", "apple"};
+    std::cout &lt;&lt; "1 inheritance (Template Method):" &lt;&lt; joined(ByLengthSorter{}.sort(fruit)) &lt;&lt; '\n';
+    std::cout &lt;&lt; "2 composition (Strategy):       " &lt;&lt; joined(sortWith(fruit, ReverseAlphabetical{})) &lt;&lt; '\n';
+    std::cout &lt;&lt; "3 fixed before the sort runs:   " &lt;&lt; joined(sortBy&lt;std::less&lt;&gt;&gt;(fruit)) &lt;&lt; '\n';
+}</pre>
+<pre data-lang="java">// Three ways to parameterize a sort by its comparison (the book, pp. 34-35):
+//   1 an operation subclasses implement (inheritance: Template Method)
+//   2 an object passed to the sort (composition: Strategy)
+//   3 Java cannot pass a comparison as a type argument. The nearest: a type parameter for the ELEMENT type,
+//     whose own compareTo is the comparison, fixed at compile time
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
+
+// 1. Inheritance: the sort is fixed in the base class; subclasses supply before().
+abstract class Sorter {
+    final List&lt;String&gt; sort(List&lt;String&gt; words) {
+        List&lt;String&gt; sorted = new ArrayList&lt;&gt;(words);
+        sorted.sort((a, b) -&gt; before(a, b) ? -1 : before(b, a) ? 1 : 0);
+        return sorted;
+    }
+
+    protected abstract boolean before(String a, String b);
+}
+
+final class ByLengthSorter extends Sorter {
+    @Override protected boolean before(String a, String b) { return a.length() &lt; b.length(); }
+}
+
+public final class Main {
+    private Main() {}
+
+    // 2. Composition: the comparison is an object handed to the sort; swap it at run time.
+    static List&lt;String&gt; sortWith(List&lt;String&gt; words, Comparator&lt;String&gt; comparison) {
+        List&lt;String&gt; sorted = new ArrayList&lt;&gt;(words);
+        sorted.sort(comparison);
+        return sorted;
+    }
+
+    // 3. Parameterized type: T (the element type) is supplied where the method is used; T's compareTo is the comparison.
+    //    Not the book's way 3 exactly: a type argument cannot be a comparison in Java. (Erased at run time.)
+    static &lt;T extends Comparable&lt;? super T&gt;&gt; List&lt;T&gt; sortBy(List&lt;T&gt; items) {
+        List&lt;T&gt; sorted = new ArrayList&lt;&gt;(items);
+        sorted.sort(null);   // null = the elements' natural order (their compareTo)
+        return sorted;
+    }
+
+    static String joined(List&lt;String&gt; words) {
+        StringBuilder line = new StringBuilder();
+        for (String word : words) line.append(' ').append(word);
+        return line.toString();
+    }
+
+    public static void main(String[] args) {
+        List&lt;String&gt; fruit = List.of("kiwi", "fig", "banana", "apple");
+        System.out.println("1 inheritance (Template Method):" + joined(new ByLengthSorter().sort(fruit)));
+        System.out.println("2 composition (Strategy):       " + joined(sortWith(fruit, Comparator.reverseOrder())));
+        System.out.println("3 fixed before the sort runs:   " + joined(sortBy(fruit)));
+    }
+}</pre>
+<pre data-lang="js">// Three ways to parameterize a sort by its comparison (the book, pp. 34-35):
+//   1 an operation subclasses implement (inheritance: Template Method)
+//   2 an object passed to the sort (composition: Strategy)
+//   3 a type parameter: JavaScript has none. The nearest: a function that builds a sorter once, with the comparison fixed
+const joined = (words) =&gt; words.map((word) =&gt; ` ${word}`).join("");
+
+// 1. Inheritance: the sort is fixed in the base class; subclasses supply before().
+class Sorter {
+  sort(words) {
+    return [...words].sort((a, b) =&gt; (this.before(a, b) ? -1 : this.before(b, a) ? 1 : 0));
+  }
+  before() { throw new Error("abstract operation: override before()"); }
+}
+
+class ByLengthSorter extends Sorter {
+  before(a, b) { return a.length &lt; b.length; }
+}
+
+// 2. Composition: the comparison is an object (here a function) handed to the sort.
+const sortWith = (words, comparison) =&gt; [...words].sort(comparison);
+const reverseAlphabetical = (a, b) =&gt; (a &gt; b ? -1 : a &lt; b ? 1 : 0);
+
+// 3. No parameterized types in JS. The nearest thing: fix the comparison once, before any sort runs,
+//    by building a sorter for it. (Not a type parameter: it is a closure, made at run time.)
+const sorterFor = (compare) =&gt; (items) =&gt; items.toSorted(compare);
+const alphabetical = (a, b) =&gt; (a &lt; b ? -1 : a &gt; b ? 1 : 0);
+const sortAlphabetically = sorterFor(alphabetical);
+
+const fruit = ["kiwi", "fig", "banana", "apple"];
+console.log(`1 inheritance (Template Method):${joined(new ByLengthSorter().sort(fruit))}`);
+console.log(`2 composition (Strategy):       ${joined(sortWith(fruit, reverseAlphabetical))}`);
+console.log(`3 fixed before the sort runs:   ${joined(sortAlphabetically(fruit))}`);</pre>
+  </div>
+  <pre class="out" data-example="00-04/three-ways">1 inheritance (Template Method): fig kiwi apple banana
+2 composition (Strategy):        kiwi fig banana apple
+3 fixed before the sort runs:    apple banana fig kiwi</pre>
+  <ul class="small">
+    <li><b>C++:</b> <code>sortBy&lt;std::less&lt;&gt;&gt;</code>: the comparison <b>is</b> the template argument, a type, fixed at compile time. This is the book's way 3.</li>
+    <li><b>Java:</b> a comparison cannot be a type argument (type parameters are erased, and you cannot write <code>new C()</code> for one). The nearest: <code>sortBy</code> is generic in the <b>element</b> type <code>T</code>, and <code>T</code>'s own <code>compareTo</code> is the comparison. Still fixed at compile time, but chosen by the element type, not named by you.</li>
+    <li><b>JavaScript:</b> no parameterized types at all. The nearest: <code>sorterFor(alphabetical)</code> builds a sorter once, with the comparison fixed inside it. That is a closure made at run time, so it is really a small form of way 2.</li>
+  </ul>
+  <div class="table-scroll">
+    <table class="fields plain stack">
+      <tr><th>Way</th><th>Changes at run time?</th><th>What it gives</th><th>Price</th></tr>
+      <tr><td>1 inheritance</td><td>no</td><td>default implementations that subclasses override</td><td>one subclass per variation</td></tr>
+      <tr><td>2 composition</td><td><b>yes</b>: pass another comparison</td><td>behavior chosen while running</td><td>indirection; can be less efficient</td></tr>
+      <tr><td>3 parameterized type</td><td>no</td><td>change the <b>types</b> a class or function uses</td><td>fixed at compile time; one copy of the code per type in C++</td></tr>
+    </table>
+  </div>
+  <div class="book-vs"><b>The book; today</b> Drift item D-L7. The book: generics exist in Ada and Eiffel, templates in C++; "none of the patterns concerns parameterized types", and Smalltalk needs none.
+    Today: <b>Java</b> has generics since Java 5 (2004), implemented by <b>type erasure</b>: the compiler checks the types and then removes them, so no new class is created per parameterization, and <code>T</code> cannot be a function as in the C++ tab.
+    <b>C++20</b> adds <b>concepts</b>, named requirements on template parameters (lesson 00-03's <code>Drawable</code>). <b>JavaScript</b> has none; TypeScript adds generics that exist only at compile time.
+    Modern C++ uses templates for whole patterns (policy-based design, CRTP, type erasure: Module 07).</div>
+
+  <h2 id="structures"><span class="step">① See it</span>Run time vs compile time: two different structures</h2>
+  <p>A program's <b>code structure</b> is frozen at compile time: classes in fixed inheritance relationships. Its <b>run-time structure</b> is a fast-changing network of communicating objects.
+    The two are largely independent. The book's image: understanding one from the other is like understanding a living ecosystem from the static taxonomy of plants and animals (p. 35).</p>
+  <div id="structures-picture"></div>
+  <div id="structures-objects"></div>
+
+  <h3 id="aggregation">Aggregation vs acquaintance</h3>
+  <p>The clearest case of the two structures differing: two relationships that look the same in code.</p>
+  <div class="pair">
+    <div class="card comp c-state"><h4>Aggregation: owns</h4><p>One object <b>owns</b> or is <b>responsible for</b> another. We say an object <b>has</b> or is <b>part of</b> another. The owner and its parts have the <b>same lifetime</b>.
+      Aggregations tend to be <b>few</b> and <b>permanent</b>.</p></div>
+    <div class="card comp c-message"><h4>Acquaintance: knows</h4><p>An object merely <b>knows of</b> another. Also called <b>association</b> or the <b>"using"</b> relationship. Such objects can call each other's operations, yet neither is responsible for the other: a weaker relationship, <b>looser coupling</b>.
+      Acquaintances are made and remade often, sometimes only for one operation.</p></div>
+  </div>
+  <dl class="terms">
+    <dt>aggregate object</dt><dd>An object composed of subobjects, its <b>parts</b>, which it is responsible for.</dd>
+    <dt>aggregation relationship</dt><dd>The relationship of an aggregate to its parts. A class defines it for its instances.</dd>
+    <dt>acquaintance relationship</dt><dd>What a class has with another class when it holds a reference to it.</dd>
+  </dl>
+  <p class="muted small">Book slip (S2): p. 35 says the aggregate object and "its owner" have "identical lifetimes". The aggregate <b>is</b> the owner; what is meant is that the aggregate (owner) and its parts share a lifetime.</p>
+  <p>In the book's diagrams: a <b>plain arrowhead</b> = acquaintance; an arrowhead with a <b>diamond at its base</b> = aggregation. This course draws it in UML: the book's aggregation ("owns, same lifetime") is UML <b>composition</b>, a <b>filled</b> diamond (lesson 00-02 has the full key).</p>
+  <div id="aggregation-diagram"></div>
+  <ol class="cd-roles" data-for="aggregation">
+    <li><b>Owns (aggregation).</b> The inventory is part of the player: copied with the player, destroyed with the player.</li>
+    <li><b>Knows (acquaintance).</b> The team is shared: many players point at one <code>Team</code>, and it outlives any of them.</li>
+    <li><b>Known for one call only.</b> The <code>Enemy</code> is a parameter of <code>attack()</code>: no field, no lasting link.</li>
+  </ol>
+  <div id="aggregation-objects"></div>
+  <p>The book's warning: they are easy to confuse because they are <b>implemented the same way</b>. In Smalltalk every variable is a reference. In C++ an aggregate can be a member that is a real instance,
+    but it is more common to use pointers or references, and acquaintances are pointers and references too. So the distinction is decided <b>by intent</b>, and it is hard to see in the code. That is where modern C++ helps.</p>
+  <div class="code-tabs" data-example="00-04/aggregation-acquaintance">
+<pre data-lang="cpp">// Aggregation vs acquaintance. Both are "a reference to another object" in a diagram;
+// the intent decides which. In C++ the TYPE can say it:
+//   aggregation  (owns, same lifetime): a value member, or std::unique_ptr
+//   acquaintance (knows, may outlive):  a raw pointer or reference that does not own
+#include &lt;iostream&gt;
+#include &lt;string&gt;
+#include &lt;utility&gt;
+#include &lt;vector&gt;
+
+struct Team {
+    std::string name;
+};
+
+struct Enemy {
+    std::string name;
+    int hp;
+};
+
+class Player {
+public:
+    Player(std::string name, Team&amp; team) : name_(std::move(name)), team_(&amp;team) {}
+
+    void pick(std::string item) { inventory_.push_back(std::move(item)); }
+    void drop(const std::string&amp; item) { std::erase(inventory_, item); }
+    void rename(std::string name) { name_ = std::move(name); }
+
+    // An acquaintance that lasts one call: the target is known only while attack() runs.
+    void attack(Enemy&amp; target) const { target.hp -= 3; }
+
+    std::string describe() const {
+        std::string line = name_ + ":";
+        for (const auto&amp; item : inventory_) line += " " + item;
+        return line + " · team " + team_-&gt;name;
+    }
+
+private:
+    std::string name_;
+    std::vector&lt;std::string&gt; inventory_;   // aggregation: the player's own parts
+    Team* team_;                           // acquaintance: shared with other players, not owned
+};
+
+int main() {
+    Team red{"Red"};
+    Player alice("alice", red);
+    alice.pick("sword");
+    alice.pick("shield");
+
+    Player clone = alice;                  // a copy: C++ copies the parts, and copies the POINTER to the team
+    clone.rename("clone");
+    std::cout &lt;&lt; alice.describe() &lt;&lt; '\n' &lt;&lt; clone.describe() &lt;&lt; '\n';
+
+    clone.drop("shield");
+    std::cout &lt;&lt; "clone drops shield -&gt; " &lt;&lt; alice.describe() &lt;&lt; "   (parts were copied)\n";
+
+    red.name = "Blue";
+    std::cout &lt;&lt; "team renamed -&gt; " &lt;&lt; alice.describe() &lt;&lt; " / " &lt;&lt; clone.describe() &lt;&lt; "   (team is shared)\n";
+
+    Enemy goblin{"goblin", 10};
+    alice.attack(goblin);
+    std::cout &lt;&lt; "alice attacks " &lt;&lt; goblin.name &lt;&lt; " -&gt; hp " &lt;&lt; goblin.hp &lt;&lt; "   (known for one call)\n";
+}</pre>
+<pre data-lang="java">// Aggregation vs acquaintance. Both are "a reference to another object" in Java;
+// only the intent (and your code) decides which. A copy must copy the parts BY HAND.
+import java.util.ArrayList;
+import java.util.List;
+
+final class Team {
+    String name;
+
+    Team(String name) { this.name = name; }
+}
+
+final class Enemy {
+    final String name;
+    int hp;
+
+    Enemy(String name, int hp) {
+        this.name = name;
+        this.hp = hp;
+    }
+}
+
+final class Player {
+    private String name;
+    private final List&lt;String&gt; inventory;   // aggregation: the player's own parts
+    private final Team team;                // acquaintance: shared with other players, not owned
+
+    Player(String name, Team team) {
+        this(name, team, new ArrayList&lt;&gt;());
+    }
+
+    private Player(String name, Team team, List&lt;String&gt; inventory) {
+        this.name = name;
+        this.team = team;
+        this.inventory = inventory;
+    }
+
+    // A copy: the parts are copied, the team reference is shared. Java will not do this for you.
+    Player copy() { return new Player(name, team, new ArrayList&lt;&gt;(inventory)); }
+
+    void pick(String item) { inventory.add(item); }
+
+    void drop(String item) { inventory.remove(item); }
+
+    void rename(String newName) { name = newName; }
+
+    // An acquaintance that lasts one call: the target is known only while attack() runs.
+    void attack(Enemy target) { target.hp -= 3; }
+
+    String describe() {
+        StringBuilder line = new StringBuilder(name + ":");
+        for (String item : inventory) line.append(' ').append(item);
+        return line + " · team " + team.name;
+    }
+}
+
+public final class Main {
+    private Main() {}
+
+    public static void main(String[] args) {
+        Team red = new Team("Red");
+        Player alice = new Player("alice", red);
+        alice.pick("sword");
+        alice.pick("shield");
+
+        Player clone = alice.copy();
+        clone.rename("clone");
+        System.out.println(alice.describe() + "\n" + clone.describe());
+
+        clone.drop("shield");
+        System.out.println("clone drops shield -&gt; " + alice.describe() + "   (parts were copied)");
+
+        red.name = "Blue";
+        System.out.println("team renamed -&gt; " + alice.describe() + " / " + clone.describe() + "   (team is shared)");
+
+        Enemy goblin = new Enemy("goblin", 10);
+        alice.attack(goblin);
+        System.out.println("alice attacks " + goblin.name + " -&gt; hp " + goblin.hp + "   (known for one call)");
+    }
+}</pre>
+<pre data-lang="js">// Aggregation vs acquaintance. Both are "a reference to another object" in JavaScript;
+// only the intent (and your code) decides which. A copy must copy the parts BY HAND.
+class Player {
+  #name;
+  #inventory;   // aggregation: the player's own parts
+  #team;        // acquaintance: shared with other players, not owned
+
+  constructor(name, team, inventory = []) {
+    this.#name = name;
+    this.#team = team;
+    this.#inventory = inventory;
+  }
+
+  // A copy: the parts are copied, the team reference is shared. structuredClone would copy the team too.
+  copy() { return new Player(this.#name, this.#team, [...this.#inventory]); }
+
+  pick(item) { this.#inventory.push(item); }
+  drop(item) { this.#inventory = this.#inventory.filter((owned) =&gt; owned !== item); }
+  rename(name) { this.#name = name; }
+
+  // An acquaintance that lasts one call: the target is known only while attack() runs.
+  attack(target) { target.hp -= 3; }
+
+  describe() {
+    return `${this.#name}:${this.#inventory.map((item) =&gt; ` ${item}`).join("")} · team ${this.#team.name}`;
+  }
+}
+
+const red = { name: "Red" };
+const alice = new Player("alice", red);
+alice.pick("sword");
+alice.pick("shield");
+
+const clone = alice.copy();
+clone.rename("clone");
+console.log(`${alice.describe()}\n${clone.describe()}`);
+
+clone.drop("shield");
+console.log(`clone drops shield -&gt; ${alice.describe()}   (parts were copied)`);
+
+red.name = "Blue";
+console.log(`team renamed -&gt; ${alice.describe()} / ${clone.describe()}   (team is shared)`);
+
+const goblin = { name: "goblin", hp: 10 };
+alice.attack(goblin);
+console.log(`alice attacks ${goblin.name} -&gt; hp ${goblin.hp}   (known for one call)`);</pre>
+  </div>
+  <pre class="out" data-example="00-04/aggregation-acquaintance">alice: sword shield · team Red
+clone: sword shield · team Red
+clone drops shield -&gt; alice: sword shield · team Red   (parts were copied)
+team renamed -&gt; alice: sword shield · team Blue / clone: sword · team Blue   (team is shared)
+alice attacks goblin -&gt; hp 7   (known for one call)</pre>
+  <div class="table-scroll">
+    <table class="fields plain stack">
+      <tr><th>Relationship</th><th>C++20: the type says it</th><th>Java / JavaScript</th></tr>
+      <tr><td>Aggregation, part by value</td><td>a member object: <code>std::vector&lt;std::string&gt; inventory_;</code>. Copied with the owner, destroyed with it</td><td>a reference; copy it by hand in <code>copy()</code>; the collector frees it when nothing refers to it</td></tr>
+      <tr><td>Aggregation, polymorphic part</td><td><code>std::unique_ptr&lt;Shape&gt;</code>: one owner, moves but never copies</td><td>a reference (intent only)</td></tr>
+      <tr><td>Acquaintance, long-lived</td><td>raw pointer <code>Team*</code> or reference: non-owning; the other object must outlive it</td><td>a reference (the same syntax as a part)</td></tr>
+      <tr><td>Acquaintance that may die first</td><td><code>std::weak_ptr&lt;T&gt;</code> to an object held by <code>std::shared_ptr</code>: check before use</td><td><code>WeakReference</code> (Java), <code>WeakRef</code> (JS): rarely needed</td></tr>
+      <tr><td>Acquaintance for one call</td><td>a reference parameter: <code>attack(Enemy&amp; target)</code></td><td>a parameter</td></tr>
+    </table>
+  </div>
+  <div class="book-vs"><b>The book; today</b> Drift item D-C1. The book's C++ holds both kinds as raw pointers and states ownership in comments ("the composite deletes its children").
+    Since C++11 the type carries the intent: a value member or <code>std::unique_ptr</code> owns, a raw pointer or reference only knows. That is the course rule for all C++ in these lessons. Java and JavaScript still look like the book's Smalltalk: every variable is a reference.</div>
+  <p>The book's conclusion: code will not reveal everything about how a system works at run time; it is the designer, far more than the language, who must give the run-time structure its shape.
+    Many patterns, especially the object-scope ones, capture that structure explicitly: Composite and Decorator build complex run-time structures; Observer and Chain of Responsibility create communication you cannot see in the class hierarchy (lesson 01-04).</p>
+
+  <div class="hook" id="hook">
+    <b>Inherit = be one, forever. Compose = have one, for now. Delegate = have one, and lend it yourself.</b>
+    <span>Owns (filled diamond, <code>unique_ptr</code>) or knows (plain arrow, raw pointer): decide, then let the type say it.</span>
+  </div>
+
+  <!-- ═══════════════════════════════ ② WHY -->
+  <h2 id="why"><span class="step">② Why</span>Why it matters, where you meet it, what it is not for</h2>
+  <div class="grid">
+    <div class="card"><h4>Why composition wins so often</h4><p>It keeps the reused class a black box, so its author can change it, and it allows run-time change. Most of the book's patterns are ways of composing objects (Strategy, State, Decorator, Composite, Proxy, Bridge…).</p></div>
+    <div class="card"><h4>Where you meet it</h4><p>Java: dependency injection is composition (a service <b>has</b> a repository); <code>Collections.unmodifiableList</code> wraps and forwards. JS: Express middleware and React hooks compose instead of subclassing.
+      Unreal: actors are composed from <code>UActorComponent</code>s; a <code>DECLARE_DELEGATE</code> is a stored call to another object.</p></div>
+    <div class="card"><h4>Why ownership matters to you</h4><p>In C++ it decides who calls the destructor; get it wrong and you leak, double-free or dangle. In Java/JS it decides who may change the part and what a copy means (the <code>copy()</code> above).</p></div>
+  </div>
+  <h3 id="not-for">🚫 Not for</h3>
+  <ul>
+    <li><b>Composition for a true "is a".</b> If every <code>LineShape</code> is a <code>Shape</code> and nothing changes at run time, inheriting from an abstract <code>Shape</code> is simpler and clearer.</li>
+    <li><b>Delegation everywhere.</b> Five layers of objects forwarding to each other make "what does this call do?" a debugging session. The book: use it when it simplifies more than it complicates.</li>
+    <li><b>Templates for run-time variation.</b> A template parameter is fixed at compile time; if the user picks the comparison from a menu, you need an object (way 2).</li>
+    <li><b>Owning what you only use.</b> Copying a shared object into each owner (a <code>Theme</code> per window) turns one source of truth into many.</li>
+  </ul>
+
+  <!-- ═══════════════════════════════ ③ CHECK IT -->
+  <h2 id="check"><span class="step">③ Check it</span>Eleven questions</h2>
+  <p>Nine to choose, two to think through. No score. Every option explains itself after you choose.</p>
+  <div id="composition-quiz"></div>
+
+  <!-- ═══════════════════════════════ ④ DO IT -->
+  <h2 id="across-languages"><span class="step">④ Do it</span>🔀 Across languages</h2>
+  <div class="table-scroll">
+    <table class="fields plain stack" style="min-width: 760px">
+      <tr><th>Idea</th><th>C++20</th><th>Java 21+</th><th>JavaScript</th></tr>
+      <tr><td>Hold a part</td><td>value member, or <code>std::unique_ptr&lt;Part&gt;</code></td><td><code>private final Part part;</code></td><td><code>#part</code></td></tr>
+      <tr><td>Know another object</td><td><code>T*</code> / <code>T&amp;</code> (non-owning), <code>std::weak_ptr</code></td><td>a reference</td><td>a reference</td></tr>
+      <tr><td>Forward a request</td><td>write the method: <code>int area() const { return shape_-&gt;area(); }</code></td><td>write the method (IDEs generate "delegate methods")</td><td>write the method, or a <code>Proxy</code> object for all of them</td></tr>
+      <tr><td>Pass the receiver along</td><td><code>shape_-&gt;frame(*this)</code></td><td><code>shape.frame(this)</code></td><td><code>this.#shape.frame(this)</code>; JS can also borrow a method: <code>Shape.prototype.frame.call(window)</code></td></tr>
+      <tr><td>Swap the part at run time</td><td><code>std::swap</code> or move-assign the <code>unique_ptr</code></td><td>assign the field (not <code>final</code>)</td><td>assign the field</td></tr>
+      <tr><td>Copy an owner</td><td>copy constructor copies value parts automatically; a <code>unique_ptr</code> member makes the class move-only</td><td>by hand (<code>copy()</code> or a copy constructor)</td><td>by hand; <code>structuredClone</code> copies everything, acquaintances included, and drops class identity</td></tr>
+      <tr><td>Parameterized type</td><td>templates (+ concepts); one instantiation per type</td><td>generics, erased at run time</td><td>none (TypeScript: compile-time only)</td></tr>
+      <tr><td>The book's way 3: the comparison as a type argument</td><td><code>sortBy&lt;std::less&lt;&gt;&gt;(words)</code></td><td>not expressible: a type argument is erased and cannot be instantiated (<code>new C()</code> is an error), so it cannot carry the comparison; nearest is <code>&lt;T extends Comparable&lt;? super T&gt;&gt;</code> (the element's <code>compareTo</code>)</td><td>not expressible; nearest is a sorter built once: <code>sorterFor(compare)</code></td></tr>
+    </table>
+  </div>
+
+  <h2 id="refactor"><span class="step">④ Do it</span>Refactor: "is a" → "has a"</h2>
+  <div id="window-refactor"></div>
+
+  <!-- ═══════════════════════════════ one picture -->
+  <h2 id="one-picture">One picture</h2>
+  <p>The whole lesson on one page. Screenshot it or print it.</p>
+  <div id="one-picture-figure"></div>
+
+  <div class="recap">
+    <h2>Recap</h2>
+    <ul>
+      <li><b>Class inheritance = white-box reuse</b>: static, simple, easy to tweak, but exposes the parent's internals ("breaks encapsulation"); the fragile base class. Inherit from abstract classes to limit it.</li>
+      <li><b>Object composition = black-box reuse</b>: assembled at run time from references, only through interfaces; small focused classes, but more objects and behavior spread over their connections.</li>
+      <li><b>Delegation</b>: the receiver forwards a request to its delegate and passes itself along, so composition can do what inheritance does. Main win: change behavior at run time. Cost: harder to follow. Use it in stylized ways (patterns).</li>
+      <li><b>Parameterized types</b> (templates, generics) are a third way: change the types a class uses, at compile time. Java generics are erased; C++20 adds concepts; JS has none.</li>
+      <li>The <b>run-time structure</b> (objects) and the <b>compile-time structure</b> (classes) are largely independent.</li>
+      <li><b>Aggregation</b> = owns, same lifetime, few and permanent. <b>Acquaintance</b> = knows, looser, made and remade. Same implementation in most languages; in C++20 a value / <code>unique_ptr</code> owns, a raw pointer / reference knows.</li>
+    </ul>
+  </div>
+
+  <div class="callout">
+    <strong>🧪 Lab: <code>labs/00-04_composition/</code></strong>
+    You rebuild the counting bag by composition (and see the inherited version count 7 for 4), then a <code>Window</code> that owns a swappable <code>Shape</code>, delegates <code>frame()</code> passing itself, and knows a shared <code>Theme</code>.
+    Break it → fix it: go back to inheritance, and turn the acquaintance into a copy. Java and JavaScript versions show the same design with ownership left to intent.
+    Check it with <code>node tools/check-code.mjs labs --only 00-04</code>.
+    <p class="muted small lab-private">The labs and the runnable example projects are part of the private course repo and aren't included on this site. Every example's code is on the page.</p>
+  </div>
+
+  <div class="callout book">
+    <strong>The book: pages 31–36 and Appendix A</strong>
+    Covered: white-box and black-box reuse; the advantages and disadvantages of class inheritance and of object composition; delegation, the Window/Rectangle example, its main advantage and its costs;
+    parameterized types and the three ways to parameterize a sort; run-time vs compile-time structure; aggregation and acquaintance, their notation and how they are implemented;
+    the glossary terms acquaintance relationship, aggregate object, aggregation relationship, black-box reuse, delegation, object composition, object reference, parameterized type, white-box reuse.
+    Lesson 01-04 covers the principles the book draws here and the patterns that use delegation. Book slip S2 is labeled where it appears.
+    Added here, beyond the book: the fragile counting bag, "passing itself" as running code, Java generics' erasure and C++20 concepts, ownership in C++ types, copies of owners in Java and JS.
+    <p class="small"><b>Sources.</b> Gamma, Helm, Johnson, Vlissides, <i>Design Patterns</i> (1994), pp. 31–36, 397–403 ·
+      Lieberman, "Using prototypical objects to implement shared behavior…", OOPSLA 1986, pp. 214–223 [Lie86] ·
+      Johnson and Zweig, "Delegation in C++", <i>Journal of Object-Oriented Programming</i> 4(11), 1991 [JZ91] ·
+      <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Inheritance_and_the_prototype_chain">MDN: inheritance and the prototype chain</a> ·
+      <a href="https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/AbstractCollection.html#addAll(java.util.Collection)">Java 25 API: AbstractCollection.addAll (Implementation Requirements)</a> ·
+      <a href="https://docs.oracle.com/javase/tutorial/java/generics/erasure.html">The Java Tutorials: type erasure</a> ·
+      <a href="https://en.cppreference.com/w/cpp/memory/unique_ptr">cppreference: std::unique_ptr</a> ·
+      <a href="https://en.cppreference.com/w/cpp/memory/weak_ptr">cppreference: std::weak_ptr</a> ·
+      <a href="https://en.cppreference.com/w/cpp/language/constraints">cppreference: constraints and concepts</a> ·
+      <a href="https://developer.mozilla.org/en-US/docs/Web/API/Window/structuredClone">MDN: structuredClone()</a>.</p>
+    <p class="small">Page numbers follow the electronic edition of the book; printed editions number pages differently.</p>
+  </div>
+  <div class="next-prev">
+    <a href="00-03-class-vs-interface-inheritance.html"><small>◀ Back</small>00-03 · Class vs interface inheritance</a>
+    <a class="next" href="00-05-object-and-sequence-diagrams.html"><small>Next ▶</small>00-05 · Object and sequence diagrams</a>
+  </div>
+</main>
+
+<script src="../../assets/lab.js"></script>
+<script src="00-04-picture.js"></script>
+<script>
+  GofLab.markCurrentNav();
+  const { $ } = GofLab;
+
+  /* ── ③ Check it ── */
+  GofLab.quiz($("composition-quiz"), [
+    { tag: "what", prompt: "Why is class inheritance called <b>white-box</b> reuse?",
+      options: [
+        { text: "The parent's internals are often visible to (and relied on by) the subclass", correct: true, explain: "White = you can see inside. Composition is black-box: only interfaces." },
+        { text: "Because it is the safe, recommended kind", explain: "The color is about visibility, not safety." },
+        { text: "Because the subclass is hidden from clients", explain: "The subclass is fully visible; the point is what it sees of its parent." },
+        { text: "Because white boxes are drawn for classes in OMT", explain: "No notation meaning here." },
+      ] },
+    { tag: "what", prompt: "What makes <b>delegation</b> more than plain forwarding?",
+      options: [
+        { text: "The receiver passes itself to the delegate, so the delegate can refer back to it", correct: true, explain: "That is how a delegated operation gets the equivalent of an inherited method's <code>this</code>." },
+        { text: "The delegate is always created by the receiver", explain: "It may come from anywhere: a constructor argument, a setter." },
+        { text: "Delegation needs a special keyword", explain: "C++, Java and JS write it as ordinary method calls (Kotlin has a <code>by</code> keyword for forwarding)." },
+        { text: "The delegate must be a subclass of the receiver", explain: "No relation is needed beyond the delegate's interface." },
+      ] },
+    { tag: "what", prompt: "Which pair is <b>aggregation</b>, not acquaintance?",
+      options: [
+        { text: "A drawing and the shapes it is responsible for", correct: true, explain: "Owns, same lifetime: aggregation (the diamond)." },
+        { text: "A shape and the color it shares with other shapes", explain: "Shared and not owned: acquaintance." },
+        { text: "A player and the enemy passed to <code>attack()</code>", explain: "Known for one call: the loosest acquaintance." },
+        { text: "A window and the theme many windows use", explain: "Shared, outlives the windows: acquaintance." },
+      ] },
+    { tag: "how", prompt: "C++20: a <code>Window</code> owns one polymorphic <code>Shape</code> it may swap at run time. Which member?",
+      options: [
+        { text: "<code>std::unique_ptr&lt;Shape&gt; shape_;</code>", correct: true, explain: "Owns, polymorphic, swappable; the Window becomes move-only." },
+        { text: "<code>Shape shape_;</code>", explain: "Shape is abstract, and a value member would slice any subclass." },
+        { text: "<code>Shape* shape_;</code>", explain: "A raw pointer says 'knows'; nobody would delete the shape." },
+        { text: "<code>std::shared_ptr&lt;Shape&gt; shape_;</code>", explain: "Compiles, but says the shape is shared by several owners, which is not the intent." },
+      ] },
+    { tag: "how", prompt: "In the fragile-base example, why does the <b>composed</b> counting bag count 3?",
+      options: [
+        { text: "Its inner <code>Bag</code>'s <code>addAll</code> calls the inner bag's own <code>add</code>, which the wrapper did not override", correct: true, explain: "The wrapper is not in the inner bag's dispatch at all: black box." },
+        { text: "It skips the inner bag's <code>addAll</code>", explain: "It forwards to it; the difference is who receives the inner calls." },
+        { text: "It uses a <code>final</code> method", explain: "No final methods involved." },
+        { text: "It counts in <code>size()</code>", explain: "The counter changes in add/addAll; size() just reads the bag." },
+      ] },
+    { tag: "why", prompt: "Why does the book say inheritance \"breaks encapsulation\"?",
+      options: [
+        { text: "The parent defines part of the subclass's representation, so a change in the parent's implementation can force the subclass to change", correct: true, explain: "The subclass is bound to how the parent works, not only to what it promises." },
+        { text: "Subclasses can read private fields", explain: "In C++ and Java they cannot; the dependency is subtler (protected members, call order, layout)." },
+        { text: "Inheritance makes everything public", explain: "Visibility rules still apply." },
+        { text: "Because of multiple inheritance", explain: "Single inheritance has the same issue." },
+      ] },
+    { tag: "why", prompt: "Delegation's main advantage, in the book's example?",
+      options: [
+        { text: "The window can become circular at run time by swapping its Rectangle for a Circle", correct: true, explain: "Behavior composed and changed while running." },
+        { text: "It is faster than inheritance", explain: "It adds an indirection; the book admits the run-time cost." },
+        { text: "It needs fewer objects", explain: "It needs more objects." },
+        { text: "It removes the need for interfaces", explain: "It depends on them: Rectangle and Circle must have the same type." },
+      ] },
+    { tag: "where", prompt: "Where is Java's <b>parameterized type</b> visible at run time?",
+      options: [
+        { text: "Nowhere in the object: <code>List&lt;String&gt;</code> and <code>List&lt;Integer&gt;</code> share one class after erasure", correct: true, explain: "The compiler checks and then erases type arguments (it may keep them in signatures for reflection)." },
+        { text: "As a separate class per type, like C++ templates", explain: "That is C++: one instantiation per type." },
+        { text: "In every element's header", explain: "Elements know their own class, not the list's parameter." },
+        { text: "Only in records", explain: "Records follow the same erasure rules." },
+      ] },
+    { tag: "notfor", prompt: "When is replacing inheritance with composition + delegation a <b>bad</b> trade?",
+      options: [
+        { text: "A true, stable 'is a' with nothing to change at run time, where the delegation only adds forwarding code", correct: true, explain: "Use delegation when it simplifies more than it complicates." },
+        { text: "When behavior must change while the program runs", explain: "That is delegation's best case." },
+        { text: "When the reused class belongs to another team and may change", explain: "Composition protects you from their internals." },
+        { text: "When you need two different behaviors in one object at once", explain: "Two delegates handle that well." },
+      ] },
+    { tag: "scenario", prompt: "A service class <code>OrderService extends JdbcRepository</code> to reuse its query helpers. Tests are hard to write and a library upgrade broke three overrides. Redesign it in this lesson's words.",
+      hint: "Is an order service a repository? What should it know of the repository?",
+      reveal: "<p>An order service is not a repository: inheritance gave white-box reuse and a fragile dependency on the library's internals. Make it <b>have</b> one: a <code>private final OrderRepository repository</code> field of an interface type, passed in (composition; that is dependency injection). The service forwards to it; tests pass a fake; a library upgrade touches only the repository implementation. The repository is an acquaintance if it is shared by many services (usually), so the service does not create or close it.</p>" },
+    { tag: "scenario", prompt: "Port this Java to C++20 and say what each member becomes: <code>class Car { private final Engine engine = new Engine(); private Driver driver; private final List&lt;Wheel&gt; wheels; }</code>",
+      hint: "Which are parts, which is known, and does any part need polymorphism?",
+      reveal: "<p><code>Engine engine_;</code> (a part, value member; or <code>std::unique_ptr&lt;Engine&gt;</code> if engines are polymorphic), <code>std::vector&lt;Wheel&gt; wheels_;</code> (parts, values), <code>Driver* driver_ = nullptr;</code> (acquaintance: drivers come and go and outlive the car; use <code>std::weak_ptr&lt;Driver&gt;</code> if they are held by <code>shared_ptr</code> and may die first). Copying the C++ Car copies engine and wheels and shares the driver pointer, which matches the intent; in Java you had to write that copy yourself.</p>" },
+  ]);
+
+  /* ── ① the problem: white-box reuse counts twice (example 00-04/fragile-base) ── */
+  GofLab.infographic($("problem-picture"), {
+    id: "problem-picture", title: "The same reuse, done two ways", sub: "addAll([apple, fig, kiwi]) on a bag that counts what is added",
+    label: "CountingBag inherits from Bag and counts 6 for 3 items because Bag's addAll calls add on this; CountingBagWrapper holds a Bag and counts 3",
+    items: [
+      { id: "c1", icon: "code", label: "Client", sub: "addAll: 3 items", tone: "client", x: 0, y: 0 },
+      { id: "cbag", icon: "box", label: "CountingBag", sub: "addAll: +3 · add: +1", tone: "concrete", x: 1.1, y: 0 },
+      { id: "bag", icon: "box", label: "Bag (parent)", sub: "addAll = for each: this.add(item)", tone: "plumbing", x: 2.2, y: 0 },
+      { id: "r1", icon: "alert", label: "Counter: 6", sub: "3 items in the bag", tone: "fail", x: 3.3, y: 0 },
+      { id: "c2", icon: "code", label: "Client", sub: "addAll: 3 items", tone: "client", x: 0, y: 1.5 },
+      { id: "wrap", icon: "gift", label: "Wrapper", sub: "CountingBagWrapper · addAll: +3", tone: "concrete", x: 1.1, y: 1.5 },
+      { id: "bag2", icon: "box", label: "Bag (held)", sub: "its add() stays its own", tone: "plumbing", x: 2.2, y: 1.5 },
+      { id: "r2", icon: "check", label: "Counter: 3", sub: "3 items in the bag", tone: "ok", x: 3.3, y: 1.5 },
+    ],
+    frames: [
+      { id: "white", label: "White box", tone: "plumbing", items: ["cbag", "bag"] },
+      { id: "black", label: "Black box", tone: "plumbing", items: ["wrap", "bag2"] },
+    ],
+    arrows: [
+      { from: "c1", to: "white", n: 1, note: "The client calls <code>addAll([apple, fig, kiwi])</code>. <code>CountingBag.addAll</code> counts <b>+3</b>: counter 3." },
+      { from: "cbag", to: "bag", n: 2, shift: -13, note: "It then calls <code>super.addAll</code> to store the items: the inherited code runs." },
+      { from: "bag", to: "cbag", n: 3, shift: -13, tone: "fail", note: "<b>The hidden self-call.</b> The parent's loop calls <code>this.add(item)</code>. <code>this</code> is a CountingBag, so the call dispatches <b>back to the subclass</b>: +1 each, counter 4, 5, 6." },
+      { from: "bag", to: "r1", n: 4, tone: "fail", note: "Result: 3 items in the bag, counter says <b>6</b>. The subclass depended on how the parent is written inside." },
+      { from: "c2", to: "black", n: 5, note: "The fix: the wrapper is <b>not</b> a Bag. It counts <b>+3</b> …" },
+      { from: "wrap", to: "bag2", n: 6, note: "… and forwards to the bag it holds. Inside that bag, <code>this.add</code> is <b>Bag's own</b> <code>add</code>: no way back into the wrapper." },
+      { from: "bag2", to: "r2", n: 7, tone: "concrete", note: "Result: 3 items, counter says <b>3</b>." },
+    ],
+    badges: [{ on: "r1", mark: "warn" }, { on: "r2", mark: "ok" }],
+    steps: [
+      { title: "The subclass counts", text: "<code>CountingBag</code> overrides <code>add</code> (+1) and <code>addAll</code> (+n). The client adds three items in one call: counter 3.", highlight: ["c1", "white", 1] },
+      { title: "super.addAll runs", text: "To store the items, the subclass calls the parent's <code>addAll</code>. Reasonable: that is the code it wanted to reuse.", highlight: ["cbag", "bag", 2] },
+      { title: "The parent calls add on this", text: "<code>Bag.addAll</code> is written as a loop over <code>this.add</code>. Dynamic binding sends each call to <code>CountingBag.add</code>: +1, +1, +1.", highlight: ["cbag", "bag", 3] },
+      { title: "3 items, counter 6", text: "Nothing in <code>Bag</code>'s interface said \"addAll uses add\". The subclass saw inside its parent (<b>white box</b>) and broke on a detail.", highlight: ["bag", "r1", 4] },
+      { title: "Hold a Bag instead", text: "<code>CountingBagWrapper</code> has a <code>Bag</code> and uses only its interface (<b>black box</b>). However <code>Bag</code> is written inside, the counter says 3.", highlight: ["c2", "black", "r2", 5, 6, 7] },
+      { title: "The whole picture", text: "Same client call, same bag code. Inheritance: counter <b>6</b>. Composition: counter <b>3</b>. The two output lines of example <code>00-04/fragile-base</code>." },
+    ],
+  });
+
+  /* ── ① delegation: the book's Window / Rectangle figure in UML (example 00-04/window-delegation) ── */
+  GofLab.classDiagram($("delegation-diagram"), {
+    id: "delegation", label: "A Window holds a Shape and forwards area and frame to it, passing itself to frame; Rectangle and Circle implement Shape", start: 4,
+    classes: [
+      { id: "window", name: "Window", kind: "client", methods: ["+ area(): double", "+ frame(): string", "+ reshape(Shape)"],
+        role: "The <b>receiver</b>. It keeps the title and hands shape-specific requests to its delegate." },
+      { id: "shape", name: "Shape", abstract: true, methods: [{ sig: "+ area()", abstract: true }, { sig: "+ frame(owner: Window)", abstract: true }],
+        role: "The <b>delegate</b>'s type. <code>frame</code> takes the window it works for." },
+      { id: "rect", name: "Rectangle", fields: ["- width", "- height"], methods: ["+ area()", "+ frame(owner)"], role: "A delegate: 4 × 3, area 12." },
+      { id: "circle", name: "Circle", fields: ["- radius"], methods: ["+ area()", "+ frame(owner)"], role: "Another delegate: r = 2, area 12.6." },
+    ],
+    relations: [
+      { from: "window", to: "shape", type: "composes", label: "shape" },
+      { from: "rect", to: "shape", type: "inherits" },
+      { from: "circle", to: "shape", type: "inherits" },
+      { from: "shape", to: "window", type: "uses", label: "owner", compact: { label: "" } },
+    ],
+    notes: [{ id: "fwd", on: "window.area", text: "return shape.area()" }, { id: "del", on: "window.frame", text: "return shape.frame(this)" }],
+    callouts: [{ on: "window", n: 1 }, { on: "window.area", n: 2 }, { on: "shape.frame", n: 3 }, { on: "window.reshape", n: 4 }],
+    legend: { composes: "has a (owns its shape)", uses: "owner: passed in each call" },
+    layout: { grid: true, rows: [["fwd", "window", "shape", null], ["del", null, "rect", "circle"]] },
+    compact: [["window", "fwd"], ["del"], ["shape"], ["rect", "circle"]],
+    steps: [
+      { title: "① Has-a instead of is-a", text: "A window is rectangular, so why not subclass <code>Rectangle</code>? Instead <code>Window</code> <b>has</b> a shape.", highlight: ["window", "shape"], relations: [0] },
+      { title: "② Forwarding", text: "What the window used to inherit, it now hands on by hand: <code>area()</code> returns <code>shape.area()</code>. Output: area <b>12.0</b>.", highlight: ["window", "window.area", "shape", "shape.area", "rect"], relations: [0, 1], notes: ["fwd"] },
+      { title: "③ The receiver passes itself", text: "<code>frame()</code> gives the delegate a reference to the window. The rectangle calls <code>owner.title()</code>: <code>rectangle 4x3 framing \"Editor\"</code>. That is <b>delegation</b>.", highlight: ["window", "window.frame", "shape", "shape.frame", "rect"], relations: [0, 1, 3], notes: ["del"] },
+      { title: "④ Swap the delegate at run time", text: "<code>reshape()</code> points <code>shape</code> at a <code>Circle</code>. The same window now answers area <b>12.6</b> and <code>circle r=2 framing \"Editor\"</code>.", highlight: ["window", "window.reshape", "shape", "circle"], relations: [0, 2] },
+      { title: "The whole structure", text: "One arrow instead of one triangle. The window's behavior is now a part you can replace while the program runs." },
+    ],
+  });
+  GofLab.lanes($("delegation-lanes"), {
+    id: "delegation-lanes", title: "Delegation at run time", sub: "the window forwards; the delegate calls back; then the delegate is swapped",
+    label: "main asks a window for its area and its frame; the window forwards both to its rectangle, passing itself to frame; the rectangle calls back for the title; after reshape the same area call reaches a circle",
+    lanes: [
+      { id: "main", label: "main", sub: "client code", kind: "client", icon: "code" },
+      { id: "win", label: "aWindow", sub: ": Window", kind: "object", icon: "window", short: "aWindow" },
+      { id: "rect", label: "aRectangle", sub: ": Rectangle", kind: "object", icon: "square", short: "aRect" },
+      { id: "circ", label: "aCircle", sub: ": Circle", kind: "object", icon: "circle", short: "aCircle" },
+    ],
+    messages: [
+      { from: "main", to: "win", label: "area()" },
+      { from: "win", to: "rect", label: "area()" },
+      { from: "rect", to: "win", kind: "return", label: "12" },
+      { from: "win", to: "main", kind: "return", label: "12.0" },
+      { from: "main", to: "win", label: "frame()" },
+      { from: "win", to: "rect", label: "frame(aWindow)" },
+      { from: "rect", to: "win", label: "title()" },
+      { from: "win", to: "rect", kind: "return", label: "\"Editor\"" },
+      { from: "rect", to: "win", kind: "return", label: "rectangle 4x3 …", note: "… framing \"Editor\"" },
+      { from: "win", to: "main", kind: "return", label: "frame text" },
+      { from: "main", to: "circ", kind: "create", label: "new Circle(2)" },
+      { from: "main", to: "win", label: "reshape(aCircle)" },
+      { from: "main", to: "win", label: "area()" },
+      { from: "win", to: "circ", label: "area()" },
+      { from: "circ", to: "win", kind: "return", label: "12.6" },
+      { from: "win", to: "main", kind: "return", label: "12.6" },
+    ],
+    steps: [
+      { title: "area() is forwarded", text: "<code>main</code> asks the window. The window does not compute anything: it sends the same request to its shape.", upto: 2, highlight: [1, 2] },
+      { title: "12 comes back", text: "The rectangle answers 4 × 3 = 12; the window passes it on. The output prints <b>12.0</b>.", upto: 4, highlight: [3, 4] },
+      { title: "frame(): the window passes itself", text: "This time the request carries one more thing: <b>the window itself</b>. Now the delegate knows who it is working for.", upto: 6, highlight: [5, 6] },
+      { title: "The call back to the receiver", text: "The rectangle asks its owner for the title. With plain forwarding it could not: this arrow pointing <b>left</b> is what makes it delegation.", upto: 8, highlight: [7, 8] },
+      { title: "The answer", text: "<code>rectangle 4x3 framing \"Editor\"</code> travels back to <code>main</code>: the first output line.", upto: 10, highlight: [9, 10] },
+      { title: "Swap the delegate", text: "<code>main</code> creates a circle and hands it to <code>reshape()</code>. The window drops its rectangle.", upto: 12, highlight: [11, 12] },
+      { title: "The same call, another delegate", text: "<code>window.area()</code> again. It now reaches the circle: π × 2² = <b>12.6</b>. The window's class did not change; its part did.", upto: 16, highlight: [13, 14, 15, 16] },
+      { all: true, title: "The whole exchange", text: "Forwarding (①–④), delegation with a call back (⑤–⑩), a swap at run time (⑪–⑯). The second output line, <code>circle r=2 framing \"Editor\"</code>, is the same <code>frame()</code> exchange with the circle." },
+    ],
+  });
+
+  /* ── ① compile-time structure vs run-time structure ── */
+  GofLab.compare($("structures-picture"), {
+    id: "structures", title: "One program, two structures", cols: 2, diff: false,
+    cards: [
+      { title: "Compile time: classes", sub: "fixed when the code compiles", tone: "concrete", icon: "concrete",
+        mini: { classes: [{ id: "w", name: "Window", kind: "client" }, { id: "t", name: "Theme", kind: "state" }, { id: "s", name: "Shape", abstract: true, kind: "abstract" }, { id: "r", name: "Rectangle" }, { id: "c", name: "Circle" }],
+          relations: [{ from: "w", to: "s", type: "composes" }, { from: "w", to: "t", type: "associates" }, { from: "r", to: "s", type: "inherits" }, { from: "c", to: "s", type: "inherits" }],
+          layout: { rows: [["t", "w", "s"], [null, "r", "c"]], grid: true }, compact: [["t", "w"], [null, "s"], ["r", "c"]] },
+        rows: [
+          { label: "What it shows", items: ["Classes and their fixed relationships: who inherits from whom, who may hold what"] },
+          { label: "When it changes", items: ["Only when you edit the code and compile again"] },
+          { label: "Where you read it", items: ["In the source code; in a class diagram"] },
+        ] },
+      { title: "Run time: objects", sub: "a network that keeps changing", tone: "instance", icon: "object",
+        mini: { compact: "same", items: [{ id: "e", label: "editor", tone: "instance", x: 0, y: 0 }, { id: "d", label: "dark", tone: "instance", x: 1, y: 0 }, { id: "p", label: "preview", tone: "instance", x: 2, y: 0 }, { id: "c", label: "aCircle", tone: "instance", x: 0, y: 1 }],
+          arrows: [{ from: "e", to: "c" }, { from: "p", to: "d" }, { from: "e", to: "d" }] },
+        rows: [
+          { label: "What it shows", items: ["Objects and who refers to whom <b>right now</b>: which window has which shape, who shares the theme"] },
+          { label: "When it changes", items: ["All the time: every <code>reshape()</code>, every new window"] },
+          { label: "Where you read it", items: ["In a debugger; in an object diagram (lesson 00-05)"] },
+        ] },
+    ],
+  });
+  GofLab.infographic($("structures-objects"), {
+    id: "structures-objects", title: "The run-time side, at three moments", sub: "the classes above never change; the objects do", compact: "same",
+    label: "Three windows share one theme object; the editor window's shape is swapped from a rectangle to a circle",
+    items: [
+      { id: "r", icon: "square", label: "r : Rectangle", sub: "editor's shape until ②", tone: "instance", x: 0, y: 0 },
+      { id: "c", icon: "circle", label: "c : Circle", sub: "editor's shape from ②", tone: "instance", x: 2, y: 0 },
+      { id: "editor", icon: "window", label: "editor : Window", tone: "instance", x: 1, y: 1.3 },
+      { id: "dark", icon: "brush", label: "dark : Theme", sub: "one object, shared", tone: "instance", x: 1, y: 2.6 },
+      { id: "preview", icon: "window", label: "preview : Window", tone: "instance", x: 0, y: 3.9 },
+      { id: "help", icon: "window", label: "help : Window", sub: "joins in ③", tone: "creation", x: 2, y: 3.9 },
+    ],
+    arrows: [
+      { from: "editor", to: "r", n: 1, style: "dashed", bend: "hv", note: "<b>Moment 1.</b> <code>editor</code> has the rectangle <code>r</code>; <code>editor</code> and <code>preview</code> both know the one theme <code>dark</code>." },
+      { from: "editor", to: "dark", n: 1 },
+      { from: "preview", to: "dark", n: 1, bend: "vh" },
+      { from: "editor", to: "c", n: 2, bend: "hv", note: "<b>Moment 2.</b> <code>reshape()</code>: the editor's shape is now the circle <code>c</code>; <code>r</code> is gone." },
+      { from: "help", to: "dark", n: 3, bend: "vh", tone: "creation", note: "<b>Moment 3.</b> A third window joins and shares <code>dark</code>. No class changed in any of this." },
+    ],
+    steps: [
+      { title: "Moment 1", text: "Two windows, one rectangle, one theme. Both windows point at the <b>same</b> <code>dark</code> object.", highlight: ["editor", "preview", "r", "dark", 1] },
+      { title: "Moment 2: a part is swapped", text: "The editor now holds a circle. The class diagram still says only \"Window has a Shape\".", highlight: ["editor", "c", 2] },
+      { title: "Moment 3: a new object joins", text: "<code>help</code> is created and shares the theme. Same code, a third run-time structure.", highlight: ["help", "dark", 3] },
+      { title: "All three moments", text: "The numbers say when each link exists (the dashed one ends at ②). The code tells you what <b>can</b> be connected; only the running program shows what <b>is</b>." },
+    ],
+  });
+
+  /* ── ① aggregation vs acquaintance (example 00-04/aggregation-acquaintance) ── */
+  GofLab.classDiagram($("aggregation-diagram"), {
+    id: "aggregation", label: "A Player owns its inventory items, knows a shared Team and uses an Enemy only as a parameter of attack", start: 3,
+    classes: [
+      { id: "player", name: "Player", fields: ["- name", "- inventory: string [*]"], methods: ["+ pick(item)", "+ drop(item)", "+ attack(target: Enemy)", "+ describe()"],
+        role: "Owns its parts, knows its team, meets an enemy for one call." },
+      { id: "item", name: "Item", kind: "state", role: "A part of one player (a <code>std::string</code> in the code). C++: a <code>vector</code> of values." },
+      { id: "team", name: "Team", kind: "state", fields: ["+ name"], role: "Shared by many players. C++: a <code>Team*</code> the player does not own." },
+      { id: "enemy", name: "Enemy", kind: "state", fields: ["+ name", "+ hp"], role: "Seen only inside <code>attack()</code>." },
+    ],
+    relations: [
+      { from: "player", to: "item", type: "composes", label: "inventory", many: true },
+      { from: "player", to: "team", type: "associates", label: "team" },
+      { from: "player", to: "enemy", type: "uses" },
+    ],
+    callouts: [{ on: "item", n: 1 }, { on: "team", n: 2 }, { on: "enemy", n: 3 }],
+    legend: { composes: "owns (the book's aggregation; UML composition)", associates: "knows (acquaintance)", uses: "uses for one call" },
+    layout: { grid: true, rows: [["item", "player", "team"], [null, "enemy", null]] },
+    compact: [["player", "team"], ["item", "enemy"]],
+    steps: [
+      { title: "① Owns: aggregation", text: "The inventory lives and dies with its player. Copy the player and the items are <b>copied</b>: the clone drops its shield, alice keeps hers.", highlight: ["player", "player.inventory", "item"], relations: [0] },
+      { title: "② Knows: acquaintance", text: "The team is only referred to. Copy the player and both copies point at the <b>same</b> team: rename it and both say Blue.", highlight: ["player", "team"], relations: [1] },
+      { title: "③ Known for one call", text: "<code>attack(goblin)</code> uses an enemy and forgets it: hp 7. A dashed arrow, no field.", highlight: ["player", "player.attack", "enemy"], relations: [2] },
+      { title: "Three strengths of \"has\"", text: "Diamond: owns. Plain arrow: knows. Dashed: uses. In code all three are just references; the picture below shows the objects after a copy." },
+    ],
+  });
+  GofLab.infographic($("aggregation-objects"), {
+    id: "aggregation-objects", title: "The objects after copying alice", sub: "two inventories, one team", compact: "same",
+    label: "alice and her clone each own an inventory; both refer to one shared team object",
+    items: [
+      { id: "team", icon: "team", label: "aTeam", sub: "name: Red, then Blue", tone: "instance", x: 1, y: 0 },
+      { id: "alice", icon: "person", label: "alice", sub: ": Player", tone: "instance", x: 0, y: 1.3 },
+      { id: "clone", icon: "person", label: "clone", sub: ": Player (a copy)", tone: "instance", x: 2, y: 1.3 },
+      { id: "inv1", icon: "box", label: "sword shield", sub: "alice's own", tone: "state", x: 0, y: 2.6 },
+      { id: "inv2", icon: "box", label: "sword", sub: "clone's own: shield dropped", tone: "state", x: 2, y: 2.6 },
+    ],
+    arrows: [
+      { from: "alice", to: "inv1", n: 1, style: "fat", tone: "state", note: "<b>Parts were copied.</b> Each player owns its own inventory. <code>clone drops shield</code> → alice still has <code>sword shield</code>." },
+      { from: "clone", to: "inv2", n: 1, style: "fat", tone: "state" },
+      { from: "alice", to: "team", n: 2, bend: "vh", note: "<b>The team is shared.</b> Both arrows end at one object. <code>team renamed</code> → alice and clone both say <code>team Blue</code>." },
+      { from: "clone", to: "team", n: 2, bend: "vh" },
+    ],
+    steps: [
+      { title: "Owned parts are copied", text: "The copy got its own inventory. What one player drops, the other keeps.", highlight: ["alice", "clone", "inv1", "inv2", 1] },
+      { title: "An acquaintance is shared", text: "The copy got the same pointer, not a new team. One rename is seen by both.", highlight: ["alice", "clone", "team", 2] },
+      { title: "After the copy", text: "<code>alice: sword shield · team Blue / clone: sword · team Blue</code>: the fourth output line, as a picture." },
+    ],
+  });
+
+  /* ── ④ the refactor: is-a → has-a ── */
+  GofLab.refactor($("window-refactor"), {
+    id: "window-refactor", lang: "cpp",
+    before: { title: "A Window <b>is</b> a Rectangle, forever", code: `
+      // before: a Window IS a Rectangle, forever
+      class Window : public Rectangle {
+      public:
+          Window(std::string title, int w, int h)
+              : Rectangle(w, h), title_(std::move(title)) {}
+          // area() is inherited
+      private:
+          std::string title_;
+      };` },
+    after: { title: "A Window <b>has</b> a Shape, for now", code: `
+      // after: a Window HAS a Shape, for now
+      class Window {
+      public:
+          Window(std::string title, std::unique_ptr<Shape> shape)
+              : title_(std::move(title)), shape_(std::move(shape)) {}
+          double area() const { return shape_->area(); }          // forward
+          void reshape(std::unique_ptr<Shape> s) { shape_ = std::move(s); }
+      private:
+          std::string title_;
+          std::unique_ptr<Shape> shape_;
+      };` },
+    moved: [
+      { from: 2, to: 10, label: "Is-a becomes has-a", text: "The base class <code>: public Rectangle</code> disappears. In its place: a member, <code>shape_</code>, of the abstract type <code>Shape</code>." },
+      { from: [4, 5], to: [4, 5], kind: "creation", label: "The shape comes in from outside", text: "The constructor no longer builds a rectangle from <code>w</code> and <code>h</code>. Whoever creates the window hands it a shape." },
+      { from: 6, to: 6, label: "Inherited area() becomes an explicit forward", text: "What inheritance did silently is now one visible line: <code>return shape_-&gt;area();</code>. That line is the price of composition." },
+      { from: null, to: 7, kind: "instance", label: "And now it can change", text: "<code>reshape()</code> swaps the part while the program runs. A Window that inherits from Rectangle could never become a Circle." },
+    ],
+    note: "One more line of forwarding, and the window's shape became a decision you can make, and change, at run time: area 12.0, then 12.6.",
+  });
+
+  /* ── one picture ── */
+  GofLab.onePicture($("one-picture-figure"), "00-04");
+</script>
+</body>
+</html>

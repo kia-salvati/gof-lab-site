@@ -1,0 +1,1342 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>08-03 Unit of Work · GoF Lab</title>
+  <link rel="stylesheet" href="../../assets/style.css">
+  <style>
+    /* page-local: the step badge in a section title, the memory hook, issue numbers, then/now cards */
+    h2 .step { display: inline-block; margin-right: 8px; padding: 1px 9px; border-radius: 99px; font: 700 12px var(--mono); letter-spacing: .06em;
+      text-transform: uppercase; vertical-align: 3px; color: var(--accent); border: 1px solid var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
+    .hook { margin: 18px 0; padding: 16px 20px; border: 1px solid var(--abstract); border-radius: var(--radius); text-align: center;
+      background: color-mix(in srgb, var(--abstract) 8%, var(--bg-raised)); }
+    .hook b { display: block; font-size: 1.25rem; line-height: 1.35; }
+    .hook span { color: var(--text-dim); font-size: 14.5px; }
+    .cd-roles ul { margin: 4px 0 2px; padding-left: 1.15em; }
+    .fields.plain td:first-child { font-family: var(--sans); font-size: 14px; font-weight: 600; }
+    .issue-n { display: inline-block; min-width: 1.7em; margin-right: 6px; padding: 0 6px; border-radius: 6px; text-align: center; font: 700 13px/1.6 var(--mono);
+      color: var(--on-color); background: var(--plumbing); vertical-align: 1px; }
+    .then-now { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); }
+    .then-now > .card { margin: 0; }
+    .card h4 .chip { margin-left: 6px; vertical-align: 1px; }
+    pre[data-sketch] { white-space: pre; overflow-x: auto; }
+  </style>
+  <link rel="manifest" href="../../manifest.webmanifest">
+  <meta name="theme-color" content="#0f1419">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="GoF Lab">
+  <link rel="icon" type="image/svg+xml" href="../../assets/pwa/icon.svg">
+  <link rel="apple-touch-icon" href="../../assets/pwa/apple-touch-icon.png">
+  <link rel="stylesheet" href="../../assets/pwa/pwa.css">
+  <script defer src="../../assets/pwa/pwa.js"></script>
+</head>
+<body>
+<nav class="topbar">
+  <a class="brand" href="../../index.html">GoF Lab</a>
+  <a href="../../index.html#roadmap">Course map</a>
+  <a href="../glossary.html">Glossary</a>
+  <a href="../../index.html#m08">08 Backend</a>
+  <a href="08-03-unit-of-work.html">08-03 Unit of Work</a>
+</nav>
+
+<main>
+  <span class="lesson-tag">Module 08 · Lesson 03 · ~45 min</span>
+  <h1>Unit of Work: change now, write once</h1>
+  <p class="lede">A money transfer changes two accounts. If each change goes to the database the moment it happens, you pay a round trip per change, and a failure between the two leaves money that left one account and never reached the other.
+    A <b>unit of work</b> is the object that remembers, for one business operation, which objects were loaded, added, changed or removed. Nothing is sent until the end; then <b>one</b> database transaction carries all of it, or none of it if something fails. The pattern and its name come from Martin Fowler's 2002 book. It is the idea inside JPA's <code>EntityManager</code> and every ORM "session".</p>
+
+  <div class="grid lesson-head">
+    <div class="card"><h4>Goals</h4><ul>
+      <li>Explain why writing each change at once is slow and unsafe</li>
+      <li>Draw a unit of work: identity map, snapshots, new and removed lists, one commit</li>
+      <li>Write dirty checking by comparing objects with snapshots</li>
+      <li>Write a commit that rolls back the database and restores the objects</li>
+      <li>Connect it to Command (pending changes) and Memento (snapshots)</li>
+    </ul></div>
+    <div class="card"><h4>Needs</h4><ul>
+      <li><a href="08-02-repository.html">08-02</a> Repository (loading and saving domain objects)</li>
+      <li><a href="../05-behavioral/05-06-memento.html">05-06</a> Memento (a saved state to restore)</li>
+      <li><a href="../05-behavioral/05-02-command.html">05-02</a> Command (an operation as an object, undo)</li>
+      <li><a href="08-01-dependency-injection.html">08-01</a> scopes (a unit of work per request)</li>
+    </ul></div>
+    <div class="card"><h4>New words</h4><ul>
+      <li><a href="../glossary.html#unit-of-work">unit of work</a>: an object that records what one business transaction changed and writes it together at the end</li>
+      <li><a href="../glossary.html#business-transaction">business transaction</a>: one operation that must happen completely or not at all, from the user's point of view (a transfer, an order)</li>
+      <li><a href="../glossary.html#database-transaction">database transaction</a>: <code>BEGIN</code> … <code>COMMIT</code>: the database applies all statements or, on <code>ROLLBACK</code>, none</li>
+      <li><a href="../glossary.html#identity-map">identity map</a>: one object per database row within a unit of work, found by its id</li>
+      <li><a href="../glossary.html#dirty-object">dirty</a>: an object whose state differs from what was loaded</li>
+      <li><a href="../glossary.html#snapshot-unit-of-work">snapshot</a>: a copy of an object's state taken at load time, to detect changes and to restore</li>
+      <li><a href="../glossary.html#flush">flush</a>: sending the pending changes to the database (in JPA, before a commit or on request)</li>
+    </ul></div>
+  </div>
+
+  <div class="colorkey">
+    <span class="chip c-client">the business code (a service, a request)</span>
+    <span class="chip c-abstract">the unit of work's interface: load, registerNew, registerDeleted, commit</span>
+    <span class="chip c-concrete">the unit of work's machinery</span>
+    <span class="chip c-message">a call, a statement sent</span>
+    <span class="chip c-instance">a domain object (an account)</span>
+    <span class="chip c-plumbing">the database, SQL, transactions</span>
+    <span class="chip c-state">snapshots, the identity map, dirty flags</span>
+    <span class="chip c-fail">what breaks (only in problem steps)</span>
+  </div>
+  <p class="muted small">Beyond the book: <i>Design Patterns</i> has no Unit of Work. The pattern is in Martin Fowler's <i>Patterns of Enterprise Application Architecture</i> (2002); the JPA <code>EntityManager</code> is the form most Java developers meet. This lesson retells them in our own words, with our own examples, and links the GoF patterns inside it: Memento (05-06) for snapshots and Command (05-02) for pending changes.
+    Order: <b>① See it → ② Why → ③ Check it → ④ Do it</b>.</p>
+
+  <!-- ═══════════════════════════════ ① SEE IT -->
+  <h2 id="problem"><span class="step">① See it</span>The problem: every change written at once</h2>
+  <p>Our accounts write themselves: <code>withdraw</code> changes the balance and immediately sends an <code>UPDATE</code>. Paying three bills costs three round trips for one account. Then a transfer of 30 from A to B: A's <code>UPDATE</code> succeeds, the connection drops before B's. Each statement committed on its own, so the database now says A=40, B=50: 30 are gone.</p>
+  <div id="problem-picture"></div>
+<pre class="out" data-example="08-03/write-immediately">balances: A=100 B=50
+pay three bills of 10 from A, each change written at once:
+  UPDATE accounts SET balance = 90 WHERE id = 'A'
+  UPDATE accounts SET balance = 80 WHERE id = 'A'
+  UPDATE accounts SET balance = 70 WHERE id = 'A'
+round trips: 3
+transfer 30 from A to B; the database fails on the second statement:
+  UPDATE accounts SET balance = 40 WHERE id = 'A'
+  UPDATE accounts SET balance = 80 WHERE id = 'B' -&gt; failed: connection lost
+transfer failed: connection lost
+balances: A=40 B=50 (30 left A and never reached B)</pre>
+  <div class="grid">
+    <div class="card comp c-fail"><h4>Half-done operations</h4><p>The business operation (a transfer) spans two statements, but nothing ties them together. A crash between them breaks the books.</p></div>
+    <div class="card comp c-fail"><h4>Chatty</h4><p>One round trip per change. Ten small edits to one order = ten <code>UPDATE</code>s, each waiting on the network.</p></div>
+    <div class="card comp c-fail"><h4>Who knows what changed?</h4><p>Without a record of changes, the alternative is "save everything you loaded, just in case": slower still, and it overwrites other people's changes.</p></div>
+  </div>
+
+  <h2 id="solution"><span class="step">① See it</span>The solution: record the changes, write them in one transaction</h2>
+  <p>Let objects change freely in memory, and let one object keep the books: the <b>unit of work</b>. It hands out loaded objects through an <b>identity map</b> (one object per row) and keeps a <b>snapshot</b> of each one's state. New objects are <b>registered</b> as new, removed ones as removed.
+    At <code>commit</code> it compares every loaded object with its snapshot to find the <b>dirty</b> ones, then sends inserts, updates and deletes between one <code>BEGIN</code> and one <code>COMMIT</code>. If any statement fails: <code>ROLLBACK</code>, and the objects are restored from their snapshots.</p>
+  <div id="work-scene"></div>
+  <div class="grid">
+    <div class="card comp c-state"><h4>1. One object per row</h4><p>Identity Map is its own pattern in PoEAA, used inside the unit of work. It returns the same object for the same id, so two pieces of code never edit two copies of one row.</p></div>
+    <div class="card comp c-state"><h4>2. Know what changed</h4><p>Compare with the snapshot (or have objects report changes). Only dirty objects are written.</p></div>
+    <div class="card comp c-plumbing"><h4>3. All or nothing</h4><p>One database transaction per commit. On failure, roll back the database and the objects.</p></div>
+  </div>
+
+  <h2 id="analogy"><span class="step">① See it</span>Real-world analogy: a shopping cart at checkout</h2>
+  <p>In a shop you don't pay for each item the moment you pick it up. You put things in the cart, take some out again, change your mind about the size; nothing is charged. At the checkout everything is scanned and paid in <b>one</b> payment. If your card is declined, nothing is bought: the shop doesn't keep half your items' money.
+    And the receipt lists only what is in the cart at the end, not the jacket you tried and put back.</p>
+  <div id="analogy-picture"></div>
+  <div class="table-scroll">
+    <table class="fields plain stack">
+      <tr><th>In the shop</th><th>In the code</th><th>Role</th></tr>
+      <tr><td>The shopper</td><td>the transfer, the request handler</td><td><b class="s-client">business code</b></td></tr>
+      <tr><td>The cart and what is in it</td><td><code>UnitOfWork</code>: identity map, new, removed</td><td><b class="s-concrete">unit of work</b></td></tr>
+      <tr><td>The price tags you started from</td><td>snapshots</td><td><b class="s-state">snapshot (memento)</b></td></tr>
+      <tr><td>One payment at the checkout</td><td><code>commit()</code>: BEGIN … COMMIT</td><td><b class="s-plumbing">one database transaction</b></td></tr>
+      <tr><td>Card declined</td><td>a failed statement: ROLLBACK, restore</td><td><b class="s-fail">rollback</b></td></tr>
+    </table>
+  </div>
+  <p class="muted small"><b>Where the analogy stops.</b> A cart holds only new items; a unit of work also tracks changes to things you already owned (loaded rows) and things you gave away (deletes).</p>
+
+  <h2 id="motivation"><span class="step">① See it</span>The run: identity, one transaction, and a rollback</h2>
+  <p>Loading A twice costs one <code>SELECT</code> and returns the same object. The first commit sends an insert, two updates and a delete inside one transaction. The second commit fails on its second statement: the database rolls back, and A and B are restored from their snapshots, so the objects agree with the database again.</p>
+<pre class="out" data-example="08-03/unit-of-work">balances: A=100 B=50 D=0
+load A, load B, load A again:
+  SELECT * FROM accounts WHERE id = 'A'
+  SELECT * FROM accounts WHERE id = 'B'
+SELECTs: 2; same object for A? true
+transfer 30 from A to B, open account C with 10, close account D, then commit:
+  SELECT * FROM accounts WHERE id = 'D'
+  BEGIN
+  INSERT INTO accounts VALUES ('C', 10)
+  UPDATE accounts SET balance = 70 WHERE id = 'A'
+  UPDATE accounts SET balance = 80 WHERE id = 'B'
+  DELETE FROM accounts WHERE id = 'D'
+  COMMIT
+balances: A=70 B=80 C=10
+transfer 50 from B to A; the database fails on the second UPDATE:
+  BEGIN
+  UPDATE accounts SET balance = 120 WHERE id = 'A'
+  UPDATE accounts SET balance = 30 WHERE id = 'B' -&gt; failed: connection lost
+  ROLLBACK
+commit failed: connection lost
+balances: A=70 B=80 C=10 (nothing half-done)
+objects restored from their snapshots: A=70 B=80</pre>
+  <p class="muted small">The database is our stand-in: an in-memory table with real all-or-nothing transactions and a switch that fails a chosen statement. The code is in <a href="#sample-code">④ Sample code</a>.</p>
+
+  <h2 id="structure"><span class="step">① See it</span>The structure: what the unit of work keeps</h2>
+  <p>Our class diagram (drawn for this lesson). The numbers are the roles in the list below.</p>
+  <div id="structure-diagram"></div>
+
+  <h3 id="participants">Participants</h3>
+  <ol class="cd-roles" data-for="structure">
+    <li><b>Client</b> (business code) the transfer in <code>main</code>, a request handler
+      <ul><li>loads objects through the unit of work, changes them, registers new and removed ones, and asks for one commit at the end.</li></ul></li>
+    <li><b>Unit of work</b> <code>UnitOfWork</code>
+      <ul><li>records what this business transaction touched; at commit, computes the changes and writes them in one database transaction, in a safe order (inserts, updates, deletes).</li></ul></li>
+    <li><b>Identity map and snapshots</b> (inside it)
+      <ul><li>one object per row; the state each object had when loaded (or at the last commit). Snapshots answer "is it dirty?" and "what do I restore?".</li></ul></li>
+    <li><b>Domain object</b> <code>Account</code>
+      <ul><li>ordinary behavior (<code>deposit</code>, <code>withdraw</code>) with no database code; <code>restore</code> lets the unit of work put back a snapshot.</li></ul></li>
+    <li><b>Database</b> <code>Database</code> (our stand-in), a JDBC connection
+      <ul><li>runs statements inside <code>BEGIN</code> … <code>COMMIT</code> or throws them away on <code>ROLLBACK</code>.</li></ul></li>
+  </ol>
+
+  <h2 id="collaborations"><span class="step">① See it</span>Collaborations: a commit that fails</h2>
+  <p>The second transfer in the run: the unit of work finds two dirty accounts, the database fails on the second update, and everything is put back.</p>
+  <div id="commit-lanes"></div>
+
+  <div class="hook" id="hook">
+    <b>Change objects freely; write once, all or nothing.</b>
+    <span>One object per row, a snapshot each; commit sends only what differs, inside one transaction.</span>
+  </div>
+
+  <!-- ═══════════════════════════════ ② WHY -->
+  <h2 id="intent"><span class="step">② Why</span>Intent, and when to use it</h2>
+  <div class="callout why">
+    <strong>Intent (our summary)</strong>
+    Keep a record of every object one business transaction reads, creates, changes or deletes, so that at its end the needed database changes can be worked out and written together, with concurrency conflicts detected and handled in one place, instead of each change reaching the database on its own.
+  </div>
+  <p class="muted small">The pattern is Fowler's, and his one-line definition gives it two jobs: the list of affected objects, and the write-back, including what to do when two transactions collide. Our sentence keeps both; collisions are <a href="#impl-4">issue 4</a>.</p>
+  <div class="grid">
+    <div class="card"><h4>The problem before</h4><p>Either every change hit the database at once (many calls, no atomicity), or code had to remember by hand which objects to save, and forgot some.</p></div>
+    <div class="card"><h4>Why it was built this way</h4><p>A business operation and a database transaction should line up. Collecting changes in memory and writing them in one short transaction gives atomicity and few round trips, and keeps the database transaction short (no transaction held open while a user thinks).</p></div>
+    <div class="card"><h4>Also known as</h4><p>The <b>session</b> (Hibernate, SQLAlchemy), the <b>persistence context</b> (JPA), the <b>DbContext</b> (Entity Framework). <b>Change tracking</b> and <b>dirty checking</b> name its parts.</p></div>
+  </div>
+
+  <h3 id="applicability">Use it when</h3>
+  <div class="pair">
+    <div class="card"><h4>✅ Any of these is true</h4>
+      <ul>
+        <li>One business operation changes <b>several objects</b> that must be written together (a transfer, an order with its lines and the stock).</li>
+        <li>Code changes objects in many places and should not have to <b>remember to save</b> each one.</li>
+        <li>Objects are <b>loaded more than once</b> in one request and must stay one object (identity map).</li>
+        <li>You use an ORM: you already have one; learn its rules (when it flushes, what it tracks).</li>
+      </ul></div>
+    <div class="card"><h4 id="not-for">🚫 Not for</h4>
+      <ul>
+        <li><b>A single statement.</b> One <code>UPDATE … SET stock = stock - 1</code> is already atomic; wrapping it in object tracking adds nothing.</li>
+        <li><b>Bulk jobs</b> touching millions of rows: tracking each one in memory is too slow; use set-based SQL or batches.</li>
+        <li><b>Long user sessions.</b> A unit of work that lives across many requests grows stale and huge. One per request (or per command) is the norm.</li>
+        <li><b>Several databases or services at once.</b> One local transaction can't cover two systems; that needs other patterns (an outbox, sagas, lesson <a href="08-09-outbox-and-reactive.html">08-09</a>).</li>
+      </ul></div>
+  </div>
+
+  <h2 id="known-uses"><span class="step">② Why</span>Where it is used</h2>
+  <div class="book-vs"><b>No book; today</b> The Jakarta Persistence <code>EntityManager</code> API was checked 2026-12-14; the other cards say when they were not re-checked.</div>
+  <div class="then-now">
+    <div class="card"><h4>JPA <code>EntityManager</code> <span class="chip c-concrete">Java</span></h4><p>Its <b>persistence context</b> is a unit of work with an identity map: within one context, one persistent identity maps to at most one entity instance. <code>persist</code> marks a new entity for insertion, <code>remove</code> marks one for deletion, changes to managed entities need no call at all, and <code>flush()</code> sends what is pending; <code>detach</code> and <code>clear</code> drop unflushed changes. Spring's <code>@Transactional</code> wraps a method in one transaction around it.</p></div>
+    <div class="card"><h4>Entity Framework <code>DbContext</code> <span class="chip c-concrete">C#</span></h4><p>Tracks loaded entities, finds changes, and <code>SaveChanges()</code> writes them in one transaction; it is registered with a scoped (per-request) lifetime by default (<a href="08-01-dependency-injection.html">08-01</a>). <span class="muted small">(Change-tracking details not re-checked.)</span></p></div>
+    <div class="card"><h4>SQLAlchemy <code>Session</code>, Hibernate <code>Session</code> <span class="chip c-concrete">Python · Java</span></h4><p>The same idea under the name "session": an identity map, dirty checking, flush and commit. <span class="muted small">(Not re-checked for this lesson.)</span></p></div>
+    <div class="card"><h4>JavaScript ORMs <span class="chip c-concrete">TS</span></h4><p>MikroORM is built around a unit of work and identity map; TypeORM and Prisma lean on explicit transactions instead (<code>$transaction</code>). <span class="muted small">(Not re-checked for this lesson.)</span></p></div>
+  </div>
+
+  <h2 id="consequences"><span class="step">② Why</span>What you get, and what it costs</h2>
+  <div class="grid">
+    <div class="card comp c-concrete"><h4>✅ All or nothing</h4><p>Our failed transfer left <code>A=70 B=80 C=10</code>: nothing half-done, and the objects agree with the database.</p></div>
+    <div class="card comp c-concrete"><h4>✅ Fewer round trips</h4><p>Three bills on one account = one <code>UPDATE</code> at commit instead of three; an object changed and changed back = none.</p></div>
+    <div class="card comp c-concrete"><h4>✅ Plain domain objects</h4><p><code>Account</code> has no database code; "remember to save" moves into one class.</p></div>
+    <div class="card comp c-fail"><h4>⚠️ Changes happen later</h4><p>The <code>UPDATE</code> runs at commit (or flush), not where the code changed the object. Errors (constraint violations) show up there, far from their cause.</p></div>
+    <div class="card comp c-fail"><h4>⚠️ Memory and "magic"</h4><p>Every loaded object is tracked for the unit's life; a long unit of work holds a lot. Automatic dirty checking surprises people who expected nothing to be saved.</p></div>
+  </div>
+
+  <h3 id="overuse">🚫 Over-use and pitfalls</h3>
+  <ul>
+    <li><b>Saving by accident.</b> With automatic dirty checking, changing a managed entity "just to compute something" writes it at commit. Compute on copies, or detach.</li>
+    <li><b>A unit of work across requests.</b> Kept in a user's web session, it holds stale objects and conflicts with others' changes.</li>
+    <li><b>Calling external services inside the transaction.</b> An HTTP call between load and commit holds database locks while the network waits, and can't be rolled back.</li>
+    <li><b>Mixing direct SQL with tracked objects.</b> A raw <code>UPDATE</code> next to a tracked object leaves the object out of date; the unit of work then writes the old value back.</li>
+    <li><b>Ignoring the failure.</b> After a failed commit, the objects must be restored or discarded (our <code>restore</code>), or later code continues with values the database never accepted.</li>
+  </ul>
+
+  <!-- ═══════════════════════════════ ③ CHECK IT -->
+  <h2 id="check"><span class="step">③ Check it</span>Eleven questions</h2>
+  <p>Nine to choose, two to think through. No score. Every option explains itself after you choose.</p>
+  <div id="uow-quiz"></div>
+
+  <!-- ═══════════════════════════════ ④ DO IT -->
+  <h2 id="how-to-implement"><span class="step">④ Do it</span>How to implement it: 6 steps</h2>
+  <ol class="howto">
+    <li class="c-client"><b>Draw the boundary</b>
+      <p>One unit of work per business transaction: usually one per web request or per command handler.</p></li>
+    <li class="c-state"><b>Load through an identity map</b>
+      <p>Look up the id first; only on a miss read the row, build the object, and keep it with a snapshot of its state.</p></li>
+    <li class="c-abstract"><b>Register what code can't be detected</b>
+      <p>New objects (<code>registerNew</code>) and removals (<code>registerDeleted</code>); an object added and removed in the same unit is never written.</p></li>
+    <li class="c-state"><b>Detect dirty objects</b>
+      <p>Compare with the snapshot at commit (<a href="#impl-1">issue 1</a>), or let objects report their changes.</p></li>
+    <li class="c-plumbing"><b>Commit in one transaction, in a safe order</b>
+      <p>BEGIN; inserts, updates, deletes (<a href="#impl-2">issue 2</a>); COMMIT. Then take new snapshots.</p></li>
+    <li class="c-fail"><b>On failure: roll back both worlds</b>
+      <p>ROLLBACK the database; restore or discard the objects; forget the pending lists (<a href="#impl-3">issue 3</a>).</p></li>
+  </ol>
+
+  <h2 id="implementation"><span class="step">④ Do it</span>Four design questions</h2>
+
+  <h3 id="impl-1"><span class="issue-n">1</span>How does it know what changed?</h3>
+  <p>Fowler's book discusses who tells the unit of work about changes (the caller, the object itself, or the unit of work by comparing copies); we summarize the two ends. <b>Explicit registration:</b> code (or the object's own setters) calls <code>registerDirty(this)</code> on every change. Precise and cheap at commit, but one forgotten call loses a change. <b>Snapshot comparison:</b> keep a copy of each loaded object's state and compare at commit (our example and the lab). Nothing to forget, at the price of memory and a comparison per object.
+    The snapshot is a <b>memento</b> (05-06): state saved outside the object so it can be compared and restored later. JPA providers detect changes to managed entities without any call from your code, so in practice they work this way or with generated change tracking; which one is a provider detail.</p>
+
+  <h3 id="impl-2"><span class="issue-n">2</span>In which order are changes written?</h3>
+  <p>Foreign keys decide. An order line refers to its order: insert the order before the line, delete the line before the order. Our rule (inserts, then updates, then deletes) works for one table; with relations, a unit of work sorts inserts parent-first and deletes child-first. </p>
+  <p>Our example writes updates in <b>load order</b>, which keeps the output predictable. It does not prevent deadlocks: load order belongs to one unit of work. If one request loads A then B and another loads B then A, their updates lock the two rows in opposite orders, and each can end up waiting for the other. To make that less likely, sort the updates by table and key before writing: then every transaction locks rows in the same order.</p>
+
+  <h3 id="impl-3"><span class="issue-n">3</span>What happens to the objects after a rollback?</h3>
+  <p>The database is back where it was; the objects in memory are not. Two honest options: <b>restore</b> them from their snapshots (our example: A and B back to 70 and 80) or <b>discard</b> the whole unit of work and its objects, and let the caller reload. JPA takes the second road: after a transaction rolls back, its managed entities become detached, keep the values they had at that moment, and may not be reusable the way other detached objects are <span class="muted small">(Jakarta Persistence 3.2, section 3.4.3)</span>. What you must not do is keep going with objects that say A=120 while the database says 70.</p>
+
+  <h3 id="impl-4"><span class="issue-n">4</span>Two units of work, one row</h3>
+  <p>Two requests load account A (balance 70), each adds something, each commits: the second <code>UPDATE</code> overwrites the first one's change (a <b>lost update</b>). The usual answer is <b>optimistic locking</b>: a version column read with the row and checked on write (<code>UPDATE … WHERE id = 'A' AND version = 7</code>); if no row matched, someone else changed it, and this commit fails. JPA does this automatically for an entity with a <code>@Version</code> field, and a conflict ends in an <code>OptimisticLockException</code> <span class="muted small">(Jakarta Persistence 3.2, section 3.5)</span>. Fowler's catalog has the pattern as Optimistic Offline Lock. Our example leaves it out to stay short.</p>
+
+  <h2 id="sample-code"><span class="step">④ Do it</span>Sample code</h2>
+  <h3 id="code-write-immediately">Before: every change written at once</h3>
+  <p>The program behind <a href="#problem">the problem</a>: accounts whose methods send an <code>UPDATE</code> each, and a database that commits every statement on its own.</p>
+<div class="code-tabs" data-example="08-03/write-immediately">
+<pre data-lang="cpp">// The problem Unit of Work solves: objects that write every change to the database at once.
+// Each write is its own little transaction, so a failure halfway through a business operation leaves it half-done.
+#include &lt;iostream&gt;
+#include &lt;map&gt;
+#include &lt;stdexcept&gt;
+#include &lt;string&gt;
+
+// A stand-in database where every statement commits on its own ("autocommit").
+class Database {
+public:
+    explicit Database(std::map&lt;std::string, int&gt; rows) : rows_(std::move(rows)) {}
+
+    void failOnStatement(int number) { statementsUntilFailure_ = number; }
+
+    void update(const std::string&amp; id, int balance) {
+        ++roundTrips;
+        const std::string statement = "UPDATE accounts SET balance = " + std::to_string(balance) + " WHERE id = '" + id + "'";
+        if (statementsUntilFailure_ &gt; 0 &amp;&amp; --statementsUntilFailure_ == 0) {
+            std::cout &lt;&lt; "  " &lt;&lt; statement &lt;&lt; " -&gt; failed: connection lost\n";
+            throw std::runtime_error("connection lost");
+        }
+        std::cout &lt;&lt; "  " &lt;&lt; statement &lt;&lt; '\n';
+        rows_[id] = balance;
+    }
+
+    std::string balances() const {
+        std::string text;
+        for (const auto&amp; [id, balance] : rows_) text += (text.empty() ? "" : " ") + id + "=" + std::to_string(balance);
+        return text;
+    }
+
+    int roundTrips = 0;
+
+private:
+    std::map&lt;std::string, int&gt; rows_;
+    int statementsUntilFailure_ = -1;                // -1: never fail
+};
+
+// Every change goes straight to the database.
+class LiveAccount {
+public:
+    LiveAccount(Database&amp; db, std::string id, int balance) : db_(db), id_(std::move(id)), balance_(balance) {}
+    void withdraw(int amount) { balance_ -= amount; db_.update(id_, balance_); }
+    void deposit(int amount) { balance_ += amount; db_.update(id_, balance_); }
+private:
+    Database&amp; db_;
+    std::string id_;
+    int balance_;
+};
+
+int main() {
+    Database db({{"A", 100}, {"B", 50}});
+    std::cout &lt;&lt; "balances: " &lt;&lt; db.balances() &lt;&lt; '\n';
+    LiveAccount a(db, "A", 100);
+    LiveAccount b(db, "B", 50);
+
+    std::cout &lt;&lt; "pay three bills of 10 from A, each change written at once:\n";
+    for (int bill = 0; bill &lt; 3; ++bill) a.withdraw(10);
+    std::cout &lt;&lt; "round trips: " &lt;&lt; db.roundTrips &lt;&lt; '\n';
+
+    std::cout &lt;&lt; "transfer 30 from A to B; the database fails on the second statement:\n";
+    db.failOnStatement(2);
+    try {
+        a.withdraw(30);
+        b.deposit(30);
+    } catch (const std::runtime_error&amp; failure) {
+        std::cout &lt;&lt; "transfer failed: " &lt;&lt; failure.what() &lt;&lt; '\n';
+    }
+    std::cout &lt;&lt; "balances: " &lt;&lt; db.balances() &lt;&lt; " (30 left A and never reached B)\n";
+}</pre>
+<pre data-lang="java">// The problem Unit of Work solves: objects that write every change to the database at once.
+// Each write is its own little transaction, so a failure halfway through a business operation leaves it half-done.
+import java.util.Map;
+import java.util.TreeMap;
+
+public final class Main {
+    // A stand-in database where every statement commits on its own ("autocommit").
+    static final class Database {
+        private final Map&lt;String, Integer&gt; rows = new TreeMap&lt;&gt;();
+        private int statementsUntilFailure = -1;                  // -1: never fail
+        int roundTrips = 0;
+
+        Database(Map&lt;String, Integer&gt; initial) { rows.putAll(initial); }
+
+        void failOnStatement(int number) { statementsUntilFailure = number; }
+
+        void update(String id, int balance) {
+            roundTrips++;
+            String statement = "UPDATE accounts SET balance = " + balance + " WHERE id = '" + id + "'";
+            if (statementsUntilFailure &gt; 0 &amp;&amp; --statementsUntilFailure == 0) {
+                System.out.println("  " + statement + " -&gt; failed: connection lost");
+                throw new IllegalStateException("connection lost");
+            }
+            System.out.println("  " + statement);
+            rows.put(id, balance);
+        }
+
+        String balances() {
+            StringBuilder text = new StringBuilder();
+            rows.forEach((id, balance) -&gt; text.append(text.isEmpty() ? "" : " ").append(id).append('=').append(balance));
+            return text.toString();
+        }
+    }
+
+    // Every change goes straight to the database.
+    static final class LiveAccount {
+        private final Database db;
+        private final String id;
+        private int balance;
+
+        LiveAccount(Database db, String id, int balance) { this.db = db; this.id = id; this.balance = balance; }
+
+        void withdraw(int amount) { balance -= amount; db.update(id, balance); }
+        void deposit(int amount) { balance += amount; db.update(id, balance); }
+    }
+
+    public static void main(String[] args) {
+        Database db = new Database(Map.of("A", 100, "B", 50));
+        System.out.println("balances: " + db.balances());
+        LiveAccount a = new LiveAccount(db, "A", 100);
+        LiveAccount b = new LiveAccount(db, "B", 50);
+
+        System.out.println("pay three bills of 10 from A, each change written at once:");
+        for (int bill = 0; bill &lt; 3; bill++) a.withdraw(10);
+        System.out.println("round trips: " + db.roundTrips);
+
+        System.out.println("transfer 30 from A to B; the database fails on the second statement:");
+        db.failOnStatement(2);
+        try {
+            a.withdraw(30);
+            b.deposit(30);
+        } catch (IllegalStateException failure) {
+            System.out.println("transfer failed: " + failure.getMessage());
+        }
+        System.out.println("balances: " + db.balances() + " (30 left A and never reached B)");
+    }
+}</pre>
+<pre data-lang="js">// The problem Unit of Work solves: objects that write every change to the database at once.
+// Each write is its own little transaction, so a failure halfway through a business operation leaves it half-done.
+
+// A stand-in database where every statement commits on its own ("autocommit").
+class Database {
+  #rows;
+  #statementsUntilFailure = -1;                      // -1: never fail
+  roundTrips = 0;
+
+  constructor(initial) { this.#rows = new Map(Object.entries(initial)); }
+
+  failOnStatement(number) { this.#statementsUntilFailure = number; }
+
+  update(id, balance) {
+    this.roundTrips++;
+    const statement = `UPDATE accounts SET balance = ${balance} WHERE id = '${id}'`;
+    if (this.#statementsUntilFailure &gt; 0 &amp;&amp; --this.#statementsUntilFailure === 0) {
+      console.log(`  ${statement} -&gt; failed: connection lost`);
+      throw new Error("connection lost");
+    }
+    console.log(`  ${statement}`);
+    this.#rows.set(id, balance);
+  }
+
+  balances() {
+    return [...this.#rows].sort(([x], [y]) =&gt; x.localeCompare(y)).map(([id, balance]) =&gt; `${id}=${balance}`).join(" ");
+  }
+}
+
+// Every change goes straight to the database.
+class LiveAccount {
+  #db;
+  #id;
+  #balance;
+  constructor(db, id, balance) { this.#db = db; this.#id = id; this.#balance = balance; }
+  withdraw(amount) { this.#balance -= amount; this.#db.update(this.#id, this.#balance); }
+  deposit(amount) { this.#balance += amount; this.#db.update(this.#id, this.#balance); }
+}
+
+const db = new Database({ A: 100, B: 50 });
+console.log(`balances: ${db.balances()}`);
+const a = new LiveAccount(db, "A", 100);
+const b = new LiveAccount(db, "B", 50);
+
+console.log("pay three bills of 10 from A, each change written at once:");
+for (let bill = 0; bill &lt; 3; bill++) a.withdraw(10);
+console.log(`round trips: ${db.roundTrips}`);
+
+console.log("transfer 30 from A to B; the database fails on the second statement:");
+db.failOnStatement(2);
+try {
+  a.withdraw(30);
+  b.deposit(30);
+} catch (failure) {
+  console.log(`transfer failed: ${failure.message}`);
+}
+console.log(`balances: ${db.balances()} (30 left A and never reached B)`);</pre>
+</div>
+<pre class="out" data-example="08-03/write-immediately">balances: A=100 B=50
+pay three bills of 10 from A, each change written at once:
+  UPDATE accounts SET balance = 90 WHERE id = 'A'
+  UPDATE accounts SET balance = 80 WHERE id = 'A'
+  UPDATE accounts SET balance = 70 WHERE id = 'A'
+round trips: 3
+transfer 30 from A to B; the database fails on the second statement:
+  UPDATE accounts SET balance = 40 WHERE id = 'A'
+  UPDATE accounts SET balance = 80 WHERE id = 'B' -&gt; failed: connection lost
+transfer failed: connection lost
+balances: A=40 B=50 (30 left A and never reached B)</pre>
+
+  <h3 id="code-unit-of-work">After: a unit of work with snapshots</h3>
+  <p>The program behind <a href="#motivation">the run</a>. The stand-in <code>Database</code> keeps a working copy during a transaction and throws it away on rollback; the <code>UnitOfWork</code> keeps the identity map, the snapshots and the two lists. C++ holds the accounts in <code>std::shared_ptr</code>: the caller and the unit of work must hold the <b>same</b> object (<a href="../07-games-and-modern-cpp/07-06-raii-and-ownership.html">07-06</a> on shared ownership).</p>
+<div class="code-tabs" data-example="08-03/unit-of-work">
+<pre data-lang="cpp">// Unit of Work: during a business transaction, remember what was loaded, added and removed; at the end,
+// work out what changed (by comparing with snapshots taken at load time) and write it all in ONE database transaction.
+// If the database fails, roll back and restore the objects from their snapshots.
+#include &lt;algorithm&gt;
+#include &lt;iostream&gt;
+#include &lt;map&gt;
+#include &lt;memory&gt;
+#include &lt;optional&gt;
+#include &lt;stdexcept&gt;
+#include &lt;string&gt;
+#include &lt;vector&gt;
+
+// A stand-in database: one table of accounts, transactions, and a switch to make a statement fail.
+class Database {
+public:
+    explicit Database(std::map&lt;std::string, int&gt; rows) : committed_(std::move(rows)) {}
+
+    void failOnStatement(int number) { statementsUntilFailure_ = number; }
+
+    std::optional&lt;int&gt; select(const std::string&amp; id) {
+        ++selects;
+        std::cout &lt;&lt; "  SELECT * FROM accounts WHERE id = '" &lt;&lt; id &lt;&lt; "'\n";
+        const auto found = committed_.find(id);
+        return found == committed_.end() ? std::nullopt : std::optional&lt;int&gt;(found-&gt;second);
+    }
+
+    void begin() { std::cout &lt;&lt; "  BEGIN\n"; pending_ = committed_; }
+    void insert(const std::string&amp; id, int balance) { run("INSERT INTO accounts VALUES ('" + id + "', " + std::to_string(balance) + ")"); (*pending_)[id] = balance; }
+    void update(const std::string&amp; id, int balance) { run("UPDATE accounts SET balance = " + std::to_string(balance) + " WHERE id = '" + id + "'"); (*pending_)[id] = balance; }
+    void remove(const std::string&amp; id) { run("DELETE FROM accounts WHERE id = '" + id + "'"); pending_-&gt;erase(id); }
+    void commit() { std::cout &lt;&lt; "  COMMIT\n"; committed_ = std::move(*pending_); pending_.reset(); }
+    void rollback() { std::cout &lt;&lt; "  ROLLBACK\n"; pending_.reset(); }
+
+    std::string balances() const {
+        std::string text;
+        for (const auto&amp; [id, balance] : committed_) text += (text.empty() ? "" : " ") + id + "=" + std::to_string(balance);
+        return text;
+    }
+
+    int selects = 0;
+
+private:
+    void run(const std::string&amp; statement) {
+        if (statementsUntilFailure_ &gt; 0 &amp;&amp; --statementsUntilFailure_ == 0) {
+            std::cout &lt;&lt; "  " &lt;&lt; statement &lt;&lt; " -&gt; failed: connection lost\n";
+            throw std::runtime_error("connection lost");
+        }
+        std::cout &lt;&lt; "  " &lt;&lt; statement &lt;&lt; '\n';
+    }
+
+    std::map&lt;std::string, int&gt; committed_;
+    std::optional&lt;std::map&lt;std::string, int&gt;&gt; pending_;   // the transaction's working copy
+    int statementsUntilFailure_ = -1;                     // -1: never fail
+};
+
+class Account {
+public:
+    Account(std::string id, int balance) : id_(std::move(id)), balance_(balance) {}
+    const std::string&amp; id() const { return id_; }
+    int balance() const { return balance_; }
+    void deposit(int amount) { balance_ += amount; }
+    void withdraw(int amount) { balance_ -= amount; }
+    void restore(int savedBalance) { balance_ = savedBalance; }   // used by rollback (a memento's restore)
+private:
+    std::string id_;
+    int balance_;
+};
+
+// The unit of work owns every object it hands out (shared_ptr: callers keep using them after commit).
+class UnitOfWork {
+public:
+    explicit UnitOfWork(Database&amp; db) : db_(db) {}
+
+    std::shared_ptr&lt;Account&gt; load(const std::string&amp; id) {
+        for (const auto&amp; known : identityMap_) if (known-&gt;id() == id) return known;   // same row, same object, no second SELECT
+        const int balance = db_.select(id).value();
+        auto account = std::make_shared&lt;Account&gt;(id, balance);
+        identityMap_.push_back(account);              // a vector keeps load order (a small identity map)
+        snapshots_[id] = balance;
+        return account;
+    }
+
+    void registerNew(std::shared_ptr&lt;Account&gt; account) { added_.push_back(std::move(account)); }
+    void registerDeleted(std::shared_ptr&lt;Account&gt; account) { removed_.push_back(std::move(account)); }
+
+    void commit() {
+        db_.begin();
+        try {
+            for (const auto&amp; account : added_) db_.insert(account-&gt;id(), account-&gt;balance());
+            for (const auto&amp; account : identityMap_) {
+                if (std::ranges::find(removed_, account) != removed_.end()) continue;
+                if (account-&gt;balance() != snapshots_.at(account-&gt;id())) db_.update(account-&gt;id(), account-&gt;balance());   // dirty
+            }
+            for (const auto&amp; account : removed_) db_.remove(account-&gt;id());
+            db_.commit();
+        } catch (const std::runtime_error&amp;) {
+            db_.rollback();
+            for (const auto&amp; account : identityMap_) account-&gt;restore(snapshots_.at(account-&gt;id()));
+            added_.clear();
+            removed_.clear();
+            throw;
+        }
+        for (const auto&amp; account : identityMap_) snapshots_[account-&gt;id()] = account-&gt;balance();   // the new baseline
+        for (const auto&amp; account : added_) { identityMap_.push_back(account); snapshots_[account-&gt;id()] = account-&gt;balance(); }
+        for (const auto&amp; account : removed_) { std::erase(identityMap_, account); snapshots_.erase(account-&gt;id()); }
+        added_.clear();
+        removed_.clear();
+    }
+
+private:
+    Database&amp; db_;
+    std::vector&lt;std::shared_ptr&lt;Account&gt;&gt; identityMap_;
+    std::map&lt;std::string, int&gt; snapshots_;            // id -&gt; balance at load (or last commit)
+    std::vector&lt;std::shared_ptr&lt;Account&gt;&gt; added_;
+    std::vector&lt;std::shared_ptr&lt;Account&gt;&gt; removed_;
+};
+
+int main() {
+    Database db({{"A", 100}, {"B", 50}, {"D", 0}});
+    std::cout &lt;&lt; "balances: " &lt;&lt; db.balances() &lt;&lt; '\n';
+    UnitOfWork work(db);
+
+    std::cout &lt;&lt; "load A, load B, load A again:\n";
+    const auto a = work.load("A");
+    const auto b = work.load("B");
+    const auto aAgain = work.load("A");
+    std::cout &lt;&lt; std::boolalpha &lt;&lt; "SELECTs: " &lt;&lt; db.selects &lt;&lt; "; same object for A? " &lt;&lt; (a == aAgain) &lt;&lt; '\n';
+
+    std::cout &lt;&lt; "transfer 30 from A to B, open account C with 10, close account D, then commit:\n";
+    a-&gt;withdraw(30);
+    b-&gt;deposit(30);
+    work.registerNew(std::make_shared&lt;Account&gt;("C", 10));
+    work.registerDeleted(work.load("D"));
+    work.commit();
+    std::cout &lt;&lt; "balances: " &lt;&lt; db.balances() &lt;&lt; '\n';
+
+    std::cout &lt;&lt; "transfer 50 from B to A; the database fails on the second UPDATE:\n";
+    db.failOnStatement(2);
+    b-&gt;withdraw(50);
+    a-&gt;deposit(50);
+    try {
+        work.commit();
+    } catch (const std::runtime_error&amp; failure) {
+        std::cout &lt;&lt; "commit failed: " &lt;&lt; failure.what() &lt;&lt; '\n';
+    }
+    std::cout &lt;&lt; "balances: " &lt;&lt; db.balances() &lt;&lt; " (nothing half-done)\n";
+    std::cout &lt;&lt; "objects restored from their snapshots: A=" &lt;&lt; a-&gt;balance() &lt;&lt; " B=" &lt;&lt; b-&gt;balance() &lt;&lt; '\n';
+}</pre>
+<pre data-lang="java">// Unit of Work: during a business transaction, remember what was loaded, added and removed; at the end,
+// work out what changed (by comparing with snapshots taken at load time) and write it all in ONE database transaction.
+// If the database fails, roll back and restore the objects from their snapshots.
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.TreeMap;
+
+public final class Main {
+    // A stand-in database: one table of accounts, transactions, and a switch to make a statement fail.
+    static final class Database {
+        private Map&lt;String, Integer&gt; committed = new TreeMap&lt;&gt;();
+        private Map&lt;String, Integer&gt; pending = null;              // the transaction's working copy
+        private int statementsUntilFailure = -1;                  // -1: never fail
+        int selects = 0;
+
+        Database(Map&lt;String, Integer&gt; rows) { committed.putAll(rows); }
+
+        void failOnStatement(int number) { statementsUntilFailure = number; }
+
+        Optional&lt;Integer&gt; select(String id) {
+            selects++;
+            System.out.println("  SELECT * FROM accounts WHERE id = '" + id + "'");
+            return Optional.ofNullable(committed.get(id));
+        }
+
+        void begin() { System.out.println("  BEGIN"); pending = new TreeMap&lt;&gt;(committed); }
+        void insert(String id, int balance) { run("INSERT INTO accounts VALUES ('" + id + "', " + balance + ")"); pending.put(id, balance); }
+        void update(String id, int balance) { run("UPDATE accounts SET balance = " + balance + " WHERE id = '" + id + "'"); pending.put(id, balance); }
+        void delete(String id) { run("DELETE FROM accounts WHERE id = '" + id + "'"); pending.remove(id); }
+        void commit() { System.out.println("  COMMIT"); committed = pending; pending = null; }
+        void rollback() { System.out.println("  ROLLBACK"); pending = null; }
+
+        private void run(String statement) {
+            if (statementsUntilFailure &gt; 0 &amp;&amp; --statementsUntilFailure == 0) {
+                System.out.println("  " + statement + " -&gt; failed: connection lost");
+                throw new IllegalStateException("connection lost");
+            }
+            System.out.println("  " + statement);
+        }
+
+        String balances() {
+            StringBuilder text = new StringBuilder();
+            committed.forEach((id, balance) -&gt; text.append(text.isEmpty() ? "" : " ").append(id).append('=').append(balance));
+            return text.toString();
+        }
+    }
+
+    static final class Account {
+        private final String id;
+        private int balance;
+        Account(String id, int balance) { this.id = id; this.balance = balance; }
+        String id() { return id; }
+        int balance() { return balance; }
+        void deposit(int amount) { balance += amount; }
+        void withdraw(int amount) { balance -= amount; }
+        void restore(int savedBalance) { balance = savedBalance; }    // used by rollback (a memento's restore)
+    }
+
+    static final class UnitOfWork {
+        private final Database db;
+        private final Map&lt;String, Account&gt; identityMap = new LinkedHashMap&lt;&gt;();   // id -&gt; the one object for that row
+        private final Map&lt;String, Integer&gt; snapshots = new LinkedHashMap&lt;&gt;();     // id -&gt; balance at load (or last commit)
+        private final List&lt;Account&gt; added = new ArrayList&lt;&gt;();
+        private final List&lt;Account&gt; removed = new ArrayList&lt;&gt;();
+
+        UnitOfWork(Database db) { this.db = db; }
+
+        Account load(String id) {
+            Account known = identityMap.get(id);
+            if (known != null) return known;                    // same row, same object, no second SELECT
+            int balance = db.select(id).orElseThrow();
+            Account account = new Account(id, balance);
+            identityMap.put(id, account);
+            snapshots.put(id, balance);
+            return account;
+        }
+
+        void registerNew(Account account) { added.add(account); }
+        void registerDeleted(Account account) { removed.add(account); }
+
+        void commit() {
+            db.begin();
+            try {
+                for (Account account : added) db.insert(account.id(), account.balance());
+                for (Account account : identityMap.values()) {
+                    if (removed.contains(account)) continue;
+                    if (account.balance() != snapshots.get(account.id())) db.update(account.id(), account.balance());   // dirty
+                }
+                for (Account account : removed) db.delete(account.id());
+                db.commit();
+            } catch (IllegalStateException failure) {
+                db.rollback();
+                identityMap.values().forEach(account -&gt; account.restore(snapshots.get(account.id())));
+                added.clear();
+                removed.clear();
+                throw failure;
+            }
+            identityMap.values().forEach(account -&gt; snapshots.put(account.id(), account.balance()));   // the new baseline
+            for (Account account : added) { identityMap.put(account.id(), account); snapshots.put(account.id(), account.balance()); }
+            for (Account account : removed) { identityMap.remove(account.id()); snapshots.remove(account.id()); }
+            added.clear();
+            removed.clear();
+        }
+    }
+
+    public static void main(String[] args) {
+        Database db = new Database(Map.of("A", 100, "B", 50, "D", 0));
+        System.out.println("balances: " + db.balances());
+        UnitOfWork work = new UnitOfWork(db);
+
+        System.out.println("load A, load B, load A again:");
+        Account a = work.load("A");
+        Account b = work.load("B");
+        Account aAgain = work.load("A");
+        System.out.println("SELECTs: " + db.selects + "; same object for A? " + (a == aAgain));
+
+        System.out.println("transfer 30 from A to B, open account C with 10, close account D, then commit:");
+        a.withdraw(30);
+        b.deposit(30);
+        work.registerNew(new Account("C", 10));
+        work.registerDeleted(work.load("D"));
+        work.commit();
+        System.out.println("balances: " + db.balances());
+
+        System.out.println("transfer 50 from B to A; the database fails on the second UPDATE:");
+        db.failOnStatement(2);
+        b.withdraw(50);
+        a.deposit(50);
+        try {
+            work.commit();
+        } catch (IllegalStateException failure) {
+            System.out.println("commit failed: " + failure.getMessage());
+        }
+        System.out.println("balances: " + db.balances() + " (nothing half-done)");
+        System.out.println("objects restored from their snapshots: A=" + a.balance() + " B=" + b.balance());
+    }
+}</pre>
+<pre data-lang="js">// Unit of Work: during a business transaction, remember what was loaded, added and removed; at the end,
+// work out what changed (by comparing with snapshots taken at load time) and write it all in ONE database transaction.
+// If the database fails, roll back and restore the objects from their snapshots.
+
+// A stand-in database: one table of accounts, transactions, and a switch to make a statement fail.
+class Database {
+  #committed;
+  #pending = null;                                   // the transaction's working copy
+  #statementsUntilFailure = -1;                      // -1: never fail
+  selects = 0;
+
+  constructor(rows) { this.#committed = new Map(Object.entries(rows)); }
+
+  failOnStatement(number) { this.#statementsUntilFailure = number; }
+
+  select(id) {
+    this.selects++;
+    console.log(`  SELECT * FROM accounts WHERE id = '${id}'`);
+    return this.#committed.get(id);
+  }
+
+  begin() { console.log("  BEGIN"); this.#pending = new Map(this.#committed); }
+  insert(id, balance) { this.#run(`INSERT INTO accounts VALUES ('${id}', ${balance})`); this.#pending.set(id, balance); }
+  update(id, balance) { this.#run(`UPDATE accounts SET balance = ${balance} WHERE id = '${id}'`); this.#pending.set(id, balance); }
+  delete(id) { this.#run(`DELETE FROM accounts WHERE id = '${id}'`); this.#pending.delete(id); }
+  commit() { console.log("  COMMIT"); this.#committed = this.#pending; this.#pending = null; }
+  rollback() { console.log("  ROLLBACK"); this.#pending = null; }
+
+  #run(statement) {
+    if (this.#statementsUntilFailure &gt; 0 &amp;&amp; --this.#statementsUntilFailure === 0) {
+      console.log(`  ${statement} -&gt; failed: connection lost`);
+      throw new Error("connection lost");
+    }
+    console.log(`  ${statement}`);
+  }
+
+  balances() {
+    return [...this.#committed].sort(([x], [y]) =&gt; x.localeCompare(y)).map(([id, balance]) =&gt; `${id}=${balance}`).join(" ");
+  }
+}
+
+class Account {
+  #balance;
+  constructor(id, balance) { this.id = id; this.#balance = balance; }
+  get balance() { return this.#balance; }
+  deposit(amount) { this.#balance += amount; }
+  withdraw(amount) { this.#balance -= amount; }
+  restore(savedBalance) { this.#balance = savedBalance; }   // used by rollback (a memento's restore)
+}
+
+class UnitOfWork {
+  #db;
+  #identityMap = new Map();                          // id -&gt; the one object for that row (in load order)
+  #snapshots = new Map();                            // id -&gt; balance at load (or last commit)
+  #added = [];
+  #removed = [];
+
+  constructor(db) { this.#db = db; }
+
+  load(id) {
+    const known = this.#identityMap.get(id);
+    if (known !== undefined) return known;           // same row, same object, no second SELECT
+    const balance = this.#db.select(id);
+    const account = new Account(id, balance);
+    this.#identityMap.set(id, account);
+    this.#snapshots.set(id, balance);
+    return account;
+  }
+
+  registerNew(account) { this.#added.push(account); }
+  registerDeleted(account) { this.#removed.push(account); }
+
+  commit() {
+    this.#db.begin();
+    try {
+      for (const account of this.#added) this.#db.insert(account.id, account.balance);
+      for (const account of this.#identityMap.values()) {
+        if (this.#removed.includes(account)) continue;
+        if (account.balance !== this.#snapshots.get(account.id)) this.#db.update(account.id, account.balance);   // dirty
+      }
+      for (const account of this.#removed) this.#db.delete(account.id);
+      this.#db.commit();
+    } catch (failure) {
+      this.#db.rollback();
+      for (const account of this.#identityMap.values()) account.restore(this.#snapshots.get(account.id));
+      this.#added = [];
+      this.#removed = [];
+      throw failure;
+    }
+    for (const account of this.#identityMap.values()) this.#snapshots.set(account.id, account.balance);   // the new baseline
+    for (const account of this.#added) { this.#identityMap.set(account.id, account); this.#snapshots.set(account.id, account.balance); }
+    for (const account of this.#removed) { this.#identityMap.delete(account.id); this.#snapshots.delete(account.id); }
+    this.#added = [];
+    this.#removed = [];
+  }
+}
+
+const db = new Database({ A: 100, B: 50, D: 0 });
+console.log(`balances: ${db.balances()}`);
+const work = new UnitOfWork(db);
+
+console.log("load A, load B, load A again:");
+const a = work.load("A");
+const b = work.load("B");
+const aAgain = work.load("A");
+console.log(`SELECTs: ${db.selects}; same object for A? ${a === aAgain}`);
+
+console.log("transfer 30 from A to B, open account C with 10, close account D, then commit:");
+a.withdraw(30);
+b.deposit(30);
+work.registerNew(new Account("C", 10));
+work.registerDeleted(work.load("D"));
+work.commit();
+console.log(`balances: ${db.balances()}`);
+
+console.log("transfer 50 from B to A; the database fails on the second UPDATE:");
+db.failOnStatement(2);
+b.withdraw(50);
+a.deposit(50);
+try {
+  work.commit();
+} catch (failure) {
+  console.log(`commit failed: ${failure.message}`);
+}
+console.log(`balances: ${db.balances()} (nothing half-done)`);
+console.log(`objects restored from their snapshots: A=${a.balance} B=${b.balance}`);</pre>
+</div>
+<pre class="out" data-example="08-03/unit-of-work">balances: A=100 B=50 D=0
+load A, load B, load A again:
+  SELECT * FROM accounts WHERE id = 'A'
+  SELECT * FROM accounts WHERE id = 'B'
+SELECTs: 2; same object for A? true
+transfer 30 from A to B, open account C with 10, close account D, then commit:
+  SELECT * FROM accounts WHERE id = 'D'
+  BEGIN
+  INSERT INTO accounts VALUES ('C', 10)
+  UPDATE accounts SET balance = 70 WHERE id = 'A'
+  UPDATE accounts SET balance = 80 WHERE id = 'B'
+  DELETE FROM accounts WHERE id = 'D'
+  COMMIT
+balances: A=70 B=80 C=10
+transfer 50 from B to A; the database fails on the second UPDATE:
+  BEGIN
+  UPDATE accounts SET balance = 120 WHERE id = 'A'
+  UPDATE accounts SET balance = 30 WHERE id = 'B' -&gt; failed: connection lost
+  ROLLBACK
+commit failed: connection lost
+balances: A=70 B=80 C=10 (nothing half-done)
+objects restored from their snapshots: A=70 B=80</pre>
+
+  <h3 id="frameworks">The same transfer with JPA <span class="muted small">(sketch, not compiled)</span></h3>
+  <p>A sketch, not compiled by the course checker (no frameworks are downloaded). The <code>EntityManager</code> is the unit of work: <code>find</code> goes through its identity map, changes to the found entities are tracked without any call, and the commit writes them.</p>
+<pre data-sketch>// sketch, not compiled: Jakarta Persistence (JPA) with a resource-local transaction
+EntityTransaction tx = entityManager.getTransaction();
+tx.begin();
+try {
+    Account from = entityManager.find(Account.class, "A");   // managed: tracked by the persistence context
+    Account to = entityManager.find(Account.class, "B");
+    from.withdraw(30);                                       // no save call: the change is tracked
+    to.deposit(30);
+    entityManager.persist(new Account("C", 10));             // registerNew
+    entityManager.remove(entityManager.find(Account.class, "D"));   // registerDeleted
+    tx.commit();                                             // flush: INSERT, UPDATEs, DELETE, then COMMIT
+} catch (RuntimeException failure) {
+    if (tx.isActive()) tx.rollback();
+    throw failure;                                           // the entities are not reused afterwards
+}</pre>
+  <p class="muted small"><code>persist</code>, <code>remove</code>, <code>find</code>, <code>flush</code>, <code>getTransaction</code>, and the one-instance-per-identity rule checked in the Jakarta Persistence 3.2 <code>EntityManager</code> API, 2026-12-14. In a Spring application, <code>@Transactional</code> on the service method replaces the begin/commit/rollback lines (not re-checked here).</p>
+
+  <h2 id="across-languages"><span class="step">④ Do it</span>🔀 Across languages</h2>
+  <div class="table-scroll">
+    <table class="fields plain stack" style="min-width: 720px">
+      <tr><th></th><th>C++20</th><th>Java 21+</th><th>JavaScript</th></tr>
+      <tr><td>Same object for the same row</td><td><code>std::shared_ptr</code> shared by caller and unit of work; compare pointers</td><td>references; compare with <code>==</code></td><td>references; compare with <code>===</code></td></tr>
+      <tr><td>A snapshot</td><td>copy the value (a <code>struct</code> copies itself)</td><td>copy the fields (or a <code>record</code> of them)</td><td>copy the fields (<code>structuredClone</code> for plain data)</td></tr>
+      <tr><td>Rollback on error</td><td><code>try</code>/<code>catch</code> and <code>throw;</code> (or an RAII guard that rolls back unless committed)</td><td><code>try</code>/<code>catch</code>, rethrow</td><td><code>try</code>/<code>catch</code>, rethrow (with <code>await</code> for real drivers)</td></tr>
+      <tr><td>In practice</td><td>rare; engines and tools write their own</td><td>JPA / Hibernate, Spring <code>@Transactional</code></td><td>MikroORM; or explicit transactions in TypeORM / Prisma</td></tr>
+    </table>
+  </div>
+
+  <h2 id="refactor"><span class="step">④ Do it</span>Refactor: write at once → write at commit</h2>
+  <div id="uow-refactor"></div>
+
+  <h2 id="related"><span class="step">④ Do it</span>Related patterns</h2>
+  <div id="related-compare"></div>
+  <div class="grid">
+    <div class="card"><h4>Memento <span class="muted small"><a href="../05-behavioral/05-06-memento.html">05-06</a></span></h4><p>Each snapshot is a memento of a loaded object: kept outside the object, used to tell whether it changed and to put it back after a rollback (<code>restore</code>).</p></div>
+    <div class="card"><h4>Command <span class="muted small"><a href="../05-behavioral/05-02-command.html">05-02</a></span></h4><p>A unit of work can keep its pending changes as command objects (<code>InsertCommand</code>, <code>UpdateCommand</code>, …) and run them in order at commit: a macro command. Undo in an editor and rollback here answer the same question with different tools.</p></div>
+    <div class="card"><h4>Repository <span class="muted small"><a href="08-02-repository.html">08-02</a></span></h4><p>Repositories find and add objects; a unit of work remembers what happened to them and writes it. In JPA one object (<code>EntityManager</code>) plays both roles; Spring Data repositories use it underneath.</p></div>
+    <div class="card"><h4>Dependency Injection <span class="muted small"><a href="08-01-dependency-injection.html">08-01</a></span></h4><p>A unit of work is the textbook request-scoped dependency: one per request, shared by the repositories that request uses, never captured by a singleton.</p></div>
+    <div class="card"><h4>Transactional Outbox <span class="muted small"><a href="08-09-outbox-and-reactive.html">08-09</a></span></h4><p>"Write it all in one transaction" extended to the messages you want to publish: they go into an outbox table in the same transaction.</p></div>
+  </div>
+
+  <!-- ═══════════════════════════════ one picture -->
+  <h2 id="one-picture">One picture</h2>
+  <div id="one-picture-figure"></div>
+
+  <div class="recap">
+    <h2>Recap</h2>
+    <ul>
+      <li><b>Unit of Work</b> = record what one business transaction loaded, added, changed and removed; write it at the end in one database transaction.</li>
+      <li><b>Identity map:</b> one object per row; a second load returns the same object without a query.</li>
+      <li><b>Dirty checking:</b> compare with snapshots (or register changes); only what differs is written.</li>
+      <li><b>Commit:</b> BEGIN, inserts, updates, deletes, COMMIT; on failure ROLLBACK and restore or discard the objects.</li>
+      <li><b>One per request</b>, short; never across user sessions, never around slow external calls.</li>
+      <li><b>Inside it:</b> Memento (snapshots), Command (pending changes); <b>today</b>: JPA's persistence context, EF's DbContext, ORM sessions.</li>
+    </ul>
+  </div>
+
+  <div class="callout">
+    <strong>🧪 Lab: <code>labs/08-03_unit_of_work/</code></strong>
+    You write a unit of work twice, in Java and in JavaScript, for stock items: an identity map with snapshots, <code>registerNew</code> and <code>registerDeleted</code> (an item added and deleted is never written), a commit that writes only dirty items in a fixed order inside one transaction (and opens none when nothing changed), and an undo that restores the items and forgets the abandoned changes.
+    Break it → fix it: skip the restore, and the objects disagree with the database after a rollback.
+    The finished C++ version sits next to yours. Check it with <code>node tools/check-code.mjs labs --only 08-03</code>: ⏳ until done, ✓ when right.
+    <p class="muted small lab-private">The labs and the runnable example projects are part of the private course repo and aren't included on this site. Every example's code is on the page.</p>
+  </div>
+
+  <div class="callout book">
+    <strong>Sources: beyond the book</strong>
+    <i>Design Patterns</i> has no Unit of Work; this lesson connects it to the book's Memento (05-06) and Command (05-02) and retells the sources below in our own words, with our own examples and code.
+    Added here: the half-done transfer, the stand-in transactional database, the unit of work with snapshots and its rollback, the quiz and the lab. Credited, not ours: the pattern and its jobs (Fowler), Identity Map and Optimistic Offline Lock (both PoEAA patterns), the choices of who registers changes (discussed in Fowler's book; our <a href="#impl-1">issue 1</a> summarizes the two ends).
+    <p class="small"><b>Sources.</b> Martin Fowler, <i>Patterns of Enterprise Application Architecture</i> (2002), catalog entry <a href="https://martinfowler.com/eaaCatalog/unitOfWork.html">"Unit of Work"</a> (read 2026-12-14) ·
+      Jakarta Persistence 3.2, <a href="https://jakarta.ee/specifications/persistence/3.2/apidocs/jakarta.persistence/jakarta/persistence/EntityManager.html"><code>EntityManager</code> API</a> (read 2026-12-14), <a href="https://jakarta.ee/specifications/persistence/3.2/jakarta-persistence-spec-3.2">specification</a> (sections 3.4.3 and 3.5) and <a href="https://jakarta.ee/specifications/persistence/3.2/apidocs/jakarta.persistence/jakarta/persistence/Version.html"><code>Version</code> API</a> (both read 2026-12-16) ·
+      Microsoft Learn, <a href="https://learn.microsoft.com/en-us/dotnet/core/extensions/dependency-injection/service-lifetimes">"Service lifetimes"</a> (the scoped <code>DbContext</code> note; read 2026-12-14).</p>
+  </div>
+  <div class="next-prev">
+    <a href="08-02-repository.html"><small>◀ Back</small>08-02 · Repository</a>
+    <a class="next" href="08-04-null-object.html"><small>Next ▶</small>08-04 · Null Object and Optional</a>
+  </div>
+</main>
+
+<script src="../../assets/lab.js"></script>
+<script src="08-03-picture.js"></script>
+<script>
+  GofLab.markCurrentNav();
+  const { $ } = GofLab;
+
+  /* ── ① the problem: examples/08-03/write-immediately; the screen = two of its output lines ── */
+  GofLab.infographic($("problem-picture"), {
+    id: "problem-picture", title: "The problem: every change is written at once, alone", sub: "start: A=100 B=50 · <code>examples/08-03/write-immediately</code>",
+    label: "Account A pays three bills with three separate UPDATE statements; then a transfer of 30: the UPDATE for A is sent and kept, the UPDATE for B fails because the connection is lost; the database holds A=40 and B=50, 30 are gone",
+    items: [
+      { id: "bills", icon: "coin", label: "A pays 3 bills", sub: "UPDATE A = 90, 80, 70", tone: "instance", x: 0, y: 0, compact: { x: 0, y: 0 } },
+      { id: "out", icon: "coin", label: "A sends 30", sub: "UPDATE A = 40: kept", tone: "instance", x: 0, y: 1, compact: { x: 0, y: 1 } },
+      { id: "in", icon: "coin", label: "B receives 30", sub: "UPDATE B = 80: fails", tone: "instance", x: 0, y: 2, compact: { x: 0, y: 2 } },
+      { id: "db", icon: "database", label: "The database", sub: "keeps each statement at once", tone: "plumbing", x: 1, y: 1, compact: { x: 1, y: 1 } },
+      { id: "res", icon: "alert", label: "A=40 B=50", sub: "30 left A, never reached B", tone: "fail", x: 2, y: 1, compact: { x: 1, y: 2 } },
+      { id: "run", label: "the run", tone: "plumbing", x: 1, y: 2, span: 2, compact: { x: 0, y: 3, span: 2 }, screen: ["round trips: 3", ["transfer failed: ", { text: "connection lost", tone: "bad", id: "lost" }]] },
+    ],
+    arrows: [
+      { from: "bills", to: "db", n: 1, route: "fan", at: 0.2, shift: -18, tone: "plumbing", note: "<b>Every change = one <code>UPDATE</code>, kept on its own.</b> Three bills, three round trips to the database." },
+      { from: "out", to: "db", n: 2, tone: "plumbing", note: "<b>A transfer of 30, first half.</b> <code>UPDATE accounts SET balance = 40 WHERE id = 'A'</code> arrives and stays." },
+      { from: "in", to: "db", n: 3, route: "fan", at: 0.2, shift: 18, style: "blocked", note: "<b>Second half.</b> <code>UPDATE accounts SET balance = 80 WHERE id = 'B'</code> fails: the connection is lost." },
+      { from: "db", to: "res", n: 4, tone: "fail", compact: { n: false }, note: "<b>The database now says A=40 B=50.</b> Nothing tied the two statements together." },
+    ],
+    steps: [
+      { title: "Every change is one UPDATE, kept alone", text: "Three bills of 10 from A: three statements, three waits on the network.", highlight: ["bills", "db", 1, "run.1"], screen: { run: 1 } },
+      { title: "Transfer 30: A's UPDATE is kept", text: "The withdrawal writes A=40 at once. The money has left A.", highlight: ["out", "db", 2], screen: { run: 1 } },
+      { title: "B's UPDATE fails: connection lost", text: "The deposit's statement never arrives.", highlight: ["in", "db", 3, "run.2"] },
+      { title: "The database: A=40 B=50", text: "The program prints <code>balances: A=40 B=50 (30 left A and never reached B)</code>.", highlight: ["db", "res", 4] },
+      { title: "The whole problem", text: "Chatty (one round trip per change) and unsafe (a business operation of two statements can stop halfway)." },
+    ],
+  });
+
+  /* ── ① the solution as a running unit of work: every step's box is the output of examples/08-03/unit-of-work (expected.txt) ── */
+  const dirty = (n) => ({ n, kind: "state" }), fresh = (n) => ({ n, kind: "creation" }), gone = (n) => ({ n, kind: "plumbing", hollow: true });
+  GofLab.scene($("work-scene"), {
+    id: "work", label: "Business code loads accounts through a unit of work and changes them in memory; the unit of work keeps what changed and sends everything to the database in one transaction; when a statement fails it rolls back and restores the objects", narrow: "column", labelFit: "wrap",
+    size: { w: 620, h: 300 },
+    nodes: [
+      { id: "client", x: 90, y: 130, type: "client", icon: "client", label: "Business code", sub: "a transfer" },
+      { id: "work", x: 310, y: 130, type: "concrete", icon: "registry", label: "UnitOfWork", sub: "no snapshots yet", queue: { kind: "state", cols: 4, rows: 1 } },
+      { id: "db", x: 530, y: 130, kind: "plumbing", icon: "db", shape: "cylinder", label: "Database", sub: "A=100 B=50 D=0" },
+    ],
+    wires: [
+      { id: "use", from: "client", to: "work" },
+      { id: "undo", from: "work", to: "work", loop: "above", labelOffset: [0, -12] },
+      { id: "sql", from: "work", to: "db", both: true },
+    ],
+    packets: { call: { kind: "message", label: "a call from business code" }, stmt: { kind: "plumbing", label: "a statement sent to the database" }, row: { kind: "instance", label: "a loaded row" }, back: { kind: "state", label: "an object restored from its snapshot" } },
+    legend: [{ kind: "state", label: "pending: a dirty object" }, { kind: "creation", label: "pending: a new object" }, { kind: "plumbing", label: "pending: a removed object", shape: "hollow" }],
+    metrics: [
+      { id: "map", label: "Identity map", kind: "state" },
+      { id: "dirty", label: "Dirty" },
+      { id: "added", label: "New" },
+      { id: "removed", label: "Removed" },
+      { id: "sent", label: "Statements", digits: 0 },
+    ],
+    detailTitle: "The program prints", detailClass: "wire",
+    steps: [
+      { name: "Load", title: "Load A, B, and A again: two SELECTs, one object per row",
+        body: ["<code>load</code> asks the <b>identity map</b> first. A and B are not there: one <code>SELECT</code> each, and a <b>snapshot</b> of each balance is kept.", "The second <code>load(\"A\")</code> is answered from the map: the same object, no statement."],
+        changes: [["+", "identity map: A, B"], ["+", "snapshots: A=100, B=50"]],
+        metrics: { map: "A B", dirty: "–", added: "–", removed: "–", sent: 2 },
+        detail: "load A, load B, load A again:\n  SELECT * FROM accounts WHERE id = 'A'\n  SELECT * FROM accounts WHERE id = 'B'\nSELECTs: 2; same object for A? true",
+        state: { focus: ["client", "work", "db"], nodes: { work: { sub: "snapshots A=100 B=50", queueText: "nothing pending" } }, wires: { use: { label: "load × 3" }, sql: { label: "SELECT × 2", narrow: { label: "" } } },
+          flows: [{ wire: "use", packet: "call", count: 3, once: true, period: 1.4, spread: 0.6 }, { wire: "sql", packet: "stmt", count: 2, once: true, delay: 1, period: 1.2, spread: 0.4 }, { wire: "-sql", packet: "row", count: 2, once: true, delay: 2.2, period: 1.2, spread: 0.4 }], cycle: 7 } },
+      { name: "Change", title: "Transfer 30 from A to B: only memory changes",
+        body: ["<code>a.withdraw(30)</code>, <code>b.deposit(30)</code>: plain method calls on plain objects. A is 70, B is 80, in memory.", "Nobody tells the unit of work. It will find out by comparing with the snapshots: A and B are <b>dirty</b>."],
+        changes: [["~", "A 100 → 70, B 50 → 80 (in memory)"], ["~", "Dirty: A, B"]],
+        metrics: { map: "A B", dirty: "A B", added: "–", removed: "–", sent: 0 },
+        detail: "<span class=\"sys\">(nothing is printed in this step: no statement is sent)</span>",
+        state: { focus: ["client", "work"], nodes: { work: { sub: "snapshots A=100 B=50", queue: [dirty(2)], queueText: "dirty: A B" } }, wires: { use: { label: "withdraw, deposit" } },
+          flows: [{ wire: "use", packet: "call", count: 2, once: true, period: 1.4, spread: 0.5 }], cycle: 5 } },
+      { name: "Register", title: "Open account C, close account D",
+        body: ["A new object has no row yet: <code>registerNew(C)</code>. D must be loaded to be closed (one <code>SELECT</code>), then <code>registerDeleted(D)</code>.", "Still nothing is written. The unit of work now holds the whole business transaction."],
+        changes: [["+", "New: C (balance 10)"], ["+", "Removed: D"], ["+", "identity map: D"]],
+        metrics: { map: "A B D", dirty: "A B", added: "C", removed: "D", sent: 1 },
+        detail: "  SELECT * FROM accounts WHERE id = 'D'",
+        state: { focus: ["client", "work", "db"], nodes: { work: { sub: "snap. A=100 B=50 D=0", queue: [dirty(2), fresh(1), gone(1)], queueText: "A B dirty · C new · D removed" } }, wires: { use: { label: "register × 2" }, sql: { label: "SELECT D", narrow: { label: "" } } },
+          flows: [{ wire: "use", packet: "call", count: 2, once: true, period: 1.4, spread: 0.5 }, { wire: "sql", packet: "stmt", once: true, delay: 0.8, period: 1.2 }, { wire: "-sql", packet: "row", once: true, delay: 2, period: 1.2 }], cycle: 6 } },
+      { name: "Commit", tag: "idea", title: "commit(): four statements, one transaction",
+        body: ["<code>BEGIN</code>; the insert for what is new; an update for each object that differs from its snapshot; the delete for what was removed; <code>COMMIT</code>.", "All four take effect together. Then the snapshots become the new balances and the lists are emptied."],
+        changes: [["~", "Database: A=70 B=80 C=10"], ["~", "Snapshots: A=70, B=80, C=10"], ["-", "nothing pending"]],
+        metrics: { map: "A B C", dirty: "–", added: "–", removed: "–", sent: 4 },
+        detail: "  BEGIN\n  INSERT INTO accounts VALUES ('C', 10)\n  UPDATE accounts SET balance = 70 WHERE id = 'A'\n  UPDATE accounts SET balance = 80 WHERE id = 'B'\n  DELETE FROM accounts WHERE id = 'D'\n  COMMIT\nbalances: A=70 B=80 C=10",
+        state: { focus: ["work", "db"], nodes: { work: { sub: "snap. A=70 B=80 C=10", queueText: "nothing pending" }, db: { sub: "A=70 B=80 C=10", badge: "1 transaction", badgeTone: "concrete" } }, wires: { use: { label: "commit()" }, sql: { label: "BEGIN … COMMIT", narrow: { label: "" } } },
+          flows: [{ wire: "use", packet: "call", once: true, period: 1 }, { wire: "sql", packet: "stmt", count: 4, once: true, delay: 1, period: 2, spread: 0.6 }], cycle: 6 } },
+      { name: "Failure", tag: "problem", title: "Transfer 50 from B to A; the second UPDATE fails",
+        body: ["In memory: B is 30, A is 120. <code>commit()</code> opens a transaction and sends A's update. B's update fails: the connection is lost.", "Without help this is the half-done transfer again: A's update is in, B's is not."],
+        changes: [["~", "A 70 → 120, B 80 → 30 (in memory)"], ["!", "UPDATE B fails inside the transaction"]],
+        metrics: { map: "A B C", dirty: { value: "A B", tone: "fail" }, added: "–", removed: "–", sent: 2 },
+        detail: "  BEGIN\n  UPDATE accounts SET balance = 120 WHERE id = 'A'\n  <span class=\"bad\">UPDATE accounts SET balance = 30 WHERE id = 'B' -&gt; failed: connection lost</span>",
+        state: { focus: ["work", "db"], nodes: { work: { sub: "snap. A=70 B=80 C=10", queue: [dirty(2)], queueText: "dirty: A B" }, db: { sub: "A=70 B=80 C=10", badge: "connection lost", tone: "fail" } }, wires: { use: { label: "commit()" }, sql: { label: "UPDATE B fails", tone: "fail", narrow: { label: "" } } },
+          flows: [{ wire: "use", packet: "call", once: true, period: 1 }, { wire: "sql", packet: "stmt", count: 2, once: true, delay: 1, period: 1.6, spread: 0.5 }], cycle: 6 } },
+      { name: "Rollback", tag: "fix", title: "ROLLBACK, and the objects go back to their snapshots",
+        body: ["The database throws the transaction away: A's update never happened. The unit of work calls <code>restore</code> on every object with its snapshot: A is 70, B is 80 again.", "Then it throws the error on to the business code. Database and objects agree."],
+        changes: [["~", "A 120 → 70, B 30 → 80 (in memory)"], ["~", "Database unchanged: A=70 B=80 C=10"]],
+        metrics: { map: "A B C", dirty: "–", added: "–", removed: "–", sent: 0 },
+        detail: "  ROLLBACK\ncommit failed: connection lost\nbalances: A=70 B=80 C=10 (nothing half-done)\nobjects restored from their snapshots: A=70 B=80",
+        state: { focus: ["client", "work", "db"], nodes: { work: { sub: "snap. A=70 B=80 C=10", queueText: "nothing pending" }, db: { sub: "A=70 B=80 C=10", badge: "nothing half-done", badgeTone: "concrete" } }, wires: { sql: { label: "ROLLBACK", narrow: { label: "" } }, undo: { label: "restore A, B", narrow: { label: "" } }, use: { label: "commit failed" } },
+          flows: [{ wire: "sql", packet: "stmt", once: true, period: 1.2 }, { wire: "undo", packet: "back", count: 2, once: true, delay: 1.2, period: 1.6, spread: 0.5 }], cycle: 6 } },
+    ],
+  });
+
+  /* ── ① analogy: a shopping cart ── */
+  GofLab.infographic($("analogy-picture"), {
+    id: "analogy-picture", title: "Real-world analogy: a shopping cart at the checkout", sub: "change your mind freely; pay once",
+    label: "A shopper puts things in a cart and takes some out again; nothing is charged; at the checkout everything is paid in one payment; when the card is declined nothing is bought; a jacket that was put back is not on the receipt",
+    items: [
+      { id: "shopper", icon: "person", label: "The shopper", sub: "picks up, puts back", tone: "client", x: 0, y: 0, compact: { x: 0, y: 0 } },
+      { id: "cart", icon: "cart", label: "The cart", sub: "what you have now", tone: "concrete", x: 1, y: 0, compact: { x: 0, y: 1 } },
+      { id: "pay", icon: "coin", label: "The checkout", sub: "one payment for all", tone: "plumbing", x: 2, y: 0, compact: { x: 0, y: 2 } },
+      { id: "jacket", icon: "gift", label: "A jacket", sub: "tried, put back", tone: "plumbing", x: 1, y: 1, compact: { x: 1, y: 1 } },
+      { id: "no", icon: "alert", label: "Card declined", sub: "nothing is bought", tone: "fail", x: 2, y: 1, compact: { x: 1, y: 2 } },
+    ],
+    arrows: [
+      { from: "shopper", to: "cart", n: 1, note: "<b>Pick up and put back freely.</b> Nothing is charged while you shop: changes in memory." },
+      { from: "cart", to: "jacket", n: 2, style: "dashed", tone: "plumbing", note: "<b>The cart is what you have now.</b> The jacket you tried and put back is not in it, so it is not on the receipt: added, then removed = never written." },
+      { from: "cart", to: "pay", n: 3, style: "fat", note: "<b>One payment for everything.</b> <code>commit()</code>: one transaction." },
+      { from: "pay", to: "no", n: 4, tone: "fail", note: "<b>Card declined: nothing is bought.</b> Not half the cart. Rollback." },
+    ],
+    steps: [
+      { title: "Pick up and put back freely: nothing is charged", text: "Shopping is cheap. Nobody at the till hears about each decision.", highlight: ["shopper", "cart", 1] },
+      { title: "The cart remembers what you have now", text: "Not the history. The jacket you put back simply isn't there.", highlight: ["cart", "jacket", 2] },
+      { title: "Checkout: one payment for everything", text: "All items are scanned and paid together.", highlight: ["cart", "pay", 3] },
+      { title: "Card declined: nothing is bought", text: "The shop doesn't keep the money for half your items. Everything goes back on the shelf.", highlight: ["pay", "no", 4] },
+      { title: "The whole shop", text: "Collect changes cheaply; settle them once, all or nothing." },
+    ],
+  });
+
+  /* ── ① the structure (our diagram): the classes of examples/08-03/unit-of-work ── */
+  GofLab.classDiagram($("structure-diagram"), {
+    id: "structure", label: "A client refers to a UnitOfWork and changes Account objects; the UnitOfWork keeps an identity map of loaded accounts, their snapshots and lists of added and removed accounts, and refers to a Database",
+    classes: [
+      { id: "Client", name: "Client", kind: "client", role: "<b>Client</b> (business code): the transfer in <code>main</code>, a request handler. Loads through the unit of work, changes objects, asks for one commit.",
+        methods: ["transfer(from, to, amount)"] },
+      { id: "UnitOfWork", name: "UnitOfWork", role: "<b>Unit of work.</b> Records what this business transaction touched and writes it in one database transaction.",
+        fields: ["identityMap: id → Account", "snapshots: id → balance", "added: List<Account>", "removed: List<Account>"],
+        methods: [{ sig: "load(id): Account", note: "already in the identity map: the same object, no <code>SELECT</code>. Else one <code>SELECT</code>, and a snapshot is taken" }, "registerNew(account)", "registerDeleted(account)",
+          { sig: "commit()", note: "<code>BEGIN</code>; insert the added; update the dirty (balance ≠ snapshot); delete the removed; <code>COMMIT</code>. On failure: <code>ROLLBACK</code>, then <code>restore</code> every object from its snapshot" }] },
+      { id: "Account", name: "Account", kind: "instance", role: "<b>Domain object.</b> Ordinary behavior with no database code; <code>restore</code> lets the unit of work put a snapshot back.",
+        fields: ["id", "balance"], methods: ["deposit(amount)", "withdraw(amount)", "restore(savedBalance)"] },
+      { id: "Database", name: "Database", kind: "plumbing", role: "<b>Database</b> (our stand-in; in real code a connection). Runs statements inside <code>BEGIN</code> … <code>COMMIT</code>, or throws them away on <code>ROLLBACK</code>.",
+        methods: ["select(id)", "begin()", "insert(id, balance)", "update(id, balance)", "delete(id)", "commit()", "rollback()"] },
+    ],
+    relations: [
+      { from: "Client", to: "UnitOfWork", type: "associates", label: "work", compact: { label: "" } },
+      { from: "UnitOfWork", to: "Database", type: "associates", label: "db" },
+      { from: "UnitOfWork", to: "Account", type: "associates", label: "loaded", many: true, labelOffset: [16, 0], compact: { label: "" } },
+      { from: "Client", to: "Account", type: "uses" },
+    ],
+    layout: { rows: [["Client", "UnitOfWork", "Database"], [null, "Account", null]], gapX: 30, grid: true },
+    compact: [["Client"], ["UnitOfWork"], ["Account", "Database"]],
+    callouts: [{ on: "Client", n: 1 }, { on: "UnitOfWork", n: 2 }, { on: "UnitOfWork.identityMap", n: 3 }, { on: "UnitOfWork.snapshots", n: 3 }, { on: "Account", n: 4 }, { on: "Database", n: 5 }],
+    steps: [
+      { title: "The client", text: "Business code works with one unit of work per business transaction and with the objects it hands out. (Our example has no class for it: the transfer is written in <code>main</code>. The box is ours.)", highlight: ["Client", "UnitOfWork", "Account"] },
+      { title: "The unit of work", text: "<code>load</code>, <code>registerNew</code>, <code>registerDeleted</code>, <code>commit</code>: its whole interface.", highlight: ["UnitOfWork"] },
+      { title: "Identity map and snapshots", text: "Two maps keyed by id: the one object for each row, and the balance it had when loaded or last committed. An object is <b>dirty</b> when the two differ.", highlight: ["UnitOfWork", "UnitOfWork.identityMap", "UnitOfWork.snapshots", "Account"], relations: [2] },
+      { title: "The domain object", text: "<code>Account</code> knows nothing about SQL. <code>deposit</code> and <code>withdraw</code> change a number.", highlight: ["Account"] },
+      { title: "The database", text: "Only the unit of work talks to it, and only <code>load</code> and <code>commit</code> do.", highlight: ["UnitOfWork", "Database"] },
+      { title: "The whole structure", text: "Objects change freely on the left and below; statements leave on the right, once, inside one transaction." },
+    ],
+  });
+
+  /* ── ① collaborations: the second transfer of examples/08-03/unit-of-work ── */
+  GofLab.lanes($("commit-lanes"), {
+    id: "commit-lanes", title: "Collaborations: a commit that fails", sub: "before: A=70 B=80, snapshots the same · <code>examples/08-03/unit-of-work</code>",
+    label: "The client withdraws 50 from account B and deposits 50 into account A, then calls commit; the unit of work finds A and B dirty, begins a transaction, updates A, fails on updating B, rolls back, restores A to 70 and B to 80, and throws the error to the client",
+    lanes: [
+      { id: "client", label: "client", sub: "the transfer", kind: "client", icon: "person" },
+      { id: "work", label: "unit of work", sub: ": UnitOfWork", kind: "concrete", icon: "cabinet", short: "work" },
+      { id: "a", label: "account A", sub: "snapshot 70", kind: "object", icon: "coin", short: "A" },
+      { id: "b", label: "account B", sub: "snapshot 80", kind: "object", icon: "coin", short: "B" },
+      { id: "db", label: "database", sub: "A=70 B=80 C=10", kind: "plumbing", icon: "database", short: "db" },
+    ],
+    messages: [
+      { from: "client", to: "b", label: "withdraw(50)", note: "B: 80 → 30", text: "A plain method call. B is 30 in memory; the database still says 80." },
+      { from: "client", to: "a", label: "deposit(50)", note: "A: 70 → 120", text: "A is 120 in memory. Nothing has been sent." },
+      { from: "client", to: "work", label: "commit()", text: "The business transaction is complete; write it." },
+      { from: "work", to: "work", kind: "self", label: "find the dirty", note: "A, B", text: "Compare every loaded object with its snapshot: 120 ≠ 70, 30 ≠ 80. C is unchanged and is skipped." },
+      { from: "work", to: "db", label: "BEGIN", text: "One database transaction for the whole commit." },
+      { from: "work", to: "db", label: "UPDATE A = 120", text: "<code>UPDATE accounts SET balance = 120 WHERE id = 'A'</code>. Accepted, but only inside the open transaction." },
+      { from: "work", to: "db", label: "UPDATE B = 30", tone: "fail", note: "connection lost", text: "<code>UPDATE accounts SET balance = 30 WHERE id = 'B' -&gt; failed: connection lost</code>." },
+      { from: "work", to: "db", label: "ROLLBACK", text: "The database throws the open transaction away. A's update never happened." },
+      { from: "work", to: "a", label: "restore(70)", text: "The object goes back to its snapshot, so memory agrees with the database again." },
+      { from: "work", to: "b", label: "restore(80)", text: "<code>objects restored from their snapshots: A=70 B=80</code>." },
+      { from: "work", to: "client", kind: "return", label: "throws", tone: "fail", text: "The client hears about it: <code>commit failed: connection lost</code>. It can retry or report." },
+    ],
+    doneTitle: "The whole commit",
+    done: "Changes in memory ① ②; one commit ③ finds them ④ and sends them in one transaction ⑤ ⑥ ⑦; the failure is undone in the database ⑧ and in the objects ⑨ ⑩. <code>balances: A=70 B=80 C=10 (nothing half-done)</code>.",
+  });
+
+  /* ── ④ refactor: before = examples/08-03/write-immediately/java/Main.java, after = examples/08-03/unit-of-work/java/Main.java, verbatim ── */
+  GofLab.refactor($("uow-refactor"), {
+    id: "uow-refactor", lang: "java",
+    before: { title: "Before: every method writes at once", code: `
+    static final class LiveAccount {
+        private final Database db;
+        private final String id;
+        private int balance;
+
+        LiveAccount(Database db, String id, int balance) { this.db = db; this.id = id; this.balance = balance; }
+
+        void withdraw(int amount) { balance -= amount; db.update(id, balance); }
+        void deposit(int amount) { balance += amount; db.update(id, balance); }
+    }` },
+    after: { title: "After: methods change memory; commit writes", code: `
+        void deposit(int amount) { balance += amount; }
+        void withdraw(int amount) { balance -= amount; }
+
+        void commit() {
+            db.begin();
+            try {
+                for (Account account : added) db.insert(account.id(), account.balance());
+                for (Account account : identityMap.values()) {
+                    if (removed.contains(account)) continue;
+                    if (account.balance() != snapshots.get(account.id())) db.update(account.id(), account.balance());   // dirty
+                }
+                for (Account account : removed) db.delete(account.id());
+                db.commit();
+            } catch (IllegalStateException failure) {
+                db.rollback();
+                identityMap.values().forEach(account -> account.restore(snapshots.get(account.id())));
+                added.clear();
+                removed.clear();
+                throw failure;
+            }` },
+    moved: [
+      { from: [8, 9], to: [1, 2], kind: "instance", label: "The methods only change memory", text: "Before, each call ends in <code>db.update</code>, and a failure between two of them gives <code>balances: A=40 B=50 (30 left A and never reached B)</code>. After, the account doesn't know a database exists." },
+      { from: null, to: [5, 6], kind: "message", label: "One transaction opens", text: "<code>commit()</code> is the only place that writes. It starts with <code>db.begin()</code>." },
+      { from: null, to: [7, 12], kind: "state", label: "Inserts, dirty updates, deletes", text: "New objects first; then every loaded object whose balance differs from its snapshot; then the removed ones." },
+      { from: null, to: 13, kind: "creation", label: "One COMMIT", text: "All statements take effect together: <code>balances: A=70 B=80 C=10</code>." },
+      { from: null, to: [14, 19], kind: "client", label: "On failure: roll back and restore", text: "The database forgets the transaction, the objects go back to their snapshots, and the error is thrown on: <code>balances: A=70 B=80 C=10 (nothing half-done)</code>." },
+    ],
+    note: "The writes moved out of the objects into one place, and that place can wrap them in one transaction.",
+  });
+
+  /* ── ④ related patterns ── */
+  const mini = (items, arrows) => ({ compact: "same", items, arrows });
+  GofLab.compare($("related-compare"), {
+    id: "related-compare", title: "Unit of Work · Memento · Command · Repository", cols: 2,
+    cards: [
+      { title: "Unit of Work", sub: "this lesson", tone: "concrete", icon: "cart", picked: "This lesson",
+        mini: mini([{ id: "c", label: "client", tone: "client", x: 0, y: 0 }, { id: "u", label: "unit of work", tone: "concrete", x: 1, y: 0 }, { id: "d", label: "database", tone: "plumbing", x: 1, y: 1 }], [{ from: "c", to: "u" }, { from: "u", to: "d" }]),
+        rows: [
+          { label: "Purpose", items: ["Record the changes of one business transaction and write them once, all or nothing"] },
+          { label: "It keeps", items: ["Which objects are loaded, new, removed, and a snapshot of each"] },
+          { label: "Watch out", items: ["Errors arrive late, at commit", "Long-lived units of work"] },
+        ], link: { href: "#structure", label: "Structure" } },
+      { title: "Memento", sub: "05-06: saved state", tone: "state", icon: "copy",
+        mini: mini([{ id: "o", label: "originator", tone: "concrete", x: 0, y: 0 }, { id: "m", label: "memento", tone: "state", x: 1, y: 0 }, { id: "c", label: "caretaker", tone: "client", x: 1, y: 1 }], [{ from: "o", to: "m" }, { from: "c", to: "m" }]),
+        rows: [
+          { label: "Purpose", items: ["Capture an object's state so it can be put back later"] },
+          { label: "It keeps", items: ["<b>State.</b> In a unit of work: the snapshot per loaded object, used to find the dirty ones and to restore on rollback"] },
+          { label: "Watch out", items: ["A snapshot of everything loaded costs memory"] },
+        ], link: { href: "../05-behavioral/05-06-memento.html", label: "05-06 Memento" } },
+      { title: "Command", sub: "05-02: an operation as an object", tone: "message", icon: "bolt",
+        mini: mini([{ id: "i", label: "invoker", tone: "client", x: 0, y: 0 }, { id: "c", label: "command", tone: "message", x: 1, y: 0 }, { id: "r", label: "receiver", tone: "concrete", x: 1, y: 1 }], [{ from: "i", to: "c" }, { from: "c", to: "r" }]),
+        rows: [
+          { label: "Purpose", items: ["Turn a request into an object that can be queued, logged and undone"] },
+          { label: "It keeps", items: ["<b>An operation.</b> In a unit of work: each pending insert, update or delete can be a command; the commit runs the list"] },
+          { label: "Watch out", items: ["Undo needs the old state too"] },
+        ], link: { href: "../05-behavioral/05-02-command.html", label: "05-02 Command" } },
+      { title: "Repository", sub: "08-02: find and add", tone: "abstract", icon: "cabinet",
+        mini: mini([{ id: "c", label: "client", tone: "client", x: 0, y: 0 }, { id: "r", label: "repository", tone: "abstract", x: 1, y: 0 }, { id: "s", label: "storage", tone: "plumbing", x: 1, y: 1 }], [{ from: "c", to: "r" }, { from: "r", to: "s" }]),
+        rows: [
+          { label: "Purpose", items: ["Domain objects behind an interface that reads like a collection"] },
+          { label: "It keeps", items: ["Nothing between calls: it finds and adds; the unit of work tracks what happened to the objects"] },
+          { label: "Watch out", items: ["A <code>save</code> per object brings back one write per change"] },
+        ], link: { href: "08-02-repository.html", label: "08-02 Repository" } },
+    ],
+  });
+
+  /* ── one picture ── */
+  GofLab.onePicture($("one-picture-figure"), "08-03");
+
+  /* ── ③ the quiz ── */
+  /* In the data the right option is written first. PLACES[k] = where question k shows it (0 = A, 1 = B, 2 = C). */
+  const PLACES = [1, 2, 0, 2, 1, 0, 0, 2, 1];
+  const placed = (questions) => { let k = 0; return questions.map((q) => { if (!q.options) return q; const [right, ...rest] = q.options; const at = PLACES[k++ % PLACES.length]; rest.splice(at, 0, right); return { ...q, options: rest }; }); };
+  GofLab.quiz($("uow-quiz"), placed([
+    { tag: "what", prompt: "What does a unit of work do at commit?", options: [
+      { text: "Works out what changed since loading and writes inserts, updates and deletes inside one database transaction.", correct: true, explain: "On failure it rolls back and restores (or discards) the objects." },
+      { text: "Saves every object it ever loaded.", explain: "Only dirty ones: unchanged objects cost nothing." },
+      { text: "Opens a transaction for each change.", explain: "That is the problem it solves." }] },
+    { tag: "what", prompt: "What is an identity map?", options: [
+      { text: "A map from id to the one object for that row, so the same row is never two objects in one unit of work.", correct: true, explain: "In the run, loading A twice cost one SELECT and returned the same object." },
+      { text: "A cache shared by all users of the application.", explain: "It belongs to one unit of work (one request), not to everyone." },
+      { text: "A list of objects to delete.", explain: "That is the removed list." }] },
+    { tag: "why", prompt: "Why did the second transfer in the run leave the balances at A=70 B=80?", options: [
+      { text: "Both updates were in one transaction; the second failed, the database rolled back the first too.", correct: true, explain: "All or nothing: \"UPDATE A 120\" never became visible." },
+      { text: "The unit of work skipped the transfer because A was not dirty.", explain: "A and B were both dirty (120 ≠ 70, 30 ≠ 80)." },
+      { text: "The database ignores updates after a failure.", explain: "It rolled back the whole transaction, including the update that had succeeded." }] },
+    { tag: "why", prompt: "Why does the unit of work restore A and B from their snapshots after the rollback?", options: [
+      { text: "So the objects in memory agree with the database again, instead of saying A=120 when the database says 70.", correct: true, explain: "The snapshot is a memento; the alternative is to discard the objects and reload." },
+      { text: "To retry the commit automatically.", explain: "Our unit of work doesn't retry; the caller decides." },
+      { text: "Because the database needs the old values.", explain: "The database already has them after the rollback." }] },
+    { tag: "where", prompt: "In JPA, which object is the unit of work?", options: [
+      { text: "The <code>EntityManager</code> and its persistence context.", correct: true, explain: "It tracks managed entities (one per identity) and writes their changes at flush." },
+      { text: "Each <code>@Entity</code> class.", explain: "Entities are the tracked objects, not the tracker." },
+      { text: "The JDBC <code>Connection</code>.", explain: "That runs statements; it does not track objects." }] },
+    { tag: "how", prompt: "An item is shipped 2 and then received 2 inside one unit of work. What does commit write for it?", options: [
+      { text: "Nothing: it equals its snapshot, so it is not dirty.", correct: true, explain: "Dirty means \"differs from the snapshot\", not \"a method was called\"." },
+      { text: "Two UPDATEs.", explain: "That is the write-at-once design." },
+      { text: "One UPDATE with the same value.", explain: "Comparing with the snapshot avoids even that." }] },
+    { tag: "how", prompt: "An order line refers to its order (foreign key). In which order does the commit write a new order with a new line, and delete an old order with its line?", options: [
+      { text: "Insert the order, then the line; delete the line, then the order.", correct: true, explain: "Parents first on insert, children first on delete, or the foreign key is violated." },
+      { text: "In the order the code registered them.", explain: "Registration order may break the foreign keys." },
+      { text: "All deletes first, then all inserts.", explain: "That works for these rows only by luck; the rule is about parents and children." }] },
+    { tag: "notfor", prompt: "When is a unit of work NOT the right tool?", options: [
+      { text: "A nightly job that adjusts prices on 5 million rows.", correct: true, explain: "Tracking millions of objects in memory is too slow: use set-based SQL or batches." },
+      { text: "A request that changes an order and its stock items together.", explain: "Several objects, one business transaction: its home ground." },
+      { text: "A request that loads the same customer in three places.", explain: "The identity map keeps it one object." }] },
+    { tag: "notfor", prompt: "A developer keeps one unit of work in the user's web session for an hour so the cart \"stays loaded\". What goes wrong?", options: [
+      { text: "Its objects go stale while others change the rows, it grows, and its commit can overwrite newer data.", correct: true, explain: "One unit of work per request; store the cart's ids or a draft, not tracked entities." },
+      { text: "Nothing, as long as it commits at the end.", explain: "Lost updates and stale reads are exactly the risk." },
+      { text: "It is only a memory issue.", explain: "Correctness suffers too (stale data, lost updates)." }] },
+    { tag: "scenario", prompt: "Two support agents open the same customer at the same time (address \"Main St 1\"). Agent 1 changes the phone, agent 2 the address; both save. The phone change is gone. Explain, and fix it.",
+      hint: "What did agent 2's UPDATE contain?",
+      reveal: "<p>Each request had its own unit of work with its own snapshot. Agent 2's object still held the old phone, and if the update writes every column it wrote that old phone back: a lost update. Fixes: write only the changed columns (dirty fields, not dirty objects); and, more generally, <b>optimistic locking</b>: a version column read with the row and checked in the update (<code>WHERE id = ? AND version = ?</code>); the second commit finds no row with its version, fails, and the agent reloads and redoes the change. In JPA: a <code>@Version</code> field.</p>" },
+    { tag: "scenario", prompt: "A service method loads an order, calls a payment API over HTTP (2 seconds), marks the order paid, and commits, all inside one transaction. What are the problems, and a better shape?",
+      hint: "What is held during those 2 seconds, and what can a rollback undo?",
+      reveal: "<p>The transaction (and any row locks) is held while the network waits, which hurts throughput and invites deadlocks; and if the commit fails after the payment succeeded, the rollback can't undo the payment. Better: keep the transaction short and local: commit the order as \"payment pending\"; call the payment API outside any transaction (with an idempotency key, 08-08); then a second short unit of work marks it paid. For \"do the database change and send a message reliably\", see the transactional outbox (08-09).</p>" },
+  ]));
+</script>
+</body>
+</html>

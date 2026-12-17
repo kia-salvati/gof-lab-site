@@ -1,0 +1,815 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>03-06 Discussion of creational patterns · GoF Lab</title>
+  <link rel="stylesheet" href="../../assets/style.css">
+  <style>
+    /* page-local: the step badge in a section title, the memory hook */
+    h2 .step { display: inline-block; margin-right: 8px; padding: 1px 9px; border-radius: 99px; font: 700 12px var(--mono); letter-spacing: .06em;
+      text-transform: uppercase; vertical-align: 3px; color: var(--accent); border: 1px solid var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
+    .hook { margin: 18px 0; padding: 16px 20px; border: 1px solid var(--abstract); border-radius: var(--radius); text-align: center;
+      background: color-mix(in srgb, var(--abstract) 8%, var(--bg-raised)); }
+    .hook b { display: block; font-size: 1.25rem; line-height: 1.35; }
+    .hook span { color: var(--text-dim); font-size: 14.5px; }
+    .fields.plain td:first-child { font-family: var(--sans); font-size: 14px; font-weight: 600; }
+    .card h4 .chip { margin-left: 6px; vertical-align: 1px; }
+  </style>
+  <link rel="manifest" href="../../manifest.webmanifest">
+  <meta name="theme-color" content="#0f1419">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="GoF Lab">
+  <link rel="icon" type="image/svg+xml" href="../../assets/pwa/icon.svg">
+  <link rel="apple-touch-icon" href="../../assets/pwa/apple-touch-icon.png">
+  <link rel="stylesheet" href="../../assets/pwa/pwa.css">
+  <script defer src="../../assets/pwa/pwa.js"></script>
+</head>
+<body>
+<nav class="topbar">
+  <a class="brand" href="../../index.html">GoF Lab</a>
+  <a href="../../index.html#roadmap">Course map</a>
+  <a href="../glossary.html">Glossary</a>
+  <a href="../../index.html#m03">03 Creational patterns</a>
+  <a href="03-06-creational-discussion.html">03-06 Discussion</a>
+</nav>
+
+<main>
+  <span class="lesson-tag">Module 03 · Lesson 06 · ~35 min</span>
+  <h1>Discussion of creational patterns: subclass the creator, or hand it an object</h1>
+  <p class="lede">Five patterns, one question: how does code create objects without hard-wiring their classes? The book closes the chapter by putting them side by side.
+    There are really <b>two</b> answers, subclassing and composition, and the right one depends on how much flexibility you need and how many classes you are willing to write.
+    This lesson compares them on one example, then adds what changed since: lambdas and dependency-injection containers.</p>
+
+  <div class="grid lesson-head">
+    <div class="card"><h4>Goals</h4><ul>
+      <li>Explain the two ways to parameterize a system by the classes it creates, and which patterns use which</li>
+      <li>Draw the drawing editor's <code>GraphicTool</code> three ways: Factory Method, Abstract Factory, Prototype</li>
+      <li>Choose a creational pattern for a given situation, and say what it will cost in classes</li>
+      <li>Spot when a lambda or a DI container already is the factory you need</li></ul></div>
+    <div class="card"><h4>Needs</h4><ul>
+      <li><a href="03-01-abstract-factory.html">03-01</a> Abstract Factory and the <a href="../glossary.html#creational-pattern">creational patterns</a>, <a href="03-02-builder.html">03-02</a> Builder, <a href="03-03-factory-method.html">03-03</a> Factory Method and <a href="../glossary.html#parallel-class-hierarchies">parallel class hierarchies</a></li>
+      <li><a href="03-04-prototype.html">03-04</a> Prototype</li>
+      <li><a href="03-05-singleton.html">03-05</a> Singleton</li>
+      <li><a href="../01-introduction/01-06-select-and-use.html">01-06</a> selecting a pattern (Table 1.2)</li></ul></div>
+    <div class="card"><h4>New words</h4><ul>
+      <li><a href="../glossary.html#factory-object">factory object</a>: an object whose job is to create product objects</li>
+      <li><a href="../glossary.html#parameterize-by-class">parameterize by class</a>: let someone else decide which class your code instantiates</li>
+      <li><a href="../glossary.html#composition-root">composition root</a>: the one place at startup where a program creates and wires its objects</li></ul></div>
+  </div>
+
+  <div class="colorkey">
+    <span class="chip c-client">client code: GraphicTool</span>
+    <span class="chip c-abstract">abstract type: Graphic, a factory interface</span>
+    <span class="chip c-concrete">concrete class: a product or a factory</span>
+    <span class="chip c-message">a call between objects</span>
+    <span class="chip c-instance">a live object (a prototype)</span>
+    <span class="chip c-creation">creation</span>
+    <span class="chip c-fail">what breaks or costs (only in problem steps)</span>
+  </div>
+  <p class="muted small">Replaces the book's "Discussion of Creational Patterns" (pages 153–154), in the order <b>① See it → ② Why → ③ Check it → ④ Do it</b>.
+    Code is in C++, Java and JavaScript: pick a tab once and every listing on the page follows.</p>
+
+  <!-- ═══════════════════════════════ ① SEE IT -->
+  <h2 id="problem"><span class="step">① See it</span>The question: who decides the class?</h2>
+  <p>A drawing editor's framework has a <code>GraphicTool</code>: click it and a new graphic lands in the document. The framework cannot know whether that graphic is a <code>Circle</code>, a <code>Line</code>
+    or something an application adds next year. Somebody else must decide the class. The book sees exactly two ways to let them.</p>
+  <div id="two-ways-picture"></div>
+  <div class="grid">
+    <div class="card comp c-creation"><h4>1. Subclass the creator</h4><p>The class that creates objects calls an overridable operation; a subclass overrides it to choose the product. That is <b>Factory Method</b> (<a href="03-03-factory-method.html">03-03</a>).</p></div>
+    <div class="card comp c-message"><h4>2. Hand it a factory object</h4><p>An object whose job is knowing the product's class becomes a <b>parameter</b> of the system. That is the key of <b>Abstract Factory</b>, <b>Builder</b> and <b>Prototype</b>.</p></div>
+  </div>
+
+  <h2 id="factory-objects"><span class="step">① See it</span>Three kinds of factory object</h2>
+  <p>All three composition patterns create a new object whose responsibility is to create products. They differ in <b>what</b> that object makes and <b>how</b> you talk to it.</p>
+  <div class="table-scroll">
+    <table class="fields plain stack">
+      <tr><th>Pattern</th><th>The factory object…</th><th>You ask it</th></tr>
+      <tr><td>Abstract Factory (<a href="03-01-abstract-factory.html">03-01</a>)</td><td>produces objects of <b>several</b> classes: a whole family (walls, rooms, doors)</td><td>one call per product: <code>makeWall()</code>, <code>makeRoom(n)</code></td></tr>
+      <tr><td>Builder (<a href="03-02-builder.html">03-02</a>)</td><td>builds <b>one complex</b> product a piece at a time</td><td>a correspondingly complex protocol: <code>buildRoom</code>, <code>buildDoor</code>, …, then <code>getMaze()</code></td></tr>
+      <tr><td>Prototype (<a href="03-04-prototype.html">03-04</a>)</td><td>copies <b>itself</b>: here the factory <i>is</i> the prototype, since the product comes from the prototype's own <code>clone()</code></td><td><code>clone()</code></td></tr>
+    </table>
+  </div>
+
+  <h2 id="cascade"><span class="step">① See it</span>The cost of subclassing: changes cascade</h2>
+  <p>Factory Method's main drawback: you may need a new subclass <b>just to change the product's class</b>. Worse, it can spread. If the creator is itself made by a factory method somewhere else,
+    changing the product means overriding <b>that</b> creator's creator too.</p>
+  <div id="cascade-picture"></div>
+  <p class="muted small">The application/editor chain is this course's illustration of the book's one-sentence warning; the book gives no example of it.</p>
+
+  <h2 id="analogy"><span class="step">① See it</span>Real-world analogy: three ways to get more bread</h2>
+  <p>A shop needs a baker for each bread it sells. It can hire a <b>rye baker</b> and a <b>wheat baker</b> (one specialist per product: subclassing). It can give one baker a <b>recipe book</b> for a family of breads
+    (a factory object). Or it can put a loaf on the counter and say "<b>one more like this</b>" (a prototype).</p>
+  <div id="analogy-picture"></div>
+  <p class="muted small"><b>Where the analogy stops.</b> A loaf cannot bake its own copy; in code the prototype does the copying (<code>clone()</code>). And a recipe book for one single bread, as in the book's
+    <code>CircleFactory</code>, would be a strange book: that is exactly why the book calls Abstract Factory "not much of an improvement" here.</p>
+
+  <h2 id="graphic-tool"><span class="step">① See it</span>One tool, three patterns (and one more today)</h2>
+  <p>The book parameterizes the drawing editor's <code>GraphicTool</code> each way. Below, the same two tools (circle, line) built four times, plus the bonus only Prototype gives.</p>
+  <div id="graphic-tool-compare"></div>
+  <div class="code-tabs" data-example="03-06/graphic-tool">
+<pre data-lang="cpp">// Discussion of creational patterns: one GraphicTool, parameterized by the kind of Graphic it creates,
+// four ways: Factory Method, Abstract Factory, Prototype (the book's three), and a function (today).
+#include &lt;functional&gt;
+#include &lt;iostream&gt;
+#include &lt;memory&gt;
+#include &lt;string&gt;
+#include &lt;utility&gt;
+#include &lt;vector&gt;
+
+// ---- The products ----
+
+class Graphic {
+public:
+    virtual ~Graphic() = default;
+    virtual std::unique_ptr&lt;Graphic&gt; clone() const = 0;   // only Prototype needs this
+    virtual std::string name() const = 0;
+
+protected:
+    Graphic() = default;
+    Graphic(const Graphic&amp;) = default;
+};
+
+class Circle : public Graphic {
+public:
+    std::unique_ptr&lt;Graphic&gt; clone() const override { return std::make_unique&lt;Circle&gt;(*this); }
+    std::string name() const override { return "circle"; }
+};
+
+class Line : public Graphic {
+public:
+    std::unique_ptr&lt;Graphic&gt; clone() const override { return std::make_unique&lt;Line&gt;(*this); }
+    std::string name() const override { return "line"; }
+};
+
+// ---- 1. Factory Method: subclass the tool. One GraphicTool subclass per Graphic subclass. ----
+
+namespace factory_method {
+
+class GraphicTool {
+public:
+    virtual ~GraphicTool() = default;
+    std::unique_ptr&lt;Graphic&gt; click() const { return newGraphic(); }
+
+protected:
+    virtual std::unique_ptr&lt;Graphic&gt; newGraphic() const = 0;   // the factory method
+};
+
+class CircleTool : public GraphicTool {
+protected:
+    std::unique_ptr&lt;Graphic&gt; newGraphic() const override { return std::make_unique&lt;Circle&gt;(); }
+};
+
+class LineTool : public GraphicTool {
+protected:
+    std::unique_ptr&lt;Graphic&gt; newGraphic() const override { return std::make_unique&lt;Line&gt;(); }
+};
+
+}  // namespace factory_method
+
+// ---- 2. Abstract Factory: give the tool a factory object. One factory class per Graphic subclass. ----
+
+namespace abstract_factory {
+
+class GraphicsFactory {
+public:
+    virtual ~GraphicsFactory() = default;
+    virtual std::unique_ptr&lt;Graphic&gt; make() const = 0;   // each factory makes just one product here
+};
+
+class CircleFactory : public GraphicsFactory {
+public:
+    std::unique_ptr&lt;Graphic&gt; make() const override { return std::make_unique&lt;Circle&gt;(); }
+};
+
+class LineFactory : public GraphicsFactory {
+public:
+    std::unique_ptr&lt;Graphic&gt; make() const override { return std::make_unique&lt;Line&gt;(); }
+};
+
+class GraphicTool {
+public:
+    explicit GraphicTool(std::unique_ptr&lt;GraphicsFactory&gt; factory) : factory_(std::move(factory)) {}
+    std::unique_ptr&lt;Graphic&gt; click() const { return factory_-&gt;make(); }
+
+private:
+    std::unique_ptr&lt;GraphicsFactory&gt; factory_;
+};
+
+}  // namespace abstract_factory
+
+// ---- 3. Prototype: give the tool an example object. No extra class at all. ----
+
+namespace prototype {
+
+class GraphicTool {
+public:
+    explicit GraphicTool(std::unique_ptr&lt;Graphic&gt; prototype) : prototype_(std::move(prototype)) {}
+    std::unique_ptr&lt;Graphic&gt; click() const { return prototype_-&gt;clone(); }
+
+private:
+    std::unique_ptr&lt;Graphic&gt; prototype_;
+};
+
+}  // namespace prototype
+
+// ---- 4. Today: give the tool a function that makes one. No extra class either. ----
+
+namespace function_factory {
+
+class GraphicTool {
+public:
+    explicit GraphicTool(std::function&lt;std::unique_ptr&lt;Graphic&gt;()&gt; make) : make_(std::move(make)) {}
+    std::unique_ptr&lt;Graphic&gt; click() const { return make_(); }
+
+private:
+    std::function&lt;std::unique_ptr&lt;Graphic&gt;()&gt; make_;
+};
+
+}  // namespace function_factory
+
+template &lt;typename Tools&gt;
+void report(const std::string&amp; how, const Tools&amp; tools) {
+    std::cout &lt;&lt; how;
+    const char* separator = " ";
+    for (const auto&amp; tool : tools) {
+        std::cout &lt;&lt; separator &lt;&lt; tool-&gt;click()-&gt;name();
+        separator = ", ";
+    }
+    std::cout &lt;&lt; '\n';
+}
+
+int main() {
+    std::vector&lt;std::unique_ptr&lt;factory_method::GraphicTool&gt;&gt; subclassed;
+    subclassed.push_back(std::make_unique&lt;factory_method::CircleTool&gt;());
+    subclassed.push_back(std::make_unique&lt;factory_method::LineTool&gt;());
+    report("Factory Method   (a tool subclass per graphic):", subclassed);
+
+    std::vector&lt;std::unique_ptr&lt;abstract_factory::GraphicTool&gt;&gt; withFactories;
+    withFactories.push_back(std::make_unique&lt;abstract_factory::GraphicTool&gt;(std::make_unique&lt;abstract_factory::CircleFactory&gt;()));
+    withFactories.push_back(std::make_unique&lt;abstract_factory::GraphicTool&gt;(std::make_unique&lt;abstract_factory::LineFactory&gt;()));
+    report("Abstract Factory (a factory class per graphic):", withFactories);
+
+    std::vector&lt;std::unique_ptr&lt;prototype::GraphicTool&gt;&gt; withPrototypes;
+    withPrototypes.push_back(std::make_unique&lt;prototype::GraphicTool&gt;(std::make_unique&lt;Circle&gt;()));
+    withPrototypes.push_back(std::make_unique&lt;prototype::GraphicTool&gt;(std::make_unique&lt;Line&gt;()));
+    report("Prototype        (an example object per tool): ", withPrototypes);
+
+    std::vector&lt;std::unique_ptr&lt;function_factory::GraphicTool&gt;&gt; withFunctions;
+    withFunctions.push_back(std::make_unique&lt;function_factory::GraphicTool&gt;([] { return std::make_unique&lt;Circle&gt;(); }));
+    withFunctions.push_back(std::make_unique&lt;function_factory::GraphicTool&gt;([] { return std::make_unique&lt;Line&gt;(); }));
+    report("Function, today  (a lambda per tool):          ", withFunctions);
+
+    // Prototype's bonus: clone() also implements an editor's Duplicate command.
+    const Circle selected;
+    std::cout &lt;&lt; "Duplicate the selected graphic with clone(): " &lt;&lt; selected.clone()-&gt;name() &lt;&lt; '\n';
+}</pre>
+<pre data-lang="java">// Discussion of creational patterns: one GraphicTool, parameterized by the kind of Graphic it creates,
+// four ways: Factory Method, Abstract Factory, Prototype (the book's three), and a function (today).
+import java.util.List;
+import java.util.StringJoiner;
+import java.util.function.Supplier;
+
+// ---- The products ----
+
+interface Graphic {
+    Graphic copy();   // only Prototype needs this
+    String name();
+}
+
+record Circle() implements Graphic {
+    @Override public Circle copy() { return new Circle(); }
+    @Override public String name() { return "circle"; }
+}
+
+record Line() implements Graphic {
+    @Override public Line copy() { return new Line(); }
+    @Override public String name() { return "line"; }
+}
+
+/** What all four tools have in common, so main() can click them the same way. */
+interface Tool {
+    Graphic click();
+}
+
+// ---- 1. Factory Method: subclass the tool. One GraphicTool subclass per Graphic subclass. ----
+
+abstract class SubclassedGraphicTool implements Tool {
+    @Override public final Graphic click() { return newGraphic(); }
+    protected abstract Graphic newGraphic();   // the factory method
+}
+
+final class CircleTool extends SubclassedGraphicTool {
+    @Override protected Graphic newGraphic() { return new Circle(); }
+}
+
+final class LineTool extends SubclassedGraphicTool {
+    @Override protected Graphic newGraphic() { return new Line(); }
+}
+
+// ---- 2. Abstract Factory: give the tool a factory object. One factory class per Graphic subclass. ----
+
+interface GraphicsFactory {
+    Graphic make();   // each factory makes just one product here
+}
+
+final class CircleFactory implements GraphicsFactory {
+    @Override public Graphic make() { return new Circle(); }
+}
+
+final class LineFactory implements GraphicsFactory {
+    @Override public Graphic make() { return new Line(); }
+}
+
+record FactoryGraphicTool(GraphicsFactory factory) implements Tool {
+    @Override public Graphic click() { return factory.make(); }
+}
+
+// ---- 3. Prototype: give the tool an example object. No extra class at all. ----
+
+record PrototypeGraphicTool(Graphic prototype) implements Tool {
+    @Override public Graphic click() { return prototype.copy(); }
+}
+
+// ---- 4. Today: give the tool a function that makes one (a Supplier). No extra class either. ----
+
+record SupplierGraphicTool(Supplier&lt;Graphic&gt; make) implements Tool {
+    @Override public Graphic click() { return make.get(); }
+}
+
+public final class Main {
+    private Main() {}
+
+    static void report(String how, List&lt;Tool&gt; tools) {
+        StringJoiner names = new StringJoiner(", ", how + " ", "");
+        for (Tool tool : tools) names.add(tool.click().name());
+        System.out.println(names);
+    }
+
+    public static void main(String[] args) {
+        report("Factory Method   (a tool subclass per graphic):", List.of(new CircleTool(), new LineTool()));
+        report("Abstract Factory (a factory class per graphic):",
+                List.of(new FactoryGraphicTool(new CircleFactory()), new FactoryGraphicTool(new LineFactory())));
+        report("Prototype        (an example object per tool): ",
+                List.of(new PrototypeGraphicTool(new Circle()), new PrototypeGraphicTool(new Line())));
+        report("Function, today  (a lambda per tool):          ",
+                List.of(new SupplierGraphicTool(Circle::new), new SupplierGraphicTool(Line::new)));   // constructor references
+
+        // Prototype's bonus: copy() also implements an editor's Duplicate command.
+        Graphic selected = new Circle();
+        System.out.println("Duplicate the selected graphic with clone(): " + selected.copy().name());
+    }
+}</pre>
+<pre data-lang="js">// Discussion of creational patterns: one GraphicTool, parameterized by the kind of Graphic it creates,
+// four ways: Factory Method, Abstract Factory, Prototype (the book's three), and a function (today).
+
+// ---- The products ----
+
+class Circle {
+  clone() { return new Circle(); }   // only Prototype needs this
+  get name() { return "circle"; }
+}
+
+class Line {
+  clone() { return new Line(); }
+  get name() { return "line"; }
+}
+
+// ---- 1. Factory Method: subclass the tool. One GraphicTool subclass per Graphic subclass. ----
+
+class SubclassedGraphicTool {
+  click() { return this.newGraphic(); }
+  newGraphic() { throw new Error(`${this.constructor.name} must implement newGraphic()`); }   // the factory method
+}
+
+class CircleTool extends SubclassedGraphicTool {
+  newGraphic() { return new Circle(); }
+}
+
+class LineTool extends SubclassedGraphicTool {
+  newGraphic() { return new Line(); }
+}
+
+// ---- 2. Abstract Factory: give the tool a factory object. One factory class per Graphic subclass. ----
+
+class CircleFactory {
+  make() { return new Circle(); }   // each factory makes just one product here
+}
+
+class LineFactory {
+  make() { return new Line(); }
+}
+
+class FactoryGraphicTool {
+  #factory;
+  constructor(factory) { this.#factory = factory; }
+  click() { return this.#factory.make(); }
+}
+
+// ---- 3. Prototype: give the tool an example object. No extra class at all. ----
+
+class PrototypeGraphicTool {
+  #prototype;
+  constructor(prototype) { this.#prototype = prototype; }
+  click() { return this.#prototype.clone(); }
+}
+
+// ---- 4. Today: give the tool a function that makes one. No extra class either. ----
+
+class FunctionGraphicTool {
+  #make;
+  constructor(make) { this.#make = make; }
+  click() { return this.#make(); }
+}
+
+function report(how, tools) {
+  console.log(`${how} ${tools.map((tool) =&gt; tool.click().name).join(", ")}`);
+}
+
+report("Factory Method   (a tool subclass per graphic):", [new CircleTool(), new LineTool()]);
+report("Abstract Factory (a factory class per graphic):",
+  [new FactoryGraphicTool(new CircleFactory()), new FactoryGraphicTool(new LineFactory())]);
+report("Prototype        (an example object per tool): ",
+  [new PrototypeGraphicTool(new Circle()), new PrototypeGraphicTool(new Line())]);
+report("Function, today  (a lambda per tool):          ",
+  [new FunctionGraphicTool(() =&gt; new Circle()), new FunctionGraphicTool(() =&gt; new Line())]);
+
+// Prototype's bonus: clone() also implements an editor's Duplicate command.
+const selected = new Circle();
+console.log(`Duplicate the selected graphic with clone(): ${selected.clone().name}`);</pre>
+</div>
+  <pre class="out" data-example="03-06/graphic-tool">Factory Method   (a tool subclass per graphic): circle, line
+Abstract Factory (a factory class per graphic): circle, line
+Prototype        (an example object per tool):  circle, line
+Function, today  (a lambda per tool):           circle, line
+Duplicate the selected graphic with clone(): circle</pre>
+  <div class="book-vs"><b>The book; here</b> The book describes the three designs in words (pp. 153–154); the code is this course's. The fourth way, a function, is not in the book: C++ had no lambdas in 1994 (drift D-L3, D-L4).</div>
+
+  <div class="hook" id="hook">
+    <b>Subclass to choose a class, or pass an object that knows it.</b>
+    <span>Factory Method subclasses the creator. Abstract Factory, Builder and Prototype pass a factory object. Today, a lambda or a DI container is often that object.</span>
+  </div>
+
+  <!-- ═══════════════════════════════ ② WHY -->
+  <h2 id="verdict"><span class="step">② Why</span>Which one is best? The book's verdict</h2>
+  <p>"It depends on many factors", and for the drawing editor the book walks through them:</p>
+  <div class="grid">
+    <div class="card comp c-creation"><h4>Factory Method: easiest at first</h4><p>Defining a <code>GraphicTool</code> subclass is easy, and tools are only created when the palette is set up. The price: tool subclasses <b>multiply</b>, and none of them does much.</p></div>
+    <div class="card comp c-abstract"><h4>Abstract Factory: no real gain here</h4><p>It needs an equally large hierarchy of <code>GraphicsFactory</code> classes. Worth it only if that hierarchy <b>already exists</b>: the compiler gives it for free (Smalltalk, Objective-C metaclasses) or another part of the system needs it.</p></div>
+    <div class="card comp c-concrete"><h4>Prototype: probably the best fit</h4><p>Only one <code>clone()</code> per graphic class, so the number of classes <b>drops</b>. And <code>clone()</code> has other uses, such as a <b>Duplicate</b> menu command (last line of the output).</p></div>
+  </div>
+  <p>About Factory Method in general: it makes a design more customizable at a small cost in complexity. Other creational patterns need <b>new classes</b>; Factory Method needs only a <b>new operation</b>.
+    Many people use it as their standard way of creating objects. It is <b>not</b> needed when the class being instantiated never changes, or when objects are already created inside a hook that subclasses
+    override with ease (an initialization operation, say).</p>
+
+  <h3 id="evolution">Designs evolve</h3>
+  <p>Abstract Factory, Prototype and Builder give more flexibility than Factory Method, and more complexity. So designs often <b>start</b> with Factory Method and <b>move</b> toward the others
+    at the places where the designer finds more flexibility is needed. Knowing many patterns means more ways to trade one design criterion against another.</p>
+  <div id="evolution-picture"></div>
+
+  <h2 id="decision-table"><span class="step">② Why</span>All five at a glance</h2>
+  <p>Table 1.2 (lesson <a href="../01-introduction/01-06-select-and-use.html#table-1-2">01-06</a>) names what each pattern lets you vary. Here it is for this chapter, with when to reach for each one, and what it costs.</p>
+  <div class="table-scroll">
+    <table class="fields plain stack" style="min-width: 760px">
+      <tr><th>Pattern</th><th>Lets you vary (Table 1.2)</th><th>Reach for it when</th><th>Costs</th><th>Often today</th></tr>
+      <tr><td>Abstract Factory (<a href="03-01-abstract-factory.html">03-01</a>)</td><td>families of product objects</td><td>products come in families that must match (a look and feel, a maze theme)</td><td>a factory class per family; a new <b>kind</b> of product changes every factory</td><td>a DI container binds one implementation per interface; Swing's look-and-feel (not verified here)</td></tr>
+      <tr><td>Builder (<a href="03-02-builder.html">03-02</a>)</td><td>how a composite object gets created</td><td>one complex product, built step by step, with several possible representations</td><td>a builder class per representation; a longer protocol</td><td>fluent builders (<code>StringBuilder</code>, request builders)</td></tr>
+      <tr><td>Factory Method (<a href="03-03-factory-method.html">03-03</a>)</td><td>the subclass of object that is instantiated</td><td>a framework lets subclasses choose a product; few products</td><td>a creator subclass per product; parallel hierarchies</td><td>overridable <code>create…()</code> hooks in frameworks</td></tr>
+      <tr><td>Prototype (<a href="03-04-prototype.html">03-04</a>)</td><td>the class of object that is instantiated</td><td>classes known only at run time; users define new kinds; many objects differ only in values</td><td>a correct <code>clone()</code> in every class (shallow vs deep)</td><td>game prefabs, "Duplicate" commands, copy constructors</td></tr>
+      <tr><td>Singleton (<a href="03-05-singleton.html">03-05</a>)</td><td>the sole instance of a class</td><td>a second instance would be a bug, and many places need it</td><td>a hidden global dependency; shared state in tests</td><td>a DI container's singleton scope; a module</td></tr>
+    </table>
+  </div>
+
+  <h3 id="today">Today: lambdas and containers as factories</h3>
+  <div class="book-vs"><b>The book; today</b> In 1994, C++ had no closures, and "a parameter that knows a class" needed a class of its own. Today (drift D-L3, D-L4):
+    a <b>function</b> is often the whole factory (<code>std::function&lt;std::unique_ptr&lt;Graphic&gt;()&gt;</code> in C++11, <code>Supplier&lt;Graphic&gt;</code> and constructor references like <code>Circle::new</code> in Java 8,
+    and in JavaScript a class is itself a value you can pass); and a <b>dependency-injection container</b> is a configurable factory for a whole application: it decides which class implements each interface,
+    and how many instances exist (its "singleton" scope). The patterns did not go away: a lambda cannot keep a family consistent (Abstract Factory), drive a multi-step construction (Builder) or give you
+    a Duplicate command (Prototype). Lesson <a href="../08-backend/08-01-dependency-injection.html">08-01</a> covers dependency injection.</div>
+
+  <h3 id="not-for">🚫 When none of them</h3>
+  <ul>
+    <li>The class is fixed and will stay fixed: <code>new Circle()</code> (or <code>std::make_unique&lt;Circle&gt;()</code>) is the clearest code there is. The book says so for Factory Method.</li>
+    <li>Creation already happens in one overridable place (an initialization operation): that hook is enough.</li>
+    <li>Only tests need another class: inject the dependency through the constructor; no factory hierarchy is needed (lesson <a href="03-05-singleton.html#refactor">03-05's refactor</a>).</li>
+  </ul>
+
+  <!-- ═══════════════════════════════ ③ CHECK IT -->
+  <h2 id="check"><span class="step">③ Check it</span>Ten questions</h2>
+  <p>Eight to choose, two to think through. No score. Every option explains itself after you choose.</p>
+  <div id="discussion-quiz"></div>
+
+  <!-- ═══════════════════════════════ ④ DO IT -->
+  <h2 id="how-to-choose"><span class="step">④ Do it</span>How to choose: 6 questions in order</h2>
+  <p>Ask them in this order about the place in your code that creates objects. Stop at the first "yes".</p>
+  <ol class="howto">
+    <li class="c-plumbing"><b>Will the class ever change?</b>
+      <p>No → call the constructor. No pattern (<a href="#not-for">when none of them</a>).</p></li>
+    <li class="c-message"><b>Is a function enough?</b>
+      <p>One product, simple to construct, chosen at startup → pass a lambda / <code>Supplier</code> / class value (<a href="#graphic-tool">the fourth way</a>).</p></li>
+    <li class="c-creation"><b>Must a framework let subclasses choose, for a handful of products?</b>
+      <p>Yes → Factory Method: one overridable operation (<a href="03-03-factory-method.html">03-03</a>).</p></li>
+    <li class="c-abstract"><b>Do several products have to match each other?</b>
+      <p>Yes → Abstract Factory: one object per family (<a href="03-01-abstract-factory.html">03-01</a>).</p></li>
+    <li class="c-concrete"><b>Is one product built in many steps, with several representations?</b>
+      <p>Yes → Builder (<a href="03-02-builder.html">03-02</a>).</p></li>
+    <li class="c-instance"><b>Are kinds defined at run time, by users or by loaded code, or do objects differ only in values?</b>
+      <p>Yes → Prototype (<a href="03-04-prototype.html">03-04</a>). Need exactly one factory? Let the startup code create one; reach for Singleton only if a second would be a bug (<a href="03-05-singleton.html">03-05</a>).</p></li>
+  </ol>
+
+  <h2 id="hands-on"><span class="step">④ Do it</span>Hands-on: one new product, four ways</h2>
+  <p>The lab adds a <code>Triangle</code> to the editor in each of the four ways and makes you count the classes it took: two for Factory Method (<code>Triangle</code> + <code>TriangleTool</code>),
+    two for Abstract Factory (<code>Triangle</code> + <code>TriangleFactory</code>), one for Prototype and for a function (just <code>Triangle</code>). The program above is the lab's finished shape for circles and lines.</p>
+
+  <!-- ═══════════════════════════════ cheat sheet + one picture -->
+  <h2 id="cheat-sheet">Cheat sheet</h2>
+  <p>Module 03 on one page: the six One pictures of <a href="03-01-abstract-factory.html">03-01</a> … 03-06. Print it, or open any number to jump to its lesson.</p>
+  <div id="cheat-sheet-figure"></div>
+
+  <h2 id="one-picture">One picture</h2>
+  <p>This lesson on one page. The numbers follow the picture's own reading order.</p>
+  <div id="one-picture-figure"></div>
+
+  <div class="recap">
+    <h2>Recap</h2>
+    <ul>
+      <li><b>Two ways</b> to let someone else choose the class your code creates: <b>subclass the creator</b> (Factory Method) or <b>pass a factory object</b> (Abstract Factory, Builder, Prototype).</li>
+      <li>The factory object makes <b>a family</b> (Abstract Factory), builds <b>one complex product step by step</b> (Builder), or <b>is the prototype</b> it copies (Prototype).</li>
+      <li><b>Factory Method</b> is easiest at first and needs only a new operation, but subclasses multiply and changes can cascade to the creator's creator.</li>
+      <li>For the drawing editor, <b>Prototype</b> wins: one <code>clone()</code> per graphic, fewer classes, and a free Duplicate command. Abstract Factory only pays off if its hierarchy exists anyway.</li>
+      <li>Designs usually <b>start with Factory Method</b> and evolve toward the others where flexibility is needed.</li>
+      <li><b>Today</b> a lambda or a DI container is often the factory; the patterns remain for families, multi-step construction and copying.</li>
+    </ul>
+  </div>
+
+  <div class="callout">
+    <strong>🧪 Lab: <code>labs/03-06_creational_discussion/</code></strong>
+    You add a <code>Triangle</code> to a drawing editor four ways in C++20 (a tool subclass, a factory class, a prototype, a lambda) and the Duplicate command through <code>clone()</code>, then count what each way cost.
+    Break it → fix it: a "prototype" tool that creates instead of copying loses the prototype's label; and a factory method called from a constructor ends in <code>pure virtual method called</code>.
+    Finished Java and JavaScript versions sit next to yours. Check it with <code>node tools/check-code.mjs labs --only 03-06</code>: ⏳ until done, ✓ when right.
+    <p class="muted small lab-private">The labs and the runnable example projects are part of the private course repo and aren't included on this site. Every example's code is on the page.</p>
+  </div>
+
+  <div class="callout book">
+    <strong>The book: Discussion of Creational Patterns (pages 153–154)</strong>
+    This lesson covers the whole section: the two ways to parameterize a system, the three kinds of factory object, the <code>GraphicTool</code> three ways, the verdict for the drawing editor,
+    when Factory Method is and is not needed, and how designs evolve. Added here, beyond the book: the cascade picture, the bakery analogy, running code for the four ways (the fourth, a function, is today's),
+    the five-pattern table with today's forms, the six-question guide, the lab.
+    <p class="small"><b>Sources.</b> Gamma, Helm, Johnson, Vlissides, <i>Design Patterns</i> (1994), pp. 153–154 and Table 1.2 (p. 43) ·
+      <a href="https://en.cppreference.com/w/cpp/utility/functional/function">cppreference: std::function</a> ·
+      <a href="https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/function/Supplier.html">Oracle: java.util.function.Supplier</a> ·
+      <a href="https://docs.spring.io/spring-framework/reference/core/beans/factory-scopes.html">Spring: bean scopes</a>.</p>
+    <p class="small">Page numbers follow the electronic edition of the book; printed editions number pages differently.</p>
+  </div>
+  <div class="next-prev">
+    <a href="03-05-singleton.html"><small>◀ Back</small>03-05 · Singleton</a>
+    <a class="next" href="../04-structural/04-01-adapter.html"><small>Next ▶</small>04-01 · Adapter</a>
+  </div>
+</main>
+
+<script src="../../assets/lab.js"></script>
+<script src="03-01-picture.js"></script>
+<script src="03-02-picture.js"></script>
+<script src="03-03-picture.js"></script>
+<script src="03-04-picture.js"></script>
+<script src="03-05-picture.js"></script>
+<script src="03-06-picture.js"></script>
+<script>
+  GofLab.markCurrentNav();
+  const { $ } = GofLab;
+
+  /* ═══ visual pass: widgets ═══ */
+  /* ── ① the two ways to parameterize a creator ── */
+  GofLab.infographic($("two-ways-picture"), {
+    id: "two-ways-picture", title: "Two ways to let someone else choose the class",
+    sub: "left: subclass the creator · right: hand the creator an object that knows the class",
+    label: "Left: GraphicTool is subclassed once per product, which is Factory Method. Right: GraphicTool holds a factory object, which can be a family factory, a builder, or an example to copy",
+    items: [
+      { id: "gt1", icon: "brush", label: "GraphicTool", sub: "newGraphic() = 0", tone: "abstract", x: 0.5, y: 0.6, compact: { x: 1, y: 0 } },
+      { id: "circleTool", label: "CircleTool", sub: "makes a Circle", tone: "concrete", x: 0, y: 1.8, compact: { x: 0, y: 1.15 } },
+      { id: "lineTool", label: "LineTool", sub: "makes a Line", tone: "concrete", x: 1, y: 1.8, compact: { x: 2, y: 1.15 } },
+      { id: "gt2", icon: "brush", label: "GraphicTool", sub: "one class", tone: "client", x: 2.3, y: 0, compact: { x: 0, y: 2.4 } },
+      { id: "fo", icon: "factory", label: "factory object", sub: "knows the class", tone: "instance", x: 2.3, y: 1.2, compact: { x: 0, y: 3.55 } },
+      { id: "af", label: "a family factory", sub: "Abstract Factory 03-01", tone: "abstract", x: 3.45, y: 0, compact: { x: 2, y: 2.4 } },
+      { id: "b", label: "a builder", sub: "Builder 03-02", tone: "creation", x: 3.45, y: 1.2, compact: { x: 2, y: 3.55 } },
+      { id: "p", label: "an example to copy", sub: "Prototype 03-04", tone: "instance", x: 3.45, y: 2.4, compact: { x: 2, y: 4.7 } },
+    ],
+    frames: [
+      { id: "sub", label: "Subclass the creator", tone: "creation", items: ["gt1", "circleTool", "lineTool"] },
+      { id: "comp", label: "Pass a factory object", tone: "message", items: ["gt2", "fo", "af", "b", "p"] },
+    ],
+    arrows: [
+      { from: "circleTool", to: "gt1", n: 1, bend: "vh", tone: "creation", note: "<b>Factory Method (03-03).</b> A subclass per product overrides one operation, <code>newGraphic()</code>. The choice is made by <b>inheritance</b>, at compile time." },
+      { from: "lineTool", to: "gt1", n: 1, bend: "vh", tone: "creation" },
+      { from: "gt2", to: "fo", n: 2, style: "fat", note: "<b>Composition.</b> One <code>GraphicTool</code> class is <b>given</b> an object whose job is to know the product's class. Swap the object, not the class." },
+      { from: "fo", to: "af", n: 3, route: "fan", style: "dashed", tone: "instance", note: "<b>Three kinds of factory object.</b> One that makes a whole family (Abstract Factory), one that builds a complex product step by step (Builder), one that copies itself (Prototype)." },
+      { from: "fo", to: "b", n: 3, route: "fan", style: "dashed", tone: "instance" },
+      { from: "fo", to: "p", n: 3, route: "fan", style: "dashed", tone: "instance" },
+    ],
+    steps: [
+      { title: "The question", text: "<code>GraphicTool</code> must create a graphic whose class it cannot know. Who decides the class? There are two answers, and both start from the same tool.", highlight: ["gt1", "gt2"], hide: ["circleTool", "lineTool", "fo", "af", "b", "p", 1, 2, 3] },
+      { title: "Subclass the creator", text: "The tool calls an overridable operation; <code>CircleTool</code> and <code>LineTool</code> override it. One new subclass per product.", highlight: ["sub", 1], hide: ["fo", "af", "b", "p", 2, 3] },
+      { title: "Compose with a factory object", text: "The tool keeps one class and holds an object that creates the product for it. The object is a parameter: set at startup, or changed at run time.", highlight: ["gt2", "fo", 2], hide: ["af", "b", "p", 3] },
+      { title: "Three kinds of factory object", text: "A family factory answers one call per product. A builder is driven through many steps. A prototype is asked to <code>clone()</code>: there the factory <b>is</b> the product's example.", highlight: ["fo", "af", "b", "p", 3] },
+      { title: "The whole map", text: "Four of the five creational patterns are answers to one question. ① is inheritance; ② ③ are composition. (Singleton answers a different question: how many.)" },
+    ],
+  });
+
+  /* ── ① the cascade: a factory method's creator made by another factory method ── */
+  GofLab.infographic($("cascade-picture"), {
+    id: "cascade-picture", title: "Subclassing cascades; composition does not",
+    sub: "this course's illustration of the book's warning",
+    label: "To make an editor produce circles you subclass Editor; because Application creates its editor with a factory method you must subclass Application too; with composition one object passed at startup is enough",
+    items: [
+      { id: "app", icon: "window", label: "Application", sub: "createEditor()", tone: "abstract", x: 0, y: 0, compact: { x: 0, y: 0 } },
+      { id: "editor", icon: "brush", label: "Editor", sub: "newGraphic()", tone: "abstract", x: 1.15, y: 0, compact: { x: 0, y: 1.15 } },
+      { id: "graphic", icon: "shapes", label: "Graphic", sub: "the product", tone: "concrete", x: 2.3, y: 0, compact: { x: 0, y: 2.3 } },
+      { id: "cApp", label: "CircleApplication", sub: "new class 2", tone: "fail", x: 0, y: 1.3, compact: { x: 1, y: 0 } },
+      { id: "cEd", label: "CircleEditor", sub: "new class 1", tone: "fail", x: 1.15, y: 1.3, compact: { x: 1, y: 1.15 } },
+      { id: "circle", icon: "circle", label: "Circle", sub: "what you wanted", tone: "concrete", x: 2.3, y: 1.3, compact: { x: 1, y: 2.3 } },
+      { id: "start", icon: "flag", label: "Startup code", sub: "passes one object", tone: "client", x: 0, y: 2.75, compact: { x: 0, y: 3.75 } },
+      { id: "ed2", icon: "brush", label: "Editor", sub: "the same class", tone: "ok", x: 1.15, y: 2.75, compact: { x: 1, y: 3.75 } },
+      { id: "proto", icon: "circle", label: "a Circle", sub: "prototype or factory", tone: "instance", x: 2.3, y: 2.75, compact: { x: 1, y: 4.9 } },
+    ],
+    frames: [
+      { id: "inherit", label: "With factory methods", tone: "creation", items: ["app", "editor", "graphic", "cApp", "cEd", "circle"] },
+      { id: "compose", label: "With composition", tone: "ok", items: ["start", "ed2", "proto"] },
+    ],
+    arrows: [
+      { from: "app", to: "editor", tone: "creation" },
+      { from: "editor", to: "graphic", tone: "creation" },
+      { from: "cEd", to: "circle", n: 1, tone: "fail", note: "<b>You want circles.</b> Override <code>newGraphic()</code>: a new class, <code>CircleEditor</code>, only to change the product's class." },
+      { from: "cApp", to: "cEd", n: 2, tone: "fail", note: "<b>It spreads.</b> <code>Application::createEditor()</code> still makes a plain <code>Editor</code>. So <code>CircleApplication</code> overrides it, only to return the new editor." },
+      { from: "start", to: "ed2", n: 3, tone: "concrete", note: "<b>Composition instead.</b> The editor is given the object that makes its graphics (a prototype, a factory). One object passed at startup; no new class anywhere." },
+      { from: "proto", to: "ed2", tone: "instance" },
+    ],
+    badges: [{ on: "cApp", mark: "warn" }, { on: "cEd", mark: "warn" }, { on: "ed2", mark: "ok" }],
+    steps: [
+      { title: "A subclass to change one class", text: "<code>Editor</code> creates its graphics through a factory method. Circles instead of the default? Subclass it.", highlight: ["editor", "graphic", "cEd", "circle", 1], hide: ["cApp", 2, "start", "ed2", "proto", 3, "compose"] },
+      { title: "The creator's creator must change too", text: "The editor is itself created by a factory method of <code>Application</code>. To get a <code>CircleEditor</code> you override that one as well: a second class that does nothing else.", highlight: ["app", "cApp", "cEd", 2], hide: ["start", "ed2", "proto", 3, "compose"] },
+      { title: "Pass an object instead", text: "With composition the editor's class does not change, so nothing above it has to. The change is one argument where the program starts.", highlight: ["compose", 3] },
+      { title: "The whole comparison", text: "Two forced subclasses (① ②) against one object (③). This is the main drawback the book names for Factory Method." },
+    ],
+  });
+
+  /* ── ① analogy: three ways to get more bread ── */
+  GofLab.infographic($("analogy-picture"), {
+    id: "analogy-picture", title: "Three ways to get more bread", sub: "a specialist per bread · a recipe book · a sample loaf",
+    label: "Three bakeries: one hires a specialist baker per bread; one gives its baker a recipe book for a family of breads; one puts a sample loaf on the counter and asks for one more like it",
+    compact: "same",
+    items: [
+      { id: "rye", icon: "person", label: "Rye baker", sub: "rye only", tone: "creation", x: 0, y: 0 },
+      { id: "wheat", icon: "person", label: "Wheat baker", sub: "wheat only", tone: "creation", x: 1, y: 0 },
+      { id: "hire", icon: "person", label: "New bread?", sub: "hire another baker", tone: "fail", x: 2, y: 0 },
+      { id: "baker2", icon: "person", label: "One baker", sub: "follows the book", tone: "client", x: 0, y: 1.3 },
+      { id: "book", icon: "magazine", label: "Recipe book", sub: "loaf, roll, bun", tone: "instance", x: 1, y: 1.3 },
+      { id: "book2", icon: "magazine", label: "New family?", sub: "a new book", tone: "abstract", x: 2, y: 1.3 },
+      { id: "baker3", icon: "person", label: "One baker", sub: "one more like this", tone: "client", x: 0, y: 2.6 },
+      { id: "loaf", icon: "box", label: "Sample loaf", sub: "on the counter", tone: "instance", x: 1, y: 2.6 },
+      { id: "loaf2", icon: "box", label: "New bread?", sub: "another sample", tone: "ok", x: 2, y: 2.6 },
+    ],
+    frames: [
+      { id: "f1", label: "Subclassing", tone: "creation", items: ["rye", "wheat", "hire"] },
+      { id: "f2", label: "A factory object", tone: "abstract", items: ["baker2", "book", "book2"] },
+      { id: "f3", label: "A prototype", tone: "instance", items: ["baker3", "loaf", "loaf2"] },
+    ],
+    arrows: [
+      { from: "wheat", to: "hire", n: 1, tone: "fail", style: "dashed", note: "<b>A specialist per bread.</b> Every new bread means hiring another baker: a new subclass per product (Factory Method)." },
+      { from: "baker2", to: "book", n: 2, note: "<b>A recipe book.</b> One baker, and a book that knows a whole family of breads. A new family is a new book: a new factory object (Abstract Factory)." },
+      { from: "book", to: "book2", style: "dashed", tone: "abstract" },
+      { from: "baker3", to: "loaf", n: 3, tone: "creation", note: "<b>A sample loaf.</b> \"One more like this.\" A new bread is a different loaf on the counter: a new prototype, no new baker and no new book (Prototype)." },
+      { from: "loaf", to: "loaf2", style: "dashed", tone: "concrete" },
+    ],
+    badges: [{ on: "hire", mark: "warn" }, { on: "loaf2", mark: "ok" }],
+    steps: [
+      { title: "A specialist per bread", text: "Each baker makes one bread. The shop's range grows only by hiring.", highlight: ["f1", 1] },
+      { title: "One baker with a recipe book", text: "The baker is general; the book holds the knowledge. Change the book and the whole range changes together.", highlight: ["f2", 2] },
+      { title: "One baker with a sample", text: "No description at all: the product itself is the instruction.", highlight: ["f3", 3] },
+      { title: "The whole picture", text: "Same counter, three ways to decide what gets baked: who you hire, which book you hand over, which loaf you point at." },
+    ],
+  });
+
+  /* ── ① one GraphicTool, four ways (examples/03-06/graphic-tool: every way prints "circle, line") ── */
+  const mini = (items, arrows) => ({ compact: "same", items, arrows });
+  GofLab.compare($("graphic-tool-compare"), {
+    id: "graphic-tool-compare", title: "One GraphicTool, four ways", cols: 2,
+    cards: [
+      { title: "Factory Method", sub: "a tool subclass per graphic", tone: "creation", icon: "branch",
+        mini: mini([{ id: "t", label: "GraphicTool", tone: "abstract", x: 0.5, y: 0 }, { id: "c", label: "CircleTool", tone: "concrete", x: 0, y: 1 }, { id: "l", label: "LineTool", tone: "concrete", x: 1, y: 1 }],
+          [{ from: "c", to: "t", bend: "vh", tone: "creation" }, { from: "l", to: "t", bend: "vh", tone: "creation" }]),
+        rows: [
+          { label: "Per new Graphic", items: ["<b>1 new tool subclass</b>"] },
+          { label: "Use when", items: ["Few products", "A framework offers the hook"] },
+          { label: "Watch out", items: ["Subclasses multiply and do little"] },
+        ], link: { href: "03-03-factory-method.html", label: "03-03 Factory Method" } },
+      { title: "Abstract Factory", sub: "a factory class per graphic", tone: "abstract", icon: "factory",
+        mini: mini([{ id: "t", label: "GraphicTool", tone: "client", x: 0, y: 0 }, { id: "f", label: "GraphicsFactory", tone: "abstract", x: 1, y: 0 }, { id: "c", label: "CircleFactory", tone: "concrete", x: 1, y: 1 }, { id: "l", label: "LineFactory", tone: "concrete", x: 2, y: 1 }],
+          [{ from: "t", to: "f" }, { from: "c", to: "f", bend: "vh", tone: "creation" }, { from: "l", to: "f", bend: "vh", tone: "creation" }]),
+        rows: [
+          { label: "Per new Graphic", items: ["<b>1 new factory class</b>"] },
+          { label: "Use when", items: ["A factory hierarchy exists already, or is needed elsewhere"] },
+          { label: "Watch out", items: ["One product per factory: no gain over subclassing the tool"] },
+        ], link: { href: "03-01-abstract-factory.html", label: "03-01 Abstract Factory" } },
+      { title: "Prototype", sub: "an example object per tool", tone: "instance", icon: "copy",
+        mini: mini([{ id: "t", label: "GraphicTool", tone: "client", x: 0, y: 0 }, { id: "p", label: "prototype", sub: "clone()", tone: "instance", x: 1, y: 0 }], [{ from: "t", to: "p" }]),
+        rows: [
+          { label: "Per new Graphic", items: ["<b>0 extra classes</b>", "<code>clone()</code> on each Graphic"] },
+          { label: "Use when", items: ["Drawing editors", "Kinds that users define"] },
+          { label: "Watch out", items: ["Every class needs a correct <code>clone()</code>"] },
+        ], link: { href: "03-04-prototype.html", label: "03-04 Prototype" } },
+      { title: "Function, today", sub: "a lambda per tool", tone: "client", icon: "code",
+        mini: mini([{ id: "t", label: "GraphicTool", tone: "client", x: 0, y: 0 }, { id: "f", label: "a lambda", sub: "makes a Circle", tone: "message", x: 1, y: 0 }], [{ from: "t", to: "f" }]),
+        rows: [
+          { label: "Per new Graphic", items: ["<b>0 extra classes</b>", "A lambda where the tool is set up"] },
+          { label: "Use when", items: ["The product is simple to construct"] },
+          { label: "Watch out", items: ["No Duplicate command", "Nothing keeps a family consistent"] },
+        ], link: { href: "#today", label: "Today" } },
+    ],
+  });
+
+  /* ── ② designs evolve ── */
+  GofLab.infographic($("evolution-picture"), {
+    id: "evolution-picture", title: "Designs evolve: start simple, move where flexibility is needed",
+    sub: "each arrow is a reason to take the next step",
+    label: "A design moves from a hard-coded constructor call to Factory Method, and from there to Abstract Factory, Prototype or Builder when a need appears; Singleton is a side note for when one factory is enough",
+    items: [
+      { id: "new", icon: "code", label: "new Circle()", sub: "hard-coded", tone: "plumbing", x: 0, y: 1.15, compact: { x: 1, y: 0 } },
+      { id: "fm", icon: "branch", label: "Factory Method", sub: "a hook for subclasses", tone: "creation", x: 1.15, y: 1.15, compact: { x: 1, y: 1.15 } },
+      { id: "af", icon: "factory", label: "Abstract Factory", sub: "families stay consistent", tone: "abstract", x: 2.3, y: 0, compact: { x: 0, y: 2.45 } },
+      { id: "proto", icon: "copy", label: "Prototype", sub: "kinds at run time", tone: "instance", x: 2.3, y: 1.15, compact: { x: 1, y: 2.45 } },
+      { id: "builder", icon: "layers", label: "Builder", sub: "built step by step", tone: "concrete", x: 2.3, y: 2.3, compact: { x: 2, y: 2.45 } },
+      { id: "single", icon: "lock", label: "Singleton", sub: "one factory is enough", tone: "plumbing", x: 3.45, y: 0, compact: { x: 0, y: 3.6 } },
+    ],
+    arrows: [
+      { from: "new", to: "fm", n: 1, tone: "creation", note: "<b>A subclass needs another class.</b> Move the <code>new</code> into one overridable operation: a small cost, a customizable design." },
+      { from: "fm", to: "af", n: 2, route: "fan", note: "<b>Whole families vary together.</b> Products that must match each other get one factory object per family." },
+      { from: "fm", to: "proto", n: 3, route: "fan", note: "<b>Users define kinds, or subclasses multiply.</b> Configure with example objects; you also get Duplicate." },
+      { from: "fm", to: "builder", n: 4, route: "fan", note: "<b>Construction has many steps.</b> Separate how a complex product is assembled from what it is made of." },
+      { from: "af", to: "single", n: 5, style: "dashed", tone: "plumbing", note: "<b>Only one factory is needed.</b> Make it a singleton, or today, let the startup code create one and pass it on." },
+    ],
+    steps: [
+      { title: "Start: a hook", text: "Most designs begin with a constructor call and turn it into a Factory Method when a subclass first needs a different class.", highlight: ["new", "fm", 1] },
+      { title: "Families", text: "When several products must change together, a factory object per family replaces a set of factory methods.", highlight: ["fm", "af", 2] },
+      { title: "Kinds at run time", text: "When the set of kinds is open, or the creator subclasses do nothing but name a class, switch to prototypes.", highlight: ["fm", "proto", 3] },
+      { title: "Many steps", text: "When building the product is a process of its own, give that process to a builder.", highlight: ["fm", "builder", 4] },
+      { title: "One factory", text: "A program usually needs one concrete factory. That is a lifetime question, separate from how products are made.", highlight: ["af", "single", 5] },
+      { title: "The whole path", text: "More flexibility to the right, and more complexity. Move only at the places where the design asks for it." },
+    ],
+  });
+
+  /* ── the module's cheat sheet + this lesson's picture ── */
+  GofLab.onePicture.sheet($("cheat-sheet-figure"), {
+    title: "Module 03 · Creational patterns on one page",
+    sub: "One picture per lesson. Each heading opens its lesson. The common thread: keep the code that uses objects apart from the code that decides their class.",
+    pictures: ["03-01", "03-02", "03-03", "03-04", "03-05", "03-06"], cols: 2, flow: false,
+  });
+  GofLab.onePicture($("one-picture-figure"), "03-06");
+  /* ═══ end of the visual-pass widgets ═══ */
+
+  /* ── ③ the quiz ── */
+  /* In the data the right option is written first. PLACES[k] = where question k shows it (0 = A, 1 = B, 2 = C). */
+  const PLACES = [1, 2, 0, 2, 1, 0, 1, 2];
+  const placed = (questions) => { let k = 0; return questions.map((q) => { if (!q.options) return q; const [right, ...rest] = q.options; const at = PLACES[k++ % PLACES.length]; rest.splice(at, 0, right); return { ...q, options: rest }; }); };
+  GofLab.quiz($("discussion-quiz"), placed([
+    { tag: "what", prompt: "Which creational pattern parameterizes a system by <b>subclassing</b> the creator?", options: [
+      { text: "Factory Method", correct: true, explain: "A subclass overrides the factory method to choose the product. The other three pass a factory object." },
+      { text: "Prototype", explain: "Prototype passes an object (the prototype) to the creator: composition." },
+      { text: "Abstract Factory", explain: "Abstract Factory passes a factory object: composition." }] },
+    { tag: "what", prompt: "In Prototype, what is the \"factory object\"?", options: [
+      { text: "The prototype itself: it returns the product by copying itself.", correct: true, explain: "The book's point: factory and prototype are the same object." },
+      { text: "A separate PrototypeFactory class.", explain: "A prototype manager can hold prototypes, but the object that makes the product is the prototype." },
+      { text: "The client.", explain: "The client asks; it does not make the product." }] },
+    { tag: "why", prompt: "Why does the book say Abstract Factory is no real improvement for the <code>GraphicTool</code>?", options: [
+      { text: "It needs a factory class per graphic, as large a hierarchy as the tool subclasses it replaces.", correct: true, explain: "<code>CircleFactory</code>, <code>LineFactory</code>, … each making one product. Worth it only if that hierarchy exists already." },
+      { text: "Abstract Factory cannot create graphics.", explain: "It can: each factory's <code>make()</code> returns one." },
+      { text: "It is slower than Factory Method.", explain: "Speed is not the argument; the number of classes is." }] },
+    { tag: "why", prompt: "What does the book mean by \"such changes can cascade\" for Factory Method?", options: [
+      { text: "If the creator is itself created by a factory method, changing the product forces you to override that creator's creator too.", correct: true, explain: "A subclass to change the product, and another subclass to make the first one get used." },
+      { text: "Changing a product breaks every client at run time.", explain: "Clients use the abstract product; they are not affected." },
+      { text: "Factory methods call each other recursively.", explain: "Nothing recursive; it is a chain of creators." }] },
+    { tag: "where", prompt: "Which extra use of <code>clone()</code> does the book mention for a drawing editor?", options: [
+      { text: "A Duplicate menu command.", correct: true, explain: "The same operation that creates from a prototype duplicates a selected graphic. The example's last line." },
+      { text: "Undo.", explain: "Undo is Command (05-02) or Memento (05-06); a copy can help, but the book names Duplicate." },
+      { text: "Saving to disk.", explain: "Saving is the other way round: Save + Load can implement clone (03-04, issue 2)." }] },
+    { tag: "how", prompt: "Factory Method needs a new ___; the other creational patterns need new ___.", options: [
+      { text: "operation; classes", correct: true, explain: "That is why it is \"more customizable and only a little more complicated\"." },
+      { text: "class; operations", explain: "The other way round." },
+      { text: "object; interfaces", explain: "Factory Method adds an operation to the creator; the others add classes (factories, builders, clone implementations)." }] },
+    { tag: "notfor", prompt: "When does the book say Factory Method is <b>not</b> necessary?", options: [
+      { text: "When the instantiated class never changes, or creation is in an operation subclasses can easily override.", correct: true, explain: "Then the extra hook buys nothing." },
+      { text: "When the program is written in C++.", explain: "C++ is where it is used most." },
+      { text: "When there are more than two products.", explain: "The number of products is not the criterion." }] },
+    { tag: "scenario", prompt: "Your Java service creates <code>PaymentClient</code>s for three providers, chosen by configuration at startup. A teammate proposes a <code>PaymentClientFactory</code> hierarchy. Is there something simpler today?", options: [
+      { text: "A <code>Map&lt;String, Supplier&lt;PaymentClient&gt;&gt;</code> (or the DI container's binding), filled at startup.", correct: true, explain: "One product, chosen once, simple to construct: a function is the factory. A factory hierarchy adds classes for nothing." },
+      { text: "Make <code>PaymentClient</code> a Singleton.", explain: "That fixes the number of instances, not which class to create." },
+      { text: "Prototype: clone a configured client per request.", explain: "Possible, but clients with connections are poor prototypes (03-04, not for)." }] },
+    { tag: "scenario", prompt: "A level editor lets designers make new enemy types by tweaking values and grouping enemies. Programmers currently add an <code>EnemyTool</code> subclass for each new type. Which way should it evolve, and why?",
+      hint: "Which of the book's arguments for the drawing editor apply here?",
+      reveal: "<p>Toward <b>Prototype</b>. New types are new <b>values</b> or new <b>groupings</b> (consequences 2 and 3 of 03-04), so each type can be an object: a configured enemy or squad registered in a prototype manager under the designer's name. The tool subclasses disappear: one tool class holds a prototype.</p><p>The cost moves into <code>clone()</code>: every enemy class needs a correct one, and squads need a deep copy. The bonus: the editor's Duplicate comes for free. This is the book's \"designs start with Factory Method and evolve\" in practice.</p>" },
+    { tag: "scenario", prompt: "Your game's UI has a dark and a light theme. Each theme has its own button, slider and panel classes, and a dark button must never appear next to a light slider. Which creational pattern, and what is the cost when you add a <b>checkbox</b>?",
+      hint: "Which pattern guarantees that products match? What did 03-01 say about adding a new kind of product?",
+      reveal: "<p><b>Abstract Factory</b>: one factory per theme (<code>DarkWidgets</code>, <code>LightWidgets</code>) with <code>makeButton()</code>, <code>makeSlider()</code>, <code>makePanel()</code>. Code that holds one factory can only produce matching widgets.</p><p>Adding a checkbox is its known cost: a new operation <code>makeCheckbox()</code> on the factory interface and in <b>every</b> factory. Adding a third theme, on the other hand, is cheap: one new factory class.</p>" },
+  ]));
+</script>
+</body>
+</html>

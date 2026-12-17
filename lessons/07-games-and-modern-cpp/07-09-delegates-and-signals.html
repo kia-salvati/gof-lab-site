@@ -1,0 +1,1326 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>07-09 Delegates, signals and Observer in engines · GoF Lab</title>
+  <link rel="stylesheet" href="../../assets/style.css">
+  <style>
+    /* page-local: the step badge in a section title, the memory hook, issue numbers, then/now cards, visual slots before the visual pass */
+    h2 .step { display: inline-block; margin-right: 8px; padding: 1px 9px; border-radius: 99px; font: 700 12px var(--mono); letter-spacing: .06em;
+      text-transform: uppercase; vertical-align: 3px; color: var(--accent); border: 1px solid var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
+    .hook { margin: 18px 0; padding: 16px 20px; border: 1px solid var(--abstract); border-radius: var(--radius); text-align: center;
+      background: color-mix(in srgb, var(--abstract) 8%, var(--bg-raised)); }
+    .hook b { display: block; font-size: 1.25rem; line-height: 1.35; }
+    .hook span { color: var(--text-dim); font-size: 14.5px; }
+    .cd-roles ul { margin: 4px 0 2px; padding-left: 1.15em; }
+    .fields.plain td:first-child { font-family: var(--sans); font-size: 14px; font-weight: 600; }
+    .issue-n { display: inline-block; min-width: 1.7em; margin-right: 6px; padding: 0 6px; border-radius: 6px; text-align: center; font: 700 13px/1.6 var(--mono);
+      color: var(--on-color); background: var(--plumbing); vertical-align: 1px; }
+    .then-now { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); }
+    .then-now > .card { margin: 0; }
+    .card h4 .chip { margin-left: 6px; vertical-align: 1px; }
+    pre.sketch { white-space: pre; overflow-x: auto; }
+  </style>
+  <link rel="manifest" href="../../manifest.webmanifest">
+  <meta name="theme-color" content="#0f1419">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="GoF Lab">
+  <link rel="icon" type="image/svg+xml" href="../../assets/pwa/icon.svg">
+  <link rel="apple-touch-icon" href="../../assets/pwa/apple-touch-icon.png">
+  <link rel="stylesheet" href="../../assets/pwa/pwa.css">
+  <script defer src="../../assets/pwa/pwa.js"></script>
+</head>
+<body>
+<nav class="topbar">
+  <a class="brand" href="../../index.html">GoF Lab</a>
+  <a href="../../index.html#roadmap">Course map</a>
+  <a href="../glossary.html">Glossary</a>
+  <a href="../../index.html#m07">07 Games + modern C++</a>
+  <a href="07-09-delegates-and-signals.html">07-09 Delegates and signals</a>
+</nav>
+
+<main>
+  <span class="lesson-tag">Module 07 · Lesson 09 · ~55 min</span>
+  <h1>Delegates, signals and Observer in engines</h1>
+  <p class="lede">The book's Observer (<a href="../05-behavioral/05-07-observer.html">05-07</a>) gives every subject a list of observers and a <code>Notify()</code> loop. Engines and UI toolkits write that list once, as a reusable type: a <b>signal</b> in Qt and Boost, a <b>multicast delegate</b> in Unreal, an event in Java and JavaScript.
+    The list itself is easy. What makes these types worth studying is what happens around it: a listener that unsubscribes while being notified, a listener added during a broadcast, and, in C++, a listener that was destroyed while still on the list.</p>
+
+  <div class="grid lesson-head">
+    <div class="card"><h4>Goals</h4><ul>
+      <li>Draw a signal: its list of callbacks, connection ids and <code>emit</code></li>
+      <li>Explain three lifetime cures: explicit disconnect, scoped connections, weak bindings</li>
+      <li>Write an <code>emit</code> that stays correct when callbacks connect or disconnect during it</li>
+      <li>Read Unreal's delegate macros and choose between single, multicast and dynamic multicast</li>
+      <li>Spot dangling listeners (C++) and lapsed listeners (Java, JavaScript)</li>
+    </ul></div>
+    <div class="card"><h4>Needs</h4><ul>
+      <li><a href="../05-behavioral/05-07-observer.html">05-07</a> Observer (dangling references, lapsed listeners)</li>
+      <li><a href="07-06-raii-and-ownership.html">07-06</a> RAII and ownership (<code>weak_ptr</code>, scoped objects)</li>
+      <li><a href="07-08-type-erasure.html">07-08</a> type erasure (<code>std::function</code>)</li>
+      <li><a href="07-05-event-queue.html">07-05</a> Event Queue (delivering later instead of now)</li>
+    </ul></div>
+    <div class="card"><h4>New words</h4><ul>
+      <li><a href="../glossary.html#signal-multicast-delegate">signal</a> / <b>multicast delegate</b>: an object holding a list of callbacks with one signature, all called by one <code>emit</code> / <code>Broadcast</code></li>
+      <li><a href="../glossary.html#slot-signal">slot</a>: a callback connected to a signal (Qt's word)</li>
+      <li><a href="../glossary.html#connection-signal">connection</a>: the link between a signal and one slot, named by an id or handle so it can be removed</li>
+      <li><a href="../glossary.html#scoped-connection">scoped connection</a>: an RAII object that disconnects its connection when destroyed</li>
+      <li><a href="../glossary.html#weak-binding">weak binding</a>: a connection that watches its target object and is skipped once the target is gone</li>
+      <li><a href="../glossary.html#re-entrancy">re-entrancy</a> (here): a callback changing the signal (connect, disconnect, emit) while the signal is calling it</li>
+      <li><a href="../glossary.html#lapsed-listener">lapsed listener</a>: a listener nobody removed, kept alive and still called</li>
+    </ul></div>
+  </div>
+
+  <div class="colorkey">
+    <span class="chip c-client">the subject's owner, game code</span>
+    <span class="chip c-abstract">the signal's signature (what a slot must accept)</span>
+    <span class="chip c-concrete">the signal / delegate</span>
+    <span class="chip c-message">emit / Broadcast: a call to each slot</span>
+    <span class="chip c-instance">listeners (slots' targets)</span>
+    <span class="chip c-plumbing">the connection list, marks, pruning</span>
+    <span class="chip c-creation">connect</span>
+    <span class="chip c-state">lifetimes: scoped connections, weak bindings, ids</span>
+    <span class="chip c-fail">dangling or lapsed listeners (only in problem steps)</span>
+  </div>
+  <p class="muted small">Beyond the book: the book's Observer is taught in 05-07. This lesson follows Epic's "Delegates" pages, Qt's "Signals &amp; Slots" and the Boost.Signals2 tutorial (sources at the end), in our own words and examples. Anything marked <span class="chip c-instance">Unreal</span> was checked on Epic's pages; Unreal code on this page is a labeled sketch (it needs the engine to compile).
+    Order: <b>① See it → ② Why → ③ Check it → ④ Do it</b>.</p>
+
+  <!-- ═══════════════════════════════ ① SEE IT -->
+  <h2 id="problem"><span class="step">① See it</span>The problem: a hand-written observer list in every class</h2>
+  <p>The player takes damage; the HUD, the audio, the achievements system and a damage popup all want to know. With the book's Observer, <code>Player</code> keeps a list of observer pointers and loops over it in <code>Notify()</code>; every other subject in the game writes the same list again.
+    Three things go wrong in a real game. The achievement listener wants to <b>unsubscribe itself</b> after the first hit, in the middle of the loop. A popup <b>subscribes during</b> a notification. And the popup window is <b>closed and destroyed</b> while its pointer is still in the list: the next hit calls into freed memory. The book names that last one for deleted subjects ("dangling references", p. 331); in a game it happens just as often to observers.</p>
+  <div id="problem-picture"></div>
+
+  <h2 id="solution"><span class="step">① See it</span>The solution: a signal type with connections that know their lifetime</h2>
+  <p>Write the list once, as a class template <code>Signal&lt;Args...&gt;</code> that any subject holds as a member: <code>Signal&lt;int, int&gt; onDamaged;</code>. Slots are type-erased callables (<code>std::function</code>, <a href="07-08-type-erasure.html">07-08</a>), so a lambda, a function or a bound member all fit. <code>connect</code> returns an <b>id</b> that <code>disconnect</code> takes back, because two <code>std::function</code>s can't be compared to find "the same" callback.
+    <code>emit</code> follows three rules that make re-entrancy safe: count the slots first, skip marked ones, and remove marked ones only after the loop. And for lifetimes, the listener gets help: a <b>scoped connection</b> that disconnects in its destructor, or a <b>weak binding</b> the signal skips once its target has expired.</p>
+  <div id="solution-picture"></div>
+  <div class="grid">
+    <div class="card comp c-concrete"><h4>1. One reusable list</h4><p><code>Signal&lt;Args...&gt;</code> is a member of the subject. No subject writes attach/detach/notify again.</p></div>
+    <div class="card comp c-plumbing"><h4>2. Safe while emitting</h4><p>Count first, mark instead of erase, prune after. Callbacks may connect and disconnect freely.</p></div>
+    <div class="card comp c-state"><h4>3. Lifetime help</h4><p>A scoped connection (RAII) or a weak binding means a destroyed listener is never called.</p></div>
+  </div>
+
+  <h2 id="analogy"><span class="step">① See it</span>Real-world analogy: a newsletter</h2>
+  <p>You subscribe and get a subscriber number (the connection id). Each issue goes to everyone on the list at the moment the mailing starts (count first); if you click "unsubscribe" halfway through a mailing, the rest of the mailing still goes out, and you are taken off afterwards.
+    A club newsletter ends with your membership: when the card expires, so does the subscription (a scoped connection). And an address that bounces is dropped by the mailer without anyone asking (a weak binding).</p>
+  <div id="analogy-picture"></div>
+  <div class="table-scroll">
+    <table class="fields plain stack">
+      <tr><th>Newsletter</th><th>Signal</th><th>Unreal</th></tr>
+      <tr><td>Subscriber number</td><td>connection id</td><td><code>FDelegateHandle</code></td></tr>
+      <tr><td>Sending an issue</td><td><code>emit</code></td><td><code>Broadcast()</code></td></tr>
+      <tr><td>Unsubscribe link</td><td><code>disconnect(id)</code></td><td><code>Remove(handle)</code>, <code>RemoveAll(object)</code></td></tr>
+      <tr><td>Ends with the membership</td><td>scoped connection</td><td>(none built in; remove in <code>EndPlay</code>)</td></tr>
+      <tr><td>Bounced address dropped</td><td>weak binding</td><td><code>AddUObject</code>, <code>AddSP</code>, <code>AddWeakLambda</code></td></tr>
+    </table>
+  </div>
+  <p class="muted small"><b>Where the analogy stops.</b> A mailing takes days; <code>emit</code> calls every slot right now, on the caller's thread, before it returns. Delivering later is a different tool: the Event Queue (<a href="07-05-event-queue.html">07-05</a>).</p>
+
+  <h2 id="motivation"><span class="step">① See it</span>A player's <code>onDamaged</code>, three hits</h2>
+  <p>The HUD, audio and achievements connect. On the first hit the achievement listener unlocks and disconnects itself, during the emit; the others still run, in connection order. Audio is then disconnected by id (a second try returns "no"). Emitting a signal with nobody listening does nothing.</p>
+  <pre class="out" data-example="07-09/multicast">connected: HUD 1, audio 2, achievements 3
+hit for 30:
+  HUD: health bar 70
+  audio: play "ouch"
+  achievements: "first hit taken" unlocked, unsubscribing
+hit for 20:
+  HUD: health bar 50
+  audio: play "ouch"
+disconnect audio: yes; again: no
+hit for 50:
+  HUD: health bar 0
+listeners left: 1
+emit with no listeners: nothing happens</pre>
+  <p class="muted small">The code is in <a href="#sample-code">④ Sample code</a>. Our signal guarantees connection order; Unreal's multicast delegates explicitly don't (<a href="#impl-4">issue 4</a>).</p>
+
+  <h2 id="structure"><span class="step">① See it</span>The structure: subject, signal, connections, listeners</h2>
+  <p>Our diagram (ours) next to the book's Observer roles. The numbers are the roles below.</p>
+  <div id="structure-diagram"></div>
+
+  <h3 id="participants">Participants</h3>
+  <ol class="cd-roles" data-for="structure">
+    <li><b>Subject</b> <code>Player</code> (the book's ConcreteSubject)
+      <ul><li>owns one signal per kind of event and emits it; keeps no list of its own.</li></ul></li>
+    <li><b>Signal</b> <code>Signal&lt;Args...&gt;</code>, Unreal's multicast delegate (the book's Subject interface, as a reusable member)
+      <ul><li>connects, disconnects and emits; keeps emitting safe under re-entrancy.</li></ul></li>
+    <li><b>Connection</b> an entry with its id; Unreal's <code>FDelegateHandle</code>
+      <ul><li>names one slot so it can be removed; may carry an expiry check (weak binding).</li></ul></li>
+    <li><b>Scoped connection</b> <code>Signal::ScopedConnection</code> (Boost: <code>scoped_connection</code>)
+      <ul><li>an RAII owner of one connection; move-only; disconnects in its destructor.</li></ul></li>
+    <li><b>Listener</b> HUD, audio, <code>DamagePopup</code>, <code>Minimap</code> (the book's ConcreteObserver)
+      <ul><li>supplies a callable; needs no base class and no <code>Update()</code> method.</li></ul></li>
+  </ol>
+
+  <h2 id="collaborations"><span class="step">① See it</span>Collaborations: listeners that come and go</h2>
+  <p>A log listener stays connected all along. A damage popup connects through a scoped connection and is closed; then a minimap connects weakly and is destroyed without anyone calling <code>disconnect</code>.</p>
+  <div id="lifetime-lanes"></div>
+  <pre class="out" data-example="07-09/lifetime-safety">a damage popup subscribes with a scoped connection
+hit for 10:
+  log: hp 90
+  popup: -10
+popup closed: its ScopedConnection disconnected in its destructor
+hit for 10:
+  log: hp 80
+listeners: 1
+a minimap subscribes weakly (a weak_ptr, like AddUObject)
+hit for 5:
+  log: hp 75
+  minimap: blink
+minimap destroyed; nobody called disconnect
+hit for 5:
+  log: hp 70
+the expired binding was skipped and dropped; listeners: 1</pre>
+  <p class="muted small">Without either cure, a popup that captured <code>this</code> and was deleted while connected is called on the next hit: we built that version with AddressSanitizer and it stopped with <code>heap-use-after-free</code> (tested; not one of the examples, because it is undefined behavior).</p>
+  <div id="dangling-compare"></div>
+
+  <div class="hook" id="hook">
+    <b>Write the list once; give every connection a lifetime.</b>
+    <span>Count first, mark instead of erase, prune after. Then scoped connections or weak bindings, so a destroyed listener is never called.</span>
+  </div>
+
+  <!-- ═══════════════════════════════ ② WHY -->
+  <h2 id="intent"><span class="step">② Why</span>Intent, and when to use it</h2>
+  <div class="callout why">
+    <strong>Intent (our summary)</strong>
+    Turn the Observer pattern's subject side into one reusable, type-safe member: a list of callbacks of a given signature that any code can join and leave, that calls all of them on one emit, stays correct when callbacks join or leave during the call, and never calls a listener whose lifetime has ended.
+  </div>
+  <div class="grid">
+    <div class="card"><h4>The problem before</h4><p>Every subject hand-wrote attach, detach and a notify loop; observers had to inherit an <code>Observer</code> base with one <code>Update()</code>; lists broke when changed during notification; dead observers were called.</p></div>
+    <div class="card"><h4>Why it was built this way</h4><p>Type erasure (<a href="07-08-type-erasure.html">07-08</a>) lets any callable be a slot, so listeners need no base class and one listener can handle several signals with different methods. Ids replace pointer comparison. RAII and weak pointers (<a href="07-06-raii-and-ownership.html">07-06</a>) attach lifetimes to connections.</p></div>
+    <div class="card"><h4>Also known as</h4><p><b>Signals and slots</b> (Qt, Boost.Signals2), <b>multicast delegates</b> and <b>events</b> (Unreal; .NET), <b>event emitters</b> (Node), event listeners (the DOM). The book's Observer is also called Dependents and Publish-Subscribe (05-07).</p></div>
+  </div>
+
+  <h3 id="applicability">Use it when</h3>
+  <div class="pair">
+    <div class="card"><h4>✅ Any of these is true</h4>
+      <ul>
+        <li>A subject must tell an <b>unknown number</b> of others, now, that something happened.</li>
+        <li>Listeners are <b>lambdas or methods of unrelated classes</b>, not subclasses of an observer base.</li>
+        <li>Listeners <b>come and go</b> during play (UI, effects, temporary abilities).</li>
+        <li>Designers or scripts must <b>bind to events</b> without C++ changes (Unreal's Blueprint-assignable events).</li>
+      </ul></div>
+    <div class="card"><h4 id="not-for">🚫 Not for</h4>
+      <ul>
+        <li><b>Work that should happen later</b> or on another thread. <code>emit</code> runs every slot now, inside the caller's frame. Queue it (Event Queue, <a href="07-05-event-queue.html">07-05</a>).</li>
+        <li><b>Long chains of signals triggering signals.</b> Control flow becomes invisible and order-dependent; a direct call or a Mediator (05-05) is clearer.</li>
+        <li><b>Exactly one known receiver.</b> A plain call, or a single-cast delegate.</li>
+        <li><b>Hot per-entity loops.</b> Thousands of entities each emitting per frame pay a type-erased call per slot; a system that iterates arrays (<a href="07-03-component-ecs.html">07-03</a>) is faster.</li>
+      </ul></div>
+  </div>
+
+  <h2 id="known-uses"><span class="step">② Why</span>Where it is used</h2>
+  <div class="book-vs"><b>The book; today</b> The book's Observer known uses are Smalltalk MVC, InterViews, Andrew and Unidraw (p. 337). Today the pattern lives inside engines' and toolkits' event types (drift D-K19, D-C10); the names below were checked on 2026-12-14.</div>
+  <div class="then-now">
+    <div class="card"><h4>Unreal delegates <span class="chip c-instance">Unreal</span></h4><p>Three kinds (Epic's delegate page): <b>single</b>, <b>multicast</b> and <b>dynamic</b> (serializable, found by name, slower). Multicast delegates bind with <code>AddUObject</code>, <code>AddSP</code> (both keep a weak reference), <code>AddLambda</code>, <code>AddWeakLambda</code>, <code>AddRaw</code> (no reference: "may be unsafe"), get an <code>FDelegateHandle</code> back, and are removed with <code>Remove(handle)</code> or <code>RemoveAll(object)</code>. <code>Broadcast()</code> skips expired bindings and is safe with none bound; Epic says the call order is not defined.</p></div>
+    <div class="card"><h4>Unreal dynamic multicast <span class="chip c-instance">Unreal</span></h4><p><code>DECLARE_DYNAMIC_MULTICAST_DELEGATE…</code> with a type and a name per parameter; exposed to Blueprints as a <code>UPROPERTY(BlueprintAssignable)</code> (Epic's property docs: multicast delegates only); bound in C++ with <code>AddDynamic(this, &amp;UMyClass::Handler)</code>, where the handler is a <code>UFUNCTION()</code>. Collision events such as <code>OnComponentBeginOverlap</code> are dynamic multicast delegates too, declared with the <i>sparse</i> variant of the macro (<code>DECLARE_DYNAMIC_MULTICAST_SPARSE_DELEGATE_SixParams</code> for <code>FComponentBeginOverlapSignature</code>, Epic's API reference via search results), which saves memory while nothing is bound; you still bind them with <code>AddDynamic</code>.</p></div>
+    <div class="card"><h4>Qt and Boost <span class="chip c-plumbing">C++</span></h4><p>Qt: a signal "neither knows nor cares" which slots receive it; slots run one after the other in connection order; a connection is removed automatically when the sender or receiver is destroyed (a lambda needs a context object for that). Boost.Signals2: <code>connect</code> returns a <code>connection</code>; <code>scoped_connection</code> disconnects at end of scope; <code>slot::track</code> disconnects when a tracked <code>shared_ptr</code> object expires; a <b>combiner</b> decides what an emit returns.</p></div>
+    <div class="card"><h4>Java and JavaScript <span class="chip c-plumbing">Java · JS</span></h4><p>DOM <code>addEventListener</code> takes a <code>signal</code> option (an <code>AbortSignal</code>: <code>abort()</code> removes the listener) and a <code>once</code> option; a listener added during dispatch is not called by the current event (MDN). Node's <code>EventEmitter</code>; Java's <code>PropertyChangeSupport</code> and the <code>Flow</code> API (<a href="../08-backend/08-09-outbox-and-reactive.html">08-09</a>). <code>java.util.Observable</code> is deprecated since Java 9 (05-07).</p></div>
+  </div>
+
+  <h2 id="consequences"><span class="step">② Why</span>What you get, and what it costs</h2>
+  <div class="grid">
+    <div class="card comp c-concrete"><h4>✅ No observer base class</h4><p>Any callable is a slot; one listener can handle many signals with different methods and signatures.</p></div>
+    <div class="card comp c-concrete"><h4>✅ Written once, safe once</h4><p>Re-entrancy rules and lifetime cures live in one type instead of in every subject.</p></div>
+    <div class="card comp c-concrete"><h4>✅ Type-checked</h4><p>The slot's signature must fit the signal's, checked by the compiler (Qt's function-pointer syntax, all of ours).</p></div>
+    <div class="card comp c-fail"><h4>⚠️ Invisible control flow</h4><p>Reading <code>hit()</code> doesn't show what runs. Debugging "who reacted?" needs tooling or logging.</p></div>
+    <div class="card comp c-fail"><h4>⚠️ Lifetimes still need thought</h4><p>Raw bindings (<code>[this]</code>, <code>AddRaw</code>) dangle in C++; forgotten ones lapse in Java and JavaScript.</p></div>
+    <div class="card comp c-fail"><h4>⚠️ Cost per emit</h4><p>One indirect call per slot, a copy of each slot in our version, and the bookkeeping; fine for events, not for per-entity inner loops.</p></div>
+  </div>
+
+  <h3 id="overuse">🚫 Over-use and pitfalls</h3>
+  <ul>
+    <li><b>Relying on call order.</b> Unreal doesn't define it, and even where it is defined, order-dependent listeners are fragile. If B must run after A, call B from A, or use two signals.</li>
+    <li><b>Binding in the constructor, never unbinding.</b> In Unreal a common habit is to bind in <code>BeginPlay</code> and remove in <code>EndPlay</code> (community guidance; Epic's own tutorial calls <code>RemoveAll</code> before binding again so a binding is never added twice).</li>
+    <li><b>Emitting from destructors or mid-update.</b> Listeners may touch half-destroyed or half-updated state. Emit when the subject is consistent (the book's issue 5, p. 331).</li>
+    <li><b>Signals for everything.</b> A game where every system talks through global events is a Mediator without a map: prefer explicit calls between systems that always talk.</li>
+  </ul>
+
+  <!-- ═══════════════════════════════ ③ CHECK IT -->
+  <h2 id="check"><span class="step">③ Check it</span>Twelve questions</h2>
+  <p>Ten to choose, two to think through. No score. Every option explains itself after you choose.</p>
+  <div id="signal-quiz"></div>
+
+  <!-- ═══════════════════════════════ ④ DO IT -->
+  <h2 id="how-to-implement"><span class="step">④ Do it</span>How to implement it: 6 steps</h2>
+  <ol class="howto">
+    <li class="c-abstract"><b>Name the event and its signature</b>
+      <p><code>Signal&lt;int amount, int hpLeft&gt;</code>-style: what every listener receives. One signal per kind of event.</p></li>
+    <li class="c-creation"><b>Store type-erased slots with ids</b>
+      <p><code>std::function</code> + an id per connection; <code>connect</code> returns the id.</p></li>
+    <li class="c-plumbing"><b>Make <code>emit</code> re-entrant</b>
+      <p>Count first; skip marked; call a copy; prune when the outermost emit ends (<a href="#impl-2">issue 2</a>).</p></li>
+    <li class="c-state"><b>Give connections a lifetime</b>
+      <p>A scoped connection the listener owns, or a weak binding; raw <code>this</code> only with one of them (<a href="#impl-3">issue 3</a>).</p></li>
+    <li class="c-message"><b>Decide the order and the result</b>
+      <p>Promise connection order or nothing; decide whether emit returns anything (<a href="#impl-4">issue 4</a>, <a href="#impl-5">issue 5</a>).</p></li>
+    <li class="c-concrete"><b>In Unreal, pick the delegate kind</b>
+      <p>Multicast for C++ listeners; dynamic multicast when Blueprints must bind (<a href="#impl-6">issue 6</a>).</p></li>
+  </ol>
+
+  <h2 id="implementation"><span class="step">④ Do it</span>Six design questions</h2>
+
+  <h3 id="impl-1"><span class="issue-n">1</span>Ids instead of comparing callbacks</h3>
+  <p>The book's <code>Detach(Observer*)</code> finds the observer by pointer. A slot is a <code>std::function</code>, and two <code>std::function</code>s can't be compared: there is no <code>==</code> that says "same target". So <code>connect</code> hands out an id (Unreal: an <code>FDelegateHandle</code>; Boost and Qt: a connection object), and removal uses it.
+    Unreal's dynamic delegates can also remove by object and function name (<code>RemoveDynamic(this, &amp;UMyClass::Handler)</code>), because they store the function's name for reflection; <code>RemoveAll(object)</code> removes everything bound to one object.</p>
+
+  <h3 id="impl-2"><span class="issue-n">2</span>Re-entrancy: connect and disconnect during emit</h3>
+  <p>Callbacks run inside <code>emit</code>'s loop and may change the very list being walked. Three rules keep that safe in our <code>Signal</code> and in the lab:
+    <b>count first</b> (slots connected during this emit run from the next one on, as in the DOM);
+    <b>mark, don't erase</b> (<code>disconnect</code> empties the slot while an emit is running, and the loop skips empty slots; a counter, not a bool, because a slot may emit again);
+    <b>call a copy</b> (a callback that connects enough slots makes the vector reallocate, and the running function object would be destroyed during its own call: AddressSanitizer reports <code>heap-use-after-free</code>, the lab's break-it).
+    After the outermost emit, <b>prune</b> the marked entries. This is lesson 05-07's "loop over a copy" made cheaper, and it also covers that lesson's edge case: a listener removed earlier in the same round is skipped, not called.</p>
+
+  <h3 id="impl-3"><span class="issue-n">3</span>Lifetime: three cures, and the two bugs</h3>
+  <p>In C++ the danger is the <b>dangling</b> listener: a slot captured <code>this</code> (or Unreal's <code>AddRaw</code>), the object was destroyed, the next emit calls into freed memory. In Java and JavaScript it is the opposite, the <b>lapsed</b> listener: the signal's reference keeps the object alive, and it keeps reacting (05-07).
+    Cures: <b>explicit disconnect</b> (store the id, remove it in the destructor or <code>EndPlay</code>; easy to forget); a <b>scoped connection</b> owned by the listener, so the language removes it (RAII, <a href="07-06-raii-and-ownership.html">07-06</a>; Boost's <code>scoped_connection</code>); a <b>weak binding</b>, where the signal holds a <code>std::weak_ptr</code> (Unreal: a weak object reference via <code>AddUObject</code>/<code>AddSP</code>; Boost: <code>track</code>; Qt: the receiver or context object) and skips and drops the entry once the target has gone.
+    Our scoped connection assumes the signal outlives it; Boost's connections and Qt's automatic disconnection also handle the sender dying first.
+    A slot that captured <code>this</code> also pins its object to one address: our <code>DamagePopup</code> deletes its copy operations (which also removes the implicit moves), because a moved popup would carry a connection whose lambda still points at the old object; the <code>Signal</code> forbids copies and moves for the same reason, since connections point at it.</p>
+
+  <h3 id="impl-4"><span class="issue-n">4</span>Order</h3>
+  <p>Our signal calls slots in connection order, and so does Qt ("one after the other, in the order they have been connected"). Boost.Signals2 lets you put slots into ordered groups or at the front. Unreal's multicast page says the order of <code>Broadcast()</code> is not defined, and that <code>Remove</code> may not keep the order of the rest. Write listeners so that order doesn't matter.</p>
+
+  <h3 id="impl-5"><span class="issue-n">5</span>Return values</h3>
+  <p>If every slot returns a value, what does <code>emit</code> return? Unreal says multicast delegates may not use a return value. Boost.Signals2 makes it a choice, a <b>combiner</b>: by default the last slot's result, wrapped in an optional. A single-cast delegate (one receiver) is the right tool when you need an answer.</p>
+
+  <h3 id="impl-6"><span class="issue-n">6</span>Unreal: which delegate?</h3>
+  <p><b>Single-cast</b> (<code>DECLARE_DELEGATE…</code>, <code>BindUObject</code>, <code>ExecuteIfBound</code>): one receiver, may return a value. <b>Multicast</b> (<code>DECLARE_MULTICAST_DELEGATE…</code>): many C++ receivers, fast, weak bindings available. <b>Dynamic multicast</b> (<code>DECLARE_DYNAMIC_MULTICAST_DELEGATE…</code>): serializable and found by function name, so Blueprints can bind and the binding can be saved; slower, the handler must be a <code>UFUNCTION()</code>, and the macro names each parameter.
+    Parameter counts go into the macro name: <code>_OneParam</code>, <code>_TwoParams</code> and so on (Epic's table shows <code>DECLARE_DELEGATE_OneParam</code>; its dynamic example uses <code>_FourParams</code> with a type and a name for each). The sketch below follows those rules; it is not compiled here.</p>
+<pre class="sketch" data-sketch>// Unreal C++, sketch, not compiled (needs the engine). Names checked on Epic's pages 2026-12-14.
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnHealthChanged, float, NewHealth);   // Blueprints can bind
+DECLARE_MULTICAST_DELEGATE_OneParam(FOnAmmoChanged, int32);                        // C++ only, faster
+
+UCLASS()
+class UHealthComponent : public UActorComponent
+{
+    GENERATED_BODY()
+public:
+    UPROPERTY(BlueprintAssignable)
+    FOnHealthChanged OnHealthChanged;
+    FOnAmmoChanged OnAmmoChanged;
+    void ApplyDamage(float Amount) { Health -= Amount; OnHealthChanged.Broadcast(Health); }
+private:
+    float Health = 100.f;
+};
+
+// In a HUD widget (a UObject):
+//   Health->OnHealthChanged.AddDynamic(this, &amp;UMyHud::HandleHealthChanged);   // HandleHealthChanged is a UFUNCTION()
+//   AmmoHandle = Health->OnAmmoChanged.AddUObject(this, &amp;UMyHud::HandleAmmo);  // weak: skipped once the HUD is gone
+//   Health->OnAmmoChanged.Remove(AmmoHandle);                                    // FDelegateHandle AmmoHandle;</pre>
+  <p class="muted small">Not shown on Epic's pages we read, so not used above: the exact <code>UPROPERTY</code> category conventions, and whether <code>AddDynamic</code> returns anything (Epic's API page lists <code>__Internal_AddDynamic</code> without a return type).</p>
+
+  <h2 id="sample-code"><span class="step">④ Do it</span>Sample code</h2>
+  <h3 id="code-multicast">A multicast signal</h3>
+  <p>The program behind <a href="#motivation">the three hits</a>: <code>connect</code> with ids, a re-entrant <code>emit</code>, a one-shot listener that disconnects itself. Java and JavaScript follow the same rules line by line.</p>
+  <div class="code-tabs" data-example="07-09/multicast">
+<pre data-lang="cpp">// A multicast delegate (a "signal"): a list of type-erased callbacks with one signature. The owner calls emit()
+// (Unreal: Broadcast()), every connected callback runs. connect() returns an id that disconnect() takes back.
+// Callbacks may disconnect themselves (or others) while emit() is running: entries are only marked, then
+// removed after the loop.
+#include &lt;cstddef&gt;
+#include &lt;cstdint&gt;
+#include &lt;functional&gt;
+#include &lt;iostream&gt;
+#include &lt;string&gt;
+#include &lt;utility&gt;
+#include &lt;vector&gt;
+
+template &lt;class... Args&gt;
+class Signal {
+public:
+    using Slot = std::function&lt;void(Args...)&gt;;
+    using Id = std::uint64_t;
+
+    Id connect(Slot slot) {
+        slots_.push_back(Entry{nextId_, std::move(slot)});
+        return nextId_++;
+    }
+
+    bool disconnect(Id id) {
+        for (Entry&amp; entry : slots_) {
+            if (entry.id == id &amp;&amp; entry.slot) {
+                entry.slot = nullptr;                 // mark; emit() may be walking the list right now
+                if (emitting_ == 0) prune();
+                return true;
+            }
+        }
+        return false;
+    }
+
+    void emit(Args... args) {
+        ++emitting_;
+        const std::size_t count = slots_.size();     // callbacks connected during this emit run next time
+        for (std::size_t i = 0; i &lt; count; ++i) {
+            if (!slots_[i].slot) continue;            // disconnected earlier in this round
+            Slot slot = slots_[i].slot;               // a copy: a connect() inside may move the vector
+            slot(args...);
+        }
+        if (--emitting_ == 0) prune();
+    }
+
+    std::size_t size() const {
+        std::size_t live = 0;
+        for (const Entry&amp; entry : slots_) live += entry.slot ? 1 : 0;
+        return live;
+    }
+
+private:
+    struct Entry {
+        Id id;
+        Slot slot;
+    };
+    void prune() { std::erase_if(slots_, [](const Entry&amp; entry) { return !entry.slot; }); }
+
+    std::vector&lt;Entry&gt; slots_;
+    Id nextId_ = 1;
+    int emitting_ = 0;
+};
+
+class Player {
+public:
+    Signal&lt;int, int&gt; onDamaged;                       // (amount, hp left): the subject only knows the signal
+    void hit(int amount) {
+        hp_ -= amount;
+        std::cout &lt;&lt; "hit for " &lt;&lt; amount &lt;&lt; ":\n";
+        onDamaged.emit(amount, hp_);
+    }
+private:
+    int hp_ = 100;
+};
+
+int main() {
+    Player player;
+    const auto hud = player.onDamaged.connect([](int, int hpLeft) { std::cout &lt;&lt; "  HUD: health bar " &lt;&lt; hpLeft &lt;&lt; '\n'; });
+    const auto audio = player.onDamaged.connect([](int, int) { std::cout &lt;&lt; "  audio: play \"ouch\"\n"; });
+    Signal&lt;int, int&gt;::Id firstBlood = 0;
+    firstBlood = player.onDamaged.connect([&amp;player, &amp;firstBlood](int, int) {
+        std::cout &lt;&lt; "  achievements: \"first hit taken\" unlocked, unsubscribing\n";
+        player.onDamaged.disconnect(firstBlood);      // a one-shot listener removes itself during emit
+    });
+    std::cout &lt;&lt; "connected: HUD " &lt;&lt; hud &lt;&lt; ", audio " &lt;&lt; audio &lt;&lt; ", achievements " &lt;&lt; firstBlood &lt;&lt; '\n';
+
+    player.hit(30);
+    player.hit(20);
+    std::cout &lt;&lt; "disconnect audio: " &lt;&lt; (player.onDamaged.disconnect(audio) ? "yes" : "no")
+              &lt;&lt; "; again: " &lt;&lt; (player.onDamaged.disconnect(audio) ? "yes" : "no") &lt;&lt; '\n';
+    player.hit(50);
+    std::cout &lt;&lt; "listeners left: " &lt;&lt; player.onDamaged.size() &lt;&lt; '\n';
+
+    Signal&lt;int, int&gt; nobodyListens;
+    nobodyListens.emit(1, 2);                         // safe: an empty list does nothing
+    std::cout &lt;&lt; "emit with no listeners: nothing happens\n";
+}</pre>
+<pre data-lang="java">// A multicast delegate (a "signal"): a list of callbacks with one signature. The owner calls emit()
+// (Unreal: Broadcast()), every connected callback runs. connect() returns an id that disconnect() takes back.
+// Callbacks may disconnect themselves (or others) while emit() is running: entries are only marked, then
+// removed after the loop.
+import java.util.ArrayList;
+import java.util.List;
+import java.util.function.BiConsumer;
+
+public final class Main {
+    static final class Signal&lt;A, B&gt; {
+        private static final class Entry&lt;A, B&gt; {
+            final long id;
+            BiConsumer&lt;A, B&gt; slot;
+            Entry(long id, BiConsumer&lt;A, B&gt; slot) { this.id = id; this.slot = slot; }
+        }
+
+        private final List&lt;Entry&lt;A, B&gt;&gt; slots = new ArrayList&lt;&gt;();
+        private long nextId = 1;
+        private int emitting = 0;
+
+        long connect(BiConsumer&lt;A, B&gt; slot) {
+            slots.add(new Entry&lt;&gt;(nextId, slot));
+            return nextId++;
+        }
+
+        boolean disconnect(long id) {
+            for (Entry&lt;A, B&gt; entry : slots) {
+                if (entry.id == id &amp;&amp; entry.slot != null) {
+                    entry.slot = null;                 // mark; emit() may be walking the list right now
+                    if (emitting == 0) prune();
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        void emit(A a, B b) {
+            emitting++;
+            int count = slots.size();                  // callbacks connected during this emit run next time
+            for (int i = 0; i &lt; count; i++) {
+                BiConsumer&lt;A, B&gt; slot = slots.get(i).slot;
+                if (slot != null) slot.accept(a, b);
+            }
+            if (--emitting == 0) prune();
+        }
+
+        int size() { return (int) slots.stream().filter(entry -&gt; entry.slot != null).count(); }
+
+        private void prune() { slots.removeIf(entry -&gt; entry.slot == null); }
+    }
+
+    static final class Player {
+        final Signal&lt;Integer, Integer&gt; onDamaged = new Signal&lt;&gt;();
+        private int hp = 100;
+        void hit(int amount) {
+            hp -= amount;
+            System.out.println("hit for " + amount + ":");
+            onDamaged.emit(amount, hp);
+        }
+    }
+
+    public static void main(String[] args) {
+        Player player = new Player();
+        long hud = player.onDamaged.connect((amount, hpLeft) -&gt; System.out.println("  HUD: health bar " + hpLeft));
+        long audio = player.onDamaged.connect((amount, hpLeft) -&gt; System.out.println("  audio: play \"ouch\""));
+        long[] firstBlood = new long[1];
+        firstBlood[0] = player.onDamaged.connect((amount, hpLeft) -&gt; {
+            System.out.println("  achievements: \"first hit taken\" unlocked, unsubscribing");
+            player.onDamaged.disconnect(firstBlood[0]);    // a one-shot listener removes itself during emit
+        });
+        System.out.println("connected: HUD " + hud + ", audio " + audio + ", achievements " + firstBlood[0]);
+
+        player.hit(30);
+        player.hit(20);
+        System.out.println("disconnect audio: " + (player.onDamaged.disconnect(audio) ? "yes" : "no")
+                + "; again: " + (player.onDamaged.disconnect(audio) ? "yes" : "no"));
+        player.hit(50);
+        System.out.println("listeners left: " + player.onDamaged.size());
+
+        Signal&lt;Integer, Integer&gt; nobodyListens = new Signal&lt;&gt;();
+        nobodyListens.emit(1, 2);                      // safe: an empty list does nothing
+        System.out.println("emit with no listeners: nothing happens");
+    }
+}</pre>
+<pre data-lang="js">// A multicast delegate (a "signal"): a list of callbacks with one signature. The owner calls emit()
+// (Unreal: Broadcast()), every connected callback runs. connect() returns an id that disconnect() takes back.
+// Callbacks may disconnect themselves (or others) while emit() is running: entries are only marked, then
+// removed after the loop.
+class Signal {
+  #slots = [];
+  #nextId = 1;
+  #emitting = 0;
+
+  connect(slot) {
+    this.#slots.push({ id: this.#nextId, slot });
+    return this.#nextId++;
+  }
+
+  disconnect(id) {
+    const entry = this.#slots.find((e) =&gt; e.id === id &amp;&amp; e.slot !== null);
+    if (!entry) return false;
+    entry.slot = null;                                 // mark; emit() may be walking the list right now
+    if (this.#emitting === 0) this.#prune();
+    return true;
+  }
+
+  emit(...args) {
+    this.#emitting++;
+    const count = this.#slots.length;                  // callbacks connected during this emit run next time
+    for (let i = 0; i &lt; count; i++) {
+      const { slot } = this.#slots[i];
+      if (slot !== null) slot(...args);
+    }
+    if (--this.#emitting === 0) this.#prune();
+  }
+
+  get size() { return this.#slots.filter((e) =&gt; e.slot !== null).length; }
+
+  #prune() { this.#slots = this.#slots.filter((e) =&gt; e.slot !== null); }
+}
+
+class Player {
+  onDamaged = new Signal();
+  #hp = 100;
+  hit(amount) {
+    this.#hp -= amount;
+    console.log(`hit for ${amount}:`);
+    this.onDamaged.emit(amount, this.#hp);
+  }
+}
+
+const player = new Player();
+const hud = player.onDamaged.connect((amount, hpLeft) =&gt; console.log(`  HUD: health bar ${hpLeft}`));
+const audio = player.onDamaged.connect(() =&gt; console.log('  audio: play "ouch"'));
+const firstBlood = player.onDamaged.connect(() =&gt; {
+  console.log('  achievements: "first hit taken" unlocked, unsubscribing');
+  player.onDamaged.disconnect(firstBlood);             // a one-shot listener removes itself during emit
+});
+console.log(`connected: HUD ${hud}, audio ${audio}, achievements ${firstBlood}`);
+
+player.hit(30);
+player.hit(20);
+console.log(`disconnect audio: ${player.onDamaged.disconnect(audio) ? "yes" : "no"}; again: ${player.onDamaged.disconnect(audio) ? "yes" : "no"}`);
+player.hit(50);
+console.log(`listeners left: ${player.onDamaged.size}`);
+
+const nobodyListens = new Signal();
+nobodyListens.emit(1, 2);                              // safe: an empty list does nothing
+console.log("emit with no listeners: nothing happens");</pre>
+</div>
+
+  <h3 id="code-lifetime-safety">Scoped connections and weak bindings</h3>
+  <p>The program behind <a href="#collaborations">listeners that come and go</a>. Java and JavaScript can't dangle, so their versions show the matching tools: an <code>AutoCloseable</code> / <code>close()</code> connection, and a binding to a <code>Lifetime</code> the program ends explicitly (like Qt's context object or an Unreal <code>UObject</code>), because a <code>WeakReference</code> / <code>WeakRef</code> is cleared only when the garbage collector decides.</p>
+  <div class="code-tabs" data-example="07-09/lifetime-safety">
+<pre data-lang="cpp">// Lifetime safety for listeners. A callback that captured a raw pointer to a destroyed object crashes when the
+// signal fires (the book's "dangling references", p. 331, from the listener's side). Two cures:
+//   1. a ScopedConnection: an RAII object (lesson 07-06) whose destructor disconnects; the listener owns it.
+//   2. a weak binding: the signal keeps a weak_ptr to the listener and skips (and drops) it once it has expired,
+//      the way Unreal's AddUObject / AddSP bindings and Boost.Signals2's track() work.
+#include &lt;cstddef&gt;
+#include &lt;cstdint&gt;
+#include &lt;functional&gt;
+#include &lt;iostream&gt;
+#include &lt;memory&gt;
+#include &lt;utility&gt;
+#include &lt;vector&gt;
+
+template &lt;class... Args&gt;
+class Signal {
+public:
+    using Slot = std::function&lt;void(Args...)&gt;;
+    using Id = std::uint64_t;
+
+    Signal() = default;
+    Signal(const Signal&amp;) = delete;                   // connections point at this signal: no copies,
+    Signal&amp; operator=(const Signal&amp;) = delete;        // and (with these declared) no implicit moves either
+
+    class ScopedConnection {                          // move-only owner of one connection
+    public:
+        ScopedConnection(Signal&amp; signal, Id id) : signal_(&amp;signal), id_(id) {}
+        ~ScopedConnection() { if (signal_ != nullptr) signal_-&gt;disconnect(id_); }
+        ScopedConnection(ScopedConnection&amp;&amp; other) noexcept
+            : signal_(std::exchange(other.signal_, nullptr)), id_(other.id_) {}
+        ScopedConnection&amp; operator=(ScopedConnection&amp;&amp;) = delete;
+        ScopedConnection(const ScopedConnection&amp;) = delete;
+        ScopedConnection&amp; operator=(const ScopedConnection&amp;) = delete;
+    private:
+        Signal* signal_;                              // (the signal must outlive its connections)
+        Id id_;
+    };
+
+    Id connect(Slot slot, std::function&lt;bool()&gt; expired = nullptr) {
+        slots_.push_back(Entry{nextId_, std::move(slot), std::move(expired)});
+        return nextId_++;
+    }
+
+    [[nodiscard]] ScopedConnection connectScoped(Slot slot) { return ScopedConnection(*this, connect(std::move(slot))); }
+
+    template &lt;class T&gt;
+    Id connectWeak(std::weak_ptr&lt;T&gt; target, void (T::*method)(Args...)) {
+        return connect([target, method](Args... args) {
+                           if (std::shared_ptr&lt;T&gt; alive = target.lock()) ((*alive).*method)(args...);
+                       },
+                       [target] { return target.expired(); });
+    }
+
+    bool disconnect(Id id) {
+        for (Entry&amp; entry : slots_) {
+            if (entry.id == id &amp;&amp; entry.slot) {
+                entry.slot = nullptr;
+                if (emitting_ == 0) prune();
+                return true;
+            }
+        }
+        return false;
+    }
+
+    void emit(Args... args) {
+        ++emitting_;
+        const std::size_t count = slots_.size();
+        for (std::size_t i = 0; i &lt; count; ++i) {
+            if (!slots_[i].slot) continue;
+            if (slots_[i].expired &amp;&amp; slots_[i].expired()) {   // the weak target is gone: drop the binding
+                slots_[i].slot = nullptr;
+                continue;
+            }
+            Slot slot = slots_[i].slot;
+            slot(args...);
+        }
+        if (--emitting_ == 0) prune();
+    }
+
+    std::size_t size() const {
+        std::size_t live = 0;
+        for (const Entry&amp; entry : slots_) live += entry.slot ? 1 : 0;
+        return live;
+    }
+
+private:
+    struct Entry {
+        Id id;
+        Slot slot;
+        std::function&lt;bool()&gt; expired;                // empty = a strong binding
+    };
+    void prune() { std::erase_if(slots_, [](const Entry&amp; entry) { return !entry.slot; }); }
+
+    std::vector&lt;Entry&gt; slots_;
+    Id nextId_ = 1;
+    int emitting_ = 0;
+};
+
+class Player {
+public:
+    Signal&lt;int&gt; onDamaged;
+    void hit(int amount) {
+        std::cout &lt;&lt; "hit for " &lt;&lt; amount &lt;&lt; ":\n";
+        onDamaged.emit(amount);
+    }
+};
+
+class DamagePopup {                                   // captures `this`: safe only because it owns the connection
+public:
+    explicit DamagePopup(Signal&lt;int&gt;&amp; onDamaged)
+        : connection_(onDamaged.connectScoped([this](int amount) { show(amount); })) {}
+    DamagePopup(const DamagePopup&amp;) = delete;         // the lambda captured this object's address: it must not
+    DamagePopup&amp; operator=(const DamagePopup&amp;) = delete;   // be copied or moved (no implicit moves now either)
+private:
+    void show(int amount) const { std::cout &lt;&lt; "  popup: -" &lt;&lt; amount &lt;&lt; '\n'; }
+    Signal&lt;int&gt;::ScopedConnection connection_;
+};
+
+class Minimap {
+public:
+    void onDamaged(int) { std::cout &lt;&lt; "  minimap: blink\n"; }
+};
+
+int main() {
+    Player player;
+    int hp = 100;
+    player.onDamaged.connect([&amp;hp](int amount) { hp -= amount; std::cout &lt;&lt; "  log: hp " &lt;&lt; hp &lt;&lt; '\n'; });
+
+    std::cout &lt;&lt; "a damage popup subscribes with a scoped connection\n";
+    {
+        DamagePopup popup(player.onDamaged);
+        player.hit(10);
+    }                                                 // ~DamagePopup -&gt; ~ScopedConnection -&gt; disconnect
+    std::cout &lt;&lt; "popup closed: its ScopedConnection disconnected in its destructor\n";
+    player.hit(10);
+    std::cout &lt;&lt; "listeners: " &lt;&lt; player.onDamaged.size() &lt;&lt; '\n';
+
+    std::cout &lt;&lt; "a minimap subscribes weakly (a weak_ptr, like AddUObject)\n";
+    auto minimap = std::make_shared&lt;Minimap&gt;();
+    player.onDamaged.connectWeak(std::weak_ptr&lt;Minimap&gt;(minimap), &amp;Minimap::onDamaged);
+    player.hit(5);
+    minimap.reset();
+    std::cout &lt;&lt; "minimap destroyed; nobody called disconnect\n";
+    player.hit(5);
+    std::cout &lt;&lt; "the expired binding was skipped and dropped; listeners: " &lt;&lt; player.onDamaged.size() &lt;&lt; '\n';
+}</pre>
+<pre data-lang="java">// Lifetime safety for listeners, the Java way. Java's danger is the opposite of C++'s: a listener nobody
+// removes is kept ALIVE by the signal (a lapsed listener, lesson 05-07) and keeps reacting.
+//   1. a Connection that is AutoCloseable: try-with-resources (or the owner's close()) disconnects it.
+//   2. a binding to a "context" whose end the signal can see (Qt's context object, Unreal's UObject validity):
+//      skipped and dropped once the context is destroyed. (A WeakReference would be cleared only when the
+//      garbage collector runs, so its timing can't be printed.)
+import java.util.ArrayList;
+import java.util.List;
+import java.util.function.BooleanSupplier;
+import java.util.function.IntConsumer;
+
+public final class Main {
+    static final class Signal {
+        private static final class Entry {
+            final long id;
+            IntConsumer slot;
+            final BooleanSupplier expired;
+            Entry(long id, IntConsumer slot, BooleanSupplier expired) { this.id = id; this.slot = slot; this.expired = expired; }
+        }
+
+        final class Connection implements AutoCloseable {
+            private final long id;
+            Connection(long id) { this.id = id; }
+            @Override public void close() { disconnect(id); }
+        }
+
+        private final List&lt;Entry&gt; slots = new ArrayList&lt;&gt;();
+        private long nextId = 1;
+        private int emitting = 0;
+
+        long connect(IntConsumer slot) { return connect(slot, null); }
+        long connect(IntConsumer slot, BooleanSupplier expired) {
+            slots.add(new Entry(nextId, slot, expired));
+            return nextId++;
+        }
+        Connection connectScoped(IntConsumer slot) { return new Connection(connect(slot)); }
+        long connectWeak(Lifetime context, IntConsumer slot) { return connect(slot, context::destroyed); }
+
+        boolean disconnect(long id) {
+            for (Entry entry : slots) {
+                if (entry.id == id &amp;&amp; entry.slot != null) {
+                    entry.slot = null;
+                    if (emitting == 0) prune();
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        void emit(int amount) {
+            emitting++;
+            int count = slots.size();
+            for (int i = 0; i &lt; count; i++) {
+                Entry entry = slots.get(i);
+                if (entry.slot == null) continue;
+                if (entry.expired != null &amp;&amp; entry.expired.getAsBoolean()) { entry.slot = null; continue; }
+                entry.slot.accept(amount);
+            }
+            if (--emitting == 0) prune();
+        }
+
+        int size() { return (int) slots.stream().filter(entry -&gt; entry.slot != null).count(); }
+        private void prune() { slots.removeIf(entry -&gt; entry.slot == null); }
+    }
+
+    /** Something with a visible end of life, like a Qt context object or an Unreal UObject. */
+    static class Lifetime {
+        private boolean destroyed = false;
+        void destroy() { destroyed = true; }
+        boolean destroyed() { return destroyed; }
+    }
+
+    static final class Player {
+        final Signal onDamaged = new Signal();
+        void hit(int amount) {
+            System.out.println("hit for " + amount + ":");
+            onDamaged.emit(amount);
+        }
+    }
+
+    static final class DamagePopup implements AutoCloseable {
+        private final Signal.Connection connection;
+        DamagePopup(Signal onDamaged) { connection = onDamaged.connectScoped(amount -&gt; System.out.println("  popup: -" + amount)); }
+        @Override public void close() { connection.close(); }
+    }
+
+    static final class Minimap extends Lifetime {
+        void onDamaged(int amount) { System.out.println("  minimap: blink"); }
+    }
+
+    @SuppressWarnings("try")                           // the popup is only there to be closed at the end of the block
+    public static void main(String[] args) {
+        Player player = new Player();
+        int[] hp = {100};
+        player.onDamaged.connect(amount -&gt; { hp[0] -= amount; System.out.println("  log: hp " + hp[0]); });
+
+        System.out.println("a damage popup subscribes with a scoped connection");
+        try (DamagePopup popup = new DamagePopup(player.onDamaged)) {
+            player.hit(10);
+        }
+        System.out.println("popup closed: its ScopedConnection disconnected in its destructor");
+        player.hit(10);
+        System.out.println("listeners: " + player.onDamaged.size());
+
+        System.out.println("a minimap subscribes weakly (a weak_ptr, like AddUObject)");
+        Minimap minimap = new Minimap();
+        player.onDamaged.connectWeak(minimap, minimap::onDamaged);
+        player.hit(5);
+        minimap.destroy();
+        System.out.println("minimap destroyed; nobody called disconnect");
+        player.hit(5);
+        System.out.println("the expired binding was skipped and dropped; listeners: " + player.onDamaged.size());
+    }
+}</pre>
+<pre data-lang="js">// Lifetime safety for listeners, the JavaScript way. JavaScript's danger is the opposite of C++'s: a listener
+// nobody removes is kept ALIVE by the signal (a lapsed listener, lesson 05-07) and keeps reacting.
+//   1. a connection object whose close() disconnects (called in finally, or by the owner's close()).
+//   2. a binding to a "context" whose end the signal can see (Qt's context object, Unreal's UObject validity):
+//      skipped and dropped once the context is destroyed. (A WeakRef is cleared only when the garbage collector
+//      decides, so its timing can't be printed; MDN advises avoiding WeakRef where possible.)
+class Signal {
+  #slots = [];
+  #nextId = 1;
+  #emitting = 0;
+
+  connect(slot, expired = null) {
+    this.#slots.push({ id: this.#nextId, slot, expired });
+    return this.#nextId++;
+  }
+  connectScoped(slot) {
+    const id = this.connect(slot);
+    return { close: () =&gt; this.disconnect(id) };
+  }
+  connectWeak(context, slot) { return this.connect(slot, () =&gt; context.destroyed); }
+
+  disconnect(id) {
+    const entry = this.#slots.find((e) =&gt; e.id === id &amp;&amp; e.slot !== null);
+    if (!entry) return false;
+    entry.slot = null;
+    if (this.#emitting === 0) this.#prune();
+    return true;
+  }
+
+  emit(amount) {
+    this.#emitting++;
+    const count = this.#slots.length;
+    for (let i = 0; i &lt; count; i++) {
+      const entry = this.#slots[i];
+      if (entry.slot === null) continue;
+      if (entry.expired !== null &amp;&amp; entry.expired()) { entry.slot = null; continue; }
+      entry.slot(amount);
+    }
+    if (--this.#emitting === 0) this.#prune();
+  }
+
+  get size() { return this.#slots.filter((e) =&gt; e.slot !== null).length; }
+  #prune() { this.#slots = this.#slots.filter((e) =&gt; e.slot !== null); }
+}
+
+class Player {
+  onDamaged = new Signal();
+  hit(amount) {
+    console.log(`hit for ${amount}:`);
+    this.onDamaged.emit(amount);
+  }
+}
+
+class DamagePopup {
+  #connection;
+  constructor(onDamaged) { this.#connection = onDamaged.connectScoped((amount) =&gt; console.log(`  popup: -${amount}`)); }
+  close() { this.#connection.close(); }
+}
+
+class Minimap {
+  destroyed = false;
+  destroy() { this.destroyed = true; }
+  onDamaged() { console.log("  minimap: blink"); }
+}
+
+const player = new Player();
+let hp = 100;
+player.onDamaged.connect((amount) =&gt; { hp -= amount; console.log(`  log: hp ${hp}`); });
+
+console.log("a damage popup subscribes with a scoped connection");
+const popup = new DamagePopup(player.onDamaged);
+try {
+  player.hit(10);
+} finally {
+  popup.close();
+}
+console.log("popup closed: its ScopedConnection disconnected in its destructor");
+player.hit(10);
+console.log(`listeners: ${player.onDamaged.size}`);
+
+console.log("a minimap subscribes weakly (a weak_ptr, like AddUObject)");
+const minimap = new Minimap();
+player.onDamaged.connectWeak(minimap, (amount) =&gt; minimap.onDamaged(amount));
+player.hit(5);
+minimap.destroy();
+console.log("minimap destroyed; nobody called disconnect");
+player.hit(5);
+console.log(`the expired binding was skipped and dropped; listeners: ${player.onDamaged.size}`);</pre>
+</div>
+
+  <h2 id="across-languages"><span class="step">④ Do it</span>🔀 Across languages</h2>
+  <div class="table-scroll">
+    <table class="fields plain stack" style="min-width: 720px">
+      <tr><th></th><th>C++20 (ours) · Unreal</th><th>Java 21+</th><th>JavaScript</th></tr>
+      <tr><td>The signal type</td><td><code>Signal&lt;Args...&gt;</code> · multicast delegate</td><td>a listener list, <code>PropertyChangeSupport</code></td><td><code>EventTarget</code>, Node <code>EventEmitter</code></td></tr>
+      <tr><td>Removing one listener</td><td>id · <code>FDelegateHandle</code></td><td>the same listener object</td><td>the same function, or an <code>AbortSignal</code></td></tr>
+      <tr><td>The main bug</td><td>dangling: calling a destroyed listener</td><td>lapsed: a forgotten listener kept alive</td><td>lapsed</td></tr>
+      <tr><td>Lifetime cure</td><td>scoped connection, <code>weak_ptr</code> · <code>AddUObject</code>/<code>AddSP</code></td><td><code>close()</code> / try-with-resources</td><td><code>{ signal }</code> option, <code>{ once: true }</code></td></tr>
+      <tr><td>Weak references</td><td>deterministic (<code>weak_ptr</code>)</td><td><code>WeakReference</code>, cleared by the GC</td><td><code>WeakRef</code>, cleared by the GC</td></tr>
+    </table>
+  </div>
+
+  <h2 id="refactor"><span class="step">④ Do it</span>Refactor: an id you must remember → a connection the listener owns</h2>
+  <div id="connection-refactor"></div>
+
+  <h2 id="related"><span class="step">④ Do it</span>Related patterns and lessons</h2>
+  <div id="related-compare"></div>
+  <div class="grid">
+    <div class="card"><h4>Observer <span class="muted small"><a href="../05-behavioral/05-07-observer.html">05-07</a></span></h4><p>The pattern itself. A signal is the subject's half written once; listeners lose the observer base class.</p></div>
+    <div class="card"><h4>Mediator <span class="muted small"><a href="../05-behavioral/05-05-mediator.html">05-05</a></span></h4><p>A global event bus is a mediator made of signals; a real mediator also knows the rules between colleagues.</p></div>
+    <div class="card"><h4>Event Queue <span class="muted small"><a href="07-05-event-queue.html">07-05</a></span></h4><p>Signals deliver now, in the emitter's frame; a queue stores events and delivers later (Qt's queued connections work this way).</p></div>
+    <div class="card"><h4>Command <span class="muted small"><a href="../05-behavioral/05-02-command.html">05-02</a></span></h4><p>A slot is a command bound to an event; the book's Command adds undo and history.</p></div>
+    <div class="card"><h4>Type erasure and RAII <span class="muted small"><a href="07-08-type-erasure.html">07-08</a> · <a href="07-06-raii-and-ownership.html">07-06</a></span></h4><p>Erasure makes any callable a slot; RAII and <code>weak_ptr</code> make connections end with their listeners.</p></div>
+  </div>
+
+  <!-- ═══════════════════════════════ cheat sheet + one picture -->
+  <h2 id="cheat-sheet">Cheat sheet</h2>
+  <p>All of Module 07 on one page: the One picture of every lesson. Print it with the 🖨 button.</p>
+  <div id="cheat-sheet-figure"></div>
+
+  <h2 id="one-picture">One picture</h2>
+  <div id="one-picture-figure"></div>
+
+  <div class="recap">
+    <h2>Recap</h2>
+    <ul>
+      <li><b>A signal / multicast delegate</b> is Observer's subject side as one reusable member: connect (get an id), disconnect (by id), emit.</li>
+      <li><b>Slots are type-erased callables</b>: no observer base class; ids replace pointer comparison.</li>
+      <li><b>Re-entrant emit</b>: count first, mark instead of erase, call a copy, prune after the outermost emit.</li>
+      <li><b>Lifetimes</b>: C++ listeners dangle, Java/JS listeners lapse. Cures: explicit disconnect, a scoped connection the listener owns, a weak binding.</li>
+      <li><b>Don't rely on order</b> (Unreal doesn't define it); multicast emits return nothing (Boost: combiners).</li>
+      <li><b>Unreal</b>: multicast for C++ listeners (<code>AddUObject</code> is weak, <code>AddRaw</code> is not); dynamic multicast + <code>BlueprintAssignable</code> + <code>AddDynamic</code>/<code>UFUNCTION</code> for Blueprints.</li>
+    </ul>
+  </div>
+
+  <div class="callout">
+    <strong>🧪 Lab: <code>labs/07-09_delegates_and_signals/</code></strong>
+    You build <code>Signal&lt;Args...&gt;</code> in C++20: <code>connect</code>, a re-entrant <code>emit</code>, weak bindings, a move-only <code>ScopedConnection</code> and one-shot <code>connectOnce</code>.
+    Break it → fix it: call slots in place and AddressSanitizer catches a use after free when a callback connects more; keep the source's pointer in a move and a callback is disconnected too early.
+    Finished Java and JavaScript versions sit next to yours. Check it with <code>node tools/check-code.mjs labs --only 07-09</code>: ⏳ until done, ✓ when right.
+    <p class="muted small lab-private">The labs and the runnable example projects are part of the private course repo and aren't included on this site. Every example's code is on the page.</p>
+  </div>
+
+  <div class="callout book">
+    <strong>Sources: beyond the book</strong>
+    <i>Design Patterns</i> teaches Observer (pp. 326–337); its rows, including dangling references to deleted subjects and keeping the subject consistent before notifying (issues 4 and 5, p. 331) and the known uses (p. 337), are taught in 05-07. This lesson builds on them (drift D-C10, D-K19).
+    Added here: the reusable signal, the re-entrancy rules, scoped connections and weak bindings as running code, the Unreal, Qt, Boost and DOM comparison, the quiz and the lab.
+    Page numbers follow the electronic edition of the book; printed editions number pages differently.
+    <p class="small"><b>Sources.</b> Epic Games, <a href="https://dev.epicgames.com/documentation/en-us/unreal-engine/delegates-and-lambda-functions-in-unreal-engine">Delegates and Lambda Functions</a>, <a href="https://dev.epicgames.com/documentation/en-us/unreal-engine/multicast-delegates-in-unreal-engine">Multicast Delegates</a>, <a href="https://dev.epicgames.com/documentation/en-us/unreal-engine/dynamic-delegates-in-unreal-engine">Dynamic Delegates</a> (read 2026-12-14), <a href="https://dev.epicgames.com/documentation/en-us/unreal-engine/unreal-engine-uproperties">UProperties</a> and the <code>TMulticastDelegateRegistration</code> API reference (through Epic's search results), <a href="https://dev.epicgames.com/documentation/unreal-engine/coder-06-create-a-respawning-pickup-item-in-unreal-engine">Coder 06 tutorial</a> (<code>AddDynamic</code>, <code>RemoveAll</code>) ·
+      Qt, <a href="https://doc.qt.io/qt-6/signalsandslots.html">Signals &amp; Slots</a> ·
+      Boost, <a href="https://www.boost.org/doc/libs/latest/doc/html/signals2/tutorial.html">Signals2 tutorial</a> ·
+      MDN, <a href="https://developer.mozilla.org/en-US/docs/Web/API/EventTarget/addEventListener">EventTarget.addEventListener()</a>, <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/WeakRef">WeakRef</a>.</p>
+  </div>
+  <div class="next-prev">
+    <a href="07-08-type-erasure.html"><small>◀ Back</small>07-08 · Type erasure and engine subsystems</a>
+    <a class="next" href="../08-backend/08-01-dependency-injection.html"><small>Next ▶</small>08-01 · Dependency Injection and Inversion of Control</a>
+  </div>
+</main>
+
+<script src="../../assets/lab.js"></script>
+<script src="07-01-picture.js"></script>
+<script src="07-02-picture.js"></script>
+<script src="07-03-picture.js"></script>
+<script src="07-04-picture.js"></script>
+<script src="07-05-picture.js"></script>
+<script src="07-06-picture.js"></script>
+<script src="07-07-picture.js"></script>
+<script src="07-08-picture.js"></script>
+<script src="07-09-picture.js"></script>
+<script>
+  GofLab.markCurrentNav();
+  const { $ } = GofLab;
+
+  /* ── ① the problem. "heap-use-after-free" is the page's own test (not one of the examples) ── */
+  GofLab.infographic($("problem-picture"), {
+    id: "problem-picture", title: "The problem: a hand-written list, changed while it is being walked", sub: "the book's Observer, written again in every subject",
+    label: "The player keeps its own list of four raw listener pointers and loops over it to notify the HUD, the audio, the achievements and a popup; the achievements listener removes itself during the loop; a new listener subscribes during the loop; the popup is destroyed but its pointer stays, and the next hit calls into freed memory",
+    items: [
+      { id: "newl", icon: "person", label: "A new listener", sub: "subscribes mid-loop", tone: "instance", x: 0, y: 0, compact: { x: 0, y: 0 } },
+      { id: "list", icon: "list", label: "Player's own list", sub: "4 raw pointers, 1 loop", tone: "client", x: 0, y: 1.5, compact: { x: 0, y: 1.5 } },
+      { id: "others", icon: "copy", label: "Every other subject", sub: "writes the same list again", tone: "plumbing", x: 0, y: 3, compact: { x: 0, y: 3 } },
+      { id: "hud", icon: "window", label: "HUD", sub: "health bar", tone: "instance", x: 1, y: 0, compact: { x: 1, y: 0 } },
+      { id: "audio", icon: "bell", label: "Audio", sub: "plays “ouch”", tone: "instance", x: 1, y: 1, compact: { x: 1, y: 1 } },
+      { id: "ach", icon: "star", label: "Achievements", sub: "unsubscribes mid-loop", tone: "instance", x: 1, y: 2, compact: { x: 1, y: 2 } },
+      { id: "popup", icon: "chat", label: "Popup", sub: "destroyed, still listed", tone: "fail", x: 1, y: 3, compact: { x: 1, y: 3 } },
+    ],
+    arrows: [
+      { from: "list", to: "hud", n: 1, route: "fan", tone: "message", note: "<b>Notify = a loop over the list.</b> Every subject in the game (the player, a door, a timer) writes its own list, its own attach and detach, its own loop." },
+      { from: "list", to: "audio", n: 1, route: "fan", tone: "message" },
+      { from: "list", to: "ach", n: 2, route: "fan", tone: "fail", note: "<b>Achievements unsubscribes during the loop.</b> Its entry is erased while the loop stands on it: the entries behind it move up, and the loop skips the next listener (the popup)." },
+      { from: "newl", to: "list", n: 3, tone: "fail", style: "dashed", note: "<b>A listener subscribes during the loop.</b> The list grows under the loop: is the newcomer called in this round or not? A growing vector may also move, under the loop's feet." },
+      { from: "list", to: "popup", n: 4, route: "fan", style: "blocked", note: "<b>The popup is destroyed; its pointer stays.</b> The next hit calls into freed memory. Our test build with AddressSanitizer stopped with <code>heap-use-after-free</code>." },
+    ],
+    badges: [{ on: "popup", mark: "no" }],
+    steps: [
+      { title: "Every subject writes its own list and loop", text: "The same twenty lines in every class that has something to announce.", highlight: ["list", "others", "hud", "audio", 1] },
+      { title: "Achievements unsubscribes during the loop", text: "A one-shot listener wants to leave after the first hit. Erasing from a list that is being walked makes the walk skip an entry.", highlight: ["list", "ach", 2] },
+      { title: "A listener subscribes during the loop", text: "Nothing says what should happen, so it depends on how the loop was written.", highlight: ["newl", "list", 3] },
+      { title: "The popup is destroyed, its pointer stays", text: "Closing the window deletes the object. Nobody told the list.", highlight: ["popup", "list"] },
+      { title: "Next hit: a call into freed memory", text: "A <b>dangling</b> listener. What happens next is not defined: it may crash now, later, or corrupt something quietly.", highlight: ["list", "popup", 4] },
+      { title: "The whole problem", text: "One duplicated list, two re-entrancy bugs and one lifetime bug." },
+    ],
+  });
+
+  /* ── ① the solution: connection ids as printed by examples/07-09/multicast (HUD 1, audio 2, achievements 3) ── */
+  GofLab.infographic($("solution-picture"), {
+    id: "solution-picture", title: "The solution: one signal type, with connections that know their lifetime", sub: "<code>Signal&lt;int, int&gt; onDamaged</code>, a member of the player · ids from <code>examples/07-09/multicast</code>",
+    label: "The player's signal onDamaged keeps a table of connections: 1 HUD, 2 audio, 3 achievements; emit counts the entries first and calls them in order; entry 3 disconnects itself and is only marked, then pruned after the loop; a popup owns a scoped connection that disconnects in its destructor; a minimap is bound weakly and is skipped and dropped once it is gone",
+    compact: "same",
+    items: [
+      { id: "popup", icon: "chat", label: "Popup", sub: "owns a ScopedConnection", tone: "state", x: 0, y: 0.3 },
+      { id: "signal", icon: "bell", label: "onDamaged", sub: "the player's signal", tone: "concrete", x: 0, y: 1.5 },
+      { id: "minimap", icon: "eye", label: "Minimap", sub: "bound through a weak_ptr", tone: "instance", x: 0, y: 2.7 },
+      { id: "e1", label: "1 · HUD", sub: "a connection", tone: "plumbing", x: 1, y: 0.5 },
+      { id: "e2", label: "2 · audio", sub: "a connection", tone: "plumbing", x: 1, y: 1.5 },
+      { id: "e3", label: "3 · achievements", sub: "leaves during emit", tone: "plumbing", x: 1, y: 2.5 },
+    ],
+    frames: [{ id: "table", label: "Connections", tone: "plumbing", items: ["e1", "e2", "e3"] }],
+    arrows: [
+      { from: "signal", to: "e1", n: 1, route: "fan", tone: "message", note: "<b>Emit.</b> Count the entries first (3), then call each slot in connection order. An entry that disconnects itself during the loop is only <b>marked</b>; marked entries are skipped, and removed (pruned) after the loop. A slot connected during the loop waits for the next emit." },
+      { from: "signal", to: "e2", n: 1, route: "fan", tone: "message" },
+      { from: "signal", to: "e3", n: 1, route: "fan", tone: "message" },
+      { from: "popup", to: "signal", n: 2, tone: "state", note: "<b>A scoped connection.</b> The popup keeps a small RAII object; its destructor calls <code>disconnect</code>. Close the popup and its entry is gone." },
+      { from: "signal", to: "minimap", n: 3, tone: "instance", style: "dashed", note: "<b>A weak binding.</b> The entry holds a <code>weak_ptr</code> to the minimap. Once the minimap is gone, the next emit skips the entry and drops it." },
+    ],
+    steps: [
+      { title: "connect → an id", text: "<code>connected: HUD 1, audio 2, achievements 3</code>. The id is how you say “this one” later: two <code>std::function</code>s can't be compared.", highlight: ["signal", "table"] },
+      { title: "emit: count = 3 first, then call in order", text: "The count is fixed before the first call, so the loop never runs off a list that changes.", highlight: ["signal", "table", 1] },
+      { title: "Entry 3 disconnects itself: only marked", text: "<code>achievements: \"first hit taken\" unlocked, unsubscribing</code>. The loop continues; nothing moves under it.", highlight: ["e3"] },
+      { title: "After the loop: prune the marked entries", text: "Now it is safe to erase. The second hit reaches the HUD and the audio only.", highlight: ["signal", "e1", "e2"], hide: ["e3"] },
+      { title: "A popup holds a ScopedConnection", text: "Its destructor disconnects. The listener can't forget, because there is nothing to remember.", highlight: ["popup", "signal", 2] },
+      { title: "A minimap is bound weakly", text: "Skipped and dropped when gone. Nobody calls <code>disconnect</code>.", highlight: ["signal", "minimap", 3] },
+      { title: "The whole solution", text: "The list is written once, emit is safe while slots connect and disconnect, and a destroyed listener is never called." },
+    ],
+  });
+
+  /* ── ① analogy ── */
+  GofLab.infographic($("analogy-picture"), {
+    id: "analogy-picture", title: "Real-world analogy: a newsletter", sub: "a subscriber number, and three ways a subscription ends",
+    label: "A mailing desk sends each issue to its subscriber list; you subscribe and get number 3; someone who subscribes during a mailing gets the next issue; someone who unsubscribes during a mailing is crossed out now and removed afterwards; a club member's subscription ends when the membership card expires; a bounced address is dropped automatically",
+    compact: "same",
+    items: [
+      { id: "new", icon: "person", label: "A newcomer", sub: "joins mid-mailing: next issue", tone: "instance", x: 0, y: 0 },
+      { id: "desk", icon: "envelope", label: "Mailing desk", sub: "sends to its list", tone: "concrete", x: 0, y: 1.5 },
+      { id: "you", icon: "person", label: "You", sub: "subscriber number 3", tone: "instance", x: 1, y: 0 },
+      { id: "leaver", icon: "person", label: "Unsubscriber", sub: "crossed out, removed after", tone: "plumbing", x: 1, y: 1 },
+      { id: "member", icon: "chip", label: "Club member", sub: "ends with the card", tone: "state", x: 1, y: 2 },
+      { id: "bounced", icon: "alert", label: "A bounced address", sub: "dropped by the mailer", tone: "plumbing", x: 1, y: 3 },
+    ],
+    arrows: [
+      { from: "desk", to: "you", n: 1, route: "fan", tone: "creation", note: "<b>Subscribe: you get number 3.</b> The number is the connection id: it names your subscription when you want to end it." },
+      { from: "new", to: "desk", n: 2, tone: "message", style: "dashed", note: "<b>A mailing goes to the list as it was at the start.</b> Someone who subscribes while issue 12 is going out gets issue 13: count first." },
+      { from: "desk", to: "leaver", n: 3, route: "fan", tone: "plumbing", note: "<b>Unsubscribe mid-mailing:</b> crossed out now, removed from the list afterwards. The mailing itself isn't disturbed." },
+      { from: "desk", to: "member", n: 4, route: "fan", tone: "state", note: "<b>The club's newsletter ends with the membership.</b> Card and subscription disappear together: a scoped connection." },
+      { from: "desk", to: "bounced", n: 5, route: "fan", tone: "plumbing", style: "dashed", note: "<b>A bounced address is dropped automatically.</b> Nobody asked; the mailer noticed the address is gone: a weak binding." },
+    ],
+    steps: [
+      { title: "Subscribe: you get number 3", text: "A number, not your name: that's what the desk needs to find you again.", highlight: ["you", "desk", 1] },
+      { title: "A mailing goes to the list as it was at the start", text: "The newcomer is on the list, but not in this mailing.", highlight: ["new", "desk", 2] },
+      { title: "Unsubscribe mid-mailing", text: "Crossed out now, removed afterwards.", highlight: ["desk", "leaver", 3] },
+      { title: "The membership card expires, the subscription ends", text: "Nobody has to remember to cancel.", highlight: ["desk", "member", 4] },
+      { title: "A bounced address is dropped", text: "The desk checks whether the address still exists before it sends.", highlight: ["desk", "bounced", 5] },
+      { title: "The whole newsletter", text: "An id per subscription, a list that is safe to change during a mailing, and subscriptions that end with their owner." },
+    ],
+  });
+
+  /* ── ① the structure (our diagram): Signal of examples/07-09/lifetime-safety ── */
+  GofLab.classDiagram($("structure-diagram"), {
+    id: "structure", label: "The Player owns a Signal; the Signal owns a list of Entries, each with an id, a slot and an optional expiry check; a DamagePopup owns a ScopedConnection, which refers to the Signal and disconnects in its destructor; one Entry's slot captures the popup, another watches a Minimap through a weak pointer",
+    classes: [
+      { id: "Player", name: "Player", kind: "client", role: "<b>The subject.</b> It owns one signal per kind of event, as an ordinary member, and emits it in <code>hit()</code>. It has no list code of its own.",
+        fields: ["onDamaged: Signal<int>"], methods: ["hit(amount)"] },
+      { id: "Signal", name: "Signal<Args...>", kind: "concrete", role: "<b>The signal:</b> the subject's list, written once as a class template. Any callable taking <code>Args...</code> can be a slot.",
+        fields: ["slots_: vector<Entry>", "emitting_: int"],
+        methods: ["connect(slot, expired): Id", "connectScoped(slot)", "connectWeak(target, method)", "disconnect(id): bool",
+          { sig: "emit(args...)", note: "count first · skip marked or expired entries · call a copy of the slot · prune after the loop" }] },
+      { id: "Entry", name: "Entry", kind: "plumbing", role: "<b>One connection:</b> its id (what <code>connect</code> returned), the type-erased slot, and for a weak binding a check that says whether the target is gone.",
+        fields: ["id: Id", "slot: Slot", "expired: function<bool()>"] },
+      { id: "ScopedConnection", name: "ScopedConnection", kind: "state", role: "<b>An RAII owner of one connection</b> (07-06): move-only; its destructor disconnects.",
+        fields: ["signal_: Signal*", "id_: Id"], methods: [{ sig: "~ScopedConnection()", note: "<code>signal_-&gt;disconnect(id_)</code>, unless it was moved from" }] },
+      { id: "DamagePopup", name: "DamagePopup", kind: "instance", role: "<b>A listener that can be destroyed at any time.</b> Its slot captures <code>this</code>, which is safe only because the popup owns the connection: both end together.",
+        fields: ["connection_: ScopedConnection"] },
+      { id: "Minimap", name: "Minimap", kind: "instance", role: "<b>A listener held by a <code>shared_ptr</code>.</b> The signal watches it through a <code>weak_ptr</code> and never keeps it alive.",
+        methods: ["onDamaged(amount)"] },
+    ],
+    relations: [
+      { from: "Player", to: "Signal", type: "composes", label: "member" },
+      { from: "Signal", to: "Entry", type: "composes", label: "slots_", many: true },
+      { from: "DamagePopup", to: "ScopedConnection", type: "composes" },
+      { from: "ScopedConnection", to: "Signal", type: "associates", label: "disconnects" },
+      { from: "Entry", to: "Minimap", type: "uses", label: "weak_ptr" },
+    ],
+    layout: { rows: [["Player", "Signal", "Entry"], ["DamagePopup", "ScopedConnection", "Minimap"]], grid: true, gapX: 36, maxChars: 22 },
+    compact: { rows: [["Player"], ["Signal"], ["Entry"], ["ScopedConnection", "Minimap"], ["DamagePopup"]], gapX: 18 },
+    legend: { composes: "owns", associates: "refers to (must not outlive it)", uses: "watches (a weak_ptr in the slot)" },
+    callouts: [{ on: "Player", n: 1 }, { on: "Signal", n: 2 }, { on: "Entry", n: 3 }, { on: "ScopedConnection", n: 4 }, { on: "DamagePopup", n: 5 }],
+    steps: [
+      { title: "① The subject", text: "<code>Player</code> has a member <code>onDamaged</code>. Announcing a hit is one line: <code>onDamaged.emit(amount)</code>.", highlight: ["Player", "Signal"], relations: [0] },
+      { title: "② The signal", text: "Connect, disconnect, emit: the book's Subject interface as a reusable value. <code>emit</code>'s four rules (note ⓐ) are what make it safe to connect and disconnect from inside a slot.", highlight: ["Signal"] },
+      { title: "③ A connection", text: "An entry in the signal's vector. The id is the handle the outside world gets; the slot is a <code>std::function</code> (07-08).", highlight: ["Signal", "Signal.slots_", "Entry"], relations: [1] },
+      { title: "④ A scoped connection", text: "A small object that remembers the signal and the id. The popup owns it as a member, so the popup's destructor runs it. The plain arrow is its one condition: the signal must outlive its connections.", highlight: ["DamagePopup", "ScopedConnection", "Signal", "Signal.disconnect"], relations: [2, 3] },
+      { title: "⑤ The listeners", text: "No base class, no <code>Update()</code>. The popup's slot captures <code>this</code> and is removed by its scoped connection; the minimap's entry holds a <code>weak_ptr</code> and an <code>expired</code> check.", highlight: ["DamagePopup", "Minimap", "Entry", "Entry.expired"], relations: [4] },
+      { title: "The whole structure", text: "The subject owns the signal, the signal owns the connections, and each listener's connection ends with the listener." },
+    ],
+  });
+
+  /* ── ① collaborations: examples/07-09/lifetime-safety (expected.txt) ── */
+  GofLab.lanes($("lifetime-lanes"), {
+    id: "lifetime-lanes", title: "Collaborations: listeners that come and go", sub: "<code>examples/07-09/lifetime-safety</code> · the notes are the program's own lines",
+    label: "A log listener stays connected. A damage popup connects with a scoped connection, sees one hit, and is closed: its destructor disconnects it, and the next hit reaches only the log. A minimap is connected weakly and sees one hit; it is destroyed without a disconnect call; on the next hit the signal finds the binding expired, skips it and drops it",
+    lanes: [
+      { id: "game", label: "game", sub: "main(), hit()", kind: "client", icon: "gear" },
+      { id: "signal", label: "onDamaged", sub: ": Signal<int>", kind: "concrete", icon: "bell", short: "signal" },
+      { id: "log", label: "log", sub: "always connected", kind: "object", icon: "file" },
+      { id: "popup", label: "popup", sub: "+ ScopedConnection", kind: "object", icon: "chat" },
+      { id: "minimap", label: "minimap", sub: "in a shared_ptr", kind: "object", icon: "eye", short: "map" },
+    ],
+    messages: [
+      { from: "game", to: "popup", kind: "create", label: "DamagePopup", text: "<code>a damage popup subscribes with a scoped connection</code>. The popup is a local object in a small scope." },
+      { from: "popup", to: "signal", label: "connectScoped()", text: "In its constructor the popup connects a slot that captures <code>this</code> and keeps the returned <code>ScopedConnection</code> as a member." },
+      { from: "game", to: "signal", label: "emit(10)", note: "hit for 10", text: "<code>player.hit(10)</code> emits." },
+      { from: "signal", to: "log", label: "slot(10)", note: "log: hp 90", text: "Slots run in connection order: the log first." },
+      { from: "signal", to: "popup", label: "slot(10)", note: "popup: -10", text: "Then the popup." },
+      { from: "game", to: "popup", label: "~DamagePopup()", text: "The scope ends: the popup is closed and destroyed. Its members are destroyed with it." },
+      { from: "popup", to: "signal", label: "disconnect(id)", note: "~ScopedConnection", text: "<code>~ScopedConnection()</code> disconnects. <code>popup closed: its ScopedConnection disconnected in its destructor</code>." },
+      { from: "popup", to: "popup", kind: "destroy", label: "gone", text: "Only now is the popup's memory released. No entry in the signal points at it any more." },
+      { from: "game", to: "signal", label: "emit(10)", note: "log: hp 80", text: "The next hit reaches the log only. <code>listeners: 1</code>." },
+      { from: "game", to: "minimap", kind: "create", label: "make_shared", text: "<code>a minimap subscribes weakly (a weak_ptr, like AddUObject)</code>." },
+      { from: "game", to: "signal", label: "connectWeak()", text: "The entry stores a <code>weak_ptr&lt;Minimap&gt;</code> and an expiry check. The signal does not keep the minimap alive." },
+      { from: "game", to: "signal", label: "emit(5)", note: "log: hp 75", text: "A hit for 5: the log first." },
+      { from: "signal", to: "minimap", label: "slot(5)", note: "minimap: blink", text: "The weak pointer still locks: the minimap is called." },
+      { from: "game", to: "minimap", kind: "destroy", label: "reset()", note: "no disconnect", text: "<code>minimap destroyed; nobody called disconnect</code>. Its entry is still in the signal's vector." },
+      { from: "game", to: "signal", label: "emit(5)", note: "log: hp 70", text: "The next hit: the log is called as always." },
+      { from: "signal", to: "signal", kind: "self", label: "expired()", note: "true: skip, drop", text: "Before calling the minimap's slot, <code>emit</code> asks the entry's expiry check. It says yes, so the slot is <b>not</b> called and the entry is marked for pruning. <code>the expired binding was skipped and dropped; listeners: 1</code>." },
+    ],
+    groups: [{ from: 1, to: 9, kind: "frame", label: "a scoped connection" }, { from: 10, to: 16, kind: "frame", label: "a weak binding" }],
+    doneTitle: "The whole run",
+    done: "The popup removes its own entry when it dies ⑦. The minimap's entry is found dead at the next emit and dropped ⑯. The log hears every hit.",
+  });
+
+  /* ── ① destroyed listener: three endings. Lines from examples/07-09/lifetime-safety; the crash is the page's own AddressSanitizer test ── */
+  const pair = (a, b, arrow) => ({ compact: "same", items: [{ id: "s", label: "signal", tone: "concrete", x: 0, y: 0 }, { id: "l", label: a, tone: b, x: 1, y: 0 }], arrows: [{ from: "s", to: "l", ...arrow }] });
+  GofLab.compare($("dangling-compare"), {
+    id: "dangling-compare", title: "The listener is destroyed. What does the next emit do?", cols: 3,
+    cards: [
+      { title: "A raw pointer in the slot", sub: "<code>[this]</code>, Unreal's <code>AddRaw</code>", tone: "fail", icon: "alert",
+        mini: pair("popup: deleted", "fail", { style: "blocked" }),
+        rows: [
+          { label: "When the listener dies", items: ["Its entry stays in the list"] },
+          { label: "The next emit", items: ["<b>Calls into freed memory:</b> a dangling listener", "Our AddressSanitizer build stopped with <code>heap-use-after-free</code>"] },
+          { label: "Who must act", items: ["The programmer: disconnect before the object is destroyed, every time"] },
+        ], link: { href: "#impl-3", label: "Issue 3" } },
+      { title: "A scoped connection", sub: "RAII: the listener owns it", tone: "state", icon: "shield",
+        mini: pair("popup: closed", "plumbing", { style: "dashed", tone: "plumbing" }),
+        rows: [
+          { label: "When the listener dies", items: ["Its <code>ScopedConnection</code> member disconnects in its destructor"] },
+          { label: "The next emit", items: ["<b>The entry is already gone</b>", "<code>log: hp 80</code>, <code>listeners: 1</code>"] },
+          { label: "Who must act", items: ["Nobody"] },
+        ], link: { href: "#code-lifetime-safety", label: "The code" } },
+      { title: "A weak binding", sub: "a <code>weak_ptr</code>; Unreal's <code>AddUObject</code>, <code>AddSP</code>", tone: "instance", icon: "eye",
+        mini: pair("minimap: gone", "plumbing", { style: "dashed", tone: "instance" }),
+        rows: [
+          { label: "When the listener dies", items: ["Nothing happens yet: the entry stays"] },
+          { label: "The next emit", items: ["<b>Skipped and dropped:</b> the expiry check says the target is gone", "<code>the expired binding was skipped and dropped; listeners: 1</code>"] },
+          { label: "Who must act", items: ["Nobody: the signal cleans up at the next emit"] },
+        ], link: { href: "#code-lifetime-safety", label: "The code" } },
+    ],
+  });
+
+  /* ── ④ refactor: before = examples/07-09/multicast/cpp/main.cpp, after = examples/07-09/lifetime-safety/cpp/main.cpp, verbatim ── */
+  GofLab.refactor($("connection-refactor"), {
+    id: "connection-refactor", lang: "cpp",
+    before: { title: "The caller keeps an id", code: `
+    const auto audio = player.onDamaged.connect([](int, int) { std::cout << "  audio: play \\"ouch\\"\\n"; });
+
+    std::cout << "disconnect audio: " << (player.onDamaged.disconnect(audio) ? "yes" : "no")
+              << "; again: " << (player.onDamaged.disconnect(audio) ? "yes" : "no") << '\\n';` },
+    after: { title: "The listener owns its connection", code: `
+class DamagePopup {                                   // captures \`this\`: safe only because it owns the connection
+public:
+    explicit DamagePopup(Signal<int>& onDamaged)
+        : connection_(onDamaged.connectScoped([this](int amount) { show(amount); })) {}
+    DamagePopup(const DamagePopup&) = delete;         // the lambda captured this object's address: it must not
+    DamagePopup& operator=(const DamagePopup&) = delete;   // be copied or moved (no implicit moves now either)
+private:
+    void show(int amount) const { std::cout << "  popup: -" << amount << '\\n'; }
+    Signal<int>::ScopedConnection connection_;
+};` },
+    moved: [
+      { from: 1, to: 9, kind: "state", label: "The id in a variable becomes a member that owns the connection", text: "Before, the caller keeps <code>audio</code>, a number. After, the listener keeps a <code>ScopedConnection</code>: the same id, wrapped in an object with a destructor." },
+      { from: null, to: [3, 4], kind: "creation", label: "Connect in the constructor", text: "<code>connectScoped</code> returns the owner. The slot may capture <code>this</code>, because the connection can't outlive the popup." },
+      { from: null, to: [5, 6], kind: "instance", label: "Pinned to one address", text: "The slot captured <code>this</code>, so the popup must not be copied or moved: deleting the copy operations also removes the implicit moves. A moved popup would own a connection whose lambda still points at the old object." },
+      { from: [3, 4], to: null, kind: "plumbing", label: "No disconnect line to remember", text: "Before: forget this line and a destroyed listener is called on the next hit. After: destroying the popup disconnects it. <code>popup closed: its ScopedConnection disconnected in its destructor</code>." },
+    ],
+    note: "An id works when the code that connects is also the code that disconnects. When the listener can die on its own, let it own the connection.",
+  });
+
+  /* ── ④ related patterns ── */
+  const mini = (items, arrows) => ({ compact: "same", items, arrows });
+  GofLab.compare($("related-compare"), {
+    id: "related-compare", title: "Signal · Observer · Mediator · Event Queue", cols: 2,
+    cards: [
+      { title: "Signal / multicast delegate", sub: "this lesson", tone: "concrete", icon: "bell", picked: "This lesson",
+        mini: mini([{ id: "s", label: "Subject", tone: "client", x: 0, y: 0 }, { id: "g", label: "Signal", tone: "concrete", x: 1, y: 0 }, { id: "l", label: "slots", tone: "instance", x: 1, y: 1 }], [{ from: "s", to: "g" }, { from: "g", to: "l" }]),
+        rows: [
+          { label: "Purpose", items: ["Notify many listeners, safely"] },
+          { label: "Delivers", items: ["<b>Now:</b> every slot runs before <code>emit</code> returns"] },
+          { label: "Who knows whom", items: ["The subject owns a signal; listeners need no base class"] },
+          { label: "Watch out", items: ["Lifetimes", "Control flow you can't see in the code", "Order"] },
+        ], link: { href: "#structure", label: "Structure" } },
+      { title: "Observer", sub: "05-07: the book's form", tone: "abstract", icon: "eye",
+        mini: mini([{ id: "s", label: "Subject", tone: "concrete", x: 0, y: 0 }, { id: "o", label: "Observer", tone: "abstract", x: 1, y: 0 }, { id: "c", label: "ConcreteObserver", tone: "concrete", x: 1, y: 1 }], [{ from: "s", to: "o" }, { from: "c", to: "o", style: "dashed" }]),
+        rows: [
+          { label: "Purpose", items: ["Keep dependents up to date when one object changes"] },
+          { label: "Delivers", items: ["<b>Now:</b> <code>Notify()</code> calls every <code>Update()</code>"] },
+          { label: "Who knows whom", items: ["Observers inherit from <code>Observer</code>; each subject writes its own list", "A signal is that list, written once"] },
+          { label: "Watch out", items: ["Dangling references (p. 331)"] },
+        ], link: { href: "../05-behavioral/05-07-observer.html", label: "05-07 Observer" } },
+      { title: "Mediator", sub: "05-05: one object that knows the rules", tone: "concrete", icon: "team",
+        mini: mini([{ id: "a", label: "Colleague", tone: "instance", x: 0, y: 0 }, { id: "m", label: "Mediator", tone: "concrete", x: 1, y: 0 }, { id: "b", label: "Colleague", tone: "instance", x: 1, y: 1 }], [{ from: "a", to: "m" }, { from: "m", to: "b" }]),
+        rows: [
+          { label: "Purpose", items: ["Move the interaction between objects into one place"] },
+          { label: "Delivers", items: ["Now, and decides <b>what</b> to tell <b>whom</b>"] },
+          { label: "Who knows whom", items: ["Colleagues know only the mediator", "A global event bus is a mediator made of signals, without the rules"] },
+          { label: "Watch out", items: ["A mediator that grows into a god object"] },
+        ], link: { href: "../05-behavioral/05-05-mediator.html", label: "05-05 Mediator" } },
+      { title: "Event Queue", sub: "07-05: post now, deliver later", tone: "plumbing", icon: "list",
+        mini: mini([{ id: "s", label: "Sender", tone: "client", x: 0, y: 0 }, { id: "q", label: "Queue", tone: "plumbing", x: 1, y: 0 }, { id: "l", label: "Listener", tone: "instance", x: 1, y: 1 }], [{ from: "s", to: "q" }, { from: "q", to: "l", style: "dashed" }]),
+        rows: [
+          { label: "Purpose", items: ["Decouple the sender from the listener in time"] },
+          { label: "Delivers", items: ["<b>Later:</b> when the queue is processed"] },
+          { label: "Who knows whom", items: ["Sender and listener know only the queue"] },
+          { label: "Watch out", items: ["Stale data: events must carry values"] },
+        ], link: { href: "07-05-event-queue.html", label: "07-05 Event Queue" } },
+    ],
+  });
+
+  /* ── the module's cheat sheet, and the lesson in one picture ── */
+  const CHEAT_SHEET_PICTURES = ["07-01", "07-02", "07-03", "07-04", "07-05", "07-06", "07-07", "07-08", "07-09"];
+  GofLab.onePicture.sheet($("cheat-sheet-figure"), {
+    title: "Module 07 · Games and modern C++",
+    sub: "One picture per lesson. Each heading opens its lesson. Five game-programming patterns, then four modern C++ techniques behind them.",
+    pictures: CHEAT_SHEET_PICTURES, cols: 2, flow: false,
+  });
+  GofLab.onePicture($("one-picture-figure"), "07-09");
+
+  /* ── ③ the quiz ── */
+  /* In the data the right option is written first. PLACES[k] = where question k shows it (0 = A, 1 = B, 2 = C). */
+  const PLACES = [2, 1, 0, 1, 2, 0, 0, 2, 1, 0];
+  const placed = (questions) => { let k = 0; return questions.map((q) => { if (!q.options) return q; const [right, ...rest] = q.options; const at = PLACES[k++ % PLACES.length]; rest.splice(at, 0, right); return { ...q, options: rest }; }); };
+  GofLab.quiz($("signal-quiz"), placed([
+    { tag: "what", prompt: "What is a multicast delegate (a signal)?", options: [
+      { text: "An object holding a list of callbacks of one signature, all called by one emit / Broadcast.", correct: true, explain: "Observer's subject side as a reusable member." },
+      { text: "A callback with exactly one receiver.", explain: "That's a single-cast delegate." },
+      { text: "A queue that delivers events on the next frame.", explain: "That's an Event Queue (07-05); a signal calls now." }] },
+    { tag: "what", prompt: "Why does <code>connect</code> return an id instead of letting you disconnect by passing the same lambda again?", options: [
+      { text: "Two std::function objects can't be compared for equality, so the signal can't find \"the same\" callback.", correct: true, explain: "Hence ids, FDelegateHandle, connection objects." },
+      { text: "Because lambdas can only be called once.", explain: "They can be called any number of times." },
+      { text: "To make connect faster.", explain: "It's about removal, not speed." }] },
+    { tag: "why", prompt: "Why does our <code>emit</code> remember <code>slots_.size()</code> before the loop?", options: [
+      { text: "So slots connected during this emit run from the next emit on, and a slot that keeps connecting can't make the loop endless.", correct: true, explain: "The DOM has the same rule for listeners added during dispatch." },
+      { text: "Because size() is slow.", explain: "It's constant time; the point is which slots run." },
+      { text: "So disconnected slots are skipped.", explain: "Skipping uses the mark; the count is about new slots." }] },
+    { tag: "why", prompt: "Why does <code>emit</code> call a <b>copy</b> of each slot?", options: [
+      { text: "A callback may connect slots, the vector may reallocate, and the running function object would be destroyed during its own call.", correct: true, explain: "The lab's break-it: AddressSanitizer reports heap-use-after-free." },
+      { text: "To make the slot thread-safe.", explain: "Copying doesn't add thread safety." },
+      { text: "Because std::function can't be called through a reference.", explain: "It can; the danger is the vector moving under it." }] },
+    { tag: "where", prompt: "In Unreal, which binding keeps only a weak reference to its object, so Broadcast skips it after the object is gone?", options: [
+      { text: "<code>AddUObject</code> (and <code>AddSP</code> for shared pointers)", correct: true, explain: "Epic: they keep a weak reference; AddRaw keeps none and 'may be unsafe'." },
+      { text: "<code>AddRaw</code>", explain: "No reference at all: it can call a deleted object." },
+      { text: "<code>AddStatic</code>", explain: "For global functions; there is no object." }] },
+    { tag: "where", prompt: "You want a level designer to react to <code>OnHealthChanged</code> in Blueprints. Which delegate kind?", options: [
+      { text: "A dynamic multicast delegate, exposed as a UPROPERTY(BlueprintAssignable).", correct: true, explain: "Dynamic delegates are serializable and found by name, which Blueprints need." },
+      { text: "A plain multicast delegate with AddLambda.", explain: "Fast, but not visible to Blueprints." },
+      { text: "A single-cast delegate.", explain: "Only one receiver, and not Blueprint-assignable." }] },
+    { tag: "how", prompt: "How does a scoped connection prevent a dangling listener?", options: [
+      { text: "The listener owns it as a member; destroying the listener destroys it, and its destructor disconnects.", correct: true, explain: "RAII from 07-06, applied to a subscription." },
+      { text: "It copies the listener into the signal.", explain: "The signal would then call a copy, not the listener." },
+      { text: "It makes the signal keep the listener alive.", explain: "That's the lapsed-listener bug, the opposite problem." }] },
+    { tag: "how", prompt: "A slot disconnects a later slot during the same emit. With our rules, what happens?", options: [
+      { text: "The later slot is only marked, so the loop sees it empty and skips it; it is removed after the loop.", correct: true, explain: "The lab tests this: calling it would throw bad_function_call." },
+      { text: "The later slot still runs once.", explain: "That's 'loop over a copy' (05-07): it calls listeners removed earlier in the round." },
+      { text: "The vector is erased immediately and the loop skips a different slot.", explain: "That's the bug the mark avoids." }] },
+    { tag: "notfor", prompt: "When is a signal the wrong tool?", options: [
+      { text: "When the work must happen later or on another thread.", correct: true, explain: "emit runs every slot now; use an event queue (07-05)." },
+      { text: "When an unknown number of UI widgets must update after damage.", explain: "That's a perfect fit." },
+      { text: "When listeners are lambdas.", explain: "Signals are built for that." }] },
+    { tag: "notfor", prompt: "What should your code NOT rely on when an Unreal multicast delegate broadcasts?", options: [
+      { text: "The order in which the bindings run: Epic says it is not defined (and Remove may reorder the rest).", correct: true, explain: "If B must follow A, call B from A or use two delegates." },
+      { text: "That bindings whose object has expired are skipped.", explain: "Epic's page says Broadcast skips expired bindings: you may rely on that." },
+      { text: "That Broadcast with nothing bound is safe.", explain: "Epic's page says it is always safe to call." }] },
+    { tag: "scenario", prompt: "A pause menu connects <code>[this] { refreshButtons(); }</code> to <code>onSettingsChanged</code> and is destroyed when closed. Next time settings change, the game crashes. Give two C++ fixes and the Unreal equivalent.",
+      hint: "issue 3",
+      reveal: "<p>The slot captured a raw <code>this</code> and was never disconnected: a dangling listener. Fix 1: the menu holds the connection as a <code>ScopedConnection</code> member (or Boost's <code>scoped_connection</code>), so destroying the menu disconnects it. Fix 2: bind weakly: the menu lives in a <code>shared_ptr</code> and connects with <code>connectWeak</code>, so emit skips and drops it once it is gone. In Unreal: bind a <code>UObject</code> menu with <code>AddUObject</code> (weak), or store the <code>FDelegateHandle</code> and <code>Remove</code> it when the menu is torn down (for an actor, in <code>EndPlay</code>); never <code>AddRaw</code> on an object that can die first.</p>" },
+    { tag: "scenario", prompt: "In a Node.js server, memory grows with every WebSocket connection, and old sessions still log \"price updated\". The code calls <code>prices.on('update', session.onPrice)</code>. Explain and fix.",
+      hint: "Which bug do GC languages have?",
+      reveal: "<p>A lapsed listener: the emitter keeps a reference to each session's handler, so closed sessions are never collected and keep reacting. Remove the listener when the session closes (<code>prices.off('update', handler)</code> with the same function reference), or tie it to the session's lifetime: with <code>EventTarget</code>, pass <code>{ signal: controller.signal }</code> and call <code>controller.abort()</code> on close. Don't count on <code>WeakRef</code>: it is cleared only when the collector decides.</p>" },
+  ]));
+</script>
+</body>
+</html>

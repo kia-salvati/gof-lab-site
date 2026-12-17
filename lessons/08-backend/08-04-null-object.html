@@ -1,0 +1,1126 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>08-04 Null Object and Optional · GoF Lab</title>
+  <link rel="stylesheet" href="../../assets/style.css">
+  <style>
+    /* page-local: the step badge in a section title, the memory hook, issue numbers, then/now cards */
+    h2 .step { display: inline-block; margin-right: 8px; padding: 1px 9px; border-radius: 99px; font: 700 12px var(--mono); letter-spacing: .06em;
+      text-transform: uppercase; vertical-align: 3px; color: var(--accent); border: 1px solid var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
+    .hook { margin: 18px 0; padding: 16px 20px; border: 1px solid var(--abstract); border-radius: var(--radius); text-align: center;
+      background: color-mix(in srgb, var(--abstract) 8%, var(--bg-raised)); }
+    .hook b { display: block; font-size: 1.25rem; line-height: 1.35; }
+    .hook span { color: var(--text-dim); font-size: 14.5px; }
+    .cd-roles ul { margin: 4px 0 2px; padding-left: 1.15em; }
+    .fields.plain td:first-child { font-family: var(--sans); font-size: 14px; font-weight: 600; }
+    .issue-n { display: inline-block; min-width: 1.7em; margin-right: 6px; padding: 0 6px; border-radius: 6px; text-align: center; font: 700 13px/1.6 var(--mono);
+      color: var(--on-color); background: var(--plumbing); vertical-align: 1px; }
+    .then-now { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); }
+    .then-now > .card { margin: 0; }
+    .card h4 .chip { margin-left: 6px; vertical-align: 1px; }
+  </style>
+  <link rel="manifest" href="../../manifest.webmanifest">
+  <meta name="theme-color" content="#0f1419">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="GoF Lab">
+  <link rel="icon" type="image/svg+xml" href="../../assets/pwa/icon.svg">
+  <link rel="apple-touch-icon" href="../../assets/pwa/apple-touch-icon.png">
+  <link rel="stylesheet" href="../../assets/pwa/pwa.css">
+  <script defer src="../../assets/pwa/pwa.js"></script>
+</head>
+<body>
+<nav class="topbar">
+  <a class="brand" href="../../index.html">GoF Lab</a>
+  <a href="../../index.html#roadmap">Course map</a>
+  <a href="../glossary.html">Glossary</a>
+  <a href="../../index.html#m08">08 Backend</a>
+  <a href="08-04-null-object.html">08-04 Null Object and Optional</a>
+</nav>
+
+<main>
+  <span class="lesson-tag">Module 08 · Lesson 04 · ~45 min</span>
+  <h1>Null Object and Optional: two ways to say "nothing"</h1>
+  <p class="lede">A guest has no discount plan. A test runs without an audit log. A lookup finds no customer. Code that uses <code>null</code> for all of these needs an <code>if (x != null)</code> before every use, and the one place that forgets it crashes in production with a <code>NullPointerException</code> or <code>TypeError</code>.
+    This lesson gives two better answers. A <b>null object</b> is a real object that does nothing, so callers need no check at all. An <b>Optional</b> (and JavaScript's <code>?.</code> and <code>??</code>) makes "maybe nothing" visible in the type, so the caller decides once, on purpose.</p>
+
+  <div class="grid lesson-head">
+    <div class="card"><h4>Goals</h4><ul>
+      <li>Explain why scattered null checks fail, and what a null object puts in their place</li>
+      <li>Write a null object (a shared, stateless instance) and convert "absent" to it at the edge</li>
+      <li>Write an Optional chain in Java and the same chain with <code>?.</code> / <code>??</code> in JavaScript</li>
+      <li>Choose between a null object, an Optional and an exception for a given "nothing"</li>
+      <li>Find the null objects you already met: the NullIterator (02-07, 05-04), empty lists</li>
+    </ul></div>
+    <div class="card"><h4>Needs</h4><ul>
+      <li><a href="../02-lexi/02-07-traversal.html#solution">02-07</a> Lexi's NullIterator</li>
+      <li><a href="../05-behavioral/05-04-iterator.html#impl-8">05-04</a> Iterator, null iterators</li>
+      <li><a href="../05-behavioral/05-09-strategy.html">05-09</a> Strategy (a null object is often a do-nothing strategy)</li>
+      <li><a href="08-01-dependency-injection.html">08-01</a> optional dependencies</li>
+    </ul></div>
+    <div class="card"><h4>New words</h4><ul>
+      <li><a href="../glossary.html#null-object">null object</a>: an object with the expected interface whose behavior is to do nothing (or return a neutral value)</li>
+      <li><a href="../glossary.html#optional-type">Optional</a>: a container that holds one value or none, used as a return type for "may find nothing"</li>
+      <li><a href="../glossary.html#optional-chaining">optional chaining</a> (<code>?.</code>): stop and give <code>undefined</code> if the left side is null or undefined</li>
+      <li><a href="../glossary.html#nullish-coalescing">nullish coalescing</a> (<code>??</code>): a default used only for null or undefined</li>
+      <li><a href="../glossary.html#neutral-value">neutral value</a>: the answer that changes nothing (0 for a count, the same price for a discount, an empty list)</li>
+      <li><a href="../glossary.html#special-case">special case</a>: Fowler's broader name for a subclass that handles one special situation, absence being one</li>
+    </ul></div>
+  </div>
+
+  <div class="colorkey">
+    <span class="chip c-client">the client (checkout, service)</span>
+    <span class="chip c-abstract">the interface (DiscountPolicy, AuditLog)</span>
+    <span class="chip c-concrete">a real implementation</span>
+    <span class="chip c-message">a call</span>
+    <span class="chip c-instance">an object at run time</span>
+    <span class="chip c-plumbing">the null object, Optional's machinery</span>
+    <span class="chip c-state">"maybe a value": Optional, undefined</span>
+    <span class="chip c-fail">what breaks (only in problem steps)</span>
+  </div>
+  <p class="muted small">Beyond the book, built on it: <i>Design Patterns</i> uses a NullIterator three times (Lexi, p. 82; Composite's sample code, p. 192; Iterator's implementation notes, p. 295) but never names Null Object. Bobby Woolf wrote it up as a pattern ("The Null Object Pattern", 1996 draft; published in <i>Pattern Languages of Program Design 3</i>, 1998). This lesson retells Woolf's paper, Fowler's Special Case, and the Java, MDN and C++ documentation in our own words, with our own examples.
+    Order: <b>① See it → ② Why → ③ Check it → ④ Do it</b>.</p>
+
+  <!-- ═══════════════════════════════ ① SEE IT -->
+  <h2 id="problem"><span class="step">① See it</span>The problem: null means "none", so everyone checks</h2>
+  <p>A checkout uses a customer's <code>DiscountPolicy</code> and writes an <code>AuditLog</code> line. Guests have no policy (<code>null</code>), and a checkout without logging gets a <code>null</code> log. <code>total</code> remembers both checks. <code>receipt</code>, written later by someone else, forgets one, and the first guest receipt crashes.</p>
+  <div id="problem-picture"></div>
+  <div class="grid">
+    <div class="card comp c-fail"><h4>Checks everywhere</h4><p>Each use of a maybe-null field needs its own <code>if</code>. Three uses, three checks; the logic of "what does no discount mean?" is repeated in each.</p></div>
+    <div class="card comp c-fail"><h4>One forgotten check = a crash</h4><p>The compiler doesn't help: <code>DiscountPolicy</code> and "maybe no <code>DiscountPolicy</code>" have the same type in Java and JS. In C++, a null dereference is undefined behavior, not even a clean crash.</p></div>
+    <div class="card comp c-fail"><h4>The meaning is scattered</h4><p>"No discount" = "price unchanged" is decided in <code>total</code>; <code>receipt</code> needs its own wording. Change the rule, find every check.</p></div>
+  </div>
+
+  <h2 id="solution"><span class="step">① See it</span>The solution: an object that does nothing</h2>
+  <p>Give "none" a class. <code>NoDiscount</code> implements <code>DiscountPolicy</code>: <code>apply</code> returns the price unchanged and <code>describe</code> says "no discount". <code>NullAuditLog</code> implements <code>AuditLog</code> and writes nothing. A guest gets <code>NoDiscount</code>; a checkout without logging gets <code>NullAuditLog</code>.
+    Now <code>null</code> never reaches the checkout, so the checks disappear, and the meaning of "nothing" lives in one place. Neither class has state, so one shared instance each is enough.</p>
+  <div id="solution-picture"></div>
+  <div class="grid">
+    <div class="card comp c-abstract"><h4>1. Same interface</h4><p>The null object is a full implementation of the role. Clients can't tell it apart, and don't need to.</p></div>
+    <div class="card comp c-plumbing"><h4>2. Neutral behavior</h4><p>Methods that do something do nothing; methods that answer give the neutral answer (the same price, 0, <code>false</code>, an empty list).</p></div>
+    <div class="card comp c-client"><h4>3. Convert at the edge</h4><p>Where "absent" enters (a constructor, a factory, a deserializer), turn it into the null object once. Inside, nothing is null.</p></div>
+  </div>
+
+  <h2 id="analogy"><span class="step">① See it</span>Real-world analogy: a stand-in in the band</h2>
+  <p>A band plays a song with a part for a second guitar, but tonight there is no second guitarist. Stopping at every bar to ask "is the second guitar here?" would ruin the song. Instead the band leader puts a <b>stand-in</b> on stage who follows the sheet music and plays nothing, at exactly the right moments.
+    The rest of the band plays as always. The stand-in never suddenly starts playing: if a real guitarist arrives, someone swaps them in.</p>
+  <div id="analogy-picture"></div>
+  <div class="table-scroll">
+    <table class="fields plain stack">
+      <tr><th>On stage</th><th>In the code</th><th>Role (Woolf's names)</th></tr>
+      <tr><td>The band</td><td><code>Checkout</code></td><td><b class="s-client">Client</b></td></tr>
+      <tr><td>The second-guitar part</td><td><code>DiscountPolicy</code>, <code>AuditLog</code></td><td><b class="s-abstract">AbstractObject</b></td></tr>
+      <tr><td>A real guitarist</td><td><code>PercentOff</code>, <code>PrintingAuditLog</code></td><td><b class="s-concrete">RealObject</b></td></tr>
+      <tr><td>The silent stand-in</td><td><code>NoDiscount</code>, <code>NullAuditLog</code></td><td><b class="s-plumbing">NullObject</b></td></tr>
+    </table>
+  </div>
+  <p class="muted small"><b>Where the analogy stops.</b> A stand-in is one person on one stage; a null object without state can be shared by every client in the program at once.</p>
+
+  <h2 id="motivation"><span class="step">① See it</span>The run: before and after</h2>
+  <p>Before: <code>total</code> works for Ana and the guest because it checks; the guest's receipt crashes because <code>receipt</code> doesn't. After: the same calls with null objects. The audit lines appear for the printing log; the same checkout with <code>NullAuditLog</code> prints nothing, and every guest shares one <code>NoDiscount</code>.</p>
+<pre class="out" data-example="08-04/null-object">before (null means none):
+  Ana total: 90
+  guest total: 100
+  guest receipt: crash: no discount policy (null)
+after (null objects, no checks):
+  audit: Ana paid 90
+  Ana total: 90
+  audit: guest paid 100
+  guest total: 100
+  guest receipt: guest: no discount
+  the same checkout without a log: guest total 100
+  every guest shares one NoDiscount object? true</pre>
+  <p class="muted small">"crash" is a <code>NullPointerException</code> in Java and a <code>TypeError</code> in JavaScript, caught by the example to print one line. In C++ the program guards the forgotten check with a throwing helper, because a real null dereference is undefined behavior (the code says so). Sample code in <a href="#sample-code">④</a>.</p>
+
+  <h2 id="structure"><span class="step">① See it</span>The structure: Woolf's four roles</h2>
+  <p>Our class diagram, with Woolf's role names in the callouts (his paper draws the same four boxes as text).</p>
+  <div id="structure-diagram"></div>
+
+  <h3 id="participants">Participants</h3>
+  <ol class="cd-roles" data-for="structure">
+    <li><b>Client</b> <code>Checkout</code>
+      <ul><li>needs a collaborator and uses it without asking whether it is a real one.</li></ul></li>
+    <li><b>AbstractObject</b> (the interface) <code>DiscountPolicy</code>, <code>AuditLog</code>
+      <ul><li>the role; may give default behavior shared by all implementations.</li></ul></li>
+    <li><b>RealObject</b> <code>PercentOff</code>, <code>PrintingAuditLog</code>
+      <ul><li>does the useful work the client expects.</li></ul></li>
+    <li><b>NullObject</b> <code>NoDiscount</code>, <code>NullAuditLog</code>
+      <ul><li>the same interface, implemented as doing nothing or returning a neutral result. What "nothing" means depends on what clients expect; if clients disagree, there may be more than one null class (<a href="#impl-2">issue 2</a>).</li></ul></li>
+  </ol>
+
+  <h2 id="collaborations"><span class="step">① See it</span>Collaborations: the same call, two receivers</h2>
+  <p>The checkout sends the same messages to a real policy and to the null one. Only the receiver decides what happens.</p>
+  <div id="null-lanes"></div>
+
+  <h2 id="optional"><span class="step">① See it</span>The other tool: Optional, <code>?.</code> and <code>??</code></h2>
+  <p>A null object fits when "nothing" has one sensible behavior. A <b>lookup</b> is different: if customer 9 doesn't exist, the right reaction depends on the caller (show "unknown", greet a guest, report an error). Then the return type should <b>say</b> "maybe nothing" and let each caller decide. Java has <code>Optional&lt;T&gt;</code>, C++ <code>std::optional&lt;T&gt;</code>; JavaScript returns <code>undefined</code> and has two operators for it.</p>
+  <div id="optional-picture"></div>
+<pre class="out" data-example="08-04/optional">city of customer 1: Berlin
+city of customer 2: unknown
+city of customer 9: unknown
+Hello, Ana / Hello, guest
+discount of Ana: 10; of Ben (0 is a real value): 0; of a stranger: 5
+customer 9 must exist: error: no customer 9</pre>
+
+  <div class="hook" id="hook">
+    <b>Nothing with one meaning → a null object. Nothing the caller must decide about → an Optional.</b>
+    <span>Either way, <code>null</code> stops at the edge and never travels through your code.</span>
+  </div>
+
+  <!-- ═══════════════════════════════ ② WHY -->
+  <h2 id="intent"><span class="step">② Why</span>Intent, and when to use it</h2>
+  <div class="callout why">
+    <strong>Intent (our summary)</strong>
+    Stand in for a missing collaborator with an object of the same type whose behavior is to do nothing, so that the decision about how "nothing" is done is made once, inside that object, and the objects that use it never see or test for the difference.
+  </div>
+  <p class="muted small">Woolf's intent has two parts: a substitute with the same interface that does nothing, and the encapsulation of how to do nothing, hidden from collaborators. Our sentence keeps both in our own structure.</p>
+  <div class="grid">
+    <div class="card"><h4>The problem before</h4><p>Woolf's motivating case is Smalltalk MVC (01-02): a read-only view needs no controller, but the view class talks to its controller all the time. Setting the controller to <code>nil</code> would put checks all over the view; a controller with a "read-only mode" would be overkill. A <code>NoController</code> that answers "no, I don't want control" solves it.</p></div>
+    <div class="card"><h4>Why the book is the ancestor</h4><p>The GoF NullIterator (p. 82, p. 192, p. 295) is exactly this: an iterator over nothing, whose <code>IsDone</code> is always true, so a tree walk needs no "is it a leaf?" test (05-04's issue 8). Woolf's paper cites the book and places Null Object next to Strategy, State and Proxy.</p></div>
+    <div class="card"><h4>Also known as</h4><p>Woolf lists <b>Stub</b> and <b>Active Nothing</b>. Fowler's <b>Special Case</b> (PoEAA) is the general form: a subclass for any special situation (a missing customer, an unknown one), not only "nothing". Tests call it a <b>no-op</b> or <b>dummy</b>.</p></div>
+  </div>
+
+  <h3 id="applicability">Use it when</h3>
+  <p class="muted small">The first three points follow Woolf's applicability list, in our words; the fourth (trees and chains) and the "Not for" column are ours.</p>
+  <div class="pair">
+    <div class="card"><h4>✅ Any of these is true</h4>
+      <ul>
+        <li>A client <b>already has a collaborator</b> (a field, a parameter) and sometimes it should do nothing: no log, no metrics, no discount, no listener.</li>
+        <li>"Nothing" has <b>one sensible behavior</b> that every client agrees on.</li>
+        <li>You want the do-nothing behavior <b>in one place</b>, reusable by many clients.</li>
+        <li>A <b>tree or chain</b> needs an end that behaves like a node: an empty iterator for leaves, a terminal scope, the last link of a chain (<a href="08-05-middleware-pipelines.html">08-05</a>).</li>
+      </ul></div>
+    <div class="card"><h4 id="not-for">🚫 Not for</h4>
+      <ul>
+        <li><b>Absence the caller must react to.</b> "No such customer" is information: hiding it behind a fake customer named "unknown" lets bugs pass silently. Return an Optional or throw.</li>
+        <li><b>Errors.</b> A failed payment is not "no payment": a null object that returns success hides the failure.</li>
+        <li><b>Clients that disagree</b> on what "nothing" means: one null object can't please them all (<a href="#impl-2">issue 2</a>).</li>
+        <li><b>Something that later becomes real.</b> A null object never turns into a real one; if it must, use a Proxy (04-07) that starts with a null object inside (<a href="#impl-3">issue 3</a>).</li>
+      </ul></div>
+  </div>
+
+  <h3 id="choose">Null object, Optional or exception?</h3>
+  <div class="grid">
+    <div class="card comp c-plumbing"><h4>Null object</h4><p>"Nothing" is normal and has <b>one</b> behavior: no log, no discount, no children. Callers never branch.</p></div>
+    <div class="card comp c-state"><h4>Optional / <code>undefined</code></h4><p>"Nothing" is normal but the <b>caller decides</b>: a lookup, a search, a parse that may fail. The type tells the caller to handle it.</p></div>
+    <div class="card comp c-fail"><h4>Exception</h4><p>"Nothing" means <b>something went wrong</b>: the customer the order refers to must exist. Fail loudly (<code>orElseThrow</code>).</p></div>
+  </div>
+
+  <h2 id="known-uses"><span class="step">② Why</span>Where it is used</h2>
+  <div class="book-vs"><b>The book; today</b> The book's NullIterator (pp. 82, 192, 295). Java <code>Optional</code> and <code>OutputStream</code>, MDN and the C++ compiler checked 2026-12-14; other cards say when they were not re-checked.</div>
+  <div class="then-now">
+    <div class="card"><h4>Then: Smalltalk <span class="chip c-abstract">1990s</span></h4><p>Woolf's known uses are VisualWorks classes: <code>NoController</code> (a read-only view's controller), <code>NullDragMode</code>, <code>NullInputManager</code> (platforms without international input), and <code>NullScope</code>, the outermost scope that ends every variable lookup.</p></div>
+    <div class="card"><h4>Java standard library <span class="chip c-concrete">Java</span></h4><p><code>Collections.emptyList()</code> and friends are null objects for collections; <code>OutputStream.nullOutputStream()</code> (Java 11) discards every byte written to it. <code>Optional&lt;T&gt;</code> (Java 8) is meant mainly as a method return type, and an <code>Optional</code> variable should itself never be null (its API note).</p></div>
+    <div class="card"><h4>Logging and metrics <span class="chip c-concrete">Java · JS</span></h4><p>Logging facades ship a no-operation logger (SLF4J's <code>NOPLogger</code>), and metrics and tracing libraries ship no-op meters and tracers, so instrumented code runs unchanged when nothing is configured. <span class="muted small">(Names not re-checked for this lesson.)</span></p></div>
+    <div class="card"><h4>JavaScript <span class="chip c-concrete">JS</span></h4><p>Optional chaining <code>?.</code> and nullish coalescing <code>??</code> came with ES2020 and work in every current browser and Node (MDN). Default parameters (<code>log = NULL_LOG</code>) and empty arrays are the everyday null objects. TypeScript's <code>strictNullChecks</code> makes "maybe undefined" part of the type. <span class="muted small">(TypeScript not re-checked.)</span></p></div>
+    <div class="card"><h4>C++ <span class="chip c-concrete">C++</span></h4><p><code>std::optional</code> (C++17); C++23 adds the chaining operations <code>and_then</code>, <code>transform</code> and <code>or_else</code> (our g++ accepts them with <code>-std=c++23</code>, not with <code>-std=c++20</code>). References can't be null, so "never null" can be expressed in the type.</p></div>
+    <div class="card"><h4>The billion-dollar mistake <span class="chip c-fail">history</span></h4><p>Tony Hoare, who added the null reference to ALGOL W in 1965, later called it his "billion-dollar mistake" (QCon London talk, 2009). <span class="muted small">(Talk not re-watched for this lesson.)</span></p></div>
+  </div>
+
+  <h2 id="consequences"><span class="step">② Why</span>What you get, and what it costs</h2>
+  <p class="muted small">Simpler clients, "nothing" in one place, and one more class per role are among Woolf's listed consequences; the other cards are ours.</p>
+  <div class="grid">
+    <div class="card comp c-concrete"><h4>✅ Simpler clients</h4><p>Our <code>Checkout</code> has no branches; <code>total</code> and <code>receipt</code> read like the business rule.</p></div>
+    <div class="card comp c-concrete"><h4>✅ "Nothing" in one place</h4><p>Easy to find, easy to change, and every client does nothing the same way.</p></div>
+    <div class="card comp c-concrete"><h4>✅ No crash path</h4><p>No forgotten check can crash, because there is nothing to check.</p></div>
+    <div class="card comp c-fail"><h4>⚠️ One more class per role</h4><p>Every interface that can be absent gets a null class (or a shared constant).</p></div>
+    <div class="card comp c-fail"><h4>⚠️ Silent where it should be loud</h4><p>A null object hides absence. If someone should notice (a missing configuration in production), log it once at the edge.</p></div>
+    <div class="card comp c-fail"><h4>⚠️ Optional has costs too</h4><p>An extra object per call in Java, and misuse: Optional fields, Optional parameters, or <code>opt.get()</code> without a check (a null check by another name).</p></div>
+  </div>
+
+  <h3 id="overuse">🚫 Over-use and pitfalls</h3>
+  <ul>
+    <li><b>Fake data objects.</b> A <code>NullCustomer</code> with name "" and id 0 that flows into reports and emails. Null objects are for <b>behavior</b>; for missing data, return an Optional.</li>
+    <li><b>Null objects that report success</b> (<code>NullPaymentGateway.charge()</code> returning "paid"). Neutral is not "pretend it worked".</li>
+    <li><b><code>Optional.get()</code> everywhere</b>, or <code>if (opt.isPresent()) … opt.get()</code>: the old null check with more letters. Use <code>map</code>/<code>orElse</code>, or <code>orElseThrow()</code> when absence is a bug.</li>
+    <li><b><code>||</code> instead of <code>??</code> in JavaScript</b>: <code>discount || 5</code> turns a real 0 into 5 (our run's Ben).</li>
+    <li><b>Returning <code>null</code> from a method declared to return <code>Optional</code></b>: the worst of both. The Java API note says an Optional variable should never be null.</li>
+  </ul>
+
+  <!-- ═══════════════════════════════ ③ CHECK IT -->
+  <h2 id="check"><span class="step">③ Check it</span>Eleven questions</h2>
+  <p>Nine to choose, two to think through. No score. Every option explains itself after you choose.</p>
+  <div id="null-quiz"></div>
+
+  <!-- ═══════════════════════════════ ④ DO IT -->
+  <h2 id="how-to-implement"><span class="step">④ Do it</span>How to implement it: 5 steps</h2>
+  <ol class="howto">
+    <li class="c-fail"><b>Find the null checks on one collaborator</b>
+      <p><code>if (log != null)</code>, <code>discount == null ? … : …</code>. Each one is a place where "nothing" is handled by hand.</p></li>
+    <li class="c-abstract"><b>Make sure there is an interface</b>
+      <p>The null object must be substitutable: same interface as the real one (extract one if the field's type is a concrete class).</p></li>
+    <li class="c-plumbing"><b>Write the null class: nothing, or the neutral answer</b>
+      <p>Commands do nothing; queries return the value that changes nothing. No state → one shared instance (an <code>enum</code> constant, a frozen object, a function-local static).</p></li>
+    <li class="c-client"><b>Convert at the edge</b>
+      <p>In the constructor or factory where the collaborator arrives: <code>requireNonNullElse(log, NullAuditLog.INSTANCE)</code>, <code>log ?? NULL_LOG</code>, a default parameter.</p></li>
+    <li class="c-concrete"><b>Delete the checks</b>
+      <p>Inside the client, call the collaborator directly. For lookups, return an Optional instead and let callers chain <code>map</code>/<code>orElse</code> (or <code>?.</code>/<code>??</code>).</p></li>
+  </ol>
+
+  <h2 id="implementation"><span class="step">④ Do it</span>Five design questions (after Woolf)</h2>
+  <p>Woolf's paper lists eight implementation notes. Questions 1–4 retell seven of them in his order (shared instance or special real instance; clients that disagree; not a Proxy and never real; a special Strategy or State). The eighth says that a null object is a collaborator of its own, not a mixin for other classes. Question 5, about Optional, is ours.</p>
+
+  <h3 id="impl-1"><span class="issue-n">1</span>One shared instance, or a special real instance?</h3>
+  <p>A null object usually has no state, so every copy would be identical: share one (Woolf: often a Singleton, 03-05, though an <code>enum</code> constant or a module-level frozen object avoids the Singleton's global-access problems). And sometimes no new class is needed at all: a <b>real</b> object with empty values already does nothing. Woolf's own example: a composite with no children behaves like a leaf. Ours: an empty list is the null object of lists.</p>
+
+  <h3 id="impl-2"><span class="issue-n">2</span>What if clients disagree on "nothing"?</h3>
+  <p>For one client "no discount" means "full price", for another "ask the manager". Then one null class can't serve both. Options: several null classes; or one null class with a small pluggable part (Woolf points to pluggable adapters, 04-01); or, if many clients share most of the behavior, a Flyweight (04-06) whose shared part is the common "nothing" and whose extrinsic part is what each client customizes.</p>
+
+  <h3 id="impl-3"><span class="issue-n">3</span>Null Object is not Proxy, and never turns real</h3>
+  <p>A Proxy (04-07) stands in front of a real subject and controls access to it; it may later forward to a real object. A null object <b>replaces</b> the real object and stays a do-nothing object forever. If something must start as "nothing" and later become real (a log configured at run time), use a proxy that holds a null object first and swaps in the real one, or let the client swap the collaborator itself.</p>
+
+  <h3 id="impl-4"><span class="issue-n">4</span>A special Strategy, a special State</h3>
+  <p>Many null objects are the "do nothing" choice among strategies: <code>NoDiscount</code> is one more <code>DiscountPolicy</code> (Strategy, 05-09), Woolf's <code>NoController</code> is the controller strategy that ignores input. Others are a state where most operations do nothing. Woolf's example, which he credits to Wallingford: before login, a session ignores every operation but <code>login</code> (State, 05-08). Seeing it this way tells you where the null object lives: next to the real strategies or states.</p>
+
+  <h3 id="impl-5"><span class="issue-n">5</span>Optional: where it belongs</h3>
+  <p>Return types, as the Java API note says: <code>Optional&lt;Customer&gt; find(int id)</code>. Not fields (use a nullable field privately and expose <code>Optional</code> from the getter, as our <code>Customer.address()</code> does), not parameters (overload or use a null object), not collections (return an empty list, not <code>Optional&lt;List&gt;</code>). In JavaScript, <code>undefined</code> plus <code>?.</code>/<code>??</code> is the idiom; keep <code>null</code> and <code>undefined</code> apart only when they mean different things. In C++, <code>std::optional</code> holds a value; for "maybe a reference to an existing object", a pointer that may be null is still the common idiom.</p>
+
+  <h2 id="sample-code"><span class="step">④ Do it</span>Sample code</h2>
+  <h3 id="code-null-object">Null checks → null objects</h3>
+  <p>The program behind <a href="#motivation">the run</a>. Java uses <code>enum</code> constants for the stateless null objects (one instance, created by the JVM); JavaScript uses frozen object literals; C++ uses function-local statics and references (which can't be null). C++ also differs in one more place: the audit line prints <b>during</b> <code>total()</code>, so the result is stored first and printed after.</p>
+<div class="code-tabs" data-example="08-04/null-object">
+<pre data-lang="cpp">// Null Object: instead of null for "no discount" or "no audit log", use an object with the same interface
+// that does nothing (or the neutral thing). Clients then need no null checks, and none can be forgotten.
+#include &lt;iostream&gt;
+#include &lt;memory&gt;
+#include &lt;stdexcept&gt;
+#include &lt;string&gt;
+
+class DiscountPolicy {
+public:
+    virtual ~DiscountPolicy() = default;
+    virtual int apply(int price) const = 0;
+    virtual std::string describe() const = 0;
+};
+
+class PercentOff : public DiscountPolicy {
+public:
+    explicit PercentOff(int percent) : percent_(percent) {}
+    int apply(int price) const override { return price - price * percent_ / 100; }
+    std::string describe() const override { return std::to_string(percent_) + "% member discount"; }
+private:
+    int percent_;
+};
+
+// The null object: same interface, neutral behavior. It has no state, so one shared instance is enough.
+class NoDiscount : public DiscountPolicy {
+public:
+    static const NoDiscount&amp; instance() { static const NoDiscount sole; return sole; }
+    int apply(int price) const override { return price; }
+    std::string describe() const override { return "no discount"; }
+};
+
+class AuditLog {
+public:
+    virtual ~AuditLog() = default;
+    virtual void write(const std::string&amp; line) = 0;
+};
+
+class PrintingAuditLog : public AuditLog {
+public:
+    void write(const std::string&amp; line) override { std::cout &lt;&lt; "  audit: " &lt;&lt; line &lt;&lt; '\n'; }
+};
+
+class NullAuditLog : public AuditLog {
+public:
+    void write(const std::string&amp;) override {}       // does nothing, on purpose
+};
+
+// BEFORE: a null pointer means "none", so every use needs a check.
+struct OldCustomer {
+    std::string name;
+    const DiscountPolicy* discount;                  // nullptr for guests
+};
+
+// In C++, dereferencing a null pointer is undefined behavior, not an exception: the program may crash, or worse,
+// go on with garbage. To keep this run safe and its output the same as Java's and JS's, the forgotten check goes
+// through this helper, which throws where Java would throw a NullPointerException.
+const DiscountPolicy&amp; deref(const DiscountPolicy* policy) {
+    if (policy == nullptr) throw std::logic_error("null");
+    return *policy;
+}
+
+class OldCheckout {
+public:
+    explicit OldCheckout(AuditLog* log) : log_(log) {}  // nullptr when no log is configured
+    int total(const OldCustomer&amp; customer, int price) {
+        const int total = customer.discount != nullptr ? customer.discount-&gt;apply(price) : price;   // check 1
+        if (log_ != nullptr) log_-&gt;write(customer.name + " paid " + std::to_string(total));       // check 2
+        return total;
+    }
+    std::string receipt(const OldCustomer&amp; customer) {
+        return customer.name + ": " + deref(customer.discount).describe();                         // check 3 forgotten
+    }
+private:
+    AuditLog* log_;
+};
+
+// AFTER: never null. References can't be null; a guest refers to the shared NoDiscount.
+struct Customer {
+    std::string name;
+    const DiscountPolicy&amp; discount;
+    static Customer guest() { return {"guest", NoDiscount::instance()}; }
+};
+
+class Checkout {
+public:
+    explicit Checkout(AuditLog&amp; log) : log_(log) {}
+    int total(const Customer&amp; customer, int price) {
+        const int total = customer.discount.apply(price);
+        log_.write(customer.name + " paid " + std::to_string(total));
+        return total;
+    }
+    std::string receipt(const Customer&amp; customer) { return customer.name + ": " + customer.discount.describe(); }
+private:
+    AuditLog&amp; log_;
+};
+
+int main() {
+    std::cout &lt;&lt; "before (null means none):\n";
+    OldCheckout oldCheckout(nullptr);
+    const PercentOff tenPercent(10);
+    const OldCustomer oldGuest{"guest", nullptr};
+    std::cout &lt;&lt; "  Ana total: " &lt;&lt; oldCheckout.total({"Ana", &amp;tenPercent}, 100) &lt;&lt; '\n';
+    std::cout &lt;&lt; "  guest total: " &lt;&lt; oldCheckout.total(oldGuest, 100) &lt;&lt; '\n';
+    try {
+        const std::string receipt = oldCheckout.receipt(oldGuest);   // compute first: C++ prints "&lt;&lt;" parts left to right
+        std::cout &lt;&lt; "  guest receipt: " &lt;&lt; receipt &lt;&lt; '\n';
+    } catch (const std::logic_error&amp;) {
+        std::cout &lt;&lt; "  guest receipt: crash: no discount policy (null)\n";
+    }
+
+    std::cout &lt;&lt; "after (null objects, no checks):\n";
+    PrintingAuditLog printing;
+    Checkout checkout(printing);
+    const Customer ana{"Ana", tenPercent};
+    const int anaTotal = checkout.total(ana, 100);   // the audit line prints during total(), before ours
+    std::cout &lt;&lt; "  Ana total: " &lt;&lt; anaTotal &lt;&lt; '\n';
+    const int guestTotal = checkout.total(Customer::guest(), 100);
+    std::cout &lt;&lt; "  guest total: " &lt;&lt; guestTotal &lt;&lt; '\n';
+    std::cout &lt;&lt; "  guest receipt: " &lt;&lt; checkout.receipt(Customer::guest()) &lt;&lt; '\n';
+    NullAuditLog noLog;
+    Checkout quiet(noLog);
+    std::cout &lt;&lt; "  the same checkout without a log: guest total " &lt;&lt; quiet.total(Customer::guest(), 100) &lt;&lt; '\n';
+    std::cout &lt;&lt; std::boolalpha &lt;&lt; "  every guest shares one NoDiscount object? "
+              &lt;&lt; (&amp;Customer::guest().discount == &amp;Customer::guest().discount) &lt;&lt; '\n';
+}</pre>
+<pre data-lang="java">// Null Object: instead of null for "no discount" or "no audit log", use an object with the same interface
+// that does nothing (or the neutral thing). Clients then need no null checks, and none can be forgotten.
+public final class Main {
+    interface DiscountPolicy {
+        int apply(int price);
+        String describe();
+    }
+
+    record PercentOff(int percent) implements DiscountPolicy {
+        @Override public int apply(int price) { return price - price * percent / 100; }
+        @Override public String describe() { return percent + "% member discount"; }
+    }
+
+    // The null object: same interface, neutral behavior. It has no state, so one shared instance is enough.
+    enum NoDiscount implements DiscountPolicy {
+        INSTANCE;
+        @Override public int apply(int price) { return price; }
+        @Override public String describe() { return "no discount"; }
+    }
+
+    interface AuditLog {
+        void write(String line);
+    }
+
+    static final class PrintingAuditLog implements AuditLog {
+        @Override public void write(String line) { System.out.println("  audit: " + line); }
+    }
+
+    enum NullAuditLog implements AuditLog {
+        INSTANCE;
+        @Override public void write(String line) {}               // does nothing, on purpose
+    }
+
+    // BEFORE: null means "none", so every use needs a check.
+    record OldCustomer(String name, DiscountPolicy discount) {}  // discount == null for guests
+
+    static final class OldCheckout {
+        private final AuditLog log;                               // null when no log is configured
+        OldCheckout(AuditLog log) { this.log = log; }
+
+        int total(OldCustomer customer, int price) {
+            int total = customer.discount() != null ? customer.discount().apply(price) : price;   // check 1
+            if (log != null) log.write(customer.name() + " paid " + total);                      // check 2
+            return total;
+        }
+
+        String receipt(OldCustomer customer) {
+            return customer.name() + ": " + customer.discount().describe();                      // check 3 forgotten
+        }
+    }
+
+    // AFTER: never null. A guest gets the shared NoDiscount, a checkout without a log gets NullAuditLog.
+    record Customer(String name, DiscountPolicy discount) {
+        static Customer guest() { return new Customer("guest", NoDiscount.INSTANCE); }
+    }
+
+    static final class Checkout {
+        private final AuditLog log;
+        Checkout(AuditLog log) { this.log = log; }
+
+        int total(Customer customer, int price) {
+            int total = customer.discount().apply(price);
+            log.write(customer.name() + " paid " + total);
+            return total;
+        }
+
+        String receipt(Customer customer) { return customer.name() + ": " + customer.discount().describe(); }
+    }
+
+    public static void main(String[] args) {
+        System.out.println("before (null means none):");
+        OldCheckout oldCheckout = new OldCheckout(null);
+        OldCustomer oldGuest = new OldCustomer("guest", null);
+        System.out.println("  Ana total: " + oldCheckout.total(new OldCustomer("Ana", new PercentOff(10)), 100));
+        System.out.println("  guest total: " + oldCheckout.total(oldGuest, 100));
+        try {
+            System.out.println("  guest receipt: " + oldCheckout.receipt(oldGuest));
+        } catch (NullPointerException crash) {
+            System.out.println("  guest receipt: crash: no discount policy (null)");
+        }
+
+        System.out.println("after (null objects, no checks):");
+        Checkout checkout = new Checkout(new PrintingAuditLog());
+        Customer ana = new Customer("Ana", new PercentOff(10));
+        System.out.println("  Ana total: " + checkout.total(ana, 100));
+        System.out.println("  guest total: " + checkout.total(Customer.guest(), 100));
+        System.out.println("  guest receipt: " + checkout.receipt(Customer.guest()));
+        Checkout quiet = new Checkout(NullAuditLog.INSTANCE);
+        System.out.println("  the same checkout without a log: guest total " + quiet.total(Customer.guest(), 100));
+        System.out.println("  every guest shares one NoDiscount object? " + (Customer.guest().discount() == Customer.guest().discount()));
+    }
+}</pre>
+<pre data-lang="js">// Null Object: instead of null for "no discount" or "no audit log", use an object with the same interface
+// that does nothing (or the neutral thing). Clients then need no null checks, and none can be forgotten.
+
+class PercentOff {
+  constructor(percent) { this.percent = percent; }
+  apply(price) { return price - Math.trunc(price * this.percent / 100); }
+  describe() { return `${this.percent}% member discount`; }
+}
+
+// The null object: same methods, neutral behavior. It has no state, so one shared, frozen instance is enough.
+const NO_DISCOUNT = Object.freeze({
+  apply: (price) =&gt; price,
+  describe: () =&gt; "no discount",
+});
+
+class PrintingAuditLog {
+  write(line) { console.log(`  audit: ${line}`); }
+}
+
+const NULL_AUDIT_LOG = Object.freeze({ write() {} });   // does nothing, on purpose
+
+// BEFORE: null means "none", so every use needs a check.
+class OldCheckout {
+  #log;                                              // null when no log is configured
+  constructor(log) { this.#log = log; }
+
+  total(customer, price) {
+    const total = customer.discount !== null ? customer.discount.apply(price) : price;   // check 1
+    if (this.#log !== null) this.#log.write(`${customer.name} paid ${total}`);           // check 2
+    return total;
+  }
+
+  receipt(customer) {
+    return `${customer.name}: ${customer.discount.describe()}`;                           // check 3 forgotten
+  }
+}
+
+// AFTER: never null. A guest gets the shared NO_DISCOUNT, a checkout without a log gets NULL_AUDIT_LOG.
+const guest = () =&gt; ({ name: "guest", discount: NO_DISCOUNT });
+
+class Checkout {
+  #log;
+  constructor(log) { this.#log = log; }
+
+  total(customer, price) {
+    const total = customer.discount.apply(price);
+    this.#log.write(`${customer.name} paid ${total}`);
+    return total;
+  }
+
+  receipt(customer) { return `${customer.name}: ${customer.discount.describe()}`; }
+}
+
+console.log("before (null means none):");
+const oldCheckout = new OldCheckout(null);
+const oldGuest = { name: "guest", discount: null };
+console.log(`  Ana total: ${oldCheckout.total({ name: "Ana", discount: new PercentOff(10) }, 100)}`);
+console.log(`  guest total: ${oldCheckout.total(oldGuest, 100)}`);
+try {
+  console.log(`  guest receipt: ${oldCheckout.receipt(oldGuest)}`);
+} catch (crash) {
+  if (!(crash instanceof TypeError)) throw crash;    // "Cannot read properties of null"
+  console.log("  guest receipt: crash: no discount policy (null)");
+}
+
+console.log("after (null objects, no checks):");
+const checkout = new Checkout(new PrintingAuditLog());
+const ana = { name: "Ana", discount: new PercentOff(10) };
+console.log(`  Ana total: ${checkout.total(ana, 100)}`);
+console.log(`  guest total: ${checkout.total(guest(), 100)}`);
+console.log(`  guest receipt: ${checkout.receipt(guest())}`);
+const quiet = new Checkout(NULL_AUDIT_LOG);
+console.log(`  the same checkout without a log: guest total ${quiet.total(guest(), 100)}`);
+console.log(`  every guest shares one NoDiscount object? ${guest().discount === guest().discount}`);</pre>
+</div>
+<pre class="out" data-example="08-04/null-object">before (null means none):
+  Ana total: 90
+  guest total: 100
+  guest receipt: crash: no discount policy (null)
+after (null objects, no checks):
+  audit: Ana paid 90
+  Ana total: 90
+  audit: guest paid 100
+  guest total: 100
+  guest receipt: guest: no discount
+  the same checkout without a log: guest total 100
+  every guest shares one NoDiscount object? true</pre>
+
+  <h3 id="code-optional">Optional, <code>?.</code> and <code>??</code>, <code>std::optional</code></h3>
+  <p>The program behind <a href="#optional">the lookup</a>: a directory whose <code>find</code> may return nothing, a customer whose address may be missing, and a discount where 0 is a real value.</p>
+<div class="code-tabs" data-example="08-04/optional">
+<pre data-lang="cpp">// std::optional: a value that may be absent, and a type that says so. C++20 has has_value / value_or;
+// the chaining operations and_then / transform / or_else came in C++23, so this C++20 version spells the chain out.
+#include &lt;iostream&gt;
+#include &lt;map&gt;
+#include &lt;optional&gt;
+#include &lt;stdexcept&gt;
+#include &lt;string&gt;
+
+struct Address {
+    std::string street;
+    std::string city;
+};
+
+struct Customer {
+    std::string name;
+    std::optional&lt;Address&gt; address;
+    std::optional&lt;int&gt; discountPercent;              // nullopt = no discount agreed; 0 is a real value
+};
+
+class CustomerDirectory {
+public:
+    std::optional&lt;Customer&gt; find(int id) const {     // a copy, or nothing
+        const auto found = customers_.find(id);
+        return found == customers_.end() ? std::nullopt : std::optional&lt;Customer&gt;(found-&gt;second);
+    }
+private:
+    std::map&lt;int, Customer&gt; customers_{
+        {1, {"Ana", Address{"Main St 1", "Berlin"}, 10}},
+        {2, {"Ben", std::nullopt, 0}},
+    };
+};
+
+std::string cityOf(const CustomerDirectory&amp; directory, int id) {
+    const std::optional&lt;Customer&gt; customer = directory.find(id);   // C++23: find(id).and_then(...).transform(...).value_or(...)
+    if (!customer || !customer-&gt;address) return "unknown";
+    return customer-&gt;address-&gt;city;
+}
+
+std::string greeting(const CustomerDirectory&amp; directory, int id) {
+    const std::optional&lt;Customer&gt; customer = directory.find(id);
+    return "Hello, " + (customer ? customer-&gt;name : std::string("guest"));
+}
+
+int discountOf(const CustomerDirectory&amp; directory, int id) {
+    const std::optional&lt;Customer&gt; customer = directory.find(id);
+    return customer ? customer-&gt;discountPercent.value_or(5) : 5;   // 5% when nothing was agreed
+}
+
+int main() {
+    const CustomerDirectory directory;
+    for (int id : {1, 2, 9}) std::cout &lt;&lt; "city of customer " &lt;&lt; id &lt;&lt; ": " &lt;&lt; cityOf(directory, id) &lt;&lt; '\n';
+    std::cout &lt;&lt; greeting(directory, 1) &lt;&lt; " / " &lt;&lt; greeting(directory, 9) &lt;&lt; '\n';
+    std::cout &lt;&lt; "discount of Ana: " &lt;&lt; discountOf(directory, 1) &lt;&lt; "; of Ben (0 is a real value): " &lt;&lt; discountOf(directory, 2)
+              &lt;&lt; "; of a stranger: " &lt;&lt; discountOf(directory, 9) &lt;&lt; '\n';
+    try {
+        directory.find(9).value();                   // throws std::bad_optional_access when empty
+    } catch (const std::bad_optional_access&amp;) {
+        std::cout &lt;&lt; "customer 9 must exist: error: no customer 9\n";
+    }
+}</pre>
+<pre data-lang="java">// Optional: a return type that says "there may be no result" and makes the caller decide what then.
+// Chained with map / flatMap / orElse, the "absent" case flows through without a single null check.
+import java.util.Map;
+import java.util.NoSuchElementException;
+import java.util.Optional;
+
+public final class Main {
+    record Address(String street, String city) {}
+
+    static final class Customer {
+        private final String name;
+        private final Address address;                 // may be null inside the class...
+        private final Integer discountPercent;         // null = no discount agreed; 0 is a real value
+
+        Customer(String name, Address address, Integer discountPercent) {
+            this.name = name;
+            this.address = address;
+            this.discountPercent = discountPercent;
+        }
+
+        String name() { return name; }
+        Optional&lt;Address&gt; address() { return Optional.ofNullable(address); }   // ...but never leaves it as null
+        Optional&lt;Integer&gt; discountPercent() { return Optional.ofNullable(discountPercent); }
+    }
+
+    static final class CustomerDirectory {
+        private final Map&lt;Integer, Customer&gt; customers = Map.of(
+                1, new Customer("Ana", new Address("Main St 1", "Berlin"), 10),
+                2, new Customer("Ben", null, 0));
+
+        Optional&lt;Customer&gt; find(int id) { return Optional.ofNullable(customers.get(id)); }
+    }
+
+    static String cityOf(CustomerDirectory directory, int id) {
+        return directory.find(id).flatMap(Customer::address).map(Address::city).orElse("unknown");
+    }
+
+    static String greeting(CustomerDirectory directory, int id) {
+        return "Hello, " + directory.find(id).map(Customer::name).orElse("guest");
+    }
+
+    static int discountOf(CustomerDirectory directory, int id) {
+        return directory.find(id).flatMap(Customer::discountPercent).orElse(5);   // 5% when nothing was agreed
+    }
+
+    public static void main(String[] args) {
+        CustomerDirectory directory = new CustomerDirectory();
+        for (int id : new int[] {1, 2, 9}) System.out.println("city of customer " + id + ": " + cityOf(directory, id));
+        System.out.println(greeting(directory, 1) + " / " + greeting(directory, 9));
+        System.out.println("discount of Ana: " + discountOf(directory, 1) + "; of Ben (0 is a real value): " + discountOf(directory, 2)
+                + "; of a stranger: " + discountOf(directory, 9));
+        try {
+            directory.find(9).orElseThrow(() -&gt; new NoSuchElementException("no customer 9"));
+        } catch (NoSuchElementException error) {
+            System.out.println("customer 9 must exist: error: " + error.getMessage());
+        }
+    }
+}</pre>
+<pre data-lang="js">// JavaScript has no Optional type: "no result" is undefined (or null), and the language gives two operators
+// for it: ?. (stop and give undefined if the left side is null or undefined) and ?? (a default for exactly those).
+
+class CustomerDirectory {
+  #customers = new Map([
+    [1, { name: "Ana", address: { street: "Main St 1", city: "Berlin" }, discountPercent: 10 }],
+    [2, { name: "Ben", discountPercent: 0 }],         // no address; 0 is a real value
+  ]);
+
+  find(id) { return this.#customers.get(id); }      // undefined when there is none
+}
+
+const cityOf = (directory, id) =&gt; directory.find(id)?.address?.city ?? "unknown";
+const greeting = (directory, id) =&gt; `Hello, ${directory.find(id)?.name ?? "guest"}`;
+// ?? keeps Ben's 0; the older `|| 5` would have turned 0 into 5, because 0 is "falsy".
+const discountOf = (directory, id) =&gt; directory.find(id)?.discountPercent ?? 5;   // 5% when nothing was agreed
+
+const directory = new CustomerDirectory();
+for (const id of [1, 2, 9]) console.log(`city of customer ${id}: ${cityOf(directory, id)}`);
+console.log(`${greeting(directory, 1)} / ${greeting(directory, 9)}`);
+console.log(`discount of Ana: ${discountOf(directory, 1)}; of Ben (0 is a real value): ${discountOf(directory, 2)}; ` +
+  `of a stranger: ${discountOf(directory, 9)}`);
+const mustExist = directory.find(9);
+if (mustExist === undefined) console.log("customer 9 must exist: error: no customer 9");</pre>
+</div>
+<pre class="out" data-example="08-04/optional">city of customer 1: Berlin
+city of customer 2: unknown
+city of customer 9: unknown
+Hello, Ana / Hello, guest
+discount of Ana: 10; of Ben (0 is a real value): 0; of a stranger: 5
+customer 9 must exist: error: no customer 9</pre>
+
+  <h2 id="across-languages"><span class="step">④ Do it</span>🔀 Across languages</h2>
+  <div class="table-scroll">
+    <table class="fields plain stack" style="min-width: 720px">
+      <tr><th></th><th>C++20</th><th>Java 21+</th><th>JavaScript</th></tr>
+      <tr><td>Using "nothing" by mistake</td><td>dereferencing <code>nullptr</code>: undefined behavior (crash, or worse)</td><td><code>NullPointerException</code></td><td><code>TypeError</code> ("Cannot read properties of null")</td></tr>
+      <tr><td>"Never null" in the type</td><td>a reference (<code>T&amp;</code>)</td><td>no (annotations like <code>@NonNull</code> are checked by tools, not the compiler)</td><td>no (TypeScript's <code>strictNullChecks</code> adds it)</td></tr>
+      <tr><td>A shared null object</td><td>function-local <code>static</code> instance</td><td><code>enum</code> constant</td><td><code>Object.freeze({...})</code> module constant</td></tr>
+      <tr><td>"Maybe a value"</td><td><code>std::optional&lt;T&gt;</code> (C++17)</td><td><code>Optional&lt;T&gt;</code> (Java 8)</td><td><code>undefined</code></td></tr>
+      <tr><td>Chaining</td><td>C++23: <code>and_then</code>, <code>transform</code>, <code>or_else</code>; C++20: <code>if</code></td><td><code>map</code>, <code>flatMap</code>, <code>filter</code>, <code>or</code> (9)</td><td><code>?.</code>, <code>?.()</code>, <code>?.[]</code></td></tr>
+      <tr><td>A default</td><td><code>value_or(x)</code></td><td><code>orElse(x)</code>, <code>orElseGet(() -&gt; x)</code></td><td><code>?? x</code> (only null/undefined; <code>||</code> also replaces 0 and "")</td></tr>
+      <tr><td>"Must be there"</td><td><code>value()</code> throws <code>std::bad_optional_access</code></td><td><code>orElseThrow()</code> (10) throws <code>NoSuchElementException</code></td><td>check and throw yourself</td></tr>
+    </table>
+  </div>
+
+  <h2 id="refactor"><span class="step">④ Do it</span>Refactor: null checks → a null object</h2>
+  <div id="null-refactor"></div>
+
+  <h2 id="related"><span class="step">④ Do it</span>Related patterns</h2>
+  <div id="related-compare"></div>
+  <div class="grid">
+    <div class="card"><h4>Iterator <span class="muted small"><a href="../05-behavioral/05-04-iterator.html#impl-8">05-04</a> · <a href="../02-lexi/02-07-traversal.html#solution">02-07</a></span></h4><p>The book's NullIterator is the null object of iteration: always done. Leaves return it, so a tree walk never asks "is this a leaf?".</p></div>
+    <div class="card"><h4>Strategy and State <span class="muted small"><a href="../05-behavioral/05-09-strategy.html">05-09</a> · <a href="../05-behavioral/05-08-state.html">05-08</a></span></h4><p>A null object is often the strategy that does nothing, or the state in which most requests do nothing (<a href="#impl-4">issue 4</a>).</p></div>
+    <div class="card"><h4>Proxy <span class="muted small"><a href="../04-structural/04-07-proxy.html">04-07</a></span></h4><p>Looks similar, differs in purpose: a proxy controls access to a real subject and may forward to it; a null object is the whole implementation and stays empty (<a href="#impl-3">issue 3</a>).</p></div>
+    <div class="card"><h4>Singleton and Flyweight <span class="muted small"><a href="../03-creational/03-05-singleton.html">03-05</a> · <a href="../04-structural/04-06-flyweight.html">04-06</a></span></h4><p>One shared instance (Woolf: often a Singleton); or one shared null object with per-client details passed in (a Flyweight) when clients need slightly different "nothing".</p></div>
+    <div class="card"><h4>Dependency Injection <span class="muted small"><a href="08-01-dependency-injection.html">08-01</a></span></h4><p>Optional dependencies default to null objects in the composition root (or a setter's default), so the class needs no checks.</p></div>
+    <div class="card"><h4>Chain of Responsibility <span class="muted small"><a href="08-05-middleware-pipelines.html">08-05</a> · <a href="../05-behavioral/05-01-chain-of-responsibility.html">05-01</a></span></h4><p>A terminal handler that answers "404" is a null object for "the rest of the chain": no link has to check whether it has a successor.</p></div>
+  </div>
+
+  <!-- ═══════════════════════════════ one picture -->
+  <h2 id="one-picture">One picture</h2>
+  <div id="one-picture-figure"></div>
+
+  <div class="recap">
+    <h2>Recap</h2>
+    <ul>
+      <li><b>Null Object</b> = an implementation of the role that does nothing or answers neutrally, so clients never test for absence; "how to do nothing" lives in one class.</li>
+      <li><b>Convert at the edge:</b> where a collaborator arrives, absent becomes the null object; inside, nothing is null.</li>
+      <li><b>Stateless → share one instance</b> (enum constant, frozen object, static); an empty real object (empty list, childless composite) can be the null object.</li>
+      <li><b>Optional</b> for lookups whose absence the caller must decide about: <code>map</code>/<code>flatMap</code>/<code>orElse</code>; <code>?.</code>/<code>??</code> in JS; <code>std::optional</code> in C++.</li>
+      <li><b>Exception</b> when absence is a bug. Never a fake data object, never a fake success.</li>
+      <li><b>Roots:</b> the book's NullIterator; Woolf named the pattern; it is a special Strategy or State, and not a Proxy.</li>
+    </ul>
+  </div>
+
+  <div class="callout">
+    <strong>🧪 Lab: <code>labs/08-04_null_object/</code></strong>
+    You write it twice, in Java and in JavaScript: a <code>NullMetrics</code> and a <code>NullNotifier</code> with neutral answers, a <code>CouponBook.find</code> that returns an empty Optional (or <code>undefined</code>) and never <code>null</code>, an <code>OrderService</code> constructor that turns absent collaborators into null objects at the edge, and a <code>priceOf</code> chain that ignores expired coupons.
+    Break it → fix it: let one <code>null</code> through the constructor and the check-free <code>placeOrder</code> crashes.
+    The finished C++ version (pointers at the edge, references inside) sits next to yours. Check it with <code>node tools/check-code.mjs labs --only 08-04</code>: ⏳ until done, ✓ when right.
+    <p class="muted small lab-private">The labs and the runnable example projects are part of the private course repo and aren't included on this site. Every example's code is on the page.</p>
+  </div>
+
+  <div class="callout book">
+    <strong>Sources: beyond the book, built on it</strong>
+    <i>Design Patterns</i> uses a NullIterator on pp. 82, 192 and 295 but has no Null Object pattern; this lesson generalizes it and retells the sources below in our own words, with our own examples and code.
+    Added here: the checkout with and without null checks, the stand-in analogy, the Optional run in three languages, the choice between null object, Optional and exception, the quiz and the lab. Credited, not ours: the intent's two parts, the four roles, the applicability points, several consequences and the implementation notes behind questions 1–4 (Woolf); Special Case (Fowler).
+    <p class="small"><b>Sources.</b> Bobby Woolf, "The Null Object Pattern" (draft dated July 1996, <a href="https://www.cs.ox.ac.uk/people/jeremy.gibbons/dpa/nullobject.pdf">copy hosted by the University of Oxford</a>, read 2026-12-14; published in <i>Pattern Languages of Program Design 3</i>, 1998) ·
+      Martin Fowler, <i>PoEAA</i> catalog entry <a href="https://martinfowler.com/eaaCatalog/specialCase.html">"Special Case"</a> (read 2026-12-14) ·
+      Oracle, <a href="https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/Optional.html"><code>java.util.Optional</code></a> and <a href="https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/io/OutputStream.html"><code>OutputStream</code></a> (Java SE 21 API; read 2026-12-14) ·
+      MDN, <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Operators/Optional_chaining">"Optional chaining (?.)"</a> (read 2026-12-14) ·
+      C++ <code>std::optional</code> monadic operations: checked against g++ 16 (<code>-std=c++20</code> vs <code>-std=c++23</code>), 2026-12-14.
+      Page numbers follow the electronic edition of the book; printed editions number pages differently.</p>
+  </div>
+  <div class="next-prev">
+    <a href="08-03-unit-of-work.html"><small>◀ Back</small>08-03 · Unit of Work</a>
+    <a class="next" href="08-05-middleware-pipelines.html"><small>Next ▶</small>08-05 · Middleware pipelines (Chain of Responsibility)</a>
+  </div>
+</main>
+
+<script src="../../assets/lab.js"></script>
+<script src="08-04-picture.js"></script>
+<script>
+  GofLab.markCurrentNav();
+  const { $ } = GofLab;
+
+  /* ── ① the problem: OldCheckout of examples/08-04/null-object (the "before" half of its output) ── */
+  GofLab.infographic($("problem-picture"), {
+    id: "problem-picture", title: "The problem: null means “none”, so every use must check", sub: "<code>OldCheckout</code> of <code>examples/08-04/null-object</code>",
+    label: "A guest has null as discount policy; the method total checks for null and gives Ana 90 and the guest 100; the method receipt forgot to check and crashes for the guest; every new method must remember the check",
+    items: [
+      { id: "guest", icon: "person", label: "A guest", sub: "discount: not set", tone: "plumbing", x: 0, y: 0.5 },
+      { id: "total", icon: "coin", label: "total()", sub: "checks twice", tone: "client", x: 1, y: 0 },
+      { id: "receipt", icon: "file", label: "receipt()", sub: "forgot to check", tone: "client", x: 1, y: 1 },
+      { id: "ok", icon: "check", label: "It works", sub: "Ana 90 · guest 100", tone: "concrete", x: 2, y: 0 },
+      { id: "crash", icon: "alert", label: "crash", sub: "no discount policy", tone: "fail", x: 2, y: 1 },
+      { id: "next", icon: "code", label: "The next method", sub: "must remember too", tone: "plumbing", x: 1, y: 2, compact: { x: 0.5, y: 3 } },
+    ],
+    arrows: [
+      { from: "guest", to: "total", n: 1, route: "fan", note: "<b><code>total</code> checks twice:</b> <code>discount != null</code> (check 1) and <code>log != null</code> (check 2)." },
+      { from: "total", to: "ok", n: 1 },
+      { from: "guest", to: "receipt", n: 2, route: "fan", note: "<b><code>receipt</code> forgot check 3.</b> It calls <code>describe()</code> on nothing." },
+      { from: "receipt", to: "crash", n: 2, tone: "fail" },
+    ],
+    badges: [{ on: "next", mark: "?" }],
+    steps: [
+      { title: "null means “none”", text: "A guest has no discount policy, so the field is <code>null</code>. The type doesn't say so.", highlight: ["guest"] },
+      { title: "total checks twice: it works", text: "<code>Ana total: 90</code>, <code>guest total: 100</code>. Two <code>if</code>s that decide what “none” means, inside one method.", highlight: ["guest", "total", "ok", 1] },
+      { title: "receipt forgot to check", text: "<code>guest receipt: crash: no discount policy (null)</code>. Nothing warned the author.", highlight: ["guest", "receipt", "crash", 2] },
+      { title: "Every new method must remember", text: "The rule lives in people's heads, once per use.", highlight: ["guest", "next"] },
+      { title: "The whole problem", text: "Checks everywhere, one forgotten check is a crash, and the meaning of “none” is written again in every method." },
+    ],
+  });
+
+  /* ── ① the solution: the "after" half of examples/08-04/null-object; the screen = two of its output lines ── */
+  GofLab.infographic($("solution-picture"), {
+    id: "solution-picture", title: "The solution: “none” gets a class", sub: "the same interfaces, one more implementation each · <code>examples/08-04/null-object</code>",
+    label: "DiscountPolicy has two implementations, PercentOff and NoDiscount; AuditLog has two, PrintingAuditLog and NullAuditLog; a guest gets the one shared NoDiscount; the checkout calls both interfaces without any check",
+    items: [
+      { id: "pct", icon: "coin", label: "PercentOff(10)", sub: "apply(100) = 90", tone: "concrete", x: 0, y: 0 },
+      { id: "none", icon: "circle", label: "NoDiscount", sub: "apply(p) = p · “no discount”", tone: "plumbing", x: 0, y: 1 },
+      { id: "checkout", icon: "cart", label: "Checkout", sub: "total, receipt: no checks", tone: "client", x: 1, y: 0 },
+      { id: "guest", icon: "person", label: "A guest", sub: "always has a policy", tone: "instance", x: 1, y: 1 },
+      { id: "plog", icon: "list", label: "PrintingAuditLog", sub: "prints the line", tone: "concrete", x: 2, y: 0 },
+      { id: "nlog", icon: "circle", label: "NullAuditLog", sub: "write: nothing", tone: "plumbing", x: 2, y: 1 },
+      { id: "out", label: "the run", tone: "plumbing", x: 0.5, y: 2, span: 2, compact: { x: 0, y: 3, span: 2 }, screen: ["guest total: 100", ["guest receipt: ", { text: "guest: no discount", tone: "ok", id: "fine" }]] },
+    ],
+    frames: [{ id: "policy", label: "DiscountPolicy", tone: "abstract", items: ["pct", "none"] }, { id: "log", label: "AuditLog", tone: "abstract", items: ["plog", "nlog"] }],
+    arrows: [
+      { from: "guest", to: "none", n: 1, label: "gets", tone: "instance", note: "<b>A guest gets <code>NoDiscount</code>,</b> never <code>null</code>: <code>Customer.guest()</code> is the one place that decides it." },
+      { from: "checkout", to: "policy", n: 2, note: "<b>The checkout calls without checking:</b> <code>apply</code> and <code>describe</code> on whatever policy the customer has." },
+      { from: "checkout", to: "log", n: 2 },
+    ],
+    badges: [{ on: "none", mark: "1 shared" }],
+    steps: [
+      { title: "Nothing gets a class", text: "<code>NoDiscount</code> is a <code>DiscountPolicy</code>: the price comes back unchanged. <code>NullAuditLog</code> is an <code>AuditLog</code>: <code>write</code> does nothing.", highlight: ["none", "nlog"], screen: { out: 0 } },
+      { title: "A guest gets NoDiscount, never null", text: "“Absent” is turned into the null object once, where the customer is made.", highlight: ["guest", "none", 1], screen: { out: 0 } },
+      { title: "The checkout calls without checking", text: "No <code>if</code> in <code>total</code>, none in <code>receipt</code>. The receiver decides what happens.", highlight: ["checkout", "policy", "log", 2] },
+      { title: "One shared instance", text: "The null objects have no state, so one of each is enough: <code>every guest shares one NoDiscount object? true</code>.", highlight: ["guest", "none"] },
+      { title: "The whole solution", text: "<code>null</code> never reaches the checkout, and “no discount” is defined in exactly one class." },
+    ],
+  });
+
+  /* ── ① analogy: a stand-in in the band ── */
+  GofLab.infographic($("analogy-picture"), {
+    id: "analogy-picture", title: "Real-world analogy: a stand-in in the band", sub: "the part is played, as silence",
+    label: "A band plays a song with a second-guitar part; with no guitarist, asking at every bar whether the guitar is here stops the song; a stand-in follows the part and plays nothing; a real guitarist would be swapped in for the stand-in",
+    items: [
+      { id: "band", icon: "team", label: "The band", sub: "plays the song", tone: "client", x: 0, y: 0 },
+      { id: "part", icon: "file", label: "The guitar part", sub: "second guitar, every bar", tone: "abstract", x: 1, y: 0 },
+      { id: "ask", icon: "chat", label: "“Is the guitar here?”", sub: "at every bar", tone: "fail", x: 0, y: 1 },
+      { id: "standin", icon: "person", label: "A stand-in", sub: "plays it as silence", tone: "plumbing", x: 1, y: 1 },
+      { id: "real", icon: "person", label: "A real guitarist", sub: "if one arrives", tone: "concrete", x: 2, y: 1, compact: { x: 1, y: 2 } },
+    ],
+    arrows: [
+      { from: "band", to: "part", n: 1, note: "<b>The song has a second-guitar part.</b> The band counts on it being played." },
+      { from: "band", to: "ask", n: 2, tone: "fail", note: "<b>No guitarist tonight.</b> Asking at every bar stops the song: a null check at every call." },
+      { from: "standin", to: "part", n: 3, style: "fat", tone: "plumbing", note: "<b>A stand-in plays the part as silence,</b> at exactly the right moments. The band plays as usual." },
+      { from: "real", to: "standin", n: 4, style: "dashed", tone: "concrete", note: "<b>The stand-in never starts playing.</b> A real guitarist is swapped in: replaced, not transformed." },
+    ],
+    steps: [
+      { title: "The song has a second-guitar part", text: "The sheet music says when the second guitar comes in.", highlight: ["band", "part", 1] },
+      { title: "No guitarist tonight: asking at every bar stops the song", text: "“Is the second guitar here?” Over and over.", highlight: ["band", "ask", 2] },
+      { title: "A stand-in plays the part as silence", text: "Someone is on stage, follows the bars, and plays nothing.", highlight: ["standin", "part", 3] },
+      { title: "The band plays as usual", text: "Nobody asks anything. The questions are gone because the part is filled.", highlight: ["band", "part", "standin", 1, 3] },
+      { title: "The stand-in never starts playing", text: "If a real guitarist arrives, someone swaps them in. The stand-in does not turn into one.", highlight: ["real", "standin", 4] },
+      { title: "The whole stage", text: "Fill the role with someone who does nothing, and nobody has to ask whether it is filled." },
+    ],
+  });
+
+  /* ── ① the structure (our diagram, Woolf's role names in the roles list): the classes of examples/08-04/null-object ── */
+  GofLab.classDiagram($("structure-diagram"), {
+    id: "structure", label: "Checkout refers to the interface AuditLog and uses Customer; Customer refers to the interface DiscountPolicy; PrintingAuditLog and NullAuditLog implement AuditLog; PercentOff and NoDiscount implement DiscountPolicy",
+    classes: [
+      { id: "Checkout", name: "Checkout", kind: "client", role: "<b>Client.</b> Uses a policy and a log without asking whether they are real ones.", methods: ["total(customer, price)", "receipt(customer)"] },
+      { id: "Customer", name: "Customer", kind: "instance", role: "<b>A record.</b> Its <code>discount</code> is never null.",
+        fields: ["name"], methods: [{ sig: "guest()", static: true, note: "<code>new Customer(\"guest\", NoDiscount.INSTANCE)</code>: the edge where “no policy” becomes the null object" }] },
+      { id: "AuditLog", name: "AuditLog", stereotype: "interface", kind: "abstract", role: "<b>AbstractObject.</b> The role “somewhere to write audit lines”.", methods: [{ sig: "write(line)", abstract: true }] },
+      { id: "DiscountPolicy", name: "DiscountPolicy", stereotype: "interface", kind: "abstract", role: "<b>AbstractObject.</b> The role “how the price changes”.", methods: [{ sig: "apply(price): int", abstract: true }, { sig: "describe(): String", abstract: true }] },
+      { id: "PrintingAuditLog", name: "PrintingAuditLog", role: "<b>RealObject.</b> Prints <code>audit: …</code>." },
+      { id: "NullAuditLog", name: "NullAuditLog", kind: "plumbing", role: "<b>NullObject.</b> Accepts every line and does nothing.", methods: [{ sig: "write(line)", note: "does nothing" }] },
+      { id: "PercentOff", name: "PercentOff", role: "<b>RealObject.</b> Takes a percentage off.", fields: ["percent"] },
+      { id: "NoDiscount", name: "NoDiscount", kind: "plumbing", role: "<b>NullObject.</b> The neutral policy: one shared instance.",
+        methods: [{ sig: "apply(price)", note: "returns the price unchanged" }, { sig: "describe()", note: "returns “no discount”" }] },
+    ],
+    relations: [
+      { from: "Checkout", to: "AuditLog", type: "associates", label: "log" },
+      { from: "Customer", to: "DiscountPolicy", type: "associates", label: "discount" },
+      { from: "Checkout", to: "Customer", type: "uses" },
+      { from: "PrintingAuditLog", to: "AuditLog", type: "implements" },
+      { from: "NullAuditLog", to: "AuditLog", type: "implements" },
+      { from: "PercentOff", to: "DiscountPolicy", type: "implements" },
+      { from: "NoDiscount", to: "DiscountPolicy", type: "implements" },
+    ],
+    layout: { rows: [["Checkout", "Customer"], ["AuditLog", "DiscountPolicy"], ["PrintingAuditLog", "NullAuditLog", "PercentOff", "NoDiscount"]], gapX: 26, grid: false },
+    compact: [["Checkout", "Customer"], ["AuditLog", "DiscountPolicy"], ["PrintingAuditLog", "PercentOff"], ["NullAuditLog", "NoDiscount"]],
+    callouts: [{ on: "Checkout", n: 1 }, { on: "AuditLog", n: 2 }, { on: "DiscountPolicy", n: 2 }, { on: "PrintingAuditLog", n: 3 }, { on: "PercentOff", n: 3 }, { on: "NullAuditLog", n: 4 }, { on: "NoDiscount", n: 4 }],
+    steps: [
+      { title: "The client", text: "<code>Checkout</code> holds a log and is handed customers. Its two methods call straight through.", highlight: ["Checkout", "Customer", "AuditLog"] },
+      { title: "The roles (AbstractObject)", text: "Two interfaces: what a discount policy can be asked, what a log can be told.", highlight: ["AuditLog", "DiscountPolicy"] },
+      { title: "The real objects", text: "<code>PercentOff</code> changes the price; <code>PrintingAuditLog</code> prints.", highlight: ["AuditLog", "DiscountPolicy", "PrintingAuditLog", "PercentOff"] },
+      { title: "The null objects", text: "The same interfaces, implemented as “nothing”: the neutral answer, or no effect. Each is an enum with one <code>INSTANCE</code> in the Java code.", highlight: ["AuditLog", "DiscountPolicy", "NullAuditLog", "NoDiscount"] },
+      { title: "The whole structure", text: "Two small hierarchies, each with a real and a null implementation. The client's arrows end at the interfaces." },
+    ],
+  });
+
+  /* ── ① collaborations: the "after" half of examples/08-04/null-object ── */
+  GofLab.lanes($("null-lanes"), {
+    id: "null-lanes", title: "Collaborations: the same call, two receivers", sub: "no branch anywhere in the checkout's lane · <code>examples/08-04/null-object</code>",
+    label: "The checkout calls apply(100) on Ana's PercentOff and gets 90, writes a log line; calls apply(100) on the guest's NoDiscount and gets 100 unchanged, writes a log line; calls describe on NoDiscount and gets no discount",
+    lanes: [
+      { id: "checkout", label: "checkout", sub: ": Checkout", kind: "client", icon: "cart", short: "chkout" },
+      { id: "pct", label: "PercentOff", sub: "Ana's policy", kind: "concrete", icon: "coin", short: "10% off" },
+      { id: "none", label: "NoDiscount", sub: "the guest's policy", kind: "plumbing", icon: "circle", short: "none" },
+      { id: "log", label: "log", sub: ": PrintingAuditLog", kind: "concrete", icon: "list" },
+    ],
+    messages: [
+      { from: "checkout", to: "pct", label: "apply(100)", text: "<code>total(ana, 100)</code>: ask the customer's policy." },
+      { from: "pct", to: "checkout", kind: "return", label: "90", text: "Ten percent off." },
+      { from: "checkout", to: "log", label: "write(line)", note: "Ana paid 90", text: "The printing log prints <code>audit: Ana paid 90</code>. Then <code>Ana total: 90</code>." },
+      { from: "checkout", to: "none", label: "apply(100)", text: "<code>total(guest, 100)</code>: the same call, to the guest's policy." },
+      { from: "none", to: "checkout", kind: "return", label: "100", note: "unchanged", text: "The neutral answer: the price as it came in." },
+      { from: "checkout", to: "log", label: "write(line)", note: "guest paid 100", text: "<code>audit: guest paid 100</code>, then <code>guest total: 100</code>." },
+      { from: "checkout", to: "none", label: "describe()", text: "<code>receipt(guest)</code>: the call that crashed before." },
+      { from: "none", to: "checkout", kind: "return", label: "no discount", text: "<code>guest receipt: guest: no discount</code>." },
+    ],
+    groups: [{ from: 1, to: 3, kind: "frame", label: "total(Ana, 100)" }, { from: 4, to: 6, kind: "frame", label: "total(guest, 100)" }, { from: 7, to: 8, kind: "frame", label: "receipt(guest)" }],
+    doneTitle: "The whole exchange",
+    done: "The same messages go to a real policy ① and to the null one ④ ⑦. With a <code>NullAuditLog</code> in the log's lane, ③ and ⑥ would do nothing: <code>the same checkout without a log: guest total 100</code>.",
+  });
+
+  /* ── ① Optional: the three lookups of examples/08-04/optional (first three output lines) ── */
+  GofLab.infographic($("optional-picture"), {
+    id: "optional-picture", title: "A chain that may stop: the city of customer 1, 2 and 9", sub: "one lookup per row (on a phone: per column) · <code>examples/08-04/optional</code>",
+    label: "Three lookups, one per row: customer 1 is found, has an address, the city is Berlin; customer 2 is found but has no address, so the result is the default unknown; customer 9 is not found, the address step is skipped, the result is unknown; Ben's discount of 0 is kept",
+    items: [
+      { id: "c1", label: "id 1", sub: "find(1)", tone: "client", x: 0, y: 0 },
+      { id: "f1", label: "Ana", sub: "a customer", tone: "instance", x: 1, y: 0 },
+      { id: "a1", label: "an address", sub: "Main St 1", tone: "instance", x: 2, y: 0 },
+      { id: "v1", label: "Berlin", sub: "her city", tone: "concrete", x: 3, y: 0 },
+      { id: "c2", label: "id 2", sub: "find(2)", tone: "client", x: 0, y: 1 },
+      { id: "f2", label: "Ben", sub: "a customer", tone: "instance", x: 1, y: 1 },
+      { id: "a2", label: "nothing", sub: "no address", tone: "state", x: 2, y: 1 },
+      { id: "v2", label: "unknown", sub: "the default", tone: "plumbing", x: 3, y: 1 },
+      { id: "c9", label: "id 9", sub: "find(9)", tone: "client", x: 0, y: 2 },
+      { id: "f9", label: "nothing", sub: "no customer", tone: "state", x: 1, y: 2 },
+      { id: "a9", label: "skipped", sub: "never asked", tone: "state", x: 2, y: 2 },
+      { id: "v9", label: "unknown", sub: "the default", tone: "plumbing", x: 3, y: 2 },
+      { id: "zero", label: "Ben: 0", sub: "?? keeps a real 0", tone: "state", x: 3, y: 3, compact: { x: 1, y: 4 } },
+    ],
+    arrows: [
+      { from: "c1", to: "f1", n: 1, note: "<b>The lookup</b> returns “maybe a customer”: an <code>Optional&lt;Customer&gt;</code> in Java, a customer or no value at all in JavaScript, a <code>std::optional</code> in C++." },
+      { from: "f1", to: "a1", n: 2, note: "<b>The address</b> is asked only when there is a customer: <code>.flatMap(Customer::address)</code>, <code>?.address</code>." },
+      { from: "a1", to: "v1", n: 3, note: "<b>The city, or the default:</b> <code>.map(Address::city).orElse(\"unknown\")</code>, <code>?.city ?? \"unknown\"</code>. C++20 writes the two checks as an <code>if</code>; C++23 has <code>and_then</code>, <code>transform</code>, <code>value_or</code>." },
+      { from: "c2", to: "f2", n: 1 }, { from: "f2", to: "a2", n: 2 }, { from: "a2", to: "v2", n: 3, style: "dashed", tone: "plumbing" },
+      { from: "c9", to: "f9", n: 1 }, { from: "f9", to: "a9", n: 2, style: "dashed", tone: "plumbing" }, { from: "a9", to: "v9", n: 3, style: "dashed", tone: "plumbing" },
+    ],
+    steps: [
+      { title: "Customer 1: every stage has a value", text: "<code>city of customer 1: Berlin</code>.", highlight: ["c1", "f1", "a1", "v1"] },
+      { title: "Customer 2: no address, the chain stops", text: "Ben exists but has no address. The city is never asked; the default comes out: <code>city of customer 2: unknown</code>.", highlight: ["c2", "f2", "a2", "v2"] },
+      { title: "Customer 9: no customer, it stops at the first stage", text: "Nothing is found, so nothing after it runs: <code>city of customer 9: unknown</code>. No null check was written for either case.", highlight: ["c9", "f9", "a9", "v9"] },
+      { title: "A real 0 survives", text: "Ben's agreed discount is 0, and 0 is a value, not “nothing”: <code>discount of Ana: 10; of Ben (0 is a real value): 0; of a stranger: 5</code>. JavaScript's <code>??</code> keeps it; the older <code>|| 5</code> would have turned 0 into 5.", highlight: ["f2", "zero"] },
+      { title: "The whole picture", text: "The return type says “maybe nothing”; each caller picks its own default at the end of the chain." },
+    ],
+  });
+
+  /* ── ④ refactor: both panes are examples/08-04/null-object/java/Main.java, verbatim ── */
+  GofLab.refactor($("null-refactor"), {
+    id: "null-refactor", lang: "java",
+    before: { title: "Before: every use checks for null", code: `
+        int total(OldCustomer customer, int price) {
+            int total = customer.discount() != null ? customer.discount().apply(price) : price;   // check 1
+            if (log != null) log.write(customer.name() + " paid " + total);                      // check 2
+            return total;
+        }
+
+        String receipt(OldCustomer customer) {
+            return customer.name() + ": " + customer.discount().describe();                      // check 3 forgotten
+        }` },
+    after: { title: "After: a null object, no checks", code: `
+    enum NoDiscount implements DiscountPolicy {
+        INSTANCE;
+        @Override public int apply(int price) { return price; }
+        @Override public String describe() { return "no discount"; }
+    }
+
+    record Customer(String name, DiscountPolicy discount) {
+        static Customer guest() { return new Customer("guest", NoDiscount.INSTANCE); }
+    }
+
+        int total(Customer customer, int price) {
+            int total = customer.discount().apply(price);
+            log.write(customer.name() + " paid " + total);
+            return total;
+        }
+
+        String receipt(Customer customer) { return customer.name() + ": " + customer.discount().describe(); }` },
+    moved: [
+      { from: null, to: [1, 5], kind: "abstract", label: "Nothing gets a class", text: "<code>NoDiscount</code> implements the interface: the price unchanged, the words “no discount”. An enum with one constant is one shared instance." },
+      { from: null, to: [7, 9], kind: "instance", label: "A guest gets it", text: "<code>Customer.guest()</code> is the only place that knows guests have no discount." },
+      { from: 2, to: 12, kind: "message", label: "Check 1 disappears", text: "<code>discount()</code> is never null, so <code>apply</code> can simply be called." },
+      { from: 3, to: 13, kind: "state", label: "Check 2 disappears", text: "A checkout without logging gets a <code>NullAuditLog</code>: <code>the same checkout without a log: guest total 100</code>." },
+      { from: 8, to: 17, kind: "client", label: "The forgotten check no longer matters", text: "The line is the same. Before: <code>guest receipt: crash: no discount policy (null)</code>. After: <code>guest receipt: guest: no discount</code>." },
+    ],
+    note: "Two checks deleted, one crash gone, and the meaning of “no discount” written once, in a class.",
+  });
+
+  /* ── ④ related patterns ── */
+  const mini = (items, arrows) => ({ compact: "same", items, arrows });
+  GofLab.compare($("related-compare"), {
+    id: "related-compare", title: "Null Object · the book's NullIterator · Strategy · Proxy", cols: 2,
+    cards: [
+      { title: "Null Object", sub: "this lesson", tone: "plumbing", icon: "circle", picked: "This lesson",
+        mini: mini([{ id: "c", label: "client", tone: "client", x: 0, y: 0 }, { id: "a", label: "interface", tone: "abstract", x: 1, y: 0 }, { id: "r", label: "RealObject", tone: "concrete", x: 0.5, y: 1 }, { id: "n", label: "NullObject", tone: "plumbing", x: 1.5, y: 1 }], [{ from: "c", to: "a" }]),
+        rows: [
+          { label: "Purpose", items: ["Do nothing, or answer neutrally, behind the same interface"] },
+          { label: "The stand-in", items: ["<b>Replaces</b> the real object and never becomes one"] },
+          { label: "Watch out", items: ["It hides that something is absent"] },
+        ], link: { href: "#structure", label: "Structure" } },
+      { title: "NullIterator", sub: "05-04: the book's own null object", tone: "abstract", icon: "list",
+        mini: mini([{ id: "c", label: "client", tone: "client", x: 0, y: 0 }, { id: "i", label: "Iterator", tone: "abstract", x: 1, y: 0 }, { id: "n", label: "NullIterator", tone: "plumbing", x: 1, y: 1 }], [{ from: "c", to: "i" }]),
+        rows: [
+          { label: "Purpose", items: ["An iterator for something with no children: it is always done", "In the book on pp. 82, 192 and 295, without a pattern name"] },
+          { label: "The stand-in", items: ["A leaf hands it out, so clients traverse leaves and composites the same way"] },
+          { label: "Watch out", items: ["Traversal code can't tell a leaf from an empty composite"] },
+        ], link: { href: "../05-behavioral/05-04-iterator.html", label: "05-04 Iterator" } },
+      { title: "Strategy", sub: "05-09: interchangeable algorithms", tone: "concrete", icon: "branch",
+        mini: mini([{ id: "c", label: "context", tone: "client", x: 0, y: 0 }, { id: "s", label: "Strategy", tone: "abstract", x: 1, y: 0 }, { id: "n", label: "do nothing", tone: "plumbing", x: 1, y: 1 }], [{ from: "c", to: "s" }]),
+        rows: [
+          { label: "Purpose", items: ["Choose one of several algorithms behind one interface"] },
+          { label: "The stand-in", items: ["A null object is the do-nothing strategy: <code>NoDiscount</code> among the discount policies"] },
+          { label: "Watch out", items: ["A strategy is chosen; a null object stands for “none chosen”"] },
+        ], link: { href: "../05-behavioral/05-09-strategy.html", label: "05-09 Strategy" } },
+      { title: "Proxy", sub: "04-07: stands in front of a real subject", tone: "concrete", icon: "shield",
+        mini: mini([{ id: "c", label: "client", tone: "client", x: 0, y: 0 }, { id: "p", label: "proxy", tone: "concrete", x: 1, y: 0 }, { id: "r", label: "real subject", tone: "concrete", x: 1, y: 1 }], [{ from: "c", to: "p" }, { from: "p", to: "r" }]),
+        rows: [
+          { label: "Purpose", items: ["Control access to another object"] },
+          { label: "The stand-in", items: ["<b>Fronts</b> a real object and may forward to it later"] },
+          { label: "Watch out", items: ["A proxy has a real subject behind it; a null object has nothing behind it"] },
+        ], link: { href: "../04-structural/04-07-proxy.html", label: "04-07 Proxy" } },
+    ],
+  });
+
+  /* ── one picture ── */
+  GofLab.onePicture($("one-picture-figure"), "08-04");
+
+  /* ── ③ the quiz ── */
+  /* In the data the right option is written first. PLACES[k] = where question k shows it (0 = A, 1 = B, 2 = C). */
+  const PLACES = [0, 2, 1, 2, 0, 1, 1, 0, 2];
+  const placed = (questions) => { let k = 0; return questions.map((q) => { if (!q.options) return q; const [right, ...rest] = q.options; const at = PLACES[k++ % PLACES.length]; rest.splice(at, 0, right); return { ...q, options: rest }; }); };
+  GofLab.quiz($("null-quiz"), placed([
+    { tag: "what", prompt: "What is a null object?", options: [
+      { text: "An implementation of the expected interface that does nothing or returns a neutral answer, used instead of <code>null</code>.", correct: true, explain: "Clients call it like any other implementation, with no check." },
+      { text: "A variable set to <code>null</code> on purpose.", explain: "That is the problem the pattern removes." },
+      { text: "An object whose fields are all <code>null</code>.", explain: "Calling it would still crash or misbehave; a null object's methods are written to do nothing." }] },
+    { tag: "what", prompt: "What should <code>NullMetrics.count(\"orders\")</code> return?", options: [
+      { text: "0: the neutral answer for a count.", correct: true, explain: "Queries return the value that changes nothing; commands do nothing." },
+      { text: "<code>null</code>.", explain: "That brings the null checks back." },
+      { text: "It should throw, because nothing was counted.", explain: "A null object never throws for normal use; nothing is a normal case." }] },
+    { tag: "why", prompt: "Why did the guest's receipt crash in the \"before\" run, but not the guest's total?", options: [
+      { text: "<code>total</code> checked for a null policy; <code>receipt</code> was written without the check.", correct: true, explain: "Every use needs its own check, and one was forgotten." },
+      { text: "<code>receipt</code> runs after <code>total</code> and the policy was deleted in between.", explain: "Nothing deleted it: it was null all along." },
+      { text: "Guests can't have receipts.", explain: "With <code>NoDiscount</code> the guest's receipt prints \"guest: no discount\"." }] },
+    { tag: "why", prompt: "Why can <code>NoDiscount</code> be one shared instance?", options: [
+      { text: "It has no state, so every copy would behave identically.", correct: true, explain: "Hence an enum constant (Java), a frozen object (JS), a static (C++)." },
+      { text: "Because Java requires enums for interfaces.", explain: "Any class can implement an interface; the enum is just a convenient singleton." },
+      { text: "To save the garbage collector work; correctness would be the same with copies.", explain: "True that copies would also work, but the reason it CAN be shared is that it has no state." }] },
+    { tag: "where", prompt: "Which of these is a null object in the Java standard library?", options: [
+      { text: "<code>OutputStream.nullOutputStream()</code>, which discards everything written to it.", correct: true, explain: "Added in Java 11: write does nothing while the stream is open." },
+      { text: "<code>Optional.empty()</code>.", explain: "That is an empty container for a value: the caller must handle it. Related, but not a do-nothing collaborator." },
+      { text: "<code>Objects.requireNonNull(x)</code>.", explain: "That throws on null; it's a check, not a stand-in." }] },
+    { tag: "where", prompt: "Where does <i>Design Patterns</i> itself use a null object?", options: [
+      { text: "The NullIterator, whose IsDone is always true (Lexi's leaves, Composite's sample, Iterator's notes).", correct: true, explain: "pp. 82, 192, 295: the book uses the idea without naming the pattern." },
+      { text: "The Singleton's instance before it is created.", explain: "That is lazy initialization, not a do-nothing object." },
+      { text: "Every Adapter's adaptee.", explain: "Adaptees do real work." }] },
+    { tag: "how", prompt: "In JavaScript, <code>customer.discountPercent</code> is 0 for Ben. What does <code>customer.discountPercent || 5</code> give, and what should you write?", options: [
+      { text: "5, because <code>||</code> treats 0 as false; write <code>?? 5</code>, which replaces only null and undefined.", correct: true, explain: "Our run prints \"of Ben (0 is a real value): 0\" thanks to <code>??</code>." },
+      { text: "0; <code>||</code> is fine.", explain: "0 is falsy, so <code>||</code> picks the 5." },
+      { text: "<code>undefined</code>; write <code>?.</code>.", explain: "<code>?.</code> is for reading through a missing object, not for defaults." }] },
+    { tag: "how", prompt: "Where should an optional <code>AuditLog</code> parameter be turned into <code>NullAuditLog</code>?", options: [
+      { text: "Once, in the constructor (or factory) where it arrives.", correct: true, explain: "Convert at the edge; inside the class nothing is null." },
+      { text: "In every method that writes a log line.", explain: "That is the scattered check again." },
+      { text: "In <code>NullAuditLog</code> itself.", explain: "The null object can't intercept a null reference: someone must hand it out." }] },
+    { tag: "notfor", prompt: "<code>findCustomer(id)</code> finds nobody. Which answer is a misuse of Null Object?", options: [
+      { text: "Return a <code>NullCustomer</code> with name \"\" and id 0 that flows into invoices.", correct: true, explain: "Absence the caller must react to is hidden: return an Optional, or throw if the customer must exist." },
+      { text: "Return <code>Optional.empty()</code>.", explain: "That is right: the caller decides." },
+      { text: "Throw, if the id came from an order that must refer to a real customer.", explain: "Also right when absence is a bug." }] },
+    { tag: "scenario", prompt: "Your service has <code>if (tracer != null) tracer.span(…)</code> in 40 places because tracing is off in tests and some deployments. Plan the refactor.",
+      hint: "One interface, one do-nothing class, one place that decides.",
+      reveal: "<p>Make sure <code>Tracer</code> is an interface. Write <code>NoopTracer</code>: <code>span(…)</code> returns a <code>NoopSpan</code> whose methods do nothing (a null object can return another null object). Share one instance. In the composition root (or the constructor), use the real tracer when configured, else <code>NoopTracer.INSTANCE</code>; log once at start-up that tracing is off. Delete the 40 checks. Tests now run the same code paths as production.</p>" },
+    { tag: "scenario", prompt: "A teammate writes <code>Optional&lt;Address&gt; address</code> as a field and <code>void ship(Optional&lt;Carrier&gt; carrier)</code> as a parameter. What do you suggest?",
+      hint: "Where does the Java API note say Optional belongs?",
+      reveal: "<p>Optional is meant mainly as a <b>return type</b>. Keep the field as a plain (private, possibly null) <code>Address</code> and expose <code>Optional&lt;Address&gt; address()</code> from the getter, as our <code>Customer</code> does. For the parameter, overload (<code>ship()</code> and <code>ship(Carrier)</code>) or pass a null object / default carrier; an <code>Optional</code> parameter forces every caller to wrap, and can itself be passed as <code>null</code>.</p>" },
+  ]));
+</script>
+</body>
+</html>

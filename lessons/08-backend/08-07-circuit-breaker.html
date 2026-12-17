@@ -1,0 +1,1521 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>08-07 Circuit Breaker · GoF Lab</title>
+  <link rel="stylesheet" href="../../assets/style.css">
+  <style>
+    /* page-local: the step badge in a section title, the memory hook, issue numbers, then/now cards */
+    h2 .step { display: inline-block; margin-right: 8px; padding: 1px 9px; border-radius: 99px; font: 700 12px var(--mono); letter-spacing: .06em;
+      text-transform: uppercase; vertical-align: 3px; color: var(--accent); border: 1px solid var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
+    .hook { margin: 18px 0; padding: 16px 20px; border: 1px solid var(--abstract); border-radius: var(--radius); text-align: center;
+      background: color-mix(in srgb, var(--abstract) 8%, var(--bg-raised)); }
+    .hook b { display: block; font-size: 1.25rem; line-height: 1.35; }
+    .hook span { color: var(--text-dim); font-size: 14.5px; }
+    .cd-roles ul { margin: 4px 0 2px; padding-left: 1.15em; }
+    .fields.plain td:first-child { font-family: var(--sans); font-size: 14px; font-weight: 600; }
+    .issue-n { display: inline-block; min-width: 1.7em; margin-right: 6px; padding: 0 6px; border-radius: 6px; text-align: center; font: 700 13px/1.6 var(--mono);
+      color: var(--on-color); background: var(--plumbing); vertical-align: 1px; }
+    .then-now { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); }
+    .then-now > .card { margin: 0; }
+    .card h4 .chip { margin-left: 6px; vertical-align: 1px; }
+    pre[data-sketch] { white-space: pre; overflow-x: auto; }
+  </style>
+  <link rel="manifest" href="../../manifest.webmanifest">
+  <meta name="theme-color" content="#0f1419">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="GoF Lab">
+  <link rel="icon" type="image/svg+xml" href="../../assets/pwa/icon.svg">
+  <link rel="apple-touch-icon" href="../../assets/pwa/apple-touch-icon.png">
+  <link rel="stylesheet" href="../../assets/pwa/pwa.css">
+  <script defer src="../../assets/pwa/pwa.js"></script>
+</head>
+<body>
+<nav class="topbar">
+  <a class="brand" href="../../index.html">GoF Lab</a>
+  <a href="../../index.html#roadmap">Course map</a>
+  <a href="../glossary.html">Glossary</a>
+  <a href="../../index.html#m08">08 Backend</a>
+  <a href="08-07-circuit-breaker.html">08-07 Circuit Breaker</a>
+</nav>
+
+<main>
+  <span class="lesson-tag">Module 08 · Lesson 07 · ~50 min</span>
+  <h1>Circuit Breaker: stop calling a service that is down</h1>
+  <p class="lede">When a service you depend on stops answering, every call to it hangs until its timeout. Your threads, connections and users wait; soon your own service stops answering too, and the failure spreads up the call chain.
+    A <b>circuit breaker</b> is a small state machine in front of the call. It counts failures; past a limit it <b>opens</b> and refuses calls at once, so callers get a quick "no" (and a fallback) instead of a long wait. After a pause it lets a trial call through to see whether the service is back.
+    Its three states, closed, open and half-open, are the State pattern from lesson 05-08.</p>
+
+  <div class="grid lesson-head">
+    <div class="card"><h4>Goals</h4><ul>
+      <li>Draw the three states and the four transitions, with what triggers each</li>
+      <li>Explain why failing fast protects both the caller and the failing service</li>
+      <li>Write a breaker as state objects (Java and JS) with a testable clock</li>
+      <li>Choose which errors count as failures, and what callers do while the breaker is open</li>
+      <li>Read a Resilience4j configuration and say what each setting does</li>
+    </ul></div>
+    <div class="card"><h4>Needs</h4><ul>
+      <li><a href="../05-behavioral/05-08-state.html">05-08</a> State (a context that delegates to state objects)</li>
+      <li><a href="../04-structural/04-04-decorator.html">04-04</a> Decorator (wrapping a call with the same interface)</li>
+      <li><a href="../04-structural/04-07-proxy.html">04-07</a> Proxy (a stand-in that controls access)</li>
+      <li><a href="08-01-dependency-injection.html">08-01</a> injecting a clock and a service</li>
+    </ul></div>
+    <div class="card"><h4>New words</h4><ul>
+      <li><a href="../glossary.html#circuit-breaker">circuit breaker</a>: a guard in front of a remote call that stops calling after repeated failures</li>
+      <li><a href="../glossary.html#closed-open-half-open">closed / open / half-open</a>: calls pass / calls are refused / a trial call is allowed</li>
+      <li><a href="../glossary.html#trip-breaker">trip</a>: the switch from closed to open</li>
+      <li><a href="../glossary.html#fail-fast">fail fast</a>: refuse at once instead of waiting for a timeout you can predict</li>
+      <li><a href="../glossary.html#fallback">fallback</a>: the answer a caller uses when the real call is refused or fails</li>
+      <li><a href="../glossary.html#cascading-failure">cascading failure</a>: one service's outage making its callers fail, then their callers</li>
+      <li><a href="../glossary.html#failure-threshold">failure threshold</a>: how many failures (or what failure rate) trips the breaker</li>
+    </ul></div>
+  </div>
+
+  <div class="colorkey">
+    <span class="chip c-client">the caller (checkout)</span>
+    <span class="chip c-abstract">the state interface</span>
+    <span class="chip c-concrete">a state, the breaker, the service</span>
+    <span class="chip c-message">a call, a refusal, a transition</span>
+    <span class="chip c-instance">a result, an error</span>
+    <span class="chip c-plumbing">the clock, threads, timeouts</span>
+    <span class="chip c-state">the failure count, the opening time</span>
+    <span class="chip c-fail">what breaks (only in problem steps)</span>
+  </div>
+  <p class="muted small">Beyond the book, built on it: the breaker is a State machine (<i>Design Patterns</i> pp. 338–347, lesson 05-08) wrapped around a call like a Decorator or Proxy. The pattern itself comes from Michael Nygard's <i>Release It!</i>; this lesson retells Martin Fowler's article on it and the Resilience4j documentation in our own words, with our own example. Nygard's book was not re-read for this lesson.
+    Order: <b>① See it → ② Why → ③ Check it → ④ Do it</b>.</p>
+
+  <!-- ═══════════════════════════════ ① SEE IT -->
+  <h2 id="problem"><span class="step">① See it</span>The problem: waiting for a service that will not answer</h2>
+  <p>Checkout asks a shipping-rates service for a price. One afternoon the rates service hangs: every call waits two seconds, then times out. Checkout keeps calling, once per customer.
+    Each waiting call holds a thread and a connection; the pool runs dry, and now checkout cannot answer even the pages that never needed shipping rates. Meanwhile the rates service, trying to recover, is buried under retries. One slow dependency has become two outages: a <b>cascading failure</b>.</p>
+  <div id="problem-picture"></div>
+  <div class="grid">
+    <div class="card comp c-fail"><h4>Wasted waiting</h4><p>In our simulated run, the 20 calls made during an outage waited 2000 ms each: 40,000 ms, for nothing.</p></div>
+    <div class="card comp c-fail"><h4>Spreading failure</h4><p>The caller's threads and connections are held by calls that will fail; the caller goes down too.</p></div>
+    <div class="card comp c-fail"><h4>No room to recover</h4><p>The failing service keeps receiving the full load (plus retries) exactly when it is weakest.</p></div>
+  </div>
+
+  <h2 id="solution"><span class="step">① See it</span>The solution: a guard that remembers</h2>
+  <p>Put a breaker between checkout and the service. In <b>closed</b>, calls pass and the breaker counts failures in a row. At the threshold (3 here) it <b>trips</b> to <b>open</b>: for the next 30 seconds every call is refused at once with an error, and checkout uses a flat $5.00 shipping price instead. When the 30 seconds are over, the next call becomes a trial in <b>half-open</b>: success closes the breaker, failure opens it for another 30 seconds.</p>
+  <div id="solution-picture"></div>
+  <div class="grid">
+    <div class="card comp c-concrete"><h4>1. Fail fast</h4><p>While open, a refusal costs 0 ms. Callers stay responsive and show a fallback.</p></div>
+    <div class="card comp c-concrete"><h4>2. Give the service room</h4><p>No calls reach it while open, apart from one trial per wait period.</p></div>
+    <div class="card comp c-concrete"><h4>3. Heal by itself</h4><p>No operator has to reset it: the half-open trial notices when the service is back.</p></div>
+  </div>
+
+  <h2 id="analogy"><span class="step">① See it</span>Real-world analogy: a ferry port in a storm</h2>
+  <p>A ferry crosses a strait every 20 minutes. When storms cancel three crossings in a row, the port stops selling tickets and puts up a sign: "No crossings; take the bridge." Travelers turn around at once instead of queuing at the dock for hours.
+    After an hour, the port sends one empty test crossing. If it goes well, ticket sales resume; if not, the sign stays up for another hour. (The name of the pattern comes from the electrical breaker in a house, which cuts the power when the current is dangerous; Nygard and Fowler both use that image.)</p>
+  <div id="analogy-picture"></div>
+  <div class="table-scroll">
+    <table class="fields plain stack">
+      <tr><th>At the port</th><th>In the code</th><th>Role</th></tr>
+      <tr><td>The traveler</td><td>checkout asking for a quote</td><td><b class="s-client">client</b></td></tr>
+      <tr><td>The ferry crossing</td><td><code>rates.quote(zip)</code></td><td><b class="s-concrete">protected call</b></td></tr>
+      <tr><td>The port's rule book</td><td><code>CircuitBreaker</code> and its state</td><td><b class="s-concrete">context</b> + <b class="s-concrete">states</b></td></tr>
+      <tr><td>Counting cancellations</td><td><code>failuresInARow</code></td><td><b class="s-state">failure count</b></td></tr>
+      <tr><td>The sign and the bridge</td><td><code>CircuitOpenException</code> → flat $5.00</td><td><b class="s-message">fail fast</b> + <b class="s-concrete">fallback</b></td></tr>
+      <tr><td>The test crossing</td><td>the half-open trial call</td><td><b class="s-concrete">HALF_OPEN</b></td></tr>
+    </table>
+  </div>
+  <p class="muted small"><b>Where the analogy stops.</b> The port sees the weather; a breaker sees only its own calls' outcomes. If nobody calls, a breaker stays open (or closed) and learns nothing.</p>
+
+  <h2 id="motivation"><span class="step">① See it</span>The run: an outage from t = 10 s to t = 50 s</h2>
+  <p>Our breaker (3 failures, open for 30 s) in front of a simulated rates service that times out between t = 10 s and t = 50 s. The clock is set by hand, so every run prints the same lines. Watch the "called / spared" column.</p>
+  <div id="run-scene"></div>
+<pre class="out" data-example="08-07/breaker-states">t= 0s  service answered $7.20 to 10115  | service called, now CLOSED
+t=10s  service failed (timeout), fallback: flat $5.00  | service called, now CLOSED
+t=12s  service failed (timeout), fallback: flat $5.00  | service called, now CLOSED
+        CLOSED -&gt; OPEN (3 failures in a row)
+t=14s  service failed (timeout), fallback: flat $5.00  | service called, now OPEN
+t=20s  refused (open since t=14s), fallback: flat $5.00  | service spared, now OPEN
+t=30s  refused (open since t=14s), fallback: flat $5.00  | service spared, now OPEN
+        OPEN -&gt; HALF_OPEN (30 s since it opened)
+        HALF_OPEN -&gt; OPEN (trial call failed)
+t=44s  service failed (timeout), fallback: flat $5.00  | service called, now OPEN
+t=60s  refused (open since t=44s), fallback: flat $5.00  | service spared, now OPEN
+        OPEN -&gt; HALF_OPEN (30 s since it opened)
+        HALF_OPEN -&gt; CLOSED (trial call succeeded)
+t=75s  service answered $7.20 to 10115  | service called, now CLOSED
+t=80s  service answered $7.20 to 10115  | service called, now CLOSED
+service calls: 7 of 10</pre>
+  <p class="muted small">At t = 44 s the 30 s wait was over, so the call became a trial; the service was still down, so the breaker opened again and the wait restarted (until t = 74 s). At t = 75 s the trial succeeded. This run makes one call at a time; what changes when calls overlap is <a href="#impl-4">design question 4</a>. The code is in <a href="#sample-code">④ Sample code</a>.</p>
+
+  <h2 id="structure"><span class="step">① See it</span>The structure: a State machine around a call</h2>
+  <p>Our class diagram (drawn for this lesson). The breaker is the State pattern's context; the states are its concrete states; the caller sees only <code>call</code>.</p>
+  <div id="structure-diagram"></div>
+
+  <h3 id="participants">Participants</h3>
+  <ol class="cd-roles" data-for="structure">
+    <li><b>Context</b> <code>CircuitBreaker</code>
+      <ul><li>holds the settings and the current state; forwards every call; records transitions (for logs and monitoring).</li></ul></li>
+    <li><b>State</b> <code>BreakerState</code>
+      <ul><li>one method, "handle this call", plus a name.</li></ul></li>
+    <li><b>Concrete states</b> <code>Closed</code>, <code>Open</code>, <code>HalfOpen</code>
+      <ul><li>each handles calls its own way and decides when to move to the next state.</li></ul></li>
+    <li><b>Client</b> <code>Checkout</code>
+      <ul><li>calls through the breaker and picks a fallback when refused or failed.</li></ul></li>
+    <li><b>Protected operation</b> <code>rates.quote(zip)</code>
+      <ul><li>the remote call, passed in as a function.</li></ul></li>
+    <li><b>Clock</b> <code>ManualClock</code>
+      <ul><li>injected, so tests and examples control time instead of sleeping.</li></ul></li>
+  </ol>
+
+  <h2 id="collaborations"><span class="step">① See it</span>Collaborations: refused, then a trial</h2>
+  <p>Three calls from the run: t = 20 s (refused while open), t = 44 s (the wait is over, the trial fails), t = 75 s (the trial succeeds).</p>
+  <div id="breaker-lanes"></div>
+
+  <div class="hook" id="hook">
+    <b>Count, trip, refuse, try once.</b>
+    <span>A refusal costs nothing; a timeout costs the caller its threads and the service its recovery.</span>
+  </div>
+
+  <!-- ═══════════════════════════════ ② WHY -->
+  <h2 id="intent"><span class="step">② Why</span>Intent, and when to use it</h2>
+  <div class="callout why">
+    <strong>Intent (our summary)</strong>
+    Give the callers of a fragile remote service a way to stop calling it: a small state machine tracks recent failures and, past a limit, answers "not now" immediately instead of letting each caller wait, then after a pause lets a test call through and resumes normal traffic if that call works.
+  </div>
+  <p class="muted small">Our statement. Fowler's article describes the same mechanism as wrapping a protected call in an object that watches failures and trips; the idea and name are Nygard's. Neither sentence is reused here.</p>
+  <div class="grid">
+    <div class="card"><h4>Why a State machine</h4><p>The same call means three different things depending on recent history. Writing that as <code>if</code>s over flags works for three states; as state objects (05-08) each rule sits in one class and new states (forced open, disabled) are new classes.</p></div>
+    <div class="card"><h4>Why "fail fast" is kind</h4><p>A refusal you can predict is better than a timeout you can predict: the user gets a fallback in milliseconds, and the threads are free for requests that can succeed.</p></div>
+    <div class="card"><h4>Also known as</h4><p>"Circuit breaker" everywhere: Resilience4j, Polly (.NET), Hystrix (Netflix's original Java library), Spring Cloud Circuit Breaker. Service meshes call a related per-host mechanism <b>outlier detection</b>. <span class="muted small">(All but Resilience4j not re-checked.)</span></p></div>
+  </div>
+
+  <h3 id="applicability">Use it when</h3>
+  <div class="pair">
+    <div class="card"><h4>✅ Any of these is true</h4>
+      <ul>
+        <li>You call a <b>remote</b> service (HTTP, gRPC, a database, a queue) that can hang or fail for minutes.</li>
+        <li>Waiting for it <b>costs you</b>: threads, connections, memory, or user patience.</li>
+        <li>There is a sensible <b>fallback</b>: a cached value, a default, "try later", a reduced page.</li>
+        <li>Many callers hit the same dependency, so a struggling service needs <b>load taken off</b>.</li>
+      </ul></div>
+    <div class="card"><h4 id="not-for">🚫 Not for</h4>
+      <ul>
+        <li><b>Business errors.</b> "No such order" means the service works; counting it would cut off healthy traffic.</li>
+        <li><b>Local, in-process calls.</b> A method that throws is a bug to fix, not a dependency to stop calling.</li>
+        <li><b>Replacing timeouts.</b> A breaker learns from failures; without a timeout, a hung call never fails and the breaker never trips.</li>
+        <li><b>Hiding outages.</b> An open breaker must show up on a dashboard and in an alert; silent fallbacks can run for days.</li>
+      </ul></div>
+  </div>
+
+  <h2 id="known-uses"><span class="step">② Why</span>Where it is used</h2>
+  <div class="book-vs"><b>The book; today</b> The book's State examples are TCP connections and drawing tools (05-08); circuit breakers came later. Resilience4j's circuit breaker page and Fowler's article checked 2026-12-14; the other cards say when they were not re-checked.</div>
+  <div class="then-now">
+    <div class="card"><h4>Resilience4j <span class="chip c-concrete">Java</span></h4><p>States <code>CLOSED</code>, <code>OPEN</code>, <code>HALF_OPEN</code>, plus <code>METRICS_ONLY</code>, <code>DISABLED</code> and <code>FORCED_OPEN</code>. Trips on a <b>failure rate</b> (default 50%) or a <b>slow-call rate</b> over a count-based or time-based sliding window, once a minimum number of calls is recorded. Refuses with <code>CallNotPermittedException</code>. Defaults: window 100 calls, minimum 100 calls, open for 60 s, 10 trial calls in half-open.</p></div>
+    <div class="card"><h4>Fowler's article (2014) <span class="chip c-plumbing">reference</span></h4><p>Explains the pattern with a self-resetting breaker that counts failures and uses a reset timeout; discusses error rates instead of counts, different thresholds per error kind, monitoring every state change, and letting operators trip or reset breakers by hand.</p></div>
+    <div class="card"><h4>Hystrix <span class="chip c-concrete">Java</span></h4><p>Netflix's library popularized breakers in microservices (with thread-pool isolation). Netflix stopped active development years ago and points users to Resilience4j. <span class="muted small">(Not re-checked for this lesson.)</span></p></div>
+    <div class="card"><h4>Polly, opossum, meshes <span class="chip c-concrete">elsewhere</span></h4><p>Polly (.NET) and opossum (Node.js) provide breakers as libraries; Istio and Envoy eject failing hosts with outlier detection, a breaker per upstream host. <span class="muted small">(Not re-checked for this lesson.)</span></p></div>
+  </div>
+
+  <h2 id="consequences"><span class="step">② Why</span>What you get, and what it costs</h2>
+  <div class="grid">
+    <div class="card comp c-concrete"><h4>✅ Responsive callers</h4><p>Our simulated run: during the 40 s outage, waiting fell from 40,000 ms (20 timeouts) to 12,000 ms (6 timeouts); the other 14 calls were refused at 0 ms.</p></div>
+    <div class="card comp c-concrete"><h4>✅ Load shedding for free</h4><p>The service received 14 calls instead of 30 during and after the outage.</p></div>
+    <div class="card comp c-concrete"><h4>✅ A health signal</h4><p>Every transition is an event to log, graph and alert on.</p></div>
+    <div class="card comp c-fail"><h4>⚠️ Good calls refused</h4><p>The breaker learns of a recovery only from its next trial. In the same run the service was back at 40&nbsp;s, and the calls at 40&nbsp;s and 42&nbsp;s were still refused.</p></div>
+    <div class="card comp c-fail"><h4>⚠️ Tuning</h4><p>Too sensitive: a few slow calls cut off a healthy service. Too lax: callers wait long before it trips. Thresholds need real traffic data.</p></div>
+    <div class="card comp c-fail"><h4>⚠️ Many instances, both sides</h4><p>Theirs: one breaker per service treats "one bad instance of five" like a full outage; per-host breakers (or outlier detection) are finer. Yours: each instance has its own breaker, so they learn separately and trip at different times.</p></div>
+  </div>
+
+  <h3 id="overuse">🚫 Over-use and pitfalls</h3>
+  <ul>
+    <li><b>Counting business errors</b> (the lab's break-it): wrong order numbers trip the breaker for everybody.</li>
+    <li><b>No timeout</b> on the call itself: a hung call neither succeeds nor fails, and the breaker never sees an outage.</li>
+    <li><b>Retrying a refusal.</b> A retry loop that repeats a refusal just spins. Retry may wrap the breaker (the usual order, <a href="08-08-retry-backoff.html">08-08</a>), as long as it treats "refused" as final.</li>
+    <li><b>One breaker for unrelated calls.</b> A failing <code>/reports</code> endpoint should not cut off <code>/orders</code> on the same host.</li>
+    <li><b>Breakers on everything.</b> Every remote call gets one by default, nobody tunes or monitors them, and their thresholds are guesses.</li>
+  </ul>
+
+  <!-- ═══════════════════════════════ ③ CHECK IT -->
+  <h2 id="check"><span class="step">③ Check it</span>Eleven questions</h2>
+  <p>Nine to choose, two to think through. No score. Every option explains itself after you choose.</p>
+  <div id="cb-quiz"></div>
+
+  <!-- ═══════════════════════════════ ④ DO IT -->
+  <h2 id="how-to-implement"><span class="step">④ Do it</span>How to implement it: 6 steps</h2>
+  <ol class="howto">
+    <li class="c-plumbing"><b>Put a timeout on the call first</b>
+      <p>A breaker only learns from calls that end. Every remote call gets a deadline.</p></li>
+    <li class="c-abstract"><b>Define the states</b>
+      <p>One class per state with a <code>call(breaker, operation)</code>; the breaker forwards to the current one (<a href="#impl-1">issue 1</a>).</p></li>
+    <li class="c-fail"><b>Decide what counts as a failure</b>
+      <p>Timeouts, connection errors, 5xx: yes. Validation errors, "not found": no (<a href="#impl-2">issue 2</a>).</p></li>
+    <li class="c-state"><b>Pick the trip rule and the wait</b>
+      <p>Failures in a row, or a failure rate over a window with a minimum number of calls; an open period (<a href="#impl-3">issue 3</a>).</p></li>
+    <li class="c-client"><b>Give callers a fallback</b>
+      <p>Cached value, default, queue for later, or a clear error to the user (<a href="#impl-5">issue 5</a>).</p></li>
+    <li class="c-message"><b>Publish every transition</b>
+      <p>Log it, count it, alert on "open" (<a href="#impl-6">issue 6</a>).</p></li>
+  </ol>
+
+  <h2 id="implementation"><span class="step">④ Do it</span>Six design questions</h2>
+
+  <h3 id="impl-1"><span class="issue-n">1</span>State objects or an enum?</h3>
+  <p>Our two examples answer both ways. <code>breaker-states</code> is the State pattern: <code>Closed</code>, <code>Open</code> and <code>HalfOpen</code> are classes, each state owns its data (<code>failuresInARow</code> lives only in <code>Closed</code>, <code>openedAt</code> only in <code>Open</code>), and creating a new <code>Closed</code> resets the count for free. <code>fail-fast</code> is the compact form: one enum field and a method with <code>if</code>s, which fits in one screen.
+    With three states either is fine; the state classes pay off when you add <code>FORCED_OPEN</code> and <code>DISABLED</code> (Resilience4j has both) or per-state metrics. In C++ the State pattern raises a lifetime question: the state that calls <code>moveTo</code> is still running when it is replaced, so our C++ keeps replaced states alive until the next call.</p>
+
+  <h3 id="impl-2"><span class="issue-n">2</span>Which errors count?</h3>
+  <p>Fowler's article makes the point that not every error should trip the breaker; Resilience4j expresses it with two lists, <code>recordExceptions</code> and <code>ignoreExceptions</code>. The rule of thumb: count what says "the service is unwell" (timeouts, refused connections, 503), not what says "your request was wrong" (400, 404, a validation error).
+    The second half of <code>fail-fast</code> shows why: counting three "no such zip" answers opened the breaker and refused the next, valid zip. Resilience4j can also count <b>slow</b> successful calls as failures (<code>slowCallDurationThreshold</code>, <code>slowCallRateThreshold</code>): a service that answers in 9 seconds is not healthy either. In our code, a business error during the half-open trial closes the breaker (the service answered); that is our choice, and libraries differ.</p>
+
+  <h3 id="impl-3"><span class="issue-n">3</span>Failures in a row, or a failure rate?</h3>
+  <p>"Three in a row" is simple and fast, but one success between failures resets it, so a service failing 2 calls out of 3 never trips. A <b>failure rate</b> over a <b>sliding window</b> (the last N calls, or the last N seconds) catches that. Resilience4j's names: <code>COUNT_BASED</code> and <code>TIME_BASED</code> windows, <code>failureRateThreshold</code>, and <code>minimumNumberOfCalls</code> so that 1 failure out of 1 call is not "100%".
+    The open period (<code>waitDurationInOpenState</code>) is a trade-off: short means quick recovery but more trials against a sick service; long means more fallbacks after it recovered. Some teams grow the wait after each failed trial, like exponential backoff (<a href="08-08-retry-backoff.html">08-08</a>).</p>
+
+  <h3 id="impl-4"><span class="issue-n">4</span>Half-open: how many trials, and what about the others?</h3>
+  <p>The two example programs make one call at a time, so there the next call is the only trial. Nothing in their code enforces that. Under real load, many calls arrive while the trial is still waiting for its answer; if all of them pass, the recovering service gets the full load again. So half-open hands out a <b>limited number of permits</b> and refuses everyone else until the trials are done. Resilience4j's setting is <code>permittedNumberOfCallsInHalfOpenState</code> (default 10), and it decides from their failure rate.</p>
+  <p>The lab's breaker has one permit: <code>HalfOpenState</code> keeps a "trial taken" flag, set <b>before</b> the call starts. Its tests send 10 overlapping calls (8 threads in Java) at the moment the wait ends: 1 reaches the service, the rest are refused. A permit must also come back: the trial needs a timeout and has to end the state on every outcome, or the breaker refuses for ever.</p>
+  <p>The move from open to half-open can happen on the next call (ours, and Resilience4j's default) or on a timer (<code>automaticTransitionFromOpenToHalfOpenEnabled</code>).</p>
+
+  <h3 id="impl-5"><span class="issue-n">5</span>What does the caller do while it is open?</h3>
+  <p>A breaker only changes <i>how fast</i> a call fails; the caller still needs a plan, and Fowler stresses deciding per operation. Options: a <b>default</b> (our flat $5.00 shipping), a <b>cached</b> or slightly older value, a <b>reduced page</b> (hide the recommendations box), <b>accept now, do later</b> (queue the work, <a href="08-09-outbox-and-reactive.html">08-09</a>'s outbox), or a <b>clear error</b> ("shipping prices are unavailable, try again in a minute").
+    Pick by asking what the user loses. Never fall back silently for money or correctness: a charge that "fell back" to success is a bug.</p>
+
+  <h3 id="impl-6"><span class="issue-n">6</span>Monitoring, manual control, and threads</h3>
+  <p>Every transition is news: log it with the reason (our <code>moveTo</code> prints one line), count time spent open, and alert when a breaker opens. Operators want switches: force open during maintenance, disable a breaker that misbehaves (Resilience4j's <code>FORCED_OPEN</code> and <code>DISABLED</code>; Fowler also mentions manual trip and reset).
+    Time must be injected (a <code>Clock</code>), or your tests will <code>sleep</code>.</p>
+  <p>In a server, calls overlap: on many threads, or as many awaiting calls in Node. Four things need care, and an <code>AtomicReference</code> to the state solves only part of them:</p>
+  <ul>
+    <li><b>Changing the state.</b> <code>reference.compareAndSet(expected, next)</code> lets exactly one of two racing transitions win. A plain <code>reference.set(next)</code> does not: both "win". A lock around "compare, then replace" works too, and is what the lab's Java uses.</li>
+    <li><b>Late results.</b> A call that began while the breaker was closed may fail long after it opened, or even after it recovered. Its state object is no longer current, so its <code>moveTo</code> must be ignored. The same comparison does that, if each state passes <b>itself</b> as the expected one: the lab's <code>moveTo(from, next)</code>.</li>
+    <li><b>The failure count.</b> It is a separate variable. The reference does not protect it; use an <code>AtomicInteger</code> or the same lock.</li>
+    <li><b>The number of trials.</b> The reference does not limit it: every caller that reads <code>HALF_OPEN</code> may go ahead. That takes the permit from design question 4.</li>
+  </ul>
+  <p>Never hold the lock during the remote call: then every caller would queue behind the slowest one. Resilience4j works this way too: its state sits in an <code>AtomicReference</code>, half-open counts permits, and the protected call itself is not synchronized.</p>
+
+  <h2 id="sample-code"><span class="step">④ Do it</span>Sample code</h2>
+  <h3 id="code-states">The breaker as state objects</h3>
+  <p>The program behind <a href="#motivation">the run</a>. <code>CircuitBreaker</code> forwards <code>call</code> to its state; each state creates the next one through <code>moveTo</code>, which prints the transition. The JavaScript version stays synchronous here so all three languages print the same lines; the lab's JavaScript is <code>async</code>, as real Node clients are.</p>
+<div class="code-tabs" data-example="08-07/breaker-states">
+<pre data-lang="cpp">// A circuit breaker as a State machine (05-08): the breaker forwards each call to its current state object.
+// Closed: calls go through; failures in a row are counted. Open: calls are refused at once, the service is spared.
+// Half-open: after a wait, one trial call decides between closed and open again.
+// Time is simulated (a clock we set by hand), so every run prints the same lines.
+#include &lt;functional&gt;
+#include &lt;iostream&gt;
+#include &lt;memory&gt;
+#include &lt;stdexcept&gt;
+#include &lt;string&gt;
+#include &lt;vector&gt;
+
+class ManualClock {
+public:
+    long now() const { return seconds_; }
+    void set(long time) { seconds_ = time; }
+private:
+    long seconds_ = 0;
+};
+
+// The remote service, simulated: it times out from t = 10 s until t = 50 s.
+class ShippingRates {
+public:
+    explicit ShippingRates(const ManualClock&amp; clock) : clock_(clock) {}
+    std::string quote(const std::string&amp; zip) {
+        ++calls;
+        if (clock_.now() &gt;= 10 &amp;&amp; clock_.now() &lt; 50) throw std::runtime_error("timeout");
+        return "$7.20 to " + zip;
+    }
+    int calls = 0;
+private:
+    const ManualClock&amp; clock_;
+};
+
+struct CircuitOpenError : std::runtime_error {
+    using std::runtime_error::runtime_error;
+};
+
+using Operation = std::function&lt;std::string()&gt;;
+class CircuitBreaker;
+
+class BreakerState {
+public:
+    virtual ~BreakerState() = default;
+    virtual std::string name() const = 0;
+    virtual std::string call(CircuitBreaker&amp; breaker, const Operation&amp; operation) = 0;
+};
+
+// The context: holds the current state and the settings; every call goes to the state.
+class CircuitBreaker {
+public:
+    CircuitBreaker(const ManualClock&amp; clock, int failureThreshold, long openSeconds);
+    std::string call(const Operation&amp; operation) {
+        retired_.clear();                                // states replaced during the previous call can go now
+        return state_-&gt;call(*this, operation);           // the state may replace itself during this call
+    }
+    std::string stateName() const { return state_-&gt;name(); }
+    void moveTo(std::unique_ptr&lt;BreakerState&gt; next, const std::string&amp; reason) {
+        std::cout &lt;&lt; "        " &lt;&lt; state_-&gt;name() &lt;&lt; " -&gt; " &lt;&lt; next-&gt;name() &lt;&lt; " (" &lt;&lt; reason &lt;&lt; ")\n";
+        retired_.push_back(std::move(state_));           // keep the old state alive until its call returns
+        state_ = std::move(next);
+    }
+    const ManualClock&amp; clock;
+    const int failureThreshold;
+    const long openSeconds;
+private:
+    std::unique_ptr&lt;BreakerState&gt; state_;
+    std::vector&lt;std::unique_ptr&lt;BreakerState&gt;&gt; retired_;
+};
+
+class Closed : public BreakerState {
+public:
+    std::string name() const override { return "CLOSED"; }
+    std::string call(CircuitBreaker&amp; breaker, const Operation&amp; operation) override;
+private:
+    int failuresInARow_ = 0;                             // a fresh Closed state starts at 0
+};
+
+class Open : public BreakerState {
+public:
+    explicit Open(long openedAt) : openedAt_(openedAt) {}
+    std::string name() const override { return "OPEN"; }
+    std::string call(CircuitBreaker&amp; breaker, const Operation&amp; operation) override;
+private:
+    long openedAt_;
+};
+
+class HalfOpen : public BreakerState {
+public:
+    std::string name() const override { return "HALF_OPEN"; }
+    std::string call(CircuitBreaker&amp; breaker, const Operation&amp; operation) override {
+        try {
+            std::string result = operation();
+            breaker.moveTo(std::make_unique&lt;Closed&gt;(), "trial call succeeded");
+            return result;
+        } catch (const std::runtime_error&amp;) {
+            breaker.moveTo(std::make_unique&lt;Open&gt;(breaker.clock.now()), "trial call failed");
+            throw;
+        }
+    }
+};
+
+std::string Closed::call(CircuitBreaker&amp; breaker, const Operation&amp; operation) {
+    try {
+        std::string result = operation();
+        failuresInARow_ = 0;
+        return result;
+    } catch (const std::runtime_error&amp;) {
+        ++failuresInARow_;
+        if (failuresInARow_ &gt;= breaker.failureThreshold) breaker.moveTo(std::make_unique&lt;Open&gt;(breaker.clock.now()), std::to_string(failuresInARow_) + " failures in a row");
+        throw;
+    }
+}
+
+std::string Open::call(CircuitBreaker&amp; breaker, const Operation&amp; operation) {
+    if (breaker.clock.now() - openedAt_ &gt;= breaker.openSeconds) {
+        auto trial = std::make_unique&lt;HalfOpen&gt;();
+        HalfOpen&amp; trialState = *trial;
+        breaker.moveTo(std::move(trial), std::to_string(breaker.openSeconds) + " s since it opened");
+        return trialState.call(breaker, operation);
+    }
+    throw CircuitOpenError("open since t=" + std::to_string(openedAt_) + "s");
+}
+
+CircuitBreaker::CircuitBreaker(const ManualClock&amp; clockRef, int threshold, long openFor)
+    : clock(clockRef), failureThreshold(threshold), openSeconds(openFor), state_(std::make_unique&lt;Closed&gt;()) {}
+
+int main() {
+    ManualClock clock;
+    ShippingRates rates(clock);
+    CircuitBreaker breaker(clock, 3, 30);
+
+    for (const long time : std::vector&lt;long&gt;{0, 10, 12, 14, 20, 30, 44, 60, 75, 80}) {
+        clock.set(time);
+        const int callsBefore = rates.calls;
+        std::string outcome;
+        try {
+            outcome = "service answered " + breaker.call([&amp;rates] { return rates.quote("10115"); });
+        } catch (const CircuitOpenError&amp; refused) {
+            outcome = std::string("refused (") + refused.what() + "), fallback: flat $5.00";
+        } catch (const std::runtime_error&amp; failure) {
+            outcome = std::string("service failed (") + failure.what() + "), fallback: flat $5.00";
+        }
+        const std::string called = rates.calls &gt; callsBefore ? "called" : "spared";
+        std::cout &lt;&lt; "t=" &lt;&lt; (time &lt; 10 ? " " : "") &lt;&lt; time &lt;&lt; "s  " &lt;&lt; outcome &lt;&lt; "  | service " &lt;&lt; called &lt;&lt; ", now " &lt;&lt; breaker.stateName() &lt;&lt; '\n';
+    }
+    std::cout &lt;&lt; "service calls: " &lt;&lt; rates.calls &lt;&lt; " of 10\n";
+}</pre>
+<pre data-lang="java">// A circuit breaker as a State machine (05-08): the breaker forwards each call to its current state object.
+// Closed: calls go through; failures in a row are counted. Open: calls are refused at once, the service is spared.
+// Half-open: after a wait, one trial call decides between closed and open again.
+// Time is simulated (a clock we set by hand), so every run prints the same lines.
+import java.util.List;
+import java.util.function.Supplier;
+
+public final class Main {
+    static final class ManualClock {
+        private long seconds;
+        long now() { return seconds; }
+        void set(long time) { seconds = time; }
+    }
+
+    // The remote service, simulated: it times out from t = 10 s until t = 50 s.
+    static final class ShippingRates {
+        private final ManualClock clock;
+        int calls;
+        ShippingRates(ManualClock clock) { this.clock = clock; }
+        String quote(String zip) {
+            calls++;
+            if (clock.now() &gt;= 10 &amp;&amp; clock.now() &lt; 50) throw new IllegalStateException("timeout");
+            return "$7.20 to " + zip;
+        }
+    }
+
+    static final class CircuitOpenException extends RuntimeException {
+        private static final long serialVersionUID = 1L;
+        CircuitOpenException(String message) { super(message); }
+    }
+
+    interface BreakerState {
+        String name();
+        String call(CircuitBreaker breaker, Supplier&lt;String&gt; operation);
+    }
+
+    static final class Closed implements BreakerState {
+        private int failuresInARow;                       // a fresh Closed state starts at 0
+        public String name() { return "CLOSED"; }
+        public String call(CircuitBreaker breaker, Supplier&lt;String&gt; operation) {
+            try {
+                String result = operation.get();
+                failuresInARow = 0;
+                return result;
+            } catch (RuntimeException failure) {
+                failuresInARow++;
+                if (failuresInARow &gt;= breaker.failureThreshold) breaker.moveTo(new Open(breaker.clock.now()), failuresInARow + " failures in a row");
+                throw failure;
+            }
+        }
+    }
+
+    static final class Open implements BreakerState {
+        private final long openedAt;
+        Open(long openedAt) { this.openedAt = openedAt; }
+        public String name() { return "OPEN"; }
+        public String call(CircuitBreaker breaker, Supplier&lt;String&gt; operation) {
+            if (breaker.clock.now() - openedAt &gt;= breaker.openSeconds) {
+                BreakerState trial = new HalfOpen();
+                breaker.moveTo(trial, breaker.openSeconds + " s since it opened");
+                return trial.call(breaker, operation);
+            }
+            throw new CircuitOpenException("open since t=" + openedAt + "s");
+        }
+    }
+
+    static final class HalfOpen implements BreakerState {
+        public String name() { return "HALF_OPEN"; }
+        public String call(CircuitBreaker breaker, Supplier&lt;String&gt; operation) {
+            try {
+                String result = operation.get();
+                breaker.moveTo(new Closed(), "trial call succeeded");
+                return result;
+            } catch (RuntimeException failure) {
+                breaker.moveTo(new Open(breaker.clock.now()), "trial call failed");
+                throw failure;
+            }
+        }
+    }
+
+    // The context: holds the current state and the settings; every call goes to the state.
+    static final class CircuitBreaker {
+        final ManualClock clock;
+        final int failureThreshold;
+        final long openSeconds;
+        private BreakerState state = new Closed();
+
+        CircuitBreaker(ManualClock clock, int failureThreshold, long openSeconds) {
+            this.clock = clock;
+            this.failureThreshold = failureThreshold;
+            this.openSeconds = openSeconds;
+        }
+        String call(Supplier&lt;String&gt; operation) { return state.call(this, operation); }
+        String stateName() { return state.name(); }
+        void moveTo(BreakerState next, String reason) {
+            System.out.println("        " + state.name() + " -&gt; " + next.name() + " (" + reason + ")");
+            state = next;
+        }
+    }
+
+    public static void main(String[] args) {
+        ManualClock clock = new ManualClock();
+        ShippingRates rates = new ShippingRates(clock);
+        CircuitBreaker breaker = new CircuitBreaker(clock, 3, 30);
+
+        for (long time : List.of(0L, 10L, 12L, 14L, 20L, 30L, 44L, 60L, 75L, 80L)) {
+            clock.set(time);
+            int callsBefore = rates.calls;
+            String outcome;
+            try {
+                outcome = "service answered " + breaker.call(() -&gt; rates.quote("10115"));
+            } catch (CircuitOpenException refused) {
+                outcome = "refused (" + refused.getMessage() + "), fallback: flat $5.00";
+            } catch (IllegalStateException failure) {
+                outcome = "service failed (" + failure.getMessage() + "), fallback: flat $5.00";
+            }
+            String called = rates.calls &gt; callsBefore ? "called" : "spared";
+            System.out.println("t=" + (time &lt; 10 ? " " : "") + time + "s  " + outcome + "  | service " + called + ", now " + breaker.stateName());
+        }
+        System.out.println("service calls: " + rates.calls + " of 10");
+    }
+}</pre>
+<pre data-lang="js">// A circuit breaker as a State machine (05-08): the breaker forwards each call to its current state object.
+// Closed: calls go through; failures in a row are counted. Open: calls are refused at once, the service is spared.
+// Half-open: after a wait, one trial call decides between closed and open again.
+// Time is simulated (a clock we set by hand), so every run prints the same lines.
+// (Kept synchronous so all three languages match line for line; a real Node client would await the call.)
+
+class ManualClock {
+  #seconds = 0;
+  now() { return this.#seconds; }
+  set(time) { this.#seconds = time; }
+}
+
+// The remote service, simulated: it times out from t = 10 s until t = 50 s.
+class ShippingRates {
+  calls = 0;
+  constructor(clock) { this.clock = clock; }
+  quote(zip) {
+    this.calls++;
+    if (this.clock.now() &gt;= 10 &amp;&amp; this.clock.now() &lt; 50) throw new Error("timeout");
+    return `$7.20 to ${zip}`;
+  }
+}
+
+class CircuitOpenError extends Error {}
+
+class Closed {
+  #failuresInARow = 0;                                   // a fresh Closed state starts at 0
+  name = "CLOSED";
+  call(breaker, operation) {
+    try {
+      const result = operation();
+      this.#failuresInARow = 0;
+      return result;
+    } catch (failure) {
+      this.#failuresInARow++;
+      if (this.#failuresInARow &gt;= breaker.failureThreshold) breaker.moveTo(new Open(breaker.clock.now()), `${this.#failuresInARow} failures in a row`);
+      throw failure;
+    }
+  }
+}
+
+class Open {
+  name = "OPEN";
+  constructor(openedAt) { this.openedAt = openedAt; }
+  call(breaker, operation) {
+    if (breaker.clock.now() - this.openedAt &gt;= breaker.openSeconds) {
+      const trial = new HalfOpen();
+      breaker.moveTo(trial, `${breaker.openSeconds} s since it opened`);
+      return trial.call(breaker, operation);
+    }
+    throw new CircuitOpenError(`open since t=${this.openedAt}s`);
+  }
+}
+
+class HalfOpen {
+  name = "HALF_OPEN";
+  call(breaker, operation) {
+    try {
+      const result = operation();
+      breaker.moveTo(new Closed(), "trial call succeeded");
+      return result;
+    } catch (failure) {
+      breaker.moveTo(new Open(breaker.clock.now()), "trial call failed");
+      throw failure;
+    }
+  }
+}
+
+// The context: holds the current state and the settings; every call goes to the state.
+class CircuitBreaker {
+  #state = new Closed();
+  constructor(clock, failureThreshold, openSeconds) {
+    this.clock = clock;
+    this.failureThreshold = failureThreshold;
+    this.openSeconds = openSeconds;
+  }
+  call(operation) { return this.#state.call(this, operation); }
+  stateName() { return this.#state.name; }
+  moveTo(next, reason) {
+    console.log(`        ${this.#state.name} -&gt; ${next.name} (${reason})`);
+    this.#state = next;
+  }
+}
+
+const clock = new ManualClock();
+const rates = new ShippingRates(clock);
+const breaker = new CircuitBreaker(clock, 3, 30);
+
+for (const time of [0, 10, 12, 14, 20, 30, 44, 60, 75, 80]) {
+  clock.set(time);
+  const callsBefore = rates.calls;
+  let outcome;
+  try {
+    outcome = `service answered ${breaker.call(() =&gt; rates.quote("10115"))}`;
+  } catch (failure) {
+    outcome = failure instanceof CircuitOpenError
+      ? `refused (${failure.message}), fallback: flat $5.00`
+      : `service failed (${failure.message}), fallback: flat $5.00`;
+  }
+  const called = rates.calls &gt; callsBefore ? "called" : "spared";
+  console.log(`t=${String(time).padStart(2)}s  ${outcome}  | service ${called}, now ${breaker.stateName()}`);
+}
+console.log(`service calls: ${rates.calls} of 10`);</pre>
+</div>
+<pre class="out" data-example="08-07/breaker-states">t= 0s  service answered $7.20 to 10115  | service called, now CLOSED
+t=10s  service failed (timeout), fallback: flat $5.00  | service called, now CLOSED
+t=12s  service failed (timeout), fallback: flat $5.00  | service called, now CLOSED
+        CLOSED -&gt; OPEN (3 failures in a row)
+t=14s  service failed (timeout), fallback: flat $5.00  | service called, now OPEN
+t=20s  refused (open since t=14s), fallback: flat $5.00  | service spared, now OPEN
+t=30s  refused (open since t=14s), fallback: flat $5.00  | service spared, now OPEN
+        OPEN -&gt; HALF_OPEN (30 s since it opened)
+        HALF_OPEN -&gt; OPEN (trial call failed)
+t=44s  service failed (timeout), fallback: flat $5.00  | service called, now OPEN
+t=60s  refused (open since t=44s), fallback: flat $5.00  | service spared, now OPEN
+        OPEN -&gt; HALF_OPEN (30 s since it opened)
+        HALF_OPEN -&gt; CLOSED (trial call succeeded)
+t=75s  service answered $7.20 to 10115  | service called, now CLOSED
+t=80s  service answered $7.20 to 10115  | service called, now CLOSED
+service calls: 7 of 10</pre>
+
+  <h3 id="code-fail-fast">What it buys, and which errors count</h3>
+  <p>A compact breaker (one enum field) compared with no breaker, on a simulated clock, during a 40-second outage with a 2000 ms timeout, then two breakers that differ only in whether "no such zip" counts as a failure.</p>
+<div class="code-tabs" data-example="08-07/fail-fast">
+<pre data-lang="cpp">// What a circuit breaker buys, added up on a simulated clock: during an outage every call to the service waits
+// for a 2000 ms timeout; an open breaker refuses at once. Second part: which errors should count as failures.
+// This breaker is the compact form: one enum field instead of state objects (compare breaker-states).
+#include &lt;functional&gt;
+#include &lt;iostream&gt;
+#include &lt;stdexcept&gt;
+#include &lt;string&gt;
+
+constexpr long timeoutMs = 2000;
+
+struct NoSuchZip : std::runtime_error { using std::runtime_error::runtime_error; };   // a business answer, not an outage
+struct Timeout : std::runtime_error { Timeout() : std::runtime_error("timeout") {} };
+struct Refused : std::runtime_error { Refused() : std::runtime_error("refused") {} };
+
+enum class State { closed, open, halfOpen };
+const char* nameOf(State state) { return state == State::closed ? "CLOSED" : state == State::open ? "OPEN" : "HALF_OPEN"; }
+
+class Breaker {
+public:
+    Breaker(int failureThreshold, long openMs, std::function&lt;bool(const std::runtime_error&amp;)&gt; counts)
+        : failureThreshold_(failureThreshold), openMs_(openMs), counts_(std::move(counts)) {}
+
+    std::string call(long now, const std::function&lt;std::string()&gt;&amp; operation) {
+        if (state_ == State::open) {
+            if (now - openedAt_ &lt; openMs_) throw Refused();
+            state_ = State::halfOpen;
+        }
+        try {
+            std::string result = operation();
+            state_ = State::closed;
+            failuresInARow_ = 0;
+            return result;
+        } catch (const std::runtime_error&amp; error) {
+            if (!counts_(error)) {
+                if (state_ == State::halfOpen) state_ = State::closed;   // the service answered: it is up
+                throw;
+            }
+            ++failuresInARow_;
+            if (state_ == State::halfOpen || failuresInARow_ &gt;= failureThreshold_) {
+                state_ = State::open;
+                openedAt_ = now;
+            }
+            throw;
+        }
+    }
+    State state() const { return state_; }
+private:
+    int failureThreshold_;
+    long openMs_;
+    std::function&lt;bool(const std::runtime_error&amp;)&gt; counts_;   // which errors are failures
+    State state_ = State::closed;
+    int failuresInARow_ = 0;
+    long openedAt_ = 0;
+};
+
+// The service is down (every call times out) before t = 40 s.
+struct Tally { int calls = 0, timeouts = 0, refusals = 0; long waitedMs = 0; };
+
+std::string quote(long now, const std::string&amp; zip, Tally&amp; tally) {
+    ++tally.calls;
+    if (now &lt; 40'000) {
+        ++tally.timeouts;
+        tally.waitedMs += timeoutMs;
+        throw Timeout();
+    }
+    tally.waitedMs += 100;
+    if (zip == "00000") throw NoSuchZip("no such zip " + zip);
+    return "$7.20 to " + zip;
+}
+
+int main() {
+    std::cout &lt;&lt; "outage until t=40s, one quote request every 2 s for 60 s, timeout " &lt;&lt; timeoutMs &lt;&lt; " ms\n";
+
+    Tally without;
+    for (long now = 0; now &lt; 60'000; now += 2000) {
+        try { quote(now, "10115", without); } catch (const Timeout&amp;) { /* the caller waited 2000 ms for nothing */ }
+    }
+    std::cout &lt;&lt; "without a breaker: " &lt;&lt; without.calls &lt;&lt; " service calls, " &lt;&lt; without.timeouts &lt;&lt; " timeouts, " &lt;&lt; without.waitedMs &lt;&lt; " ms spent waiting\n";
+
+    Tally with;
+    Breaker breaker(3, 10'000, [](const std::runtime_error&amp;) { return true; });
+    for (long now = 0; now &lt; 60'000; now += 2000) {
+        try { breaker.call(now, [now, &amp;with] { return quote(now, "10115", with); }); }
+        catch (const Refused&amp;) { ++with.refusals; }
+        catch (const Timeout&amp;) { /* counted by the breaker */ }
+    }
+    std::cout &lt;&lt; "with a breaker (3 failures, open 10 s): " &lt;&lt; with.calls &lt;&lt; " service calls, " &lt;&lt; with.timeouts &lt;&lt; " timeouts, "
+              &lt;&lt; with.refusals &lt;&lt; " refusals at 0 ms, " &lt;&lt; with.waitedMs &lt;&lt; " ms spent waiting\n";
+
+    std::cout &lt;&lt; "business errors after the outage (t=50s):\n";
+    for (const bool countEverything : {true, false}) {
+        Breaker picky(3, 10'000, [countEverything](const std::runtime_error&amp; error) {
+            return countEverything || dynamic_cast&lt;const NoSuchZip*&gt;(&amp;error) == nullptr;
+        });
+        Tally tally;
+        for (int i = 0; i &lt; 3; ++i) {
+            try { picky.call(50'000, [&amp;tally] { return quote(50'000, "00000", tally); }); } catch (const NoSuchZip&amp;) { /* no such zip */ }
+        }
+        std::string next;
+        try { next = picky.call(50'000, [&amp;tally] { return quote(50'000, "10115", tally); }); } catch (const Refused&amp;) { next = "refused"; }
+        std::cout &lt;&lt; "  " &lt;&lt; (countEverything ? "counting every error:   " : "ignoring \"no such zip\": ") &lt;&lt; "3 x no such zip 00000 -&gt; "
+                  &lt;&lt; nameOf(picky.state()) &lt;&lt; "; then zip 10115 -&gt; " &lt;&lt; next &lt;&lt; '\n';
+    }
+}</pre>
+<pre data-lang="java">// What a circuit breaker buys, added up on a simulated clock: during an outage every call to the service waits
+// for a 2000 ms timeout; an open breaker refuses at once. Second part: which errors should count as failures.
+// This breaker is the compact form: one enum field instead of state objects (compare breaker-states).
+import java.util.function.Predicate;
+import java.util.function.Supplier;
+
+public final class Main {
+    static final long TIMEOUT_MS = 2000;
+
+    static final class NoSuchZip extends RuntimeException {          // a business answer, not an outage
+        private static final long serialVersionUID = 1L;
+        NoSuchZip(String zip) { super("no such zip " + zip); }
+    }
+    static final class Timeout extends RuntimeException {
+        private static final long serialVersionUID = 1L;
+        Timeout() { super("timeout"); }
+    }
+    static final class Refused extends RuntimeException {
+        private static final long serialVersionUID = 1L;
+        Refused() { super("refused"); }
+    }
+
+    enum State { CLOSED, OPEN, HALF_OPEN }
+
+    static final class Breaker {
+        private final int failureThreshold;
+        private final long openMs;
+        private final Predicate&lt;RuntimeException&gt; counts;             // which errors are failures
+        private State state = State.CLOSED;
+        private int failuresInARow;
+        private long openedAt;
+
+        Breaker(int failureThreshold, long openMs, Predicate&lt;RuntimeException&gt; counts) {
+            this.failureThreshold = failureThreshold;
+            this.openMs = openMs;
+            this.counts = counts;
+        }
+
+        &lt;T&gt; T call(long now, Supplier&lt;T&gt; operation) {
+            if (state == State.OPEN) {
+                if (now - openedAt &lt; openMs) throw new Refused();
+                state = State.HALF_OPEN;
+            }
+            try {
+                T result = operation.get();
+                state = State.CLOSED;
+                failuresInARow = 0;
+                return result;
+            } catch (RuntimeException error) {
+                if (!counts.test(error)) {
+                    if (state == State.HALF_OPEN) state = State.CLOSED;       // the service answered: it is up
+                    throw error;
+                }
+                failuresInARow++;
+                if (state == State.HALF_OPEN || failuresInARow &gt;= failureThreshold) {
+                    state = State.OPEN;
+                    openedAt = now;
+                }
+                throw error;
+            }
+        }
+        State state() { return state; }
+    }
+
+    // The service is down (every call times out) before t = 40 s.
+    static final class Tally { int calls, timeouts, refusals; long waitedMs; }
+
+    static String quote(long now, String zip, Tally tally) {
+        tally.calls++;
+        if (now &lt; 40_000) {
+            tally.timeouts++;
+            tally.waitedMs += TIMEOUT_MS;
+            throw new Timeout();
+        }
+        tally.waitedMs += 100;
+        if (zip.equals("00000")) throw new NoSuchZip(zip);
+        return "$7.20 to " + zip;
+    }
+
+    public static void main(String[] args) {
+        System.out.println("outage until t=40s, one quote request every 2 s for 60 s, timeout " + TIMEOUT_MS + " ms");
+
+        Tally without = new Tally();
+        for (long now = 0; now &lt; 60_000; now += 2000) {
+            try { quote(now, "10115", without); } catch (Timeout ignored) { /* the caller waited 2000 ms for nothing */ }
+        }
+        System.out.println("without a breaker: " + without.calls + " service calls, " + without.timeouts + " timeouts, " + without.waitedMs + " ms spent waiting");
+
+        Tally with = new Tally();
+        Breaker breaker = new Breaker(3, 10_000, error -&gt; true);
+        for (long now = 0; now &lt; 60_000; now += 2000) {
+            final long time = now;
+            try { breaker.call(now, () -&gt; quote(time, "10115", with)); }
+            catch (Refused refused) { with.refusals++; }
+            catch (Timeout ignored) { /* counted by the breaker */ }
+        }
+        System.out.println("with a breaker (3 failures, open 10 s): " + with.calls + " service calls, " + with.timeouts + " timeouts, "
+            + with.refusals + " refusals at 0 ms, " + with.waitedMs + " ms spent waiting");
+
+        System.out.println("business errors after the outage (t=50s):");
+        for (boolean countEverything : new boolean[] {true, false}) {
+            Breaker picky = new Breaker(3, 10_000, error -&gt; countEverything || !(error instanceof NoSuchZip));
+            Tally tally = new Tally();
+            for (int i = 0; i &lt; 3; i++) {
+                try { picky.call(50_000, () -&gt; quote(50_000, "00000", tally)); } catch (RuntimeException expected) { /* no such zip */ }
+            }
+            String next;
+            try { next = picky.call(50_000, () -&gt; quote(50_000, "10115", tally)); } catch (Refused refused) { next = "refused"; }
+            System.out.println("  " + (countEverything ? "counting every error:   " : "ignoring \"no such zip\": ") + "3 x no such zip 00000 -&gt; "
+                + picky.state() + "; then zip 10115 -&gt; " + next);
+        }
+    }
+}</pre>
+<pre data-lang="js">// What a circuit breaker buys, added up on a simulated clock: during an outage every call to the service waits
+// for a 2000 ms timeout; an open breaker refuses at once. Second part: which errors should count as failures.
+// This breaker is the compact form: one state field instead of state objects (compare breaker-states).
+const TIMEOUT_MS = 2000;
+
+class NoSuchZip extends Error {}                         // a business answer, not an outage
+class Timeout extends Error {}
+class Refused extends Error {}
+
+class Breaker {
+  #state = "CLOSED";
+  #failuresInARow = 0;
+  #openedAt = 0;
+  constructor(failureThreshold, openMs, counts) {
+    this.failureThreshold = failureThreshold;
+    this.openMs = openMs;
+    this.counts = counts;                                // which errors are failures
+  }
+
+  call(now, operation) {
+    if (this.#state === "OPEN") {
+      if (now - this.#openedAt &lt; this.openMs) throw new Refused("refused");
+      this.#state = "HALF_OPEN";
+    }
+    try {
+      const result = operation();
+      this.#state = "CLOSED";
+      this.#failuresInARow = 0;
+      return result;
+    } catch (error) {
+      if (!this.counts(error)) {
+        if (this.#state === "HALF_OPEN") this.#state = "CLOSED";   // the service answered: it is up
+        throw error;
+      }
+      this.#failuresInARow++;
+      if (this.#state === "HALF_OPEN" || this.#failuresInARow &gt;= this.failureThreshold) {
+        this.#state = "OPEN";
+        this.#openedAt = now;
+      }
+      throw error;
+    }
+  }
+  state() { return this.#state; }
+}
+
+// The service is down (every call times out) before t = 40 s.
+const newTally = () =&gt; ({ calls: 0, timeouts: 0, refusals: 0, waitedMs: 0 });
+
+function quote(now, zip, tally) {
+  tally.calls++;
+  if (now &lt; 40_000) {
+    tally.timeouts++;
+    tally.waitedMs += TIMEOUT_MS;
+    throw new Timeout("timeout");
+  }
+  tally.waitedMs += 100;
+  if (zip === "00000") throw new NoSuchZip(`no such zip ${zip}`);
+  return `$7.20 to ${zip}`;
+}
+
+console.log(`outage until t=40s, one quote request every 2 s for 60 s, timeout ${TIMEOUT_MS} ms`);
+
+const without = newTally();
+for (let now = 0; now &lt; 60_000; now += 2000) {
+  try { quote(now, "10115", without); } catch (error) { if (!(error instanceof Timeout)) throw error; }
+}
+console.log(`without a breaker: ${without.calls} service calls, ${without.timeouts} timeouts, ${without.waitedMs} ms spent waiting`);
+
+const withBreaker = newTally();
+const breaker = new Breaker(3, 10_000, () =&gt; true);
+for (let now = 0; now &lt; 60_000; now += 2000) {
+  try { breaker.call(now, () =&gt; quote(now, "10115", withBreaker)); } catch (error) {
+    if (error instanceof Refused) withBreaker.refusals++;
+    else if (!(error instanceof Timeout)) throw error;
+  }
+}
+console.log(`with a breaker (3 failures, open 10 s): ${withBreaker.calls} service calls, ${withBreaker.timeouts} timeouts, `
+  + `${withBreaker.refusals} refusals at 0 ms, ${withBreaker.waitedMs} ms spent waiting`);
+
+console.log("business errors after the outage (t=50s):");
+for (const countEverything of [true, false]) {
+  const picky = new Breaker(3, 10_000, (error) =&gt; countEverything || !(error instanceof NoSuchZip));
+  const tally = newTally();
+  for (let i = 0; i &lt; 3; i++) {
+    try { picky.call(50_000, () =&gt; quote(50_000, "00000", tally)); } catch { /* no such zip */ }
+  }
+  let next;
+  try { next = picky.call(50_000, () =&gt; quote(50_000, "10115", tally)); } catch (error) {
+    if (!(error instanceof Refused)) throw error;
+    next = "refused";
+  }
+  console.log(`  ${countEverything ? "counting every error:   " : 'ignoring "no such zip": '}3 x no such zip 00000 -&gt; ${picky.state()}; then zip 10115 -&gt; ${next}`);
+}</pre>
+</div>
+<pre class="out" data-example="08-07/fail-fast">outage until t=40s, one quote request every 2 s for 60 s, timeout 2000 ms
+without a breaker: 30 service calls, 20 timeouts, 41000 ms spent waiting
+with a breaker (3 failures, open 10 s): 14 service calls, 6 timeouts, 16 refusals at 0 ms, 12800 ms spent waiting
+business errors after the outage (t=50s):
+  counting every error:   3 x no such zip 00000 -&gt; OPEN; then zip 10115 -&gt; refused
+  ignoring "no such zip": 3 x no such zip 00000 -&gt; CLOSED; then zip 10115 -&gt; $7.20 to 10115</pre>
+
+  <h3 id="code-resilience4j">The same settings in Resilience4j</h3>
+  <p>A sketch (our code, written against the Resilience4j circuit-breaker docs; not compiled here, the course installs no libraries). It trips on a failure rate rather than failures in a row; the builder method names are the library's. Here <code>rates.quote</code> declares the checked <code>IOException</code> and <code>TimeoutException</code>, so it is passed as a <code>Callable</code>: the lambda of a <code>Supplier</code> may not throw them.</p>
+<pre data-sketch>// sketch, not compiled: needs io.github.resilience4j:resilience4j-circuitbreaker
+CircuitBreakerConfig config = CircuitBreakerConfig.custom()
+    .slidingWindowType(SlidingWindowType.COUNT_BASED)
+    .slidingWindowSize(10)                          // look at the last 10 calls
+    .minimumNumberOfCalls(5)                        // ... once at least 5 were made
+    .failureRateThreshold(50)                       // trip at 50% failures
+    .waitDurationInOpenState(Duration.ofSeconds(30))
+    .permittedNumberOfCallsInHalfOpenState(2)
+    .recordExceptions(IOException.class, TimeoutException.class)
+    .ignoreExceptions(NoSuchZipException.class)     // a business answer, not an outage
+    .build();
+CircuitBreaker breaker = CircuitBreakerRegistry.ofDefaults().circuitBreaker("shipping-rates", config);
+breaker.getEventPublisher().onStateTransition(event -&gt; log.warn("shipping-rates breaker: {}", event));
+
+// in a method that declares "throws Exception", as Callable.call() does
+String price;
+try {
+    // quote throws IOException, TimeoutException
+    price = breaker.executeCallable(() -&gt; rates.quote(zip));
+} catch (CallNotPermittedException open) {
+    price = "flat $5.00";                           // refused: the service was not called
+} catch (IOException | TimeoutException failure) {
+    price = "flat $5.00";                           // called, failed, and counted by the breaker
+}</pre>
+  <p class="muted small">Mind the list. Once <code>recordExceptions</code> is set, the docs count every <b>other</b> exception as a success (unless it is ignored). If your HTTP client wraps its <code>IOException</code> in an unchecked one, list that type instead (for example <code>UncheckedIOException</code>); otherwise this breaker never opens. (<code>executeCallable</code> checked in the library's source, 2026-12-16.)</p>
+
+  <h2 id="across-languages"><span class="step">④ Do it</span>🔀 Across languages</h2>
+  <div class="table-scroll">
+    <table class="fields plain stack" style="min-width: 720px">
+      <tr><th></th><th>C++20</th><th>Java 21+</th><th>JavaScript</th></tr>
+      <tr><td>State objects</td><td>abstract class + <code>std::unique_ptr</code>; replaced states kept alive until the call returns</td><td>an interface + classes; the GC keeps a replaced state alive while it runs</td><td>classes with a <code>call</code> method (duck typing)</td></tr>
+      <tr><td>The protected call</td><td><code>std::function&lt;std::string()&gt;</code></td><td><code>Supplier&lt;T&gt;</code></td><td>an <code>async</code> function (the lab); synchronous in the example</td></tr>
+      <tr><td>"Refused"</td><td>a <code>CircuitOpenError</code> exception type</td><td><code>CircuitOpenException</code> (Resilience4j: <code>CallNotPermittedException</code>)</td><td>a <code>CircuitOpenError</code> class, checked with <code>instanceof</code></td></tr>
+      <tr><td>Which errors count</td><td>a predicate; <code>dynamic_cast</code> to test the type</td><td>a list of classes and <code>isInstance</code></td><td>a list of classes and <code>instanceof</code></td></tr>
+      <tr><td>Time</td><td>a <code>std::function&lt;long()&gt;</code> clock</td><td>an injected <code>Clock</code> (or <code>java.time.Clock</code>)</td><td>an object with <code>nowMillis()</code></td></tr>
+      <tr><td>Overlapping calls</td><td>a mutex around "compare, then replace"; <code>std::atomic</code> for the count and the permit</td><td><code>compareAndSet</code> or <code>synchronized</code> for the state; <code>AtomicInteger</code> for the count, <code>AtomicBoolean</code> for the permit</td><td>one event loop, so no locks; but calls overlap at every <code>await</code>: the permit and the late-result check are still needed</td></tr>
+    </table>
+  </div>
+
+  <h2 id="refactor"><span class="step">④ Do it</span>Refactor: from an enum and ifs to state objects</h2>
+  <div id="enum-to-states-refactor"></div>
+
+  <h2 id="related"><span class="step">④ Do it</span>Related patterns</h2>
+  <div id="related-compare"></div>
+  <div class="grid">
+    <div class="card"><h4>State <span class="muted small"><a href="../05-behavioral/05-08-state.html">05-08</a></span></h4><p>The breaker is the State pattern: a context that forwards to state objects, and states that choose the next state.</p></div>
+    <div class="card"><h4>Proxy <span class="muted small"><a href="../04-structural/04-07-proxy.html">04-07</a></span></h4><p>A breaker with the service's own interface is a protection proxy: same calls, but it decides whether the real object is reached.</p></div>
+    <div class="card"><h4>Decorator <span class="muted small"><a href="../04-structural/04-04-decorator.html">04-04</a></span></h4><p>Libraries wrap a function with a breaker, then a retry, then a timeout: decorators around one call (Resilience4j's <code>Decorators.ofSupplier(...)</code>).</p></div>
+    <div class="card"><h4>Retry with backoff <span class="muted small"><a href="08-08-retry-backoff.html">08-08</a></span></h4><p>The opposite instinct: try again. Combined with a breaker, retries stop as soon as it opens.</p></div>
+    <div class="card"><h4>Strategy <span class="muted small"><a href="../05-behavioral/05-09-strategy.html">05-09</a></span></h4><p>"Three in a row" versus "50% over the last 10 calls" are two strategies for one decision: should we trip?</p></div>
+    <div class="card"><h4>Null Object <span class="muted small"><a href="08-04-null-object.html">08-04</a></span></h4><p>A fallback that answers with a safe default (flat-rate shipping) lets callers carry on without special cases.</p></div>
+  </div>
+
+  <!-- ═══════════════════════════════ one picture -->
+  <h2 id="one-picture">One picture</h2>
+  <div id="one-picture-figure"></div>
+  <div class="recap">
+    <h2>Recap</h2>
+    <ul>
+      <li><b>Closed</b>: calls pass, failures counted. <b>Open</b>: refused at once. <b>Half-open</b>: a trial decides.</li>
+      <li><b>Fail fast</b> protects the caller's threads and gives the failing service room to recover.</li>
+      <li><b>Count only real failures</b>: timeouts and 5xx, not "not found" or validation errors.</li>
+      <li><b>Every remote call needs a timeout</b>, or the breaker never learns.</li>
+      <li><b>Plan the fallback</b> per operation, and alert on every opening.</li>
+      <li><b>It is the State pattern</b>: a context forwarding to Closed, Open and HalfOpen objects.</li>
+    </ul>
+  </div>
+  <div class="callout">
+    <strong>🧪 Lab: <code>labs/08-07_circuit_breaker/</code></strong>
+    You write it twice, in Java and in async JavaScript, as the State pattern: which errors count, <code>ClosedState</code>, <code>OpenState</code>, <code>HalfOpenState</code> with its single trial permit, and <code>callWithFallback</code>. The tests move a fake clock by hand, send overlapping calls, and let old calls fail late.
+    Break it → fix it: count "not found" as a failure and watch a healthy service get cut off.
+    The finished C++ version sits next to yours. Check it with <code>node tools/check-code.mjs labs --only 08-07</code>: ⏳ until done, ✓ when right.
+    <p class="muted small lab-private">The labs and the runnable example projects are part of the private course repo and aren't included on this site. Every example's code is on the page.</p>
+  </div>
+  <div class="callout book">
+    <strong>Sources: beyond the book, built on it</strong>
+    The State pattern is in <i>Design Patterns</i> (pp. 338–347, lesson 05-08); circuit breakers are beyond the book. This lesson retells the sources below in our own words, with our own example and code.
+    Added here: the shipping-rates outage and its runs, the simulated waiting time, the ferry-port analogy, the enum-to-state-objects refactor, the quiz and the lab.
+    Credited, not ours: the pattern, its name and the electrical-breaker image (Michael Nygard, <i>Release It!</i>, 2nd ed., 2018; not re-read for this lesson); the self-resetting breaker with a reset timeout, the points that not every error should trip it, that thresholds can differ by error kind, that callers must decide on a fallback per operation, and that operators should see and control breakers (Fowler, "CircuitBreaker"); the state names <code>METRICS_ONLY</code>, <code>DISABLED</code>, <code>FORCED_OPEN</code>, count- and time-based windows, slow-call thresholds and every setting name (Resilience4j).
+    <p class="small"><b>Sources.</b> Martin Fowler, <a href="https://martinfowler.com/bliki/CircuitBreaker.html">"CircuitBreaker"</a> (2014; read 2026-12-14) ·
+      Resilience4j, <a href="https://resilience4j.readme.io/docs/circuitbreaker">"CircuitBreaker"</a> and <a href="https://resilience4j.readme.io/docs/getting-started">"Getting Started"</a> (read 2026-12-14) ·
+      Michael T. Nygard, <i>Release It! Design and Deploy Production-Ready Software</i>, 2nd ed. (Pragmatic Bookshelf, 2018), named, not re-read.
+      Page numbers follow the electronic edition of the book; printed editions number pages differently.</p>
+  </div>
+  <div class="next-prev">
+    <a href="08-06-mvc-mvvm.html"><small>◀ Back</small>08-06 · MVC, MVP and MVVM today</a>
+    <a class="next" href="08-08-retry-backoff.html"><small>Next ▶</small>08-08 · Retry with exponential backoff and jitter</a>
+  </div>
+</main>
+<script src="../../assets/lab.js"></script>
+<script src="08-07-picture.js"></script>
+<script>
+  GofLab.markCurrentNav();
+  const { $ } = GofLab;
+
+  /* ── ① the problem: a hung service takes its caller down. Numbers in the texts: examples/08-07/fail-fast (expected.txt) ── */
+  GofLab.infographic($("problem-picture"), {
+    id: "problem-picture", title: "The problem: waiting for a service that will not answer", sub: "checkout calls the shipping-rates service once per customer · our sketch, the numbers are from <code>examples/08-07/fail-fast</code>",
+    label: "Shoppers call checkout, checkout calls a shipping-rates service that hangs; every call waits two seconds for a timeout and holds a thread; the thread pool fills, so a visitor who needs no shipping price gets no answer either; and the hung service keeps receiving every call",
+    items: [
+      { id: "shopper", icon: "cart", label: "Shoppers", sub: "one call each", tone: "client", x: 0, y: 0 },
+      { id: "checkout", icon: "server", label: "Checkout", sub: "keeps calling", tone: "concrete", x: 1, y: 0 },
+      { id: "rates", icon: "truck", label: "ShippingRates", sub: "hangs", tone: "concrete", x: 2, y: 0 },
+      { id: "visitor", icon: "person", label: "A visitor", sub: "needs no shipping", tone: "client", x: 0, y: 1 },
+      { id: "pool", icon: "layers", label: "Thread pool", sub: "every thread waiting", tone: "fail", x: 1, y: 1 },
+      { id: "load", icon: "alert", label: "No rest", sub: "the full load, plus retries", tone: "fail", x: 2, y: 1 },
+    ],
+    badges: [{ on: "rates", mark: "warn" }],
+    arrows: [
+      { from: "shopper", to: "checkout", n: 1 },
+      { from: "checkout", to: "rates", n: 1, style: "fat", label: "2000 ms", note: "<b>Every call waits 2000 ms for a timeout.</b> In the simulated run without a breaker: 20 timeouts, 20 × 2000 = 40000 ms." },
+      { from: "checkout", to: "pool", n: 2, tone: "fail", note: "<b>Each waiting call holds a thread and a connection.</b> The pool runs dry." },
+      { from: "visitor", to: "pool", n: 3, style: "blocked", note: "<b>Checkout stops answering everything,</b> even pages that never needed a shipping price: a cascading failure." },
+      { from: "load", to: "rates", n: 4, tone: "fail", note: "<b>The failing service gets no rest.</b> Calls (and retries) keep arriving exactly when it is weakest." },
+    ],
+    steps: [
+      { title: "Every call waits for a timeout", text: "The rates service does not refuse: it hangs. Checkout learns that only after 2000 ms, once per customer.", highlight: ["shopper", "checkout", "rates", 1] },
+      { title: "The waiting calls fill checkout's thread pool", text: "A thread that waits cannot serve anyone else.", highlight: ["checkout", "pool", 2] },
+      { title: "Checkout stops answering everything", text: "One slow dependency has become two outages.", highlight: ["visitor", "pool", "checkout", 3] },
+      { title: "The failing service gets no rest", text: "It would need a quiet minute to recover. It gets the full load.", highlight: ["rates", "load", 4] },
+      { title: "The whole problem", text: "<code>without a breaker: 30 service calls, 20 timeouts, 41000 ms spent waiting</code>. Of those, 40000 ms were for answers that never came; the 10 good calls took 100 ms each." },
+    ],
+  });
+
+  /* ── ① the solution: three states, four transitions (our picture; the numbers 3 and 30 s are the settings of examples/08-07/breaker-states) ── */
+  GofLab.infographic($("solution-picture"), {
+    id: "solution-picture", title: "The solution: three states around one call", sub: "threshold 3 failures in a row, open for 30 s · our picture of our breaker",
+    label: "Closed: calls pass and failures in a row are counted; at 3 the breaker moves to open; open: calls are refused at once and the caller uses a fallback, a flat 5 dollars; after 30 seconds the next call is a trial in half-open; a failed trial opens the breaker again, a successful one closes it",
+    items: [
+      { id: "closed", icon: "check", label: "CLOSED", sub: "calls pass; failures in a row are counted", tone: "concrete", x: 0, y: 0 },
+      { id: "open", icon: "lock", label: "OPEN", sub: "calls refused at once", tone: "creation", x: 2, y: 0 },
+      { id: "half", icon: "key", label: "HALF_OPEN", sub: "one trial call", tone: "instance", x: 2, y: 1 },
+      { id: "fb", icon: "coin", label: "Fallback", sub: "flat $5.00", tone: "state", x: 3, y: 0 },
+    ],
+    arrows: [
+      { from: "closed", to: "open", n: 1, label: "3 failures", note: "<b>Trip.</b> The third failure in a row opens the breaker. A success in between sets the count back to 0." },
+      { from: "open", to: "fb", n: 2, style: "dashed", tone: "state", note: "<b>Fail fast.</b> While open, a call is refused in 0 ms with an error; checkout shows the flat price. The service is not called." },
+      { from: "open", to: "half", n: 3, shift: -22, label: "30 s over", labelSide: "left", compact: { label: "30 s", labelSide: "above" }, note: "<b>The wait is over.</b> Nothing happens by itself: the <i>next call</i> after 30 s becomes the trial." },
+      { from: "half", to: "open", n: 4, shift: 22, label: "fails", labelSide: "right", compact: { labelSide: "below" }, note: "<b>The trial fails.</b> Open again, and the 30 s start again." },
+      { from: "half", to: "closed", n: 5, label: "succeeds", compact: { bend: "vh" }, note: "<b>The trial succeeds.</b> Closed, with a fresh count of 0." },
+    ],
+    steps: [
+      { title: "Closed: pass and count", text: "The normal state. The breaker forwards every call and remembers how many failed in a row.", highlight: ["closed"] },
+      { title: "Trip: the third failure in a row", text: "<code>CLOSED -&gt; OPEN (3 failures in a row)</code>.", highlight: ["closed", "open", 1] },
+      { title: "Open: refuse at once", text: "<code>refused (open since t=14s), fallback: flat $5.00</code>. The caller gets its answer in 0 ms; the service gets room.", highlight: ["open", "fb", 2] },
+      { title: "Half-open: one trial", text: "<code>OPEN -&gt; HALF_OPEN (30 s since it opened)</code>: the next call is let through to see if the service is back.", highlight: ["open", "half", 3] },
+      { title: "The trial fails: open again", text: "<code>HALF_OPEN -&gt; OPEN (trial call failed)</code>. Another 30 s of refusals.", highlight: ["half", "open", 4] },
+      { title: "The trial succeeds: closed", text: "<code>HALF_OPEN -&gt; CLOSED (trial call succeeded)</code>. No operator had to reset anything.", highlight: ["half", "closed", 5] },
+      { title: "The whole machine", text: "Count, trip, refuse, try once. Play the real run below, call by call." },
+    ],
+  });
+
+  /* ── ① analogy: the ferry port ── */
+  GofLab.infographic($("analogy-picture"), {
+    id: "analogy-picture", title: "Real-world analogy: a ferry port in a storm", sub: "three cancelled crossings in a row, and the port stops selling tickets",
+    label: "Travelers buy tickets at a booth for a ferry; the port counts cancelled crossings; after three in a row a sign goes up and travelers take the bridge at once; after an hour one empty test crossing decides whether ticket sales resume",
+    items: [
+      { id: "traveler", icon: "person", label: "Travelers", sub: "want to cross", tone: "client", x: 0, y: 0 },
+      { id: "booth", icon: "store", label: "Ticket booth", sub: "counts cancellations", tone: "concrete", x: 1, y: 0 },
+      { id: "ferry", icon: "cloud", label: "The crossing", sub: "storm: cancelled", tone: "concrete", x: 2, y: 0 },
+      { id: "bridge", icon: "truck", label: "The bridge", sub: "the long way round", tone: "state", x: 0, y: 1 },
+      { id: "sign", icon: "flag", label: "The sign", sub: "“No crossings”", tone: "creation", x: 1, y: 1 },
+      { id: "test", icon: "clock", label: "Test crossing", sub: "one empty ferry", tone: "instance", x: 2, y: 1 },
+    ],
+    arrows: [
+      { from: "traveler", to: "booth", n: 1 },
+      { from: "booth", to: "ferry", n: 1, note: "<b>Ferries run; the port counts cancelled crossings:</b> one, two, three in a row." },
+      { from: "booth", to: "sign", n: 2, tone: "creation", note: "<b>Three in a row: the sign goes up</b> and ticket sales stop." },
+      { from: "traveler", to: "bridge", n: 3, style: "dashed", tone: "state", note: "<b>Travelers turn to the bridge at once.</b> Nobody queues at the dock for hours: the fallback." },
+      { from: "sign", to: "test", n: 4, tone: "instance", note: "<b>After an hour: one empty test crossing.</b>" },
+      { from: "test", to: "ferry", n: 5, style: "dashed", tone: "instance", note: "<b>It went well: sales resume.</b> It failed: the sign stays up for another hour." },
+    ],
+    steps: [
+      { title: "Ferries run; the port counts cancellations", text: "A crossing that goes well sets the count back to zero.", highlight: ["traveler", "booth", "ferry", 1] },
+      { title: "Three cancelled in a row: the sign goes up", text: "“No crossings; take the bridge.” Ticket sales stop.", highlight: ["booth", "sign", 2] },
+      { title: "Travelers take the bridge at once", text: "A clear “no” right now is worth more than a “maybe” after two hours at the dock.", highlight: ["traveler", "sign", "bridge", 3] },
+      { title: "After an hour: one empty test crossing", text: "Only one ferry is risked, not a full one with a queue behind it.", highlight: ["sign", "test", 4] },
+      { title: "Two outcomes", text: "The test went well: the sign comes down. It failed: the sign stays another hour, then the next test.", highlight: ["test", "ferry", "sign", 5] },
+      { title: "The whole port", text: "Count, stop selling, send people the other way, test with one ferry." },
+    ],
+  });
+
+  /* ── ① the run of examples/08-07/breaker-states as a scene: every step's box is lines of its output (expected.txt) ── */
+  const T = "service answered $7.20 to 10115", F = "service failed (timeout), fallback: flat $5.00";
+  GofLab.scene($("run-scene"), {
+    id: "run", label: "Checkout calls the shipping-rates service through a circuit breaker that reads a clock; the breaker counts failures in a row, opens after three, refuses calls for 30 seconds while checkout uses a flat price, then lets one trial call through; the first trial fails, the second succeeds and the breaker closes", narrow: "column", labelFit: "wrap",
+    size: { w: 640, h: 370 },
+    nodes: [
+      { id: "checkout", x: 80, y: 110, type: "client", icon: "client", label: "Checkout", sub: "asks for a quote", labelAt: "above", narrow: { labelAt: "right" } },
+      { id: "breaker", x: 320, y: 110, type: "concrete", icon: "switch", label: "CircuitBreaker", sub: "3 failures, open 30 s", bar: { label: "failures in a row", kind: "state", w: 110 } },
+      { id: "rates", x: 560, y: 110, type: "concrete", icon: "server", label: "ShippingRates", sub: "down from 10 s to 50 s" },
+      { id: "clock", x: 470, y: 300, kind: "plumbing", icon: "clock", label: "ManualClock", sub: "set by the run", labelAt: "right", bar: { label: "the 30 s wait", kind: "creation", w: 110 }, narrow: { labelAt: "right" } },
+      { id: "fallback", x: 80, y: 300, type: "data", icon: "data", label: "Fallback", sub: "flat $5.00", labelAt: "right" },
+    ],
+    wires: [
+      { id: "cb", from: "checkout", to: "breaker", both: true },
+      { id: "bs", from: "breaker", to: "rates", both: true },
+      { id: "bc", from: "breaker", to: "clock", dashed: true },
+      { id: "cf", from: "checkout", to: "fallback", dashed: true },
+    ],
+    packets: { call: { kind: "message", label: "a call" }, ok: { kind: "instance", label: "an answer" }, fail: { kind: "fail", label: "a timeout" }, no: { kind: "state", label: "refused: <code>CircuitOpenException</code>" } },
+    legend: [{ kind: "plumbing", label: "the service is not called (on purpose)", shape: "stop" }],
+    metrics: [
+      { id: "t", label: "Clock" },
+      { id: "state", label: "State" },
+      { id: "fails", label: "Failures in a row" },
+      { id: "since", label: "Open since" },
+      { id: "calls", label: "Service calls" },
+    ],
+    detailTitle: "The program prints", detailClass: "wire",
+    steps: [
+      { name: "t = 0", title: "Closed: the call passes",
+        body: ["The breaker starts <b>closed</b>. It hands the call to the service and passes the answer back.", "It also remembers: 0 failures in a row."],
+        metrics: { t: "0 s", state: "CLOSED", fails: 0, since: "–", calls: "1 of 1" },
+        detail: `t= 0s  ${T}  | service called, now CLOSED`,
+        state: { nodes: { breaker: { badge: "CLOSED", badgeTone: "concrete", bar: 0, barText: "0 of 3" }, clock: { bar: 0, barText: "not waiting" }, fallback: { hidden: true } },
+          flows: [{ path: ["cb", "bs"], packet: "call", once: true, period: 1.6 }, { path: ["-bs", "-cb"], packet: "ok", once: true, delay: 1.8, period: 1.6 }], cycle: 5 } },
+      { name: "10, 12 s", title: "The service goes down: two timeouts, still closed",
+        body: ["From t = 10 s the service times out. The breaker lets both calls through, counts <b>1</b>, then <b>2</b> failures in a row, and passes each error on.", "Checkout catches the error and uses its fallback: a flat $5.00."],
+        changes: [["~", "Failures in a row 0 → 2"], ["+", "the fallback price"]],
+        metrics: { t: "12 s", state: "CLOSED", fails: 2, since: "–", calls: "3 of 3" },
+        detail: `t=10s  ${F}  | service called, now CLOSED\nt=12s  ${F}  | service called, now CLOSED`,
+        state: { nodes: { breaker: { badge: "CLOSED", badgeTone: "concrete", bar: 0.667, barText: "2 of 3" }, rates: { tone: "fail", badge: "times out" }, clock: { bar: 0, barText: "not waiting" } },
+          flows: [{ path: ["cb", "bs"], packet: "call", once: true, period: 1.6 }, { path: ["-bs", "-cb"], packet: "fail", once: true, delay: 1.8, period: 1.6 }, { wire: "cf", packet: "call", once: true, delay: 3.5, period: 0.8 }], cycle: 6 } },
+      { name: "14 s", tag: "idea", title: "The third failure in a row: the breaker trips",
+        body: ["This call still reaches the service and times out. The count reaches the threshold, 3, so <code>Closed</code> tells the breaker to move to a new <code>Open</code> state that remembers <b>when</b> it opened: t = 14 s."],
+        changes: [["~", "State CLOSED → OPEN"], ["+", "open since 14 s"]],
+        metrics: { t: "14 s", state: "OPEN", fails: 3, since: "14 s", calls: "4 of 4" },
+        detail: `        CLOSED -&gt; OPEN (3 failures in a row)\nt=14s  ${F}  | service called, now OPEN`,
+        state: { nodes: { breaker: { badge: "OPEN", badgeTone: "creation", bar: 1, barText: "3 of 3" }, rates: { tone: "fail", badge: "times out" }, clock: { bar: 0, barText: "0 of 30 s" } },
+          flows: [{ path: ["cb", "bs"], packet: "call", once: true, period: 1.6 }, { path: ["-bs", "-cb"], packet: "fail", once: true, delay: 1.8, period: 1.6 }, { wire: "cf", packet: "call", once: true, delay: 3.5, period: 0.8 }], cycle: 6 } },
+      { name: "20, 30 s", title: "Open: refused at once, the service is spared",
+        body: ["<code>Open</code> asks the clock: 20 − 14 = 6 s, then 30 − 14 = 16 s. Less than 30, so it throws <code>CircuitOpenException</code> without calling the service.", "Checkout has its fallback in 0 ms instead of after a timeout, and the service gets two calls fewer."],
+        changes: [["-", "no call reaches the service"], ["~", "Service calls stay at 4, of 6 asked"]],
+        metrics: { t: "30 s", state: "OPEN", fails: "–", since: "14 s", calls: "4 of 6" },
+        detail: "t=20s  refused (open since t=14s), fallback: flat $5.00  | service spared, now OPEN\nt=30s  refused (open since t=14s), fallback: flat $5.00  | service spared, now OPEN",
+        state: { focus: ["checkout", "breaker", "clock", "fallback"], nodes: { breaker: { badge: "OPEN", badgeTone: "creation", bar: 0, barText: "not counting" }, rates: { badge: "spared" }, clock: { bar: 0.533, barText: "16 of 30 s" } },
+          wires: { bs: { blocked: true } },
+          flows: [{ wire: "cb", packet: "call", once: true, period: 1.2 }, { wire: "-cb", packet: "no", once: true, delay: 1.4, period: 1.2 }, { wire: "cf", packet: "call", once: true, delay: 2.7, period: 0.8 }], cycle: 5 } },
+      { name: "44 s", title: "The wait is over: a trial call, and it fails",
+        body: ["44 − 14 = 30 s. <code>Open</code> moves the breaker to <code>HalfOpen</code> and hands it this very call: the <b>trial</b>.", "The service is still down. <code>HalfOpen</code> moves to a <b>new</b> <code>Open</code>, opened at t = 44 s: the 30 s start again."],
+        changes: [["~", "OPEN → HALF_OPEN → OPEN"], ["~", "Open since 14 s → 44 s"]],
+        metrics: { t: "44 s", state: "OPEN", fails: "–", since: "44 s", calls: "5 of 7" },
+        detail: `        OPEN -&gt; HALF_OPEN (30 s since it opened)\n        HALF_OPEN -&gt; OPEN (trial call failed)\nt=44s  ${F}  | service called, now OPEN`,
+        state: { nodes: { breaker: { badge: "HALF_OPEN, then OPEN", badgeTone: "instance", bar: 0, barText: "not counting" }, rates: { tone: "fail", badge: "times out" }, clock: { bar: 1, barText: "30 of 30 s" } },
+          wires: { bs: { label: "the trial", narrow: { label: "" } } },
+          flows: [{ path: ["cb", "bs"], packet: "call", once: true, period: 1.6 }, { path: ["-bs", "-cb"], packet: "fail", once: true, delay: 1.8, period: 1.6 }, { wire: "cf", packet: "call", once: true, delay: 3.5, period: 0.8 }], cycle: 6 } },
+      { name: "60 s", title: "Open again: refused",
+        body: ["The service came back at t = 50 s, but the breaker cannot know that: it sees only its own calls. 60 − 44 = 16 s, so this call is refused.", "That is the price of the pattern: a healthy service is not called for a few seconds."],
+        changes: [["~", "Service calls stay at 5, of 8 asked"]],
+        metrics: { t: "60 s", state: "OPEN", fails: "–", since: "44 s", calls: "5 of 8" },
+        detail: "t=60s  refused (open since t=44s), fallback: flat $5.00  | service spared, now OPEN",
+        state: { focus: ["checkout", "breaker", "clock", "fallback"], nodes: { breaker: { badge: "OPEN", badgeTone: "creation", bar: 0, barText: "not counting" }, rates: { badge: "up again, not asked" }, clock: { bar: 0.533, barText: "16 of 30 s" } },
+          wires: { bs: { blocked: true } },
+          flows: [{ wire: "cb", packet: "call", once: true, period: 1.2 }, { wire: "-cb", packet: "no", once: true, delay: 1.4, period: 1.2 }, { wire: "cf", packet: "call", once: true, delay: 2.7, period: 0.8 }], cycle: 5 } },
+      { name: "75 s", tag: "idea", title: "The second trial succeeds: closed",
+        body: ["75 − 44 = 31 s: a trial again. This time the service answers, and <code>HalfOpen</code> moves the breaker to a new <code>Closed</code> state, which starts at 0 failures.", "Nobody reset anything by hand."],
+        changes: [["~", "OPEN → HALF_OPEN → CLOSED"], ["~", "Failures in a row: 0"]],
+        metrics: { t: "75 s", state: "CLOSED", fails: 0, since: "–", calls: "6 of 9" },
+        detail: `        OPEN -&gt; HALF_OPEN (30 s since it opened)\n        HALF_OPEN -&gt; CLOSED (trial call succeeded)\nt=75s  ${T}  | service called, now CLOSED`,
+        state: { nodes: { breaker: { badge: "HALF_OPEN, then CLOSED", badgeTone: "instance", bar: 0, barText: "0 of 3" }, clock: { bar: 1, barText: "31 of 30 s" }, fallback: { hidden: true } },
+          wires: { bs: { label: "the trial", narrow: { label: "" } } },
+          flows: [{ path: ["cb", "bs"], packet: "call", once: true, period: 1.6 }, { path: ["-bs", "-cb"], packet: "ok", once: true, delay: 1.8, period: 1.6 }], cycle: 5 } },
+      { name: "80 s", title: "Business as usual",
+        body: ["Closed: the call passes. Of the 10 calls checkout made, 7 reached the service; 3 were refused while it was open.", "Every caller got an answer or a fallback, and none of the refused ones waited."],
+        metrics: { t: "80 s", state: "CLOSED", fails: 0, since: "–", calls: "7 of 10" },
+        detail: `t=80s  ${T}  | service called, now CLOSED\nservice calls: 7 of 10`,
+        state: { nodes: { breaker: { badge: "CLOSED", badgeTone: "concrete", bar: 0, barText: "0 of 3" }, clock: { bar: 0, barText: "not waiting" }, fallback: { hidden: true } },
+          flows: [{ path: ["cb", "bs"], packet: "call", once: true, period: 1.6 }, { path: ["-bs", "-cb"], packet: "ok", once: true, delay: 1.8, period: 1.6 }], cycle: 5 } },
+    ],
+  });
+
+  /* ── ① the structure (our diagram): the classes of examples/08-07/breaker-states; the Checkout box is ours (main plays it) ── */
+  GofLab.classDiagram($("structure-diagram"), {
+    id: "structure", label: "Checkout calls through a CircuitBreaker and passes it the call to ShippingRates; the CircuitBreaker owns its current BreakerState and reads a ManualClock; Closed, Open and HalfOpen implement BreakerState",
+    classes: [
+      { id: "ShippingRates", name: "ShippingRates", role: "<b>Protected operation.</b> The remote call. The breaker never sees this class: it receives <code>() -&gt; rates.quote(zip)</code> as a function.", methods: ["quote(zip)"] },
+      { id: "Checkout", name: "Checkout", kind: "client", role: "<b>Client</b> (ours: in the example <code>main</code> plays it). Calls through the breaker and picks a fallback when the call is refused or fails.", methods: [{ sig: "shippingFor(zip)", note: "catches <code>CircuitOpenException</code> and the service's error; both times it answers <code>flat $5.00</code>" }] },
+      { id: "ManualClock", name: "ManualClock", kind: "plumbing", role: "<b>Clock.</b> Injected, so tests and examples set the time instead of sleeping.", methods: ["now()", "set(time)"] },
+      { id: "CircuitBreaker", name: "CircuitBreaker", role: "<b>Context.</b> Holds the settings and the current state; forwards every call to it; prints each transition.", fields: ["failureThreshold", "openSeconds"], methods: [{ sig: "call(operation)", note: "one line: <code>return state.call(this, operation)</code>" }, "moveTo(next, reason)"] },
+      { id: "BreakerState", name: "BreakerState", stereotype: "interface", kind: "abstract", role: "<b>State.</b> “Handle this call”, plus a name for the log.", methods: [{ sig: "name()", abstract: true }, { sig: "call(breaker, operation)", abstract: true }] },
+      { id: "Closed", name: "Closed", role: "<b>Concrete state.</b> Passes calls and counts failures in a row.", fields: ["failuresInARow"], methods: [{ sig: "call(…)", note: "success: the count is 0 again. Failure: count up; at the threshold <code>moveTo(new Open(now))</code>" }] },
+      { id: "Open", name: "Open", role: "<b>Concrete state.</b> Refuses calls until the wait is over.", fields: ["openedAt"], methods: [{ sig: "call(…)", note: "before <code>openedAt + openSeconds</code>: throws <code>CircuitOpenException</code>. After: <code>moveTo(new HalfOpen())</code> and hand it this call" }] },
+      { id: "HalfOpen", name: "HalfOpen", role: "<b>Concrete state.</b> Lets one trial call through.", methods: [{ sig: "call(…)", note: "success: <code>moveTo(new Closed())</code>. Failure: <code>moveTo(new Open(now))</code>" }] },
+    ],
+    relations: [
+      { from: "Checkout", to: "CircuitBreaker", type: "associates", label: "breaker" },
+      { from: "Checkout", to: "ShippingRates", type: "uses", label: "quote", compact: { label: "" } },
+      { from: "CircuitBreaker", to: "BreakerState", type: "composes", label: "state" },
+      { from: "CircuitBreaker", to: "ManualClock", type: "associates", label: "clock", compact: { label: "" } },
+      { from: "Closed", to: "BreakerState", type: "implements" },
+      { from: "Open", to: "BreakerState", type: "implements" },
+      { from: "HalfOpen", to: "BreakerState", type: "implements" },
+    ],
+    layout: { rows: [["ShippingRates", "Checkout", "ManualClock"], ["CircuitBreaker", "BreakerState"], ["Closed", "Open", "HalfOpen"]], gapX: 56 },
+    compact: [["Checkout", "ShippingRates"], ["CircuitBreaker", "ManualClock"], ["BreakerState"], ["Closed", "Open"], ["HalfOpen"]],
+    callouts: [{ on: "CircuitBreaker", n: 1 }, { on: "BreakerState", n: 2 }, { on: "Closed", n: 3 }, { on: "Open", n: 3 }, { on: "HalfOpen", n: 3 }, { on: "Checkout", n: 4 }, { on: "ShippingRates", n: 5 }, { on: "ManualClock", n: 6 }],
+    steps: [
+      { title: "The context", text: "<code>CircuitBreaker</code> owns exactly one state object at a time and hands every call to it.", highlight: ["CircuitBreaker", "BreakerState", "CircuitBreaker.call"], relations: [2] },
+      { title: "The state interface", text: "One question to every state: what do you do with this call?", highlight: ["BreakerState"] },
+      { title: "Three concrete states", text: "Each has only its own data: <code>Closed</code> a count, <code>Open</code> a time, <code>HalfOpen</code> nothing. Each decides the next state and calls <code>moveTo</code> (the lettered notes).", highlight: ["BreakerState", "Closed", "Open", "HalfOpen"] },
+      { title: "The client", text: "Checkout sees one method, <code>call</code>, and two kinds of error. It never asks which state the breaker is in.", highlight: ["Checkout", "CircuitBreaker"] },
+      { title: "The protected operation", text: "Passed in as a function, so one breaker class can guard any call.", highlight: ["Checkout", "ShippingRates"] },
+      { title: "The clock", text: "<code>Open</code> reads it through the breaker to know whether the wait is over.", highlight: ["CircuitBreaker", "ManualClock", "Open"], relations: [3] },
+      { title: "The whole structure", text: "The State pattern (05-08) around a call: the breaker is the context, the three states replace each other." },
+    ],
+  });
+
+  /* ── ① collaborations: the calls at t = 20, 44 and 75 s of examples/08-07/breaker-states ── */
+  GofLab.lanes($("breaker-lanes"), {
+    id: "breaker-lanes", title: "Collaborations: refused, a failed trial, a good trial", sub: "the calls at t = 20 s, 44 s and 75 s · <code>examples/08-07/breaker-states</code>",
+    label: "At 20 seconds the open state refuses the call and the service is not called; at 44 seconds the open state moves the breaker to half-open, the trial call times out and the breaker opens again; at 75 seconds the trial call succeeds and the breaker closes",
+    lanes: [
+      { id: "checkout", label: "checkout", kind: "client", icon: "cart", short: "shop" },
+      { id: "breaker", label: "breaker", sub: ": CircuitBreaker", kind: "concrete", icon: "shield", short: "brk" },
+      { id: "state", label: "state", sub: ": BreakerState", kind: "concrete", icon: "branch" },
+      { id: "rates", label: "rates", sub: ": ShippingRates", kind: "concrete", icon: "truck" },
+    ],
+    messages: [
+      { from: "checkout", to: "breaker", label: "call(quote)", text: "t = 20 s. Checkout asks for a quote through the breaker." },
+      { from: "breaker", to: "state", label: "call()", note: "Open(14)", text: "The breaker forwards to its current state: the <code>Open</code> object created at t = 14 s." },
+      { from: "state", to: "breaker", kind: "return", label: "refused", note: "20 − 14 < 30", text: "6 s is less than 30: <code>Open</code> throws <code>CircuitOpenException</code>. The <code>rates</code> lane stays empty: the service is spared." },
+      { from: "breaker", to: "checkout", kind: "return", label: "refused", text: "<code>refused (open since t=14s), fallback: flat $5.00</code>." },
+      { from: "checkout", to: "breaker", label: "call(quote)", text: "t = 44 s." },
+      { from: "breaker", to: "state", label: "call()", note: "Open(14)", text: "44 − 14 = 30: the wait is over." },
+      { from: "state", to: "breaker", label: "moveTo(HalfOpen)", text: "<code>OPEN -&gt; HALF_OPEN (30 s since it opened)</code>. <code>Open</code> hands this call to the new state." },
+      { from: "state", to: "rates", label: "quote(10115)", note: "the trial", text: "<code>HalfOpen</code> lets exactly this call through." },
+      { from: "rates", to: "state", kind: "return", label: "timeout", tone: "fail", text: "The service is still down." },
+      { from: "state", to: "breaker", label: "moveTo(Open)", note: "Open(44)", text: "<code>HALF_OPEN -&gt; OPEN (trial call failed)</code>: a new <code>Open</code>, opened at t = 44 s." },
+      { from: "breaker", to: "checkout", kind: "return", label: "timeout", tone: "fail", text: "The error goes on to checkout: <code>service failed (timeout), fallback: flat $5.00</code>." },
+      { from: "checkout", to: "breaker", label: "call(quote)", text: "t = 75 s." },
+      { from: "breaker", to: "state", label: "call()", note: "Open(44)", text: "75 − 44 = 31: over again." },
+      { from: "state", to: "breaker", label: "moveTo(HalfOpen)", text: "<code>OPEN -&gt; HALF_OPEN (30 s since it opened)</code>." },
+      { from: "state", to: "rates", label: "quote(10115)", note: "the trial", text: "The second trial." },
+      { from: "rates", to: "state", kind: "return", label: "$7.20", text: "The service is back." },
+      { from: "state", to: "breaker", label: "moveTo(Closed)", text: "<code>HALF_OPEN -&gt; CLOSED (trial call succeeded)</code>: a fresh <code>Closed</code> with 0 failures." },
+      { from: "breaker", to: "checkout", kind: "return", label: "$7.20", text: "<code>service answered $7.20 to 10115</code>." },
+    ],
+    groups: [{ from: 1, to: 4, kind: "frame", label: "t = 20 s: open" }, { from: 5, to: 11, kind: "frame", label: "t = 44 s: trial fails" }, { from: 12, to: 18, kind: "frame", label: "t = 75 s: trial succeeds" }],
+    doneTitle: "Three calls",
+    done: "The lane “state” is a different object in each frame: an <code>Open</code>, then <code>HalfOpen</code> and a new <code>Open</code>, then <code>HalfOpen</code> and a new <code>Closed</code>. Checkout's code is the same every time.",
+  });
+
+  /* ── ④ refactor: before = examples/08-07/fail-fast/java/Main.java, after = examples/08-07/breaker-states/java/Main.java, verbatim ── */
+  GofLab.refactor($("enum-to-states-refactor"), {
+    id: "enum-to-states-refactor", lang: "java",
+    before: { title: "Before: one <code>call</code> decides for every state", code: `
+        <T> T call(long now, Supplier<T> operation) {
+            if (state == State.OPEN) {
+                if (now - openedAt < openMs) throw new Refused();
+                state = State.HALF_OPEN;
+            }
+            try {
+                T result = operation.get();
+                state = State.CLOSED;
+                failuresInARow = 0;
+                return result;
+            } catch (RuntimeException error) {
+                if (!counts.test(error)) {
+                    if (state == State.HALF_OPEN) state = State.CLOSED;       // the service answered: it is up
+                    throw error;
+                }
+                failuresInARow++;
+                if (state == State.HALF_OPEN || failuresInARow >= failureThreshold) {
+                    state = State.OPEN;
+                    openedAt = now;
+                }
+                throw error;
+            }
+        }` },
+    after: { title: "After: one class per state", code: `
+    static final class Closed implements BreakerState {
+        private int failuresInARow;                       // a fresh Closed state starts at 0
+        public String name() { return "CLOSED"; }
+        public String call(CircuitBreaker breaker, Supplier<String> operation) {
+            try {
+                String result = operation.get();
+                failuresInARow = 0;
+                return result;
+            } catch (RuntimeException failure) {
+                failuresInARow++;
+                if (failuresInARow >= breaker.failureThreshold) breaker.moveTo(new Open(breaker.clock.now()), failuresInARow + " failures in a row");
+                throw failure;
+            }
+        }
+    }
+
+    static final class Open implements BreakerState {
+        private final long openedAt;
+        Open(long openedAt) { this.openedAt = openedAt; }
+        public String name() { return "OPEN"; }
+        public String call(CircuitBreaker breaker, Supplier<String> operation) {
+            if (breaker.clock.now() - openedAt >= breaker.openSeconds) {
+                BreakerState trial = new HalfOpen();
+                breaker.moveTo(trial, breaker.openSeconds + " s since it opened");
+                return trial.call(breaker, operation);
+            }
+            throw new CircuitOpenException("open since t=" + openedAt + "s");
+        }
+    }
+
+    static final class HalfOpen implements BreakerState {
+        public String name() { return "HALF_OPEN"; }
+        public String call(CircuitBreaker breaker, Supplier<String> operation) {
+            try {
+                String result = operation.get();
+                breaker.moveTo(new Closed(), "trial call succeeded");
+                return result;
+            } catch (RuntimeException failure) {
+                breaker.moveTo(new Open(breaker.clock.now()), "trial call failed");
+                throw failure;
+            }
+        }
+    }` },
+    moved: [
+      { from: [2, 5], to: [22, 27], kind: "creation", label: "The OPEN check becomes the Open class", text: "“Is the wait over?” was the first <code>if</code> of every call. Now only <code>Open</code> asks it, and it owns <code>openedAt</code>." },
+      { from: [16, 20], to: [10, 11], kind: "state", label: "Counting belongs to Closed", text: "The count and the threshold check move into the one state that counts. The <code>state == State.HALF_OPEN ||</code> part is gone from here." },
+      { from: [8, 9], to: 36, kind: "instance", label: "After a good trial: a new Closed", text: "Before, two assignments that must stay together. After, <code>new Closed()</code>: a fresh object cannot carry an old count." },
+      { from: null, to: 39, kind: "client", label: "After a failed trial: a new Open", text: "<code>HalfOpen</code> states its own rule in one line, with the reason for the log." },
+    ],
+    note: "The before version is correct, and fine for three states. The after version puts each state's data and its rule for the next state in one place; a fourth state is a fourth class. (The before version also has the “which errors count” test, design question 2.)",
+  });
+
+  /* ── ④ related patterns ── */
+  const mini = (items, arrows) => ({ compact: "same", items, arrows });
+  const box = (id, label, tone, x) => ({ id, label, tone, x, y: 0 });
+  GofLab.compare($("related-compare"), {
+    id: "related-compare", title: "Circuit Breaker · State · Proxy and Decorator · Retry", cols: 2,
+    cards: [
+      { title: "Circuit Breaker", sub: "this lesson", tone: "concrete", icon: "shield", picked: "This lesson",
+        mini: mini([box("a", "caller", "client", 0), box("b", "breaker", "concrete", 1), box("c", "service", "concrete", 2)], [{ from: "a", to: "b" }, { from: "b", to: "c", style: "dashed" }]),
+        rows: [
+          { label: "Purpose", items: ["Stop calling a failing service; fail fast; try again later by itself"] },
+          { label: "Calls to a failing service", items: ["<b>Fewer</b>"] },
+          { label: "Watch out", items: ["Tuning the threshold and the wait", "Business errors that trip it"] },
+        ], link: { href: "#structure", label: "Structure" } },
+      { title: "State", sub: "05-08: behavior that depends on state", tone: "abstract", icon: "branch",
+        mini: mini([box("a", "context", "concrete", 0), box("b", "State", "abstract", 1), box("c", "states", "concrete", 2)], [{ from: "a", to: "b" }, { from: "c", to: "b" }]),
+        rows: [
+          { label: "Purpose", items: ["An object changes its behavior when its state changes"] },
+          { label: "Calls to a failing service", items: ["Not its topic. The breaker <b>is</b> a State machine: context, state, three concrete states"] },
+          { label: "Watch out", items: ["Many small classes for few states"] },
+        ], link: { href: "../05-behavioral/05-08-state.html", label: "05-08 State" } },
+      { title: "Proxy and Decorator", sub: "04-07, 04-04: stand in front of the real call", tone: "concrete", icon: "gift",
+        mini: mini([box("a", "caller", "client", 0), box("b", "wrapper", "concrete", 1), box("c", "real", "concrete", 2)], [{ from: "a", to: "b" }, { from: "b", to: "c" }]),
+        rows: [
+          { label: "Purpose", items: ["Control access to an object, or add to what it does, behind the same interface"] },
+          { label: "Calls to a failing service", items: ["The same. A breaker is a protection proxy that decides from history"] },
+          { label: "Watch out", items: ["A wrapper the caller forgets to use"] },
+        ], link: { href: "../04-structural/04-07-proxy.html", label: "04-07 Proxy" } },
+      { title: "Retry with backoff", sub: "08-08: call again later", tone: "concrete", icon: "undo",
+        mini: mini([box("a", "caller", "client", 0), box("b", "retry", "concrete", 1), box("c", "service", "concrete", 2)], [{ from: "a", to: "b" }, { from: "b", to: "c", style: "fat" }]),
+        rows: [
+          { label: "Purpose", items: ["Turn a short glitch into a success"] },
+          { label: "Calls to a failing service", items: ["<b>More</b>"] },
+          { label: "Watch out", items: ["Retries make an outage worse; pair them with a breaker"] },
+        ], link: { href: "08-08-retry-backoff.html", label: "08-08 Retry with backoff" } },
+    ],
+  });
+
+  /* ── one picture ── */
+  GofLab.onePicture($("one-picture-figure"), "08-07");
+
+  /* ── ③ the quiz ── */
+  /* In the data the right option is written first. PLACES[k] = where question k shows it (0 = A, 1 = B, 2 = C). */
+  const PLACES = [2, 0, 1, 1, 2, 0, 0, 2, 1];
+  const placed = (questions) => { let k = 0; return questions.map((q) => { if (!q.options) return q; const [right, ...rest] = q.options; const at = PLACES[k++ % PLACES.length]; rest.splice(at, 0, right); return { ...q, options: rest }; }); };
+  GofLab.quiz($("cb-quiz"), placed([
+    { tag: "what", prompt: "What does an OPEN breaker do with a call?", options: [
+      { text: "Refuses it at once with an error, without calling the service.", correct: true, explain: "That is fail fast: 0 ms instead of a 2000 ms timeout, and no load on the service." },
+      { text: "Queues it until the service is back.", explain: "That is a fallback some callers choose (accept now, do later); the breaker itself refuses." },
+      { text: "Calls the service with a shorter timeout.", explain: "No call reaches the service while open, except the half-open trial after the wait." }] },
+    { tag: "what", prompt: "What ends the HALF_OPEN state?", options: [
+      { text: "The trial call: success → CLOSED, failure → OPEN with a new wait.", correct: true, explain: "In the run, the trial at t=44 failed (open until 74), the one at t=75 succeeded." },
+      { text: "A timer: after 30 s it closes by itself.", explain: "The timer ends OPEN; HALF_OPEN is ended by the outcome of the trial." },
+      { text: "An operator must reset it.", explain: "That is the simple non-resetting breaker; the half-open state exists so the breaker heals itself." }] },
+    { tag: "why", prompt: "In the simulated run, why did waiting time drop from 41,000 ms to 12,800 ms?", options: [
+      { text: "14 calls that would have timed out after 2000 ms were refused at 0 ms.", correct: true, explain: "14 × 2000 = 28,000 ms. Only the first 3 failures and the 3 failed trials paid the full timeout. The last 200 ms are no gain: 2 calls after the recovery were refused too, instead of getting an answer in 100 ms each." },
+      { text: "The breaker made the service faster.", explain: "The service was down the same 40 seconds; the breaker only stopped calling it." },
+      { text: "The breaker retried failed calls.", explain: "A breaker makes fewer calls, never more." }] },
+    { tag: "why", prompt: "Why should \"no such zip\" not count as a failure?", options: [
+      { text: "It proves the service works; counting it would trip the breaker for every user over a few bad inputs.", correct: true, explain: "The second part of <code>fail-fast</code>: three bad zips opened the counting breaker and refused a valid zip." },
+      { text: "Because 404 errors are rare.", explain: "Frequency is not the point; meaning is: it is an answer, not an outage." },
+      { text: "Because the breaker cannot see the status code.", explain: "It can see whatever error the call throws; you decide which ones count." }] },
+    { tag: "where", prompt: "In Resilience4j, what does a caller get when the breaker is open?", options: [
+      { text: "A <code>CallNotPermittedException</code>.", correct: true, explain: "The docs: the breaker rejects calls with it while OPEN (and for extra calls in HALF_OPEN)." },
+      { text: "<code>null</code>.", explain: "It throws; returning null would hide the refusal." },
+      { text: "The last successful result.", explain: "That is a fallback you can add yourself; the breaker does not cache results." }] },
+    { tag: "where", prompt: "Resilience4j's default sliding window has size 100 and <code>minimumNumberOfCalls</code> 100. Why the minimum?", options: [
+      { text: "So that a failure rate is computed only once enough calls were seen: 1 failure out of 1 call is not 100% in any useful sense.", correct: true, explain: "Below the minimum the breaker does not trip, however bad the rate looks." },
+      { text: "It limits calls to 100 per second.", explain: "That is a rate limiter, another Resilience4j module." },
+      { text: "It sets the number of trial calls.", explain: "That is <code>permittedNumberOfCallsInHalfOpenState</code> (default 10)." }] },
+    { tag: "how", prompt: "In our State-pattern breaker, how is the failure count reset after recovery?", options: [
+      { text: "HalfOpen moves to a <b>new</b> <code>Closed</code> object, whose count starts at 0.", correct: true, explain: "Each state owns its data; replacing the object resets it (the lab's \"counts from zero again\" test)." },
+      { text: "The breaker sets a global counter to 0.", explain: "There is no global counter; <code>failuresInARow</code> lives in <code>Closed</code>." },
+      { text: "It is never reset.", explain: "Then three old failures plus nothing would trip it again at once." }] },
+    { tag: "how", prompt: "Your tests for a breaker call <code>Thread.sleep(30_000)</code>. What do you change?", options: [
+      { text: "Inject a clock and move it by hand in the test.", correct: true, explain: "Our <code>ManualClock</code> (and the lab's fake clock) make the 30 s wait instant and repeatable." },
+      { text: "Make the open period 1 ms in tests.", explain: "Then you cannot test \"still open at 999 ms\"; and timing tests stay flaky." },
+      { text: "Run the tests at night.", explain: "Slow tests stay slow; inject time." }] },
+    { tag: "notfor", prompt: "Where does a circuit breaker NOT help?", options: [
+      { text: "Around a call with no timeout that simply hangs forever.", correct: true, explain: "A hung call never fails, so nothing is counted; add a timeout first." },
+      { text: "Around an HTTP call to a payment provider.", explain: "A classic use: remote, can fail for minutes, and waiting is expensive." },
+      { text: "Around a database connection that can be unavailable.", explain: "Also a good use: fail fast and show a maintenance page." }] },
+    { tag: "scenario", prompt: "A service's breaker opens about once an hour for 30 seconds, although the downstream service's own dashboard shows no outage. Logs show bursts of HTTP 404 and 422 just before each opening. What is wrong and what do you change?",
+      hint: "Which errors is it counting?",
+      reveal: "<p>The breaker counts client errors (404, 422) as failures. A burst of bad requests (a batch job with stale ids, a bot) trips it, and every user is refused for 30 seconds. Change the classifier: count timeouts, connection failures and 5xx (maybe 429), ignore 4xx (Resilience4j: <code>recordExceptions</code> / <code>ignoreExceptions</code> or a predicate). Add a test with a burst of 404s that must leave the breaker closed. Then check that the transitions are logged with the reason, so the next surprise is visible.</p>" },
+    { tag: "scenario", prompt: "You run 20 instances of checkout, each with its own breaker for the rates service (3 failures, open 30 s, 1 trial). When rates recovers, its traffic jumps from 0 to full in one second and it falls over again. Why, and what do you change?",
+      hint: "What happens at the end of the 30 seconds on 20 instances?",
+      reveal: "<p>All 20 breakers opened at about the same time and end their wait at about the same time; each lets a trial through, all succeed, all close, and the full load returns at once. Spread it out: allow a few trial calls per instance and close only on a good success rate; add random jitter to the open period (each instance waits 30 ± 10 s); ramp traffic back (some libraries and meshes have slow start); and make sure the callers' retries use backoff with jitter (08-08) so they do not pile on.</p>" },
+  ]));
+</script>
+</body>
+</html>

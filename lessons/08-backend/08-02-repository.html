@@ -1,0 +1,1433 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>08-02 Repository · GoF Lab</title>
+  <link rel="stylesheet" href="../../assets/style.css">
+  <style>
+    /* page-local: the step badge in a section title, the memory hook, issue numbers, then/now cards */
+    h2 .step { display: inline-block; margin-right: 8px; padding: 1px 9px; border-radius: 99px; font: 700 12px var(--mono); letter-spacing: .06em;
+      text-transform: uppercase; vertical-align: 3px; color: var(--accent); border: 1px solid var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
+    .hook { margin: 18px 0; padding: 16px 20px; border: 1px solid var(--abstract); border-radius: var(--radius); text-align: center;
+      background: color-mix(in srgb, var(--abstract) 8%, var(--bg-raised)); }
+    .hook b { display: block; font-size: 1.25rem; line-height: 1.35; }
+    .hook span { color: var(--text-dim); font-size: 14.5px; }
+    .cd-roles ul { margin: 4px 0 2px; padding-left: 1.15em; }
+    .fields.plain td:first-child { font-family: var(--sans); font-size: 14px; font-weight: 600; }
+    .issue-n { display: inline-block; min-width: 1.7em; margin-right: 6px; padding: 0 6px; border-radius: 6px; text-align: center; font: 700 13px/1.6 var(--mono);
+      color: var(--on-color); background: var(--plumbing); vertical-align: 1px; }
+    .then-now { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); }
+    .then-now > .card { margin: 0; }
+    .card h4 .chip { margin-left: 6px; vertical-align: 1px; }
+    pre[data-sketch] { white-space: pre; overflow-x: auto; }
+  </style>
+  <link rel="manifest" href="../../manifest.webmanifest">
+  <meta name="theme-color" content="#0f1419">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="GoF Lab">
+  <link rel="icon" type="image/svg+xml" href="../../assets/pwa/icon.svg">
+  <link rel="apple-touch-icon" href="../../assets/pwa/apple-touch-icon.png">
+  <link rel="stylesheet" href="../../assets/pwa/pwa.css">
+  <script defer src="../../assets/pwa/pwa.js"></script>
+</head>
+<body>
+<nav class="topbar">
+  <a class="brand" href="../../index.html">GoF Lab</a>
+  <a href="../../index.html#roadmap">Course map</a>
+  <a href="../glossary.html">Glossary</a>
+  <a href="../../index.html#m08">08 Backend</a>
+  <a href="08-02-repository.html">08-02 Repository</a>
+</nav>
+
+<main>
+  <span class="lesson-tag">Module 08 · Lesson 02 · ~45 min</span>
+  <h1>Repository: the database as a collection</h1>
+  <p class="lede">Business code wants to say "give me the customers in Berlin" or "add this order". Database code says <code>SELECT * FROM customers WHERE city = ?</code>, reads columns out of rows, and escapes quotes. When the two are mixed, every service knows the table layout, the same query is written five times, and no test runs without a database.
+    A <b>repository</b> puts one collection-like interface in between (<code>add</code>, <code>byId</code>, <code>matching</code>, <code>remove</code>), with all storage details behind it. It is what your Spring Data <code>CrudRepository</code> is built on.</p>
+
+  <div class="grid lesson-head">
+    <div class="card"><h4>Goals</h4><ul>
+      <li>Explain what a repository hides from domain code, and why "like a collection" is the point</li>
+      <li>Draw a repository interface with an in-memory and a database-backed implementation</li>
+      <li>Write a criteria (specification) object that both implementations understand</li>
+      <li>Write an in-memory repository that behaves like the real one (copies, ordering, errors)</li>
+      <li>Tell a repository from a DAO, a Data Mapper, an Adapter and a Façade</li>
+    </ul></div>
+    <div class="card"><h4>Needs</h4><ul>
+      <li><a href="08-01-dependency-injection.html">08-01</a> dependency injection (services receive a repository)</li>
+      <li><a href="../04-structural/04-01-adapter.html">04-01</a> Adapter (one interface over another)</li>
+      <li><a href="../04-structural/04-05-facade.html">04-05</a> Façade (a simple front for a subsystem)</li>
+      <li><a href="../01-introduction/01-04-program-to-an-interface.html">01-04</a> program to an interface</li>
+    </ul></div>
+    <div class="card"><h4>New words</h4><ul>
+      <li><a href="../glossary.html#repository">repository</a>: an object that looks to domain code like a collection of domain objects, and hides how they are stored</li>
+      <li><a href="../glossary.html#domain-object-entity">domain object</a> (entity): an object of the business (Customer, Order) with an identity that outlives a single request</li>
+      <li><a href="../glossary.html#criteria-specification">criteria</a> (specification): a query written as an object, which code can evaluate or translate</li>
+      <li><a href="../glossary.html#data-mapping">data mapping</a>: turning rows into objects and back</li>
+      <li><a href="../glossary.html#aggregate-ddd">aggregate</a>: a cluster of objects loaded and saved as one unit, reached through its root (an order and its lines)</li>
+      <li><a href="../glossary.html#dao-data-access-object">DAO</a> (data access object): a class of storage operations, usually one per table</li>
+      <li><a href="../glossary.html#parameterized-query">parameterized query</a>: SQL with placeholders whose values the driver sends separately, so they are never parsed as SQL</li>
+    </ul></div>
+  </div>
+
+  <div class="colorkey">
+    <span class="chip c-client">domain code (the service that asks)</span>
+    <span class="chip c-abstract">the repository interface</span>
+    <span class="chip c-concrete">an implementation (in-memory, SQL)</span>
+    <span class="chip c-message">a call</span>
+    <span class="chip c-instance">a domain object (Customer, Order)</span>
+    <span class="chip c-plumbing">the database, SQL, rows</span>
+    <span class="chip c-state">a criteria object, a query</span>
+    <span class="chip c-fail">what breaks (only in problem steps)</span>
+  </div>
+  <p class="muted small">Beyond the book: <i>Design Patterns</i> has no Repository. The pattern is in Martin Fowler's <i>Patterns of Enterprise Application Architecture</i> (2002; the Repository entry is credited to Edward Hieatt and Rob Mee) and is central to Eric Evans's <i>Domain-Driven Design</i> (2003). This lesson retells them in our own words, with our own examples, and links the GoF patterns it is made of: Adapter (04-01) and Façade (04-05).
+    Order: <b>① See it → ② Why → ③ Check it → ④ Do it</b>.</p>
+
+  <!-- ═══════════════════════════════ ① SEE IT -->
+  <h2 id="problem"><span class="step">① See it</span>The problem: SQL in every service</h2>
+  <p>Two services share a <code>customers</code> table. <code>SignupService</code> builds an <code>INSERT</code> by gluing strings; <code>NewsletterService</code> builds a <code>SELECT</code> and knows that column 1 is the name. It works for Ana, Ben and Cem. Then a customer called O'Hara signs up.</p>
+  <div id="problem-picture"></div>
+<pre class="out" data-example="08-02/sql-in-service">newsletter for Berlin: Ana, Cem
+sign up O'Hara: syntax error
+SQL the services sent:
+  INSERT INTO customers VALUES ('1', 'Ana', 'Berlin')
+  INSERT INTO customers VALUES ('2', 'Ben', 'Paris')
+  INSERT INTO customers VALUES ('3', 'Cem', 'Berlin')
+  SELECT * FROM customers WHERE city = 'Berlin'
+  INSERT INTO customers VALUES ('4', 'O'Hara', 'Paris')</pre>
+  <div class="grid">
+    <div class="card comp c-fail"><h4>Storage knowledge everywhere</h4><p>The table name, the column order and the quoting rules live in every service. Rename a column and you search the whole code base.</p></div>
+    <div class="card comp c-fail"><h4>Fixed in one place, broken in others</h4><p>Escaping O'Hara properly in <code>SignupService</code> leaves every other hand-built query broken. Here it is only a syntax error; with input from an attacker it is <b>SQL injection</b>.</p></div>
+    <div class="card comp c-fail"><h4>Business rules buried in plumbing</h4><p>"Newsletter goes to customers in a city" is one line of meaning inside lines of string building and row reading, and it can't be tested without a database.</p></div>
+  </div>
+
+  <h2 id="solution"><span class="step">① See it</span>The solution: a collection-like interface in front of storage</h2>
+  <p>Give domain code an interface that looks like a collection of customers: <code>add(customer)</code>, <code>byId(id)</code>, <code>matching(criteria)</code>, <code>remove(id)</code>. A query is a <b>criteria object</b> (<code>Criteria.cityIs("Berlin")</code>), not a SQL string. One implementation keeps customers in a sorted map; another turns each call into SQL, escapes values in <b>one</b> place and maps rows to <code>Customer</code> objects in <b>one</b> place.
+    <code>NewsletterService</code> receives the interface (<a href="08-01-dependency-injection.html">08-01</a>) and never learns which one it got.</p>
+  <div id="solution-picture"></div>
+  <div class="grid">
+    <div class="card comp c-abstract"><h4>1. Speak the domain</h4><p>The interface uses <code>Customer</code>, ids and criteria: words of the business, not tables and columns.</p></div>
+    <div class="card comp c-state"><h4>2. Queries are objects</h4><p>The PoEAA entry has clients build declarative query objects and hand them to the repository. One can be evaluated in memory, translated to SQL, combined with <code>and</code>, logged and tested.</p></div>
+    <div class="card comp c-concrete"><h4>3. Storage in one class</h4><p>SQL text, escaping and row mapping exist once, in the implementation. Swap the implementation; the services stay.</p></div>
+  </div>
+
+  <h2 id="analogy"><span class="step">① See it</span>Real-world analogy: a library's front desk</h2>
+  <p>You don't walk into a library's stacks and work out its shelving system. You ask the front desk: "the books by Le Guin", "this book, please", "I'm returning this one". Whether the books sit on open shelves, in a basement archive or in a warehouse across town is the desk's business.
+    A small village library and the national library take the same requests. And you hand over your request on a form, not as directions through the building.</p>
+  <div id="analogy-picture"></div>
+  <div class="table-scroll">
+    <table class="fields plain stack">
+      <tr><th>At the library</th><th>In the code</th><th>Role</th></tr>
+      <tr><td>The reader</td><td><code>NewsletterService</code></td><td><b class="s-client">client (domain code)</b></td></tr>
+      <tr><td>The front desk and its requests</td><td><code>CustomerRepository</code>: add, byId, matching, remove</td><td><b class="s-abstract">repository interface</b></td></tr>
+      <tr><td>The request form</td><td><code>Criteria.cityIs("Berlin")</code></td><td><b class="s-state">criteria</b></td></tr>
+      <tr><td>A village or a national library</td><td><code>InMemoryCustomerRepository</code>, <code>SqlCustomerRepository</code></td><td><b class="s-concrete">implementations</b></td></tr>
+      <tr><td>Shelves, archive, warehouse</td><td><code>SqlDatabase</code>, rows</td><td><b class="s-plumbing">storage</b></td></tr>
+    </table>
+  </div>
+  <p class="muted small"><b>Where the analogy stops.</b> A library lends the same physical book; a database-backed repository builds a <b>new object</b> from rows on every load. That difference matters for in-memory test repositories (<a href="#impl-3">issue 3</a>).</p>
+
+  <h2 id="motivation"><span class="step">① See it</span>The run: one client, two repositories</h2>
+  <p>The same <code>exercise</code> function adds four customers (number 3 before number 1), tries to add customer 2 a second time, asks for Berlin, loads customers 4 and 9, removes customer 1 and asks again: first on the in-memory repository, then on the SQL-backed one. The answers are identical, also in the two places where repositories often differ: Berlin comes back in id order, not in the order of adding (<code>ORDER BY id</code>), and the second customer 2 is refused. The SQL log shows what the second one did behind the interface; O'Hara's quote is now doubled (<code>'O''Hara'</code>), so the statement is valid.</p>
+<pre class="out" data-example="08-02/repository">in-memory repository:
+  add customer 2 again: duplicate id 2
+  Berlin: Ana, Cem
+  customer 4: O'Hara (Paris)
+  customer 9: none
+  after remove(1), Berlin: Cem
+SQL-backed repository:
+  add customer 2 again: duplicate id 2
+  Berlin: Ana, Cem
+  customer 4: O'Hara (Paris)
+  customer 9: none
+  after remove(1), Berlin: Cem
+SQL the repository sent:
+  INSERT INTO customers VALUES ('3', 'Cem', 'Berlin')
+  INSERT INTO customers VALUES ('1', 'Ana', 'Berlin')
+  INSERT INTO customers VALUES ('2', 'Ben', 'Paris')
+  INSERT INTO customers VALUES ('4', 'O''Hara', 'Paris')
+  INSERT INTO customers VALUES ('2', 'Bea', 'Rome')
+  SELECT * FROM customers WHERE city = 'Berlin' ORDER BY id
+  SELECT * FROM customers WHERE id = '4'
+  SELECT * FROM customers WHERE id = '9'
+  DELETE FROM customers WHERE id = '1'
+  SELECT * FROM customers WHERE city = 'Berlin' ORDER BY id</pre>
+  <p class="muted small">Our <code>SqlDatabase</code> is a stand-in that understands three statement shapes (<code>INSERT</code>, <code>SELECT</code>, <code>DELETE</code>); it exists so the example runs without a database server. Real code would not escape by hand: it sends a <b>parameterized query</b> (<a href="#impl-4">issue 4</a>). The code is in <a href="#sample-code">④ Sample code</a>.</p>
+
+  <h2 id="structure"><span class="step">① See it</span>The structure: interface, implementations, criteria</h2>
+  <p>Our class diagram (drawn for this lesson). The numbers are the roles in the list below.</p>
+  <div id="structure-diagram"></div>
+
+  <h3 id="participants">Participants</h3>
+  <ol class="cd-roles" data-for="structure">
+    <li><b>Client</b> (domain code) <code>NewsletterService</code>
+      <ul><li>asks for domain objects with criteria; adds and removes them; never sees SQL, rows or connections.</li></ul></li>
+    <li><b>Repository</b> (the interface) <code>CustomerRepository</code>
+      <ul><li>collection-like operations in domain terms. One per aggregate root, not one per table (<a href="#impl-1">issue 1</a>).</li></ul></li>
+    <li><b>Implementations</b> <code>InMemoryCustomerRepository</code>, <code>SqlCustomerRepository</code>
+      <ul><li>the SQL one builds statements, escapes values and maps rows to objects (the <b>data mapping</b>), each in one place; the in-memory one stores objects and evaluates criteria directly.</li></ul></li>
+    <li><b>Criteria</b> <code>Criteria</code>
+      <ul><li>a query as data: evaluated by the in-memory implementation, translated by the SQL one.</li></ul></li>
+    <li><b>Storage</b> <code>SqlDatabase</code> (our stand-in), a real database driver
+      <ul><li>speaks rows and SQL; known only to the implementation.</li></ul></li>
+  </ol>
+
+  <h2 id="collaborations"><span class="step">① See it</span>Collaborations: one request, through the repository</h2>
+  <p><code>namesIn("Berlin")</code> on the SQL-backed repository, from the service down to rows and back up as objects.</p>
+  <div id="repository-lanes"></div>
+
+  <div class="hook" id="hook">
+    <b>To the domain, storage is a collection.</b>
+    <span>Ask in domain words with criteria objects; SQL, escaping and mapping live in one class behind the interface.</span>
+  </div>
+
+  <!-- ═══════════════════════════════ ② WHY -->
+  <h2 id="intent"><span class="step">② Why</span>Intent, and when to use it</h2>
+  <div class="callout why">
+    <strong>Intent (our summary)</strong>
+    Let domain code treat stored domain objects as if they were an in-memory collection (add them, remove them, look them up by identity or by criteria) while a layer between the domain and the data-mapping code carries out the actual storage, so queries are built in one place and the domain does not depend on how persistence works.
+  </div>
+  <p class="muted small">In the PoEAA entry (by Hieatt and Mee), domain code gets what looks like a collection, and the data-mapping code stays hidden behind it. The entry names three benefits: query construction in one place, a more object-oriented view of persistence, and a one-way dependency from the mapping layer to the domain. Our sentence keeps all three in different words.</p>
+  <div class="grid">
+    <div class="card"><h4>The problem before</h4><p>Rich domain models with many classes and heavy querying, where the same query code was repeated across the application and business logic tangled with SQL.</p></div>
+    <div class="card"><h4>Why it was built this way</h4><p>A collection is the simplest thing domain code already knows how to use. Behind that familiar interface, any mapping (hand-written SQL, an ORM, a remote API) can do the work.</p></div>
+    <div class="card"><h4>Close relatives</h4><p><b>DAO</b> (data access object): table-shaped CRUD operations, often one per table. <b>Data Mapper</b> (also PoEAA): the layer that moves data between objects and rows; a repository usually sits <i>on top of</i> one. <b>Ports and adapters</b> (hexagonal architecture): the repository interface is a "port", each implementation an "adapter".</p></div>
+  </div>
+
+  <h3 id="applicability">Use it when</h3>
+  <div class="pair">
+    <div class="card"><h4>✅ Any of these is true</h4>
+      <ul>
+        <li>Business logic should be <b>testable without a database</b> (inject an in-memory repository).</li>
+        <li>The same queries are <b>needed in several services</b>.</li>
+        <li>You have a <b>domain model</b> (entities with behavior, aggregates) worth keeping free of storage code.</li>
+        <li>The storage may <b>change</b>: a database today, a remote API or a different database tomorrow.</li>
+      </ul></div>
+    <div class="card"><h4 id="not-for">🚫 Not for</h4>
+      <ul>
+        <li><b>Reports and analytics queries.</b> A sales report over five tables with grouping is not a collection of domain objects; write a query (or a read model) for it instead of bending the repository (<a href="#impl-2">issue 2</a>).</li>
+        <li><b>Thin CRUD apps</b> whose "domain" is the table: an ORM or a query builder used directly is honest and short.</li>
+        <li><b>A repository per table.</b> Order lines are part of the order aggregate; an <code>OrderLineRepository</code> lets code save half an order.</li>
+        <li><b>Re-wrapping an ORM one-to-one.</b> A <code>CustomerRepository</code> that only forwards to <code>EntityManager</code> with the same methods adds a layer and no meaning.</li>
+      </ul></div>
+  </div>
+
+  <h2 id="known-uses"><span class="step">② Why</span>Where it is used</h2>
+  <div class="book-vs"><b>No book; today</b> Spring Data and Fowler's pages checked 2026-12-14; the other cards say when they were not re-checked.</div>
+  <div class="then-now">
+    <div class="card"><h4>Spring Data <span class="chip c-concrete">Java</span></h4><p>You declare an interface extending <code>CrudRepository&lt;T, ID&gt;</code> (<code>save</code>, <code>findById</code> returning <code>Optional&lt;T&gt;</code>, <code>findAll</code>, <code>count</code>, <code>delete</code>, <code>existsById</code>) or <code>ListCrudRepository</code> (the same returning <code>List</code>); Spring generates the implementation. <code>PagingAndSortingRepository</code> adds <code>findAll(Sort)</code> and <code>findAll(Pageable)</code>. Method names such as <code>countByLastname</code> become queries.</p></div>
+    <div class="card"><h4>Domain-Driven Design <span class="chip c-abstract">design</span></h4><p>Evans's book makes repositories the way to reach <b>aggregates</b>: clusters such as an order with its lines, loaded and saved as one unit, reached only through the root (Fowler's "DDD_Aggregate" note, 2013). <span class="muted small">(Evans's book not re-read for this lesson.)</span></p></div>
+    <div class="card"><h4>Entity Framework, TypeORM, Prisma <span class="chip c-concrete">C# · TS</span></h4><p>EF Core's <code>DbSet&lt;T&gt;</code> and TypeORM's <code>Repository&lt;T&gt;</code> are collection-like; teams often put a domain repository interface in front of them so services and tests don't depend on the ORM. <span class="muted small">(Not re-checked for this lesson.)</span></p></div>
+    <div class="card"><h4>Games and engines <span class="chip c-instance">elsewhere</span></h4><p>Save-game stores and asset registries play the same role: game code asks for "the player's inventory" or "the asset with this id", not for files and offsets. <span class="muted small">(Our comparison.)</span></p></div>
+  </div>
+
+  <h2 id="consequences"><span class="step">② Why</span>What you get, and what it costs</h2>
+  <div class="grid">
+    <div class="card comp c-concrete"><h4>✅ Domain code without storage</h4><p><code>NewsletterService</code> is three lines of meaning and runs on both repositories unchanged.</p></div>
+    <div class="card comp c-concrete"><h4>✅ Queries and escaping in one place</h4><p>O'Hara was fixed once, in <code>quote()</code>; every query through the repository got the fix.</p></div>
+    <div class="card comp c-concrete"><h4>✅ Fast tests</h4><p>An in-memory repository makes service tests run in milliseconds, if it behaves like the real one (<a href="#impl-3">issue 3</a>).</p></div>
+    <div class="card comp c-fail"><h4>⚠️ A leaky collection</h4><p>Databases have transactions, latency, lazy loading and ordering rules; a collection has none. Pretending too hard hides real costs (an innocent loop over <code>byId</code> = one query per item).</p></div>
+    <div class="card comp c-fail"><h4>⚠️ Query explosion</h4><p>Every new screen asks for one more method (<code>findByCityAndStatusOrderByName</code>…). Criteria objects keep the interface small, but translating them to SQL is work.</p></div>
+  </div>
+
+  <h3 id="overuse">🚫 Over-use and pitfalls</h3>
+  <ul>
+    <li><b>Generic repository everywhere.</b> One <code>Repository&lt;T&gt;</code> with <code>getAll()</code> for every entity forgets the aggregate boundaries and invites loading whole tables.</li>
+    <li><b>Returning query-builder objects</b> (<code>IQueryable</code>, an ORM query) from the repository: the storage leaks straight back into the services.</li>
+    <li><b>Business rules inside the repository.</b> "Only active customers can order" belongs to the domain; the repository stores and finds.</li>
+    <li><b>An in-memory fake that shares objects.</b> Tests pass that the database would fail (<a href="#impl-3">issue 3</a>; the lab's break-it).</li>
+    <li><b>The N+1 query.</b> Loading 100 orders and then calling <code>customers.byId(order.customerId)</code> for each sends 101 queries. Add a <code>byIds(ids)</code> or load the aggregate whole.</li>
+  </ul>
+
+  <!-- ═══════════════════════════════ ③ CHECK IT -->
+  <h2 id="check"><span class="step">③ Check it</span>Eleven questions</h2>
+  <p>Nine to choose, two to think through. No score. Every option explains itself after you choose.</p>
+  <div id="repo-quiz"></div>
+
+  <!-- ═══════════════════════════════ ④ DO IT -->
+  <h2 id="how-to-implement"><span class="step">④ Do it</span>How to implement it: 6 steps</h2>
+  <ol class="howto">
+    <li class="c-instance"><b>Pick the aggregate</b>
+      <p>Which objects are loaded and saved together, and which one is the root? One repository per root (<a href="#impl-1">issue 1</a>).</p></li>
+    <li class="c-abstract"><b>Write the interface in domain words</b>
+      <p><code>add</code>, <code>byId</code>, <code>matching</code>, <code>remove</code>, plus the few named queries the domain really needs. It returns domain objects, never rows or query builders.</p></li>
+    <li class="c-state"><b>Express queries as criteria</b>
+      <p>A small criteria type both implementations understand; combine with <code>and</code> (the lab). Or named methods if there are only a few.</p></li>
+    <li class="c-concrete"><b>Implement it over the storage</b>
+      <p>SQL with parameters (<a href="#impl-4">issue 4</a>), an ORM, or an API client; mapping rows to objects in one function.</p></li>
+    <li class="c-concrete"><b>Write the in-memory twin</b>
+      <p>Copies in and out, the same errors, the same ordering (<a href="#impl-3">issue 3</a>). Run the same contract tests against both.</p></li>
+    <li class="c-client"><b>Inject the interface</b>
+      <p>Services take <code>CustomerRepository</code> in their constructor; the composition root picks the implementation (<a href="08-01-dependency-injection.html">08-01</a>).</p></li>
+  </ol>
+
+  <h2 id="implementation"><span class="step">④ Do it</span>Four design questions</h2>
+
+  <h3 id="impl-1"><span class="issue-n">1</span>One repository per what?</h3>
+  <p>Per <b>aggregate root</b>, not per table. An order with its lines is one aggregate: <code>OrderRepository.save(order)</code> writes the order row and its line rows together. If there is an <code>OrderLineRepository</code>, some code will add a line without checking the order's rules (maximum lines, totals), or save half of a change. Fowler's aggregate note adds that a transaction should not span aggregates, which keeps each repository call a natural unit of work (more in <a href="08-03-unit-of-work.html">08-03</a>).</p>
+
+  <h3 id="impl-2"><span class="issue-n">2</span>Criteria, named methods, or a separate query side?</h3>
+  <p><b>Named methods</b> (<code>findByCity</code>) are simplest when there are few queries. <b>Criteria objects</b> keep the interface small and composable; our <code>Criteria(field, value)</code> is the smallest possible one, and the lab's <code>and</code> shows how they combine (a tiny Composite, or an Interpreter over a query language, 05-03). For screens and reports that need joins, totals and paging, many teams skip the repository and write read-side queries returning plain data (the <b>CQRS</b> idea: separate the model you change from the model you read).</p>
+
+  <h3 id="impl-3"><span class="issue-n">3</span>An in-memory repository that doesn't lie</h3>
+  <p>A database builds a <b>new object</b> from rows on every load, and sees a change only when you <code>save</code> it. A map that stores and returns the caller's object behaves differently: change a loaded object and the "stored" one changes too. Tests then pass although the code forgot to call <code>save</code>.
+    The fix: copy on the way in and on the way out (Java, JavaScript), or store values (C++ does this by itself). </p>
+  <p>Two more things must match: the <b>order</b> of results and the <b>errors</b>. A SQL table promises no order unless the query says <code>ORDER BY</code>, so our SQL repository asks for <code>ORDER BY id</code> and the in-memory one sorts by id. Both refuse an id that is already there with the same error (<code>duplicate id 2</code> in <a href="#motivation">the run</a>). Our stand-in database already uses that wording; a real driver throws its own constraint-violation error, which the repository translates into the domain's error. The lab builds the in-memory twin with all of this, plus an error for saving something that doesn't exist.</p>
+
+  <h3 id="impl-4"><span class="issue-n">4</span>Escaping is not the fix: parameters are</h3>
+  <p>Our <code>quote()</code> doubles quotes so the stand-in database can parse O'Hara; it shows why escaping belongs in one place. A real implementation never builds SQL from values at all: it sends a <b>parameterized query</b> (<code>SELECT * FROM customers WHERE city = ?</code> with JDBC's <code>PreparedStatement</code>, or <code>$1</code> placeholders in node-postgres), and the driver passes the value separately, so it is never parsed as SQL. Column names can't be parameters: take them from a fixed list in code (our <code>Criteria</code> field comes from our own code, never from a user).</p>
+
+  <h2 id="sample-code"><span class="step">④ Do it</span>Sample code</h2>
+  <h3 id="code-sql-in-service">Before: SQL in the services</h3>
+  <p>The program behind <a href="#problem">the problem</a>: two services with their own SQL and their own column knowledge, a stand-in database that parses three statement shapes, and O'Hara.</p>
+<div class="code-tabs" data-example="08-02/sql-in-service">
+<pre data-lang="cpp">// The problem Repository solves: domain services that build SQL strings and pick columns out of rows themselves.
+// Every service knows the table, the column order and the quoting rules, and one name with an apostrophe breaks them.
+#include &lt;algorithm&gt;
+#include &lt;array&gt;
+#include &lt;iostream&gt;
+#include &lt;optional&gt;
+#include &lt;stdexcept&gt;
+#include &lt;string&gt;
+#include &lt;string_view&gt;
+#include &lt;vector&gt;
+
+using Row = std::array&lt;std::string, 3&gt;;             // id, name, city
+
+// A stand-in for a real database: it understands exactly three statement shapes and keeps rows of strings.
+// (A hand-written parser: the shapes are fixed, so no SQL engine is needed.)
+class SqlDatabase {
+public:
+    std::vector&lt;Row&gt; execute(const std::string&amp; sql) {
+        log.push_back(sql);
+        std::string_view text = sql;
+        if (skip(text, "INSERT INTO customers VALUES (") &amp;&amp; text.ends_with(')')) {
+            text.remove_suffix(1);
+            const auto values = quotedList(text);
+            if (values &amp;&amp; values-&gt;size() == 3) {
+                rows_.push_back({(*values)[0], (*values)[1], (*values)[2]});
+                return {};
+            }
+        } else if (skip(text, "SELECT * FROM customers WHERE ")) {
+            const std::size_t column = skip(text, "id = ") ? 0 : skip(text, "name = ") ? 1 : skip(text, "city = ") ? 2 : 3;
+            const auto values = quotedList(text);
+            if (column &lt; 3 &amp;&amp; values &amp;&amp; values-&gt;size() == 1) {
+                std::vector&lt;Row&gt; found;
+                std::ranges::copy_if(rows_, std::back_inserter(found), [&amp;](const Row&amp; row) { return row[column] == values-&gt;front(); });
+                return found;
+            }
+        } else if (skip(text, "DELETE FROM customers WHERE id = ")) {
+            const auto values = quotedList(text);
+            if (values &amp;&amp; values-&gt;size() == 1) {
+                std::erase_if(rows_, [&amp;](const Row&amp; row) { return row[0] == values-&gt;front(); });
+                return {};
+            }
+        }
+        throw std::invalid_argument("syntax error");
+    }
+
+    std::vector&lt;std::string&gt; log;
+
+private:
+    static bool skip(std::string_view&amp; text, std::string_view prefix) {
+        if (!text.starts_with(prefix)) return false;
+        text.remove_prefix(prefix.size());
+        return true;
+    }
+
+    // 'a', 'b''c' -&gt; {"a", "b'c"}; nothing if the text is not exactly such a list ('' inside a value means one ').
+    static std::optional&lt;std::vector&lt;std::string&gt;&gt; quotedList(std::string_view text) {
+        std::vector&lt;std::string&gt; values;
+        while (true) {
+            if (!skip(text, "'")) return std::nullopt;
+            std::string value;
+            while (true) {
+                if (text.empty()) return std::nullopt;
+                if (skip(text, "''")) value += '\'';
+                else if (skip(text, "'")) break;
+                else { value += text.front(); text.remove_prefix(1); }
+            }
+            values.push_back(value);
+            if (text.empty()) return values;
+            if (!skip(text, ", ")) return std::nullopt;
+        }
+    }
+
+    std::vector&lt;Row&gt; rows_;
+};
+
+// Two domain services, each with its own SQL and its own idea of which column is which.
+class SignupService {
+public:
+    explicit SignupService(SqlDatabase&amp; db) : db_(db) {}
+    void signUp(int id, const std::string&amp; name, const std::string&amp; city) {
+        db_.execute("INSERT INTO customers VALUES ('" + std::to_string(id) + "', '" + name + "', '" + city + "')");
+    }
+private:
+    SqlDatabase&amp; db_;
+};
+
+class NewsletterService {
+public:
+    explicit NewsletterService(SqlDatabase&amp; db) : db_(db) {}
+    std::string namesIn(const std::string&amp; city) {
+        std::string names;
+        for (const Row&amp; row : db_.execute("SELECT * FROM customers WHERE city = '" + city + "'")) names += (names.empty() ? "" : ", ") + row[1];   // column 1 is the name
+        return names;
+    }
+private:
+    SqlDatabase&amp; db_;
+};
+
+int main() {
+    SqlDatabase db;
+    SignupService signup(db);
+    NewsletterService newsletter(db);
+    signup.signUp(1, "Ana", "Berlin");
+    signup.signUp(2, "Ben", "Paris");
+    signup.signUp(3, "Cem", "Berlin");
+    std::cout &lt;&lt; "newsletter for Berlin: " &lt;&lt; newsletter.namesIn("Berlin") &lt;&lt; '\n';
+    try {
+        signup.signUp(4, "O'Hara", "Paris");
+    } catch (const std::invalid_argument&amp; error) {
+        std::cout &lt;&lt; "sign up O'Hara: " &lt;&lt; error.what() &lt;&lt; '\n';
+    }
+    std::cout &lt;&lt; "SQL the services sent:\n";
+    for (const std::string&amp; sql : db.log) std::cout &lt;&lt; "  " &lt;&lt; sql &lt;&lt; '\n';
+}</pre>
+<pre data-lang="java">// The problem Repository solves: domain services that build SQL strings and pick columns out of rows themselves.
+// Every service knows the table, the column order and the quoting rules, and one name with an apostrophe breaks them.
+import java.util.ArrayList;
+import java.util.List;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+public final class Main {
+    // A stand-in for a real database: it understands exactly three statement shapes and keeps rows of strings.
+    static final class SqlDatabase {
+        private static final String VALUE = "'((?:[^']|'')*)'";            // a quoted value; '' inside means one '
+        private static final Pattern INSERT = Pattern.compile("INSERT INTO customers VALUES \\(" + VALUE + ", " + VALUE + ", " + VALUE + "\\)");
+        private static final Pattern SELECT = Pattern.compile("SELECT \\* FROM customers WHERE (id|name|city) = " + VALUE);
+        private static final Pattern DELETE = Pattern.compile("DELETE FROM customers WHERE id = " + VALUE);
+        private static final List&lt;String&gt; COLUMNS = List.of("id", "name", "city");
+        private final List&lt;String[]&gt; rows = new ArrayList&lt;&gt;();
+        final List&lt;String&gt; log = new ArrayList&lt;&gt;();
+
+        List&lt;String[]&gt; execute(String sql) {
+            log.add(sql);
+            Matcher match = INSERT.matcher(sql);
+            if (match.matches()) {
+                rows.add(new String[] {unquote(match.group(1)), unquote(match.group(2)), unquote(match.group(3))});
+                return List.of();
+            }
+            match = SELECT.matcher(sql);
+            if (match.matches()) {
+                int column = COLUMNS.indexOf(match.group(1));
+                String value = unquote(match.group(2));
+                return rows.stream().filter(row -&gt; row[column].equals(value)).toList();
+            }
+            match = DELETE.matcher(sql);
+            if (match.matches()) {
+                String id = unquote(match.group(1));
+                rows.removeIf(row -&gt; row[0].equals(id));
+                return List.of();
+            }
+            throw new IllegalArgumentException("syntax error");
+        }
+
+        private static String unquote(String value) { return value.replace("''", "'"); }
+    }
+
+    // Two domain services, each with its own SQL and its own idea of which column is which.
+    static final class SignupService {
+        private final SqlDatabase db;
+        SignupService(SqlDatabase db) { this.db = db; }
+
+        void signUp(int id, String name, String city) {
+            db.execute("INSERT INTO customers VALUES ('" + id + "', '" + name + "', '" + city + "')");
+        }
+    }
+
+    static final class NewsletterService {
+        private final SqlDatabase db;
+        NewsletterService(SqlDatabase db) { this.db = db; }
+
+        String namesIn(String city) {
+            List&lt;String&gt; names = new ArrayList&lt;&gt;();
+            for (String[] row : db.execute("SELECT * FROM customers WHERE city = '" + city + "'")) names.add(row[1]);   // column 1 is the name
+            return String.join(", ", names);
+        }
+    }
+
+    public static void main(String[] args) {
+        SqlDatabase db = new SqlDatabase();
+        SignupService signup = new SignupService(db);
+        NewsletterService newsletter = new NewsletterService(db);
+        signup.signUp(1, "Ana", "Berlin");
+        signup.signUp(2, "Ben", "Paris");
+        signup.signUp(3, "Cem", "Berlin");
+        System.out.println("newsletter for Berlin: " + newsletter.namesIn("Berlin"));
+        try {
+            signup.signUp(4, "O'Hara", "Paris");
+        } catch (IllegalArgumentException error) {
+            System.out.println("sign up O'Hara: " + error.getMessage());
+        }
+        System.out.println("SQL the services sent:");
+        for (String sql : db.log) System.out.println("  " + sql);
+    }
+}</pre>
+<pre data-lang="js">// The problem Repository solves: domain services that build SQL strings and pick columns out of rows themselves.
+// Every service knows the table, the column order and the quoting rules, and one name with an apostrophe breaks them.
+
+// A stand-in for a real database: it understands exactly three statement shapes and keeps rows of strings.
+const VALUE = "'((?:[^']|'')*)'";                    // a quoted value; '' inside means one '
+const INSERT = new RegExp(`^INSERT INTO customers VALUES \\(${VALUE}, ${VALUE}, ${VALUE}\\)$`);
+const SELECT = new RegExp(`^SELECT \\* FROM customers WHERE (id|name|city) = ${VALUE}$`);
+const DELETE = new RegExp(`^DELETE FROM customers WHERE id = ${VALUE}$`);
+const COLUMNS = ["id", "name", "city"];
+const unquote = (value) =&gt; value.replaceAll("''", "'");
+
+class SqlDatabase {
+  #rows = [];
+  log = [];
+
+  execute(sql) {
+    this.log.push(sql);
+    let match = INSERT.exec(sql);
+    if (match) {
+      this.#rows.push([unquote(match[1]), unquote(match[2]), unquote(match[3])]);
+      return [];
+    }
+    match = SELECT.exec(sql);
+    if (match) {
+      const column = COLUMNS.indexOf(match[1]);
+      const value = unquote(match[2]);
+      return this.#rows.filter((row) =&gt; row[column] === value);
+    }
+    match = DELETE.exec(sql);
+    if (match) {
+      const id = unquote(match[1]);
+      this.#rows = this.#rows.filter((row) =&gt; row[0] !== id);
+      return [];
+    }
+    throw new Error("syntax error");
+  }
+}
+
+// Two domain services, each with its own SQL and its own idea of which column is which.
+class SignupService {
+  #db;
+  constructor(db) { this.#db = db; }
+
+  signUp(id, name, city) {
+    this.#db.execute(`INSERT INTO customers VALUES ('${id}', '${name}', '${city}')`);
+  }
+}
+
+class NewsletterService {
+  #db;
+  constructor(db) { this.#db = db; }
+
+  namesIn(city) {
+    const names = [];
+    for (const row of this.#db.execute(`SELECT * FROM customers WHERE city = '${city}'`)) names.push(row[1]);   // column 1 is the name
+    return names.join(", ");
+  }
+}
+
+const db = new SqlDatabase();
+const signup = new SignupService(db);
+const newsletter = new NewsletterService(db);
+signup.signUp(1, "Ana", "Berlin");
+signup.signUp(2, "Ben", "Paris");
+signup.signUp(3, "Cem", "Berlin");
+console.log(`newsletter for Berlin: ${newsletter.namesIn("Berlin")}`);
+try {
+  signup.signUp(4, "O'Hara", "Paris");
+} catch (error) {
+  console.log(`sign up O'Hara: ${error.message}`);
+}
+console.log("SQL the services sent:");
+for (const sql of db.log) console.log(`  ${sql}`);</pre>
+</div>
+<pre class="out" data-example="08-02/sql-in-service">newsletter for Berlin: Ana, Cem
+sign up O'Hara: syntax error
+SQL the services sent:
+  INSERT INTO customers VALUES ('1', 'Ana', 'Berlin')
+  INSERT INTO customers VALUES ('2', 'Ben', 'Paris')
+  INSERT INTO customers VALUES ('3', 'Cem', 'Berlin')
+  SELECT * FROM customers WHERE city = 'Berlin'
+  INSERT INTO customers VALUES ('4', 'O'Hara', 'Paris')</pre>
+
+  <h3 id="code-repository">After: one interface, two implementations</h3>
+  <p>The program behind <a href="#motivation">the run</a>. Java uses a <code>record</code> for <code>Customer</code> and <code>Criteria</code> and <code>Optional</code> for "maybe not found"; JavaScript returns <code>undefined</code> and the caller uses <code>?.</code> and <code>??</code> (lesson <a href="08-04-null-object.html">08-04</a>); C++ returns <code>std::optional&lt;Customer&gt;</code> by value.</p>
+<div class="code-tabs" data-example="08-02/repository">
+<pre data-lang="cpp">// Repository: domain code works with a collection-like interface (add, byId, matching, remove);
+// all SQL, quoting and row-to-object mapping live in one class behind it. The same client runs on two implementations.
+#include &lt;algorithm&gt;
+#include &lt;array&gt;
+#include &lt;iostream&gt;
+#include &lt;map&gt;
+#include &lt;optional&gt;
+#include &lt;stdexcept&gt;
+#include &lt;string&gt;
+#include &lt;string_view&gt;
+#include &lt;vector&gt;
+
+struct Customer {
+    int id;
+    std::string name;
+    std::string city;
+    std::string describe() const { return name + " (" + city + ")"; }
+};
+
+// A query as data: the in-memory repository evaluates it, the SQL repository translates it into a WHERE clause.
+struct Criteria {
+    std::string field;
+    std::string value;
+    static Criteria cityIs(std::string city) { return {"city", std::move(city)}; }
+    bool matches(const Customer&amp; customer) const {
+        if (field == "name") return customer.name == value;
+        if (field == "city") return customer.city == value;
+        throw std::invalid_argument("unknown field " + field);
+    }
+};
+
+class CustomerRepository {
+public:
+    virtual ~CustomerRepository() = default;
+    virtual void add(const Customer&amp; customer) = 0;
+    virtual std::optional&lt;Customer&gt; byId(int id) = 0;   // a copy: C++ values are copied, not shared
+    virtual std::vector&lt;Customer&gt; matching(const Criteria&amp; criteria) = 0;
+    virtual void remove(int id) = 0;
+};
+
+class InMemoryCustomerRepository : public CustomerRepository {
+public:
+    void add(const Customer&amp; customer) override {
+        if (!customers_.emplace(customer.id, customer).second) throw std::invalid_argument("duplicate id " + std::to_string(customer.id));
+    }
+    std::optional&lt;Customer&gt; byId(int id) override {
+        const auto found = customers_.find(id);
+        return found == customers_.end() ? std::nullopt : std::optional&lt;Customer&gt;(found-&gt;second);
+    }
+    std::vector&lt;Customer&gt; matching(const Criteria&amp; criteria) override {
+        std::vector&lt;Customer&gt; found;
+        for (const auto&amp; [id, customer] : customers_) if (criteria.matches(customer)) found.push_back(customer);
+        return found;
+    }
+    void remove(int id) override { customers_.erase(id); }
+private:
+    std::map&lt;int, Customer&gt; customers_;                  // sorted by id
+};
+
+using Row = std::array&lt;std::string, 3&gt;;             // id, name, city
+
+// A stand-in for a real database: it understands exactly three statement shapes, keeps rows of strings, and id is its unique key.
+// (A hand-written parser: the shapes are fixed, so no SQL engine is needed.)
+class SqlDatabase {
+public:
+    std::vector&lt;Row&gt; execute(const std::string&amp; sql) {
+        log.push_back(sql);
+        std::string_view text = sql;
+        if (skip(text, "INSERT INTO customers VALUES (") &amp;&amp; text.ends_with(')')) {
+            text.remove_suffix(1);
+            const auto values = quotedList(text);
+            if (values &amp;&amp; values-&gt;size() == 3) {
+                if (std::ranges::any_of(rows_, [&amp;](const Row&amp; row) { return row[0] == values-&gt;front(); })) throw std::invalid_argument("duplicate id " + values-&gt;front());
+                rows_.push_back({(*values)[0], (*values)[1], (*values)[2]});
+                return {};
+            }
+        } else if (skip(text, "SELECT * FROM customers WHERE ")) {
+            const std::size_t column = skip(text, "id = ") ? 0 : skip(text, "name = ") ? 1 : skip(text, "city = ") ? 2 : 3;
+            const bool ordered = skipEnd(text, " ORDER BY id");
+            const auto values = quotedList(text);
+            if (column &lt; 3 &amp;&amp; values &amp;&amp; values-&gt;size() == 1) {
+                std::vector&lt;Row&gt; found;
+                std::ranges::copy_if(rows_, std::back_inserter(found), [&amp;](const Row&amp; row) { return row[column] == values-&gt;front(); });
+                if (ordered) std::ranges::sort(found, {}, [](const Row&amp; row) { return std::stoi(row[0]); });
+                return found;
+            }
+        } else if (skip(text, "DELETE FROM customers WHERE id = ")) {
+            const auto values = quotedList(text);
+            if (values &amp;&amp; values-&gt;size() == 1) {
+                std::erase_if(rows_, [&amp;](const Row&amp; row) { return row[0] == values-&gt;front(); });
+                return {};
+            }
+        }
+        throw std::invalid_argument("syntax error");
+    }
+
+    std::vector&lt;std::string&gt; log;
+
+private:
+    static bool skip(std::string_view&amp; text, std::string_view prefix) {
+        if (!text.starts_with(prefix)) return false;
+        text.remove_prefix(prefix.size());
+        return true;
+    }
+
+    static bool skipEnd(std::string_view&amp; text, std::string_view suffix) {
+        if (!text.ends_with(suffix)) return false;
+        text.remove_suffix(suffix.size());
+        return true;
+    }
+
+    // 'a', 'b''c' -&gt; {"a", "b'c"}; nothing if the text is not exactly such a list ('' inside a value means one ').
+    static std::optional&lt;std::vector&lt;std::string&gt;&gt; quotedList(std::string_view text) {
+        std::vector&lt;std::string&gt; values;
+        while (true) {
+            if (!skip(text, "'")) return std::nullopt;
+            std::string value;
+            while (true) {
+                if (text.empty()) return std::nullopt;
+                if (skip(text, "''")) value += '\'';
+                else if (skip(text, "'")) break;
+                else { value += text.front(); text.remove_prefix(1); }
+            }
+            values.push_back(value);
+            if (text.empty()) return values;
+            if (!skip(text, ", ")) return std::nullopt;
+        }
+    }
+
+    std::vector&lt;Row&gt; rows_;
+};
+
+class SqlCustomerRepository : public CustomerRepository {
+public:
+    explicit SqlCustomerRepository(SqlDatabase&amp; db) : db_(db) {}
+    void add(const Customer&amp; customer) override {
+        db_.execute("INSERT INTO customers VALUES (" + quote(std::to_string(customer.id)) + ", " + quote(customer.name) + ", " + quote(customer.city) + ")");
+    }
+    std::optional&lt;Customer&gt; byId(int id) override {
+        const std::vector&lt;Row&gt; rows = db_.execute("SELECT * FROM customers WHERE id = " + quote(std::to_string(id)));
+        return rows.empty() ? std::nullopt : std::optional&lt;Customer&gt;(toCustomer(rows.front()));
+    }
+    std::vector&lt;Customer&gt; matching(const Criteria&amp; criteria) override {
+        std::vector&lt;Customer&gt; found;
+        for (const Row&amp; row : db_.execute("SELECT * FROM customers WHERE " + criteria.field + " = " + quote(criteria.value) + " ORDER BY id")) found.push_back(toCustomer(row));
+        return found;
+    }
+    void remove(int id) override { db_.execute("DELETE FROM customers WHERE id = " + quote(std::to_string(id))); }
+
+private:
+    static std::string quote(const std::string&amp; value) {   // the one place that escapes
+        std::string quoted = "'";
+        for (char c : value) quoted += c == '\'' ? std::string("''") : std::string(1, c);
+        return quoted + "'";
+    }
+    static Customer toCustomer(const Row&amp; row) { return {std::stoi(row[0]), row[1], row[2]}; }   // the one place that maps
+    SqlDatabase&amp; db_;
+};
+
+// The client: it knows the interface only, never a table or a column.
+class NewsletterService {
+public:
+    explicit NewsletterService(CustomerRepository&amp; customers) : customers_(customers) {}
+    std::string namesIn(const std::string&amp; city) {
+        std::string names;
+        for (const Customer&amp; customer : customers_.matching(Criteria::cityIs(city))) names += (names.empty() ? "" : ", ") + customer.name;
+        return names;
+    }
+private:
+    CustomerRepository&amp; customers_;
+};
+
+void exercise(const std::string&amp; title, CustomerRepository&amp; repository) {
+    std::cout &lt;&lt; title &lt;&lt; '\n';
+    repository.add({3, "Cem", "Berlin"});                // 3 before 1: the answers must still come back by id
+    repository.add({1, "Ana", "Berlin"});
+    repository.add({2, "Ben", "Paris"});
+    repository.add({4, "O'Hara", "Paris"});
+    try {
+        repository.add({2, "Bea", "Rome"});
+    } catch (const std::invalid_argument&amp; error) {
+        std::cout &lt;&lt; "  add customer 2 again: " &lt;&lt; error.what() &lt;&lt; '\n';
+    }
+    NewsletterService newsletter(repository);
+    std::cout &lt;&lt; "  Berlin: " &lt;&lt; newsletter.namesIn("Berlin") &lt;&lt; '\n';
+    const auto describe = [&amp;](int id) { const auto customer = repository.byId(id); return customer ? customer-&gt;describe() : std::string("none"); };
+    std::cout &lt;&lt; "  customer 4: " &lt;&lt; describe(4) &lt;&lt; '\n';
+    std::cout &lt;&lt; "  customer 9: " &lt;&lt; describe(9) &lt;&lt; '\n';
+    repository.remove(1);
+    std::cout &lt;&lt; "  after remove(1), Berlin: " &lt;&lt; newsletter.namesIn("Berlin") &lt;&lt; '\n';
+}
+
+int main() {
+    InMemoryCustomerRepository inMemory;
+    exercise("in-memory repository:", inMemory);
+    SqlDatabase db;
+    SqlCustomerRepository sql(db);
+    exercise("SQL-backed repository:", sql);
+    std::cout &lt;&lt; "SQL the repository sent:\n";
+    for (const std::string&amp; statement : db.log) std::cout &lt;&lt; "  " &lt;&lt; statement &lt;&lt; '\n';
+}</pre>
+<pre data-lang="java">// Repository: domain code works with a collection-like interface (add, byId, matching, remove);
+// all SQL, quoting and row-to-object mapping live in one class behind it. The same client runs on two implementations.
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.TreeMap;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import java.util.stream.Stream;
+
+public final class Main {
+    record Customer(int id, String name, String city) {
+        String describe() { return name + " (" + city + ")"; }
+    }
+
+    // A query as data: the in-memory repository evaluates it, the SQL repository translates it into a WHERE clause.
+    record Criteria(String field, String value) {
+        static Criteria cityIs(String city) { return new Criteria("city", city); }
+
+        boolean matches(Customer customer) {
+            return switch (field) {
+                case "name" -&gt; customer.name().equals(value);
+                case "city" -&gt; customer.city().equals(value);
+                default -&gt; throw new IllegalArgumentException("unknown field " + field);
+            };
+        }
+    }
+
+    interface CustomerRepository {
+        void add(Customer customer);
+        Optional&lt;Customer&gt; byId(int id);
+        List&lt;Customer&gt; matching(Criteria criteria);
+        void remove(int id);
+    }
+
+    static final class InMemoryCustomerRepository implements CustomerRepository {
+        private final Map&lt;Integer, Customer&gt; customers = new TreeMap&lt;&gt;();   // sorted by id
+
+        @Override public void add(Customer customer) {
+            if (customers.putIfAbsent(customer.id(), customer) != null) throw new IllegalArgumentException("duplicate id " + customer.id());
+        }
+        @Override public Optional&lt;Customer&gt; byId(int id) { return Optional.ofNullable(customers.get(id)); }
+        @Override public List&lt;Customer&gt; matching(Criteria criteria) { return customers.values().stream().filter(criteria::matches).toList(); }
+        @Override public void remove(int id) { customers.remove(id); }
+    }
+
+    // A stand-in for a real database: it understands exactly three statement shapes, keeps rows of strings, and id is its unique key.
+    static final class SqlDatabase {
+        private static final String VALUE = "'((?:[^']|'')*)'";            // a quoted value; '' inside means one '
+        private static final Pattern INSERT = Pattern.compile("INSERT INTO customers VALUES \\(" + VALUE + ", " + VALUE + ", " + VALUE + "\\)");
+        private static final Pattern SELECT = Pattern.compile("SELECT \\* FROM customers WHERE (id|name|city) = " + VALUE + "( ORDER BY id)?");
+        private static final Pattern DELETE = Pattern.compile("DELETE FROM customers WHERE id = " + VALUE);
+        private static final List&lt;String&gt; COLUMNS = List.of("id", "name", "city");
+        private final List&lt;String[]&gt; rows = new ArrayList&lt;&gt;();
+        final List&lt;String&gt; log = new ArrayList&lt;&gt;();
+
+        List&lt;String[]&gt; execute(String sql) {
+            log.add(sql);
+            Matcher match = INSERT.matcher(sql);
+            if (match.matches()) {
+                String id = unquote(match.group(1));
+                if (rows.stream().anyMatch(row -&gt; row[0].equals(id))) throw new IllegalArgumentException("duplicate id " + id);
+                rows.add(new String[] {id, unquote(match.group(2)), unquote(match.group(3))});
+                return List.of();
+            }
+            match = SELECT.matcher(sql);
+            if (match.matches()) {
+                int column = COLUMNS.indexOf(match.group(1));
+                String value = unquote(match.group(2));
+                Stream&lt;String[]&gt; found = rows.stream().filter(row -&gt; row[column].equals(value));
+                boolean ordered = match.group(3) != null;
+                return (ordered ? found.sorted(Comparator.comparingInt(row -&gt; Integer.parseInt(row[0]))) : found).toList();
+            }
+            match = DELETE.matcher(sql);
+            if (match.matches()) {
+                String id = unquote(match.group(1));
+                rows.removeIf(row -&gt; row[0].equals(id));
+                return List.of();
+            }
+            throw new IllegalArgumentException("syntax error");
+        }
+
+        private static String unquote(String value) { return value.replace("''", "'"); }
+    }
+
+    static final class SqlCustomerRepository implements CustomerRepository {
+        private final SqlDatabase db;
+        SqlCustomerRepository(SqlDatabase db) { this.db = db; }
+
+        @Override public void add(Customer customer) {
+            db.execute("INSERT INTO customers VALUES (" + quote(String.valueOf(customer.id())) + ", " + quote(customer.name()) + ", " + quote(customer.city()) + ")");
+        }
+        @Override public Optional&lt;Customer&gt; byId(int id) {
+            return db.execute("SELECT * FROM customers WHERE id = " + quote(String.valueOf(id))).stream().findFirst().map(SqlCustomerRepository::toCustomer);
+        }
+        @Override public List&lt;Customer&gt; matching(Criteria criteria) {
+            return db.execute("SELECT * FROM customers WHERE " + criteria.field() + " = " + quote(criteria.value()) + " ORDER BY id").stream().map(SqlCustomerRepository::toCustomer).toList();
+        }
+        @Override public void remove(int id) {
+            db.execute("DELETE FROM customers WHERE id = " + quote(String.valueOf(id)));
+        }
+
+        private static String quote(String value) { return "'" + value.replace("'", "''") + "'"; }   // the one place that escapes
+        private static Customer toCustomer(String[] row) { return new Customer(Integer.parseInt(row[0]), row[1], row[2]); }   // the one place that maps
+    }
+
+    // The client: it knows the interface only, never a table or a column.
+    static final class NewsletterService {
+        private final CustomerRepository customers;
+        NewsletterService(CustomerRepository customers) { this.customers = customers; }
+
+        String namesIn(String city) {
+            List&lt;String&gt; names = new ArrayList&lt;&gt;();
+            for (Customer customer : customers.matching(Criteria.cityIs(city))) names.add(customer.name());
+            return String.join(", ", names);
+        }
+    }
+
+    static void exercise(String title, CustomerRepository repository) {
+        System.out.println(title);
+        repository.add(new Customer(3, "Cem", "Berlin"));   // 3 before 1: the answers must still come back by id
+        repository.add(new Customer(1, "Ana", "Berlin"));
+        repository.add(new Customer(2, "Ben", "Paris"));
+        repository.add(new Customer(4, "O'Hara", "Paris"));
+        try {
+            repository.add(new Customer(2, "Bea", "Rome"));
+        } catch (IllegalArgumentException error) {
+            System.out.println("  add customer 2 again: " + error.getMessage());
+        }
+        NewsletterService newsletter = new NewsletterService(repository);
+        System.out.println("  Berlin: " + newsletter.namesIn("Berlin"));
+        System.out.println("  customer 4: " + repository.byId(4).map(Customer::describe).orElse("none"));
+        System.out.println("  customer 9: " + repository.byId(9).map(Customer::describe).orElse("none"));
+        repository.remove(1);
+        System.out.println("  after remove(1), Berlin: " + newsletter.namesIn("Berlin"));
+    }
+
+    public static void main(String[] args) {
+        exercise("in-memory repository:", new InMemoryCustomerRepository());
+        SqlDatabase db = new SqlDatabase();
+        exercise("SQL-backed repository:", new SqlCustomerRepository(db));
+        System.out.println("SQL the repository sent:");
+        for (String sql : db.log) System.out.println("  " + sql);
+    }
+}</pre>
+<pre data-lang="js">// Repository: domain code works with a collection-like interface (add, byId, matching, remove);
+// all SQL, quoting and row-to-object mapping live in one class behind it. The same client runs on two implementations.
+
+class Customer {
+  constructor(id, name, city) { Object.assign(this, { id, name, city }); Object.freeze(this); }
+  describe() { return `${this.name} (${this.city})`; }
+}
+
+// A query as data: the in-memory repository evaluates it, the SQL repository translates it into a WHERE clause.
+class Criteria {
+  constructor(field, value) { this.field = field; this.value = value; }
+  static cityIs(city) { return new Criteria("city", city); }
+  matches(customer) {
+    if (this.field !== "name" &amp;&amp; this.field !== "city") throw new Error(`unknown field ${this.field}`);
+    return customer[this.field] === this.value;
+  }
+}
+
+// The role (no interface keyword in JS): add(customer), byId(id) -&gt; customer or undefined, matching(criteria), remove(id).
+class InMemoryCustomerRepository {
+  #customers = new Map();
+  add(customer) {
+    if (this.#customers.has(customer.id)) throw new Error(`duplicate id ${customer.id}`);
+    this.#customers.set(customer.id, customer);
+  }
+  byId(id) { return this.#customers.get(id); }
+  matching(criteria) { return [...this.#customers.values()].sort((a, b) =&gt; a.id - b.id).filter((c) =&gt; criteria.matches(c)); }
+  remove(id) { this.#customers.delete(id); }
+}
+
+// A stand-in for a real database: it understands exactly three statement shapes, keeps rows of strings, and id is its unique key.
+const VALUE = "'((?:[^']|'')*)'";                    // a quoted value; '' inside means one '
+const INSERT = new RegExp(`^INSERT INTO customers VALUES \\(${VALUE}, ${VALUE}, ${VALUE}\\)$`);
+const SELECT = new RegExp(`^SELECT \\* FROM customers WHERE (id|name|city) = ${VALUE}( ORDER BY id)?$`);
+const DELETE = new RegExp(`^DELETE FROM customers WHERE id = ${VALUE}$`);
+const COLUMNS = ["id", "name", "city"];
+const unquote = (value) =&gt; value.replaceAll("''", "'");
+
+class SqlDatabase {
+  #rows = [];
+  log = [];
+
+  execute(sql) {
+    this.log.push(sql);
+    let match = INSERT.exec(sql);
+    if (match) {
+      const id = unquote(match[1]);
+      if (this.#rows.some((row) =&gt; row[0] === id)) throw new Error(`duplicate id ${id}`);
+      this.#rows.push([id, unquote(match[2]), unquote(match[3])]);
+      return [];
+    }
+    match = SELECT.exec(sql);
+    if (match) {
+      const column = COLUMNS.indexOf(match[1]);
+      const value = unquote(match[2]);
+      const found = this.#rows.filter((row) =&gt; row[column] === value);
+      const ordered = match[3] !== undefined;
+      return ordered ? found.sort((a, b) =&gt; Number(a[0]) - Number(b[0])) : found;
+    }
+    match = DELETE.exec(sql);
+    if (match) {
+      const id = unquote(match[1]);
+      this.#rows = this.#rows.filter((row) =&gt; row[0] !== id);
+      return [];
+    }
+    throw new Error("syntax error");
+  }
+}
+
+const quote = (value) =&gt; `'${String(value).replaceAll("'", "''")}'`;         // the one place that escapes
+const toCustomer = (row) =&gt; new Customer(Number(row[0]), row[1], row[2]);       // the one place that maps
+
+class SqlCustomerRepository {
+  #db;
+  constructor(db) { this.#db = db; }
+  add(customer) {
+    this.#db.execute(`INSERT INTO customers VALUES (${quote(customer.id)}, ${quote(customer.name)}, ${quote(customer.city)})`);
+  }
+  byId(id) {
+    const [row] = this.#db.execute(`SELECT * FROM customers WHERE id = ${quote(id)}`);
+    return row === undefined ? undefined : toCustomer(row);
+  }
+  matching(criteria) {
+    return this.#db.execute(`SELECT * FROM customers WHERE ${criteria.field} = ${quote(criteria.value)} ORDER BY id`).map(toCustomer);
+  }
+  remove(id) {
+    this.#db.execute(`DELETE FROM customers WHERE id = ${quote(id)}`);
+  }
+}
+
+// The client: it knows the role only, never a table or a column.
+class NewsletterService {
+  #customers;
+  constructor(customers) { this.#customers = customers; }
+  namesIn(city) { return this.#customers.matching(Criteria.cityIs(city)).map((c) =&gt; c.name).join(", "); }
+}
+
+function exercise(title, repository) {
+  console.log(title);
+  repository.add(new Customer(3, "Cem", "Berlin"));      // 3 before 1: the answers must still come back by id
+  repository.add(new Customer(1, "Ana", "Berlin"));
+  repository.add(new Customer(2, "Ben", "Paris"));
+  repository.add(new Customer(4, "O'Hara", "Paris"));
+  try {
+    repository.add(new Customer(2, "Bea", "Rome"));
+  } catch (error) {
+    console.log(`  add customer 2 again: ${error.message}`);
+  }
+  const newsletter = new NewsletterService(repository);
+  console.log(`  Berlin: ${newsletter.namesIn("Berlin")}`);
+  console.log(`  customer 4: ${repository.byId(4)?.describe() ?? "none"}`);
+  console.log(`  customer 9: ${repository.byId(9)?.describe() ?? "none"}`);
+  repository.remove(1);
+  console.log(`  after remove(1), Berlin: ${newsletter.namesIn("Berlin")}`);
+}
+
+exercise("in-memory repository:", new InMemoryCustomerRepository());
+const db = new SqlDatabase();
+exercise("SQL-backed repository:", new SqlCustomerRepository(db));
+console.log("SQL the repository sent:");
+for (const sql of db.log) console.log(`  ${sql}`);</pre>
+</div>
+<pre class="out" data-example="08-02/repository">in-memory repository:
+  add customer 2 again: duplicate id 2
+  Berlin: Ana, Cem
+  customer 4: O'Hara (Paris)
+  customer 9: none
+  after remove(1), Berlin: Cem
+SQL-backed repository:
+  add customer 2 again: duplicate id 2
+  Berlin: Ana, Cem
+  customer 4: O'Hara (Paris)
+  customer 9: none
+  after remove(1), Berlin: Cem
+SQL the repository sent:
+  INSERT INTO customers VALUES ('3', 'Cem', 'Berlin')
+  INSERT INTO customers VALUES ('1', 'Ana', 'Berlin')
+  INSERT INTO customers VALUES ('2', 'Ben', 'Paris')
+  INSERT INTO customers VALUES ('4', 'O''Hara', 'Paris')
+  INSERT INTO customers VALUES ('2', 'Bea', 'Rome')
+  SELECT * FROM customers WHERE city = 'Berlin' ORDER BY id
+  SELECT * FROM customers WHERE id = '4'
+  SELECT * FROM customers WHERE id = '9'
+  DELETE FROM customers WHERE id = '1'
+  SELECT * FROM customers WHERE city = 'Berlin' ORDER BY id</pre>
+
+  <h3 id="frameworks">The same repository in Spring Data <span class="muted small">(sketch, not compiled)</span></h3>
+  <p>A sketch, not compiled by the course checker (no frameworks are downloaded). With Spring Data you write only the interface; the framework generates the implementation at start-up, and method names become queries.</p>
+<pre data-sketch>// sketch, not compiled: Spring Data style
+public interface CustomerRepository extends ListCrudRepository&lt;Customer, Long&gt; {
+    List&lt;Customer&gt; findByCity(String city);      // a derived query: WHERE city = ?
+    long countByCity(String city);
+}
+
+@Service
+public class NewsletterService {
+    private final CustomerRepository customers;
+    public NewsletterService(CustomerRepository customers) { this.customers = customers; }   // injected (08-01)
+
+    public List&lt;String&gt; namesIn(String city) {
+        return customers.findByCity(city).stream().map(Customer::getName).toList();
+    }
+}</pre>
+  <p class="muted small"><code>ListCrudRepository</code>, <code>findById</code> returning <code>Optional</code>, and derived queries like <code>countByLastname</code> checked in the Spring Data Commons reference ("Core concepts"), 2026-12-14. <code>findByCity</code> follows the same naming rules (described in its "Defining Query Methods" page, not re-read).</p>
+
+  <h2 id="across-languages"><span class="step">④ Do it</span>🔀 Across languages</h2>
+  <div class="table-scroll">
+    <table class="fields plain stack" style="min-width: 720px">
+      <tr><th></th><th>C++20</th><th>Java 21+</th><th>JavaScript</th></tr>
+      <tr><td>The interface</td><td>abstract class</td><td><code>interface</code></td><td>no keyword: the set of methods (document it)</td></tr>
+      <tr><td>"Maybe not found"</td><td><code>std::optional&lt;Customer&gt;</code></td><td><code>Optional&lt;Customer&gt;</code></td><td><code>undefined</code>, read with <code>?.</code> / <code>??</code></td></tr>
+      <tr><td>Copies vs sharing</td><td>values: storing and returning copy by default</td><td>references: copy deliberately (or use immutable records)</td><td>references: copy deliberately (or freeze)</td></tr>
+      <tr><td>A query object</td><td>a struct, or <code>std::function&lt;bool(const T&amp;)&gt;</code></td><td>a <code>record</code>, or a functional interface</td><td>an object, or a function</td></tr>
+      <tr><td>Parameters in SQL</td><td>the driver's prepared statements (e.g. libpq <code>PQexecParams</code>)</td><td>JDBC <code>PreparedStatement</code></td><td>driver placeholders (<code>$1</code>, <code>?</code>)</td></tr>
+      <tr><td>Frameworks</td><td>rare; hand-written</td><td>Spring Data, Jakarta Data</td><td>TypeORM, Prisma, MikroORM</td></tr>
+    </table>
+  </div>
+  <p class="muted small">Driver and framework names in the last two rows are given for orientation and were not re-checked for this lesson.</p>
+
+  <h2 id="refactor"><span class="step">④ Do it</span>Refactor: SQL in the service → a repository</h2>
+  <div id="repository-refactor"></div>
+
+  <h2 id="related"><span class="step">④ Do it</span>Related patterns</h2>
+  <div id="related-compare"></div>
+  <div class="grid">
+    <div class="card"><h4>Adapter <span class="muted small"><a href="../04-structural/04-01-adapter.html">04-01</a></span></h4><p><code>SqlCustomerRepository</code> is an object adapter: the target is <code>CustomerRepository</code>, the adaptee is the database's rows-and-SQL interface. Each implementation (SQL, a REST API, a file) is one adapter, which is why hexagonal architecture calls them adapters.</p></div>
+    <div class="card"><h4>Façade <span class="muted small"><a href="../04-structural/04-05-facade.html">04-05</a></span></h4><p>The repository is a simple front over a subsystem (SQL building, escaping, mapping, connections), and domain code depends only on the front. Unlike a pure façade, it speaks the domain's language and owns the mapping.</p></div>
+    <div class="card"><h4>Strategy, Composite and Interpreter <span class="muted small"><a href="../05-behavioral/05-09-strategy.html">05-09</a> · <a href="../04-structural/04-03-composite.html">04-03</a> · <a href="../05-behavioral/05-03-interpreter.html">05-03</a></span></h4><p>A criteria object is a strategy for "is this one wanted?". Combined with <code>and</code>/<code>or</code>/<code>not</code> it becomes a composite tree, and translating that tree to SQL is interpreting a small language.</p></div>
+    <div class="card"><h4>Iterator <span class="muted small"><a href="../05-behavioral/05-04-iterator.html">05-04</a></span></h4><p>"Like a collection" includes traversal: for large results a repository can return a stream or cursor instead of a full list (Java's <code>Stream</code>, Spring Data's <code>Page</code>).</p></div>
+    <div class="card"><h4>Dependency Injection <span class="muted small"><a href="08-01-dependency-injection.html">08-01</a></span></h4><p>The repository interface is injected; tests pass the in-memory twin.</p></div>
+    <div class="card"><h4>Unit of Work <span class="muted small"><a href="08-03-unit-of-work.html">08-03</a></span></h4><p>Repositories find and add objects; a unit of work remembers which ones changed and writes them in one transaction.</p></div>
+  </div>
+
+  <!-- ═══════════════════════════════ one picture -->
+  <h2 id="one-picture">One picture</h2>
+  <div id="one-picture-figure"></div>
+
+  <div class="recap">
+    <h2>Recap</h2>
+    <ul>
+      <li><b>Repository</b> = a collection-like interface (add, byId, matching, remove) in domain words, with storage, SQL and mapping behind it.</li>
+      <li><b>Criteria objects</b> make queries data: evaluated in memory, translated to SQL, combined with <code>and</code>.</li>
+      <li><b>One per aggregate root</b>, not per table.</li>
+      <li><b>The in-memory twin</b> must copy in and out, sort, and fail like the real one, or tests lie.</li>
+      <li><b>Real SQL uses parameters</b>; escaping by hand is only our stand-in's lesson in "one place".</li>
+      <li><b>Made of GoF parts:</b> an Adapter over the storage, a Façade over its subsystem; criteria are Strategy/Composite.</li>
+    </ul>
+  </div>
+
+  <div class="callout">
+    <strong>🧪 Lab: <code>labs/08-02_repository/</code></strong>
+    You write an in-memory <code>OrderRepository</code> twice, in Java and in JavaScript, that behaves like a database: copies on <code>add</code>, <code>byId</code> and <code>matching</code>, sorted results, clear errors for a duplicate <code>add</code> and an unknown <code>save</code>, and a <code>remove</code> that reports what happened. Then you combine two criteria with <code>and</code>.
+    Break it → fix it: hand out the stored object and a missing <code>save</code> goes unnoticed.
+    The finished C++ version (where values copy by themselves) sits next to yours. Check it with <code>node tools/check-code.mjs labs --only 08-02</code>: ⏳ until done, ✓ when right.
+    <p class="muted small lab-private">The labs and the runnable example projects are part of the private course repo and aren't included on this site. Every example's code is on the page.</p>
+  </div>
+
+  <div class="callout book">
+    <strong>Sources: beyond the book</strong>
+    <i>Design Patterns</i> has no Repository; this lesson connects it to the book's Adapter (04-01) and Façade (04-05) and retells the sources below in our own words, with our own examples and code.
+    Added here: the two services with SQL inside, the stand-in database, the two repositories with one client, the in-memory-twin rules, the quiz and the lab. Credited, not ours: the collection-like interface, criteria objects and the three benefits (the PoEAA entry by Hieatt and Mee), aggregates (Evans, via Fowler's note).
+    <p class="small"><b>Sources.</b> Martin Fowler, <i>Patterns of Enterprise Application Architecture</i> (2002), catalog entry <a href="https://martinfowler.com/eaaCatalog/repository.html">"Repository"</a> (by Edward Hieatt and Rob Mee; read 2026-12-14) ·
+      Martin Fowler, <a href="https://martinfowler.com/bliki/DDD_Aggregate.html">"DDD_Aggregate"</a> (2013; read 2026-12-14) ·
+      Eric Evans, <i>Domain-Driven Design</i> (2003; not re-read for this lesson) ·
+      Spring Data Commons reference, <a href="https://docs.spring.io/spring-data/data-commons/reference/repositories/core-concepts.html">"Core concepts"</a> (read 2026-12-14).</p>
+  </div>
+  <div class="next-prev">
+    <a href="08-01-dependency-injection.html"><small>◀ Back</small>08-01 · Dependency Injection and Inversion of Control</a>
+    <a class="next" href="08-03-unit-of-work.html"><small>Next ▶</small>08-03 · Unit of Work</a>
+  </div>
+</main>
+
+<script src="../../assets/lab.js"></script>
+<script src="08-02-picture.js"></script>
+<script>
+  GofLab.markCurrentNav();
+  const { $ } = GofLab;
+
+  /* ── ① the problem: examples/08-02/sql-in-service; the screen = its first two output lines ── */
+  GofLab.infographic($("problem-picture"), {
+    id: "problem-picture", title: "The problem: every service writes its own SQL", sub: "<code>examples/08-02/sql-in-service</code>",
+    label: "Two services each glue their own SQL string and send it to one database; the newsletter service knows that column 1 is the name; a customer called O'Hara makes the sign-up's INSERT a syntax error; the newsletter rule cannot be tested without a database",
+    items: [
+      { id: "ohara", icon: "person", label: "O'Hara signs up", sub: "a quote in the name", tone: "client", x: 0, y: 0 },
+      { id: "signup", icon: "gear", label: "SignupService", sub: "glues an INSERT", tone: "client", x: 1, y: 0, compact: { x: 0, y: 1 } },
+      { id: "test", icon: "check", label: "A test", sub: "of the newsletter rule", tone: "client", x: 0, y: 1, compact: { x: 1, y: 0 } },
+      { id: "news", icon: "envelope", label: "NewsletterService", sub: "glues a SELECT, reads row[1]", tone: "client", x: 1, y: 1 },
+      { id: "db", icon: "database", label: "The database", sub: "table customers", tone: "plumbing", x: 2, y: 0.5, compact: { x: 0.5, y: 2 } },
+      { id: "err", icon: "alert", label: "syntax error", sub: "the quote ends the string", tone: "fail", x: 3, y: 0.5, compact: { x: 0.5, y: 3 } },
+      { id: "out", label: "the run", tone: "plumbing", x: 1, y: 2, span: 2, compact: { x: 0, y: 4, span: 2 }, screen: ["newsletter for Berlin: Ana, Cem", ["sign up O'Hara: ", { text: "syntax error", tone: "bad", id: "bad" }]] },
+    ],
+    arrows: [
+      { from: "signup", to: "db", n: 1, route: "fan", at: 0.2, tone: "plumbing", note: "<b>Each service writes its own SQL.</b> Two strings, built in two places, for one table." },
+      { from: "news", to: "db", n: 1, route: "fan", at: 0.2, tone: "plumbing" },
+      { from: "ohara", to: "signup", n: 2, note: "<b>O'Hara.</b> The service glues the name between two quotes: <code>VALUES ('4', 'O'Hara', 'Paris')</code>. The string ends after the O." },
+      { from: "db", to: "err", n: 2, tone: "fail" },
+      { from: "test", to: "news", n: 3, style: "blocked", note: "<b>No test without a database.</b> The rule “customers in a city” is welded to string building and row reading." },
+    ],
+    steps: [
+      { title: "Each service writes its own SQL", text: "An <code>INSERT</code> here, a <code>SELECT</code> there. The table's name and shape are spread over the code base.", highlight: ["signup", "news", "db", 1], screen: { out: 0 } },
+      { title: "Each knows the columns", text: "<code>NewsletterService</code> reads <code>row[1]</code> because column 1 is the name. It works: <code>newsletter for Berlin: Ana, Cem</code>.", highlight: ["news", "db", "out.1"], screen: { out: 1 } },
+      { title: "O'Hara: the quote ends the string early", text: "<code>INSERT INTO customers VALUES ('4', 'O'Hara', 'Paris')</code>: the database reads <code>'O'</code> and then nonsense.", highlight: ["ohara", "signup", "db", "err", 2, "out.2"] },
+      { title: "No test without a database", text: "To check one business rule a test must bring up storage, because the rule and the SQL are the same lines.", highlight: ["test", "news", 3] },
+      { title: "The whole problem", text: "Storage knowledge in every service; one fix per copy; rules buried in plumbing." },
+    ],
+  });
+
+  /* ── ① the solution: examples/08-02/repository; the screen = two of its output lines (the same for both repositories) ── */
+  GofLab.infographic($("solution-picture"), {
+    id: "solution-picture", title: "The solution: a collection-like interface in front of storage", sub: "one service, one interface, two implementations · <code>examples/08-02/repository</code>",
+    label: "NewsletterService builds a criteria object, city is Berlin, and hands it to the CustomerRepository interface; the in-memory implementation filters its sorted map with it; the SQL implementation turns it into a WHERE clause, escapes values in one place and maps rows in one place, and talks to the database",
+    items: [
+      { id: "news", icon: "envelope", label: "NewsletterService", sub: "asks for customers", tone: "client", x: 0, y: 0.5, compact: { x: 0, y: 0 } },
+      { id: "crit", icon: "file", label: "A criteria object", sub: "city = Berlin", tone: "state", x: 1, y: 0.5, compact: { x: 1, y: 0 } },
+      { id: "mem", icon: "list", label: "In memory", sub: "filters a sorted map", tone: "concrete", x: 2, y: 0, compact: { x: 0, y: 1 } },
+      { id: "sql", icon: "code", label: "SQL-backed", sub: "quote() once, toCustomer() once", tone: "concrete", x: 2, y: 1, compact: { x: 1, y: 1 } },
+      { id: "db", icon: "database", label: "SqlDatabase", sub: "rows and SQL", tone: "plumbing", x: 3, y: 1, compact: { x: 1, y: 2 } },
+      { id: "out", label: "both repositories answer", tone: "plumbing", x: 0, y: 2, span: 2, compact: { x: 0, y: 3, span: 2 }, screen: [["Berlin: ", { text: "Ana, Cem", tone: "ok", id: "names" }], "customer 4: O'Hara (Paris)"] },
+    ],
+    frames: [{ id: "repo", label: "the repository", tone: "abstract", items: ["mem", "sql"] }],
+    arrows: [
+      { from: "news", to: "crit", n: 1, label: "builds", tone: "state", note: "<b>The query is an object,</b> <code>Criteria.cityIs(\"Berlin\")</code>: a field and a value, no SQL." },
+      { from: "crit", to: "repo", n: 2, style: "fat", note: "<b><code>matching(criteria)</code></b> on the interface <code>CustomerRepository</code> (its other operations: <code>add</code>, <code>byId</code>, <code>remove</code>). The service does not know which implementation answers." },
+      { from: "sql", to: "db", n: 3, label: "SQL", tone: "plumbing", note: "<b>Only the SQL implementation talks to the database:</b> <code>SELECT * FROM customers WHERE city = 'Berlin' ORDER BY id</code>." },
+    ],
+    steps: [
+      { title: "The service asks for customers in Berlin", text: "With a criteria object, through an interface that reads like a collection.", highlight: ["news", "crit", "repo", 1, 2], screen: { out: 0 } },
+      { title: "In memory: the criteria filters the map", text: "<code>criteria.matches(customer)</code> for each stored customer. No database anywhere: this is the one tests use.", highlight: ["crit", "mem"], screen: { out: 0 } },
+      { title: "SQL: the criteria becomes a WHERE clause", text: "<code>WHERE city = 'Berlin'</code>, built from the criteria's field and value; the rows come back and are mapped to <code>Customer</code> objects.", highlight: ["crit", "sql", "db", 3], screen: { out: 1 } },
+      { title: "O'Hara is escaped once", text: "<code>quote()</code> doubles the quote: <code>'O''Hara'</code>. It is the only place that escapes, so it is the only place to get right.", highlight: ["sql", "db", 3, "out.2"] },
+      { title: "The whole solution", text: "Both implementations print the same answers. The service's code is the same for both." },
+    ],
+  });
+
+  /* ── ① analogy: the library's front desk ── */
+  GofLab.infographic($("analogy-picture"), {
+    id: "analogy-picture", title: "Real-world analogy: a library's front desk", sub: "you ask the desk; where the books are is its business",
+    label: "A reader fills in a request form, author is Le Guin, and hands it to the front desk; the desk fetches from the stacks, wherever they are; the reader gets a book to read; a village library takes the same form",
+    items: [
+      { id: "reader", icon: "person", label: "The reader", sub: "by author, by number, return", tone: "client", x: 0, y: 0 },
+      { id: "form", icon: "file", label: "A request form", sub: "author = Le Guin", tone: "state", x: 0, y: 1 },
+      { id: "book", icon: "magazine", label: "Your book", sub: "to read, not the shelf", tone: "instance", x: 1, y: 0 },
+      { id: "desk", icon: "home", label: "The front desk", sub: "takes requests", tone: "abstract", x: 1, y: 1 },
+      { id: "village", icon: "home", label: "A village library", sub: "the same form works", tone: "concrete", x: 2, y: 0 },
+      { id: "stacks", icon: "cabinet", label: "The stacks", sub: "shelves, archive, warehouse", tone: "plumbing", x: 2, y: 1 },
+    ],
+    arrows: [
+      { from: "reader", to: "form", n: 1, label: "fills in", compact: { label: "" }, tone: "state", note: "<b>Ask in the library's words,</b> on a form: by author, by number, “I'm returning this”. Not directions through the building." },
+      { from: "form", to: "desk", n: 2, style: "fat", note: "<b>The form goes to the desk.</b> The criteria object goes to the repository." },
+      { from: "desk", to: "stacks", n: 3, label: "fetches", tone: "plumbing", note: "<b>Where the books are is the desk's business:</b> open shelves, a basement archive, a warehouse across town." },
+      { from: "desk", to: "book", n: 4, note: "<b>You get a book to read,</b> not the shelf it stood on." },
+      { from: "book", to: "reader", n: 4 },
+      { from: "village", to: "book", n: 5, style: "dashed", tone: "concrete", note: "<b>A village library and the national library take the same requests.</b> Two implementations of one desk." },
+    ],
+    steps: [
+      { title: "Ask in the library's words", text: "A request form: author = Le Guin. What you want, not where it is.", highlight: ["reader", "form", 1] },
+      { title: "Hand the form to the desk", text: "One counter for every request.", highlight: ["form", "desk", 2] },
+      { title: "Where the books are is the desk's business", text: "The desk knows the shelving system. You don't.", highlight: ["desk", "stacks", 3] },
+      { title: "You get a book to read, not the shelf", text: "What comes back is the thing you asked for, in a form you can use.", highlight: ["desk", "book", "reader", 4] },
+      { title: "A village library takes the same form", text: "Small or national, the requests are the same; only what stands behind the desk differs.", highlight: ["village", "book", "form", 5] },
+      { title: "The whole library", text: "Requests in the library's words at the front; storage, whatever it is, behind." },
+    ],
+  });
+
+  /* ── ① the structure (our diagram): the classes of examples/08-02/repository ── */
+  GofLab.classDiagram($("structure-diagram"), {
+    id: "structure", label: "NewsletterService refers to the CustomerRepository interface; InMemoryCustomerRepository and SqlCustomerRepository implement it; the SQL one refers to SqlDatabase; the in-memory one stores Customer objects; the interface takes a Criteria",
+    classes: [
+      { id: "NewsletterService", name: "NewsletterService", kind: "client", role: "<b>Client</b> (domain code). Asks for customers with criteria; never sees SQL, rows or connections.",
+        methods: ["namesIn(city): String"] },
+      { id: "CustomerRepository", name: "CustomerRepository", stereotype: "interface", kind: "abstract", role: "<b>Repository</b> (the interface). Collection-like operations in domain words.",
+        methods: [{ sig: "add(customer)", abstract: true }, { sig: "byId(id)", abstract: true, note: "returns an <code>Optional&lt;Customer&gt;</code>: empty when no customer has that id (<code>customer 9: none</code>)" },
+          { sig: "matching(criteria)", abstract: true, note: "returns a list of customers, sorted by id in both implementations: a sorted map in memory, <code>ORDER BY id</code> in SQL" }, { sig: "remove(id)", abstract: true }] },
+      { id: "Criteria", name: "Criteria", kind: "state", role: "<b>Criteria.</b> A query as data: a field and a value. Evaluated in memory, translated to SQL.",
+        fields: ["field", "value"], methods: ["matches(c)", { sig: "cityIs(city)", static: true }] },
+      { id: "InMemoryCustomerRepository", name: "InMemoryCustomerRepository", role: "<b>Implementation</b> in memory: a map sorted by id.",
+        fields: ["customers: TreeMap"], methods: [{ sig: "matching(criteria)", note: "keeps the customers for which <code>criteria.matches(c)</code> is true" }] },
+      { id: "SqlCustomerRepository", name: "SqlCustomerRepository", role: "<b>Implementation</b> over SQL: builds statements, escapes values and maps rows, each in one place.",
+        fields: ["db: SqlDatabase"], methods: [{ sig: "matching(criteria)", note: "<code>\"… WHERE \" + field + \" = \" + quote(value) + \" ORDER BY id\"</code>, then <code>toCustomer</code> on every row" }, "quote(value)", "toCustomer(row)"] },
+      { id: "SqlDatabase", name: "SqlDatabase", kind: "plumbing", role: "<b>Storage</b> (our stand-in for a database driver). Speaks SQL and rows; known only to the SQL implementation.",
+        methods: [{ sig: "execute(sql)", note: "returns rows: lists of strings" }] },
+      { id: "Customer", name: "Customer", kind: "instance", role: "<b>A domain object</b> (a record): what the repository hands out and takes in.", fields: ["id", "name", "city"] },
+    ],
+    relations: [
+      { from: "NewsletterService", to: "CustomerRepository", type: "associates", label: "customers", compact: { label: "" } },
+      { from: "InMemoryCustomerRepository", to: "CustomerRepository", type: "implements" },
+      { from: "SqlCustomerRepository", to: "CustomerRepository", type: "implements" },
+      { from: "SqlCustomerRepository", to: "SqlDatabase", type: "associates" },
+      { from: "InMemoryCustomerRepository", to: "Customer", type: "composes", label: "stores", many: true },
+      { from: "CustomerRepository", to: "Criteria", type: "uses" },
+    ],
+    layout: { rows: [["NewsletterService", "CustomerRepository", "Criteria"], ["InMemoryCustomerRepository", "SqlCustomerRepository", "SqlDatabase"], ["Customer", null, null]], gapX: 16, grid: true },
+    compact: [["NewsletterService"], ["CustomerRepository", "Criteria"], ["InMemoryCustomerRepository"], ["SqlCustomerRepository"], ["Customer", "SqlDatabase"]],
+    callouts: [{ on: "NewsletterService", n: 1 }, { on: "CustomerRepository", n: 2 }, { on: "InMemoryCustomerRepository", n: 3 }, { on: "SqlCustomerRepository", n: 3 }, { on: "Criteria", n: 4 }, { on: "SqlDatabase", n: 5 }],
+    steps: [
+      { title: "The client", text: "<code>NewsletterService</code> has one field, <code>customers</code>, typed by the interface (the arrow). It was handed in (08-01).", highlight: ["NewsletterService", "CustomerRepository"] },
+      { title: "The repository interface", text: "Four operations that read like a collection of customers. No table, no column, no SQL in any signature.", highlight: ["CustomerRepository"] },
+      { title: "Two implementations", text: "One keeps <code>Customer</code> objects in a sorted map. The other holds a database and three private pieces of storage knowledge: the statement, <code>quote</code>, <code>toCustomer</code>. Both refuse an id that is already stored (<code>duplicate id 2</code>).", highlight: ["CustomerRepository", "InMemoryCustomerRepository", "SqlCustomerRepository", "Customer"] },
+      { title: "The criteria", text: "<code>matching</code> takes a <code>Criteria</code>. Each implementation reads it its own way (the lettered notes on the two <code>matching</code> lines).", highlight: ["CustomerRepository", "Criteria", "InMemoryCustomerRepository.matching", "SqlCustomerRepository.matching"] },
+      { title: "The storage", text: "Only <code>SqlCustomerRepository</code> points at <code>SqlDatabase</code>. Replace the database and one class changes.", highlight: ["SqlCustomerRepository", "SqlDatabase"] },
+      { title: "The whole structure", text: "Domain code on the left of the interface, storage on the right, and nothing crossing it but customers and criteria." },
+    ],
+  });
+
+  /* ── ① collaborations: namesIn("Berlin") on the SQL-backed repository, examples/08-02/repository ── */
+  GofLab.lanes($("repository-lanes"), {
+    id: "repository-lanes", title: "Collaborations: one request, through the repository", sub: "<code>namesIn(\"Berlin\")</code> on the SQL-backed repository · <code>examples/08-02/repository</code>",
+    label: "The newsletter service creates a criteria object for the city Berlin and calls matching on the repository; the repository quotes the value, sends one SELECT to the database, gets two rows, maps each to a Customer and returns the list; the service joins the names: Ana, Cem",
+    lanes: [
+      { id: "news", label: "newsletter", sub: "the service", kind: "client", icon: "envelope", short: "news" },
+      { id: "crit", label: "criteria", sub: ": Criteria", kind: "data", icon: "file", short: "crit." },
+      { id: "repo", label: "repository", sub: "SQL-backed", kind: "concrete", icon: "code", short: "repo" },
+      { id: "db", label: "database", sub: ": SqlDatabase", kind: "plumbing", icon: "database", short: "db" },
+    ],
+    messages: [
+      { from: "news", to: "crit", kind: "create", text: "<code>Criteria.cityIs(\"Berlin\")</code> makes a small value: field <code>city</code>, value <code>Berlin</code>." },
+      { from: "news", to: "repo", label: "matching()", note: "city = Berlin", text: "The service hands the criteria to the interface. From here on it waits for customers." },
+      { from: "repo", to: "repo", kind: "self", label: "quote(value)", note: "'Berlin'", text: "The one place that escapes: it wraps the value in quotes and doubles any quote inside it." },
+      { from: "repo", to: "db", label: "execute(sql)", text: "<code>SELECT * FROM customers WHERE city = 'Berlin' ORDER BY id</code>: the criteria's field and the quoted value, in a statement only this class knows." },
+      { from: "db", to: "repo", kind: "return", label: "2 rows", text: "Rows of strings: <code>1, Ana, Berlin</code> and <code>3, Cem, Berlin</code>." },
+      { from: "repo", to: "repo", kind: "self", label: "toCustomer(row)", note: "× 2", text: "The one place that maps: column 0 is the id, 1 the name, 2 the city. Two <code>Customer</code> objects." },
+      { from: "repo", to: "news", kind: "return", label: "List<Customer>", text: "Domain objects come back. No row, no column index." },
+      { from: "news", to: "news", kind: "self", label: "join the names", note: "Ana, Cem", text: "<code>customer.name()</code> for each: the program prints <code>Berlin: Ana, Cem</code>." },
+    ],
+    doneTitle: "The whole request",
+    done: "Criteria in ① ②, SQL and rows inside ③ to ⑥, customers out ⑦. The in-memory repository answers ② with <code>criteria.matches(c)</code> on its map: same result, steps ③ to ⑥ don't exist.",
+  });
+
+  /* ── ④ refactor: before = examples/08-02/sql-in-service/java/Main.java, after = examples/08-02/repository/java/Main.java, verbatim ── */
+  GofLab.refactor($("repository-refactor"), {
+    id: "repository-refactor", lang: "java",
+    before: { title: "Before: SQL in the service", code: `
+    static final class NewsletterService {
+        private final SqlDatabase db;
+        NewsletterService(SqlDatabase db) { this.db = db; }
+
+        String namesIn(String city) {
+            List<String> names = new ArrayList<>();
+            for (String[] row : db.execute("SELECT * FROM customers WHERE city = '" + city + "'")) names.add(row[1]);   // column 1 is the name
+            return String.join(", ", names);
+        }
+    }` },
+    after: { title: "After: the service asks a repository", code: `
+        @Override public List<Customer> matching(Criteria criteria) {
+            return db.execute("SELECT * FROM customers WHERE " + criteria.field() + " = " + quote(criteria.value()) + " ORDER BY id").stream().map(SqlCustomerRepository::toCustomer).toList();
+        }
+
+        private static String quote(String value) { return "'" + value.replace("'", "''") + "'"; }   // the one place that escapes
+        private static Customer toCustomer(String[] row) { return new Customer(Integer.parseInt(row[0]), row[1], row[2]); }   // the one place that maps
+
+    // The client: it knows the interface only, never a table or a column.
+    static final class NewsletterService {
+        private final CustomerRepository customers;
+        NewsletterService(CustomerRepository customers) { this.customers = customers; }
+
+        String namesIn(String city) {
+            List<String> names = new ArrayList<>();
+            for (Customer customer : customers.matching(Criteria.cityIs(city))) names.add(customer.name());
+            return String.join(", ", names);
+        }` },
+    moved: [
+      { from: [2, 3], to: [10, 11], kind: "abstract", label: "The service holds the interface", text: "Before, it holds the database. After, a <code>CustomerRepository</code>: it can't send SQL even if it wanted to." },
+      { from: 7, to: 15, kind: "state", label: "It asks with a criteria object", text: "Before, one line glues a <code>SELECT</code> and knows that column 1 is the name. After: <code>matching(Criteria.cityIs(city))</code> and <code>customer.name()</code>." },
+      { from: null, to: [1, 3], kind: "instance", label: "The SQL lives in the repository, once", text: "The statement is built from the criteria's field and value, and every row goes through <code>toCustomer</code>." },
+      { from: null, to: 5, kind: "creation", label: "One place that escapes", text: "Before: <code>sign up O'Hara: syntax error</code>. After, <code>quote</code> doubles the quote and the program prints <code>customer 4: O'Hara (Paris)</code>." },
+      { from: null, to: 6, kind: "client", label: "One place that maps", text: "The column order is written down once. Rename or reorder a column: one line changes." },
+    ],
+    note: "The service lost every word of SQL and can run on a map in a test. Storage knowledge exists once.",
+  });
+
+  /* ── ④ related patterns ── */
+  const mini = (items, arrows) => ({ compact: "same", items, arrows });
+  GofLab.compare($("related-compare"), {
+    id: "related-compare", title: "Repository · Adapter · Façade · DAO and Data Mapper", cols: 2,
+    cards: [
+      { title: "Repository", sub: "this lesson", tone: "abstract", icon: "cabinet", picked: "This lesson",
+        mini: mini([{ id: "d", label: "domain", tone: "client", x: 0, y: 0 }, { id: "r", label: "repository", tone: "abstract", x: 1, y: 0 }, { id: "s", label: "storage", tone: "plumbing", x: 1, y: 1 }], [{ from: "d", to: "r" }, { from: "r", to: "s" }]),
+        rows: [
+          { label: "Purpose", items: ["Domain objects behind an interface that reads like a collection"] },
+          { label: "In a repository", items: ["The domain's words and identity: customers, ids, criteria"] },
+          { label: "Watch out", items: ["A leaky abstraction", "N+1 queries"] },
+        ], link: { href: "#structure", label: "Structure" } },
+      { title: "Adapter", sub: "04-01: fit an interface you were given", tone: "concrete", icon: "plug",
+        mini: mini([{ id: "c", label: "client", tone: "client", x: 0, y: 0 }, { id: "a", label: "adapter", tone: "concrete", x: 1, y: 0 }, { id: "e", label: "adaptee", tone: "plumbing", x: 1, y: 1 }], [{ from: "c", to: "a" }, { from: "a", to: "e" }]),
+        rows: [
+          { label: "Purpose", items: ["Make an existing interface fit the one clients expect"] },
+          { label: "In a repository", items: ["<code>SqlCustomerRepository</code> adapts <code>SqlDatabase</code>'s rows and SQL to the collection interface"] },
+          { label: "Watch out", items: ["An adapter converts; it adds no vocabulary of its own"] },
+        ], link: { href: "../04-structural/04-01-adapter.html", label: "04-01 Adapter" } },
+      { title: "Façade", sub: "04-05: one simple front over a subsystem", tone: "concrete", icon: "window",
+        mini: mini([{ id: "c", label: "client", tone: "client", x: 0, y: 0 }, { id: "f", label: "façade", tone: "concrete", x: 1, y: 0 }, { id: "s", label: "subsystem", tone: "plumbing", x: 1, y: 1 }], [{ from: "c", to: "f" }, { from: "f", to: "s" }]),
+        rows: [
+          { label: "Purpose", items: ["Give a subsystem one simpler entry point"] },
+          { label: "In a repository", items: ["The subsystem is SQL building, escaping, mapping and connections"] },
+          { label: "Watch out", items: ["A façade simplifies; clients may still reach around it"] },
+        ], link: { href: "../04-structural/04-05-facade.html", label: "04-05 Façade" } },
+      { title: "DAO · Data Mapper", sub: "close relatives (Data Mapper: PoEAA)", tone: "plumbing", icon: "database",
+        mini: mini([{ id: "r", label: "repository", tone: "abstract", x: 0, y: 0 }, { id: "m", label: "mapper / DAO", tone: "plumbing", x: 1, y: 0 }, { id: "t", label: "tables", tone: "plumbing", x: 1, y: 1 }], [{ from: "r", to: "m" }, { from: "m", to: "t" }]),
+        rows: [
+          { label: "Purpose", items: ["DAO: table-shaped create, read, update, delete", "Data Mapper: moves data between objects and rows"] },
+          { label: "In a repository", items: ["A repository usually sits on top of one, and speaks domain words"] },
+          { label: "Watch out", items: ["One class per table is a DAO, not a repository"] },
+        ], link: { href: "#intent", label: "Close relatives" } },
+    ],
+  });
+
+  /* ── one picture ── */
+  GofLab.onePicture($("one-picture-figure"), "08-02");
+
+  /* ── ③ the quiz ── */
+  /* In the data the right option is written first. PLACES[k] = where question k shows it (0 = A, 1 = B, 2 = C). */
+  const PLACES = [2, 0, 1, 1, 0, 2, 1, 2, 0];
+  const placed = (questions) => { let k = 0; return questions.map((q) => { if (!q.options) return q; const [right, ...rest] = q.options; const at = PLACES[k++ % PLACES.length]; rest.splice(at, 0, right); return { ...q, options: rest }; }); };
+  GofLab.quiz($("repo-quiz"), placed([
+    { tag: "what", prompt: "What does a repository look like to the domain code that uses it?", options: [
+      { text: "A collection of domain objects: add, remove, find by id, find by criteria.", correct: true, explain: "That is the whole idea: storage hidden behind something domain code already understands." },
+      { text: "A database connection with helper methods for SQL.", explain: "That is what it hides." },
+      { text: "One class per table with insert, update and delete.", explain: "That is closer to a DAO; a repository is per aggregate and speaks domain terms." }] },
+    { tag: "what", prompt: "What is a criteria (specification) object?", options: [
+      { text: "A query written as an object, which one implementation evaluates and another translates (e.g. into WHERE).", correct: true, explain: "Our <code>Criteria.cityIs(\"Berlin\")</code> does both." },
+      { text: "A SQL string passed through the repository.", explain: "Then the domain would know SQL again." },
+      { text: "The class that maps rows to objects.", explain: "That is the data mapping (<code>toCustomer</code>)." }] },
+    { tag: "why", prompt: "In the run, why does the SQL-backed repository save O'Hara while <code>SignupService</code> failed?", options: [
+      { text: "The repository escapes every value in one place (<code>'O''Hara'</code>); the service glued the raw name into its SQL.", correct: true, explain: "One fix in <code>quote()</code> covers every query; real code would use parameters instead." },
+      { text: "The repository uses a different database.", explain: "Both use the same stand-in <code>SqlDatabase</code>." },
+      { text: "The repository skips names with quotes.", explain: "It saved and found O'Hara: \"customer 4: O'Hara (Paris)\"." }] },
+    { tag: "why", prompt: "Why should an in-memory test repository return copies?", options: [
+      { text: "A database builds new objects on every load, so changes reach storage only through save; a shared object would hide a missing save.", correct: true, explain: "The lab's break-it shows the test that catches it." },
+      { text: "Copies are faster than references.", explain: "They are slower; correctness is the reason." },
+      { text: "Java requires it for <code>Optional</code>.", explain: "<code>Optional</code> can hold any reference." }] },
+    { tag: "where", prompt: "In Spring Data, what does <code>findById</code> on a <code>CrudRepository</code> return?", options: [
+      { text: "<code>Optional&lt;T&gt;</code>.", correct: true, explain: "Empty when no entity has that id (Spring Data Commons reference)." },
+      { text: "<code>T</code>, or null.", explain: "Older APIs did; <code>CrudRepository.findById</code> returns an <code>Optional</code>." },
+      { text: "A <code>List&lt;T&gt;</code> with zero or one element.", explain: "That is what <code>findAll</code>-style queries return." }] },
+    { tag: "how", prompt: "Orders have lines. How many repositories?", options: [
+      { text: "One <code>OrderRepository</code>: the order is the aggregate root, and its lines are saved with it.", correct: true, explain: "Code can't then change a line without going through the order and its rules." },
+      { text: "Two: one for orders and one for order lines.", explain: "Per table, not per aggregate: code could save half an order." },
+      { text: "None: lines are always loaded lazily by the ORM.", explain: "Lazy loading is a mapping detail, not a reason to skip the aggregate's repository." }] },
+    { tag: "how", prompt: "A repository method needs a customer's city in its WHERE clause. How should real code pass it?", options: [
+      { text: "As a parameter of a prepared statement (<code>WHERE city = ?</code>), never inside the SQL text.", correct: true, explain: "The driver sends the value separately; it is never parsed as SQL." },
+      { text: "Glued in, after escaping quotes by hand.", explain: "That is our stand-in's teaching shortcut; real code uses parameters." },
+      { text: "Glued in, after checking it has no spaces.", explain: "Input checks are no substitute for parameters." }] },
+    { tag: "notfor", prompt: "Which job should NOT go through the domain repository?", options: [
+      { text: "A monthly sales report grouped by region over five tables.", correct: true, explain: "That is a read query returning plain data; write it as one (CQRS read side)." },
+      { text: "Loading an order by id to change its status.", explain: "Exactly the repository's job." },
+      { text: "Adding a new customer.", explain: "Also the repository's job." }] },
+    { tag: "notfor", prompt: "Which is NOT a reason to add a repository?", options: [
+      { text: "To forward every <code>EntityManager</code> method one-to-one under new names.", correct: true, explain: "A layer with no meaning of its own: just more code." },
+      { text: "To test services without a database.", explain: "A main reason." },
+      { text: "To keep the same query from being written in five services.", explain: "Fowler's first benefit." }] },
+    { tag: "scenario", prompt: "A page lists 50 orders with each customer's name. Logs show 51 queries per page view. What happened, and how do you fix it in a repository design?",
+      hint: "Count the calls in the loop.",
+      reveal: "<p>The N+1 query problem: one query loaded the 50 orders, then the code called <code>customers.byId(order.customerId())</code> once per order. Fixes: add <code>customers.byIds(Set&lt;Integer&gt;)</code> and load all 50 in one query (<code>WHERE id IN (…)</code>), then join in memory; or, if the page is a read-only list, write one read query that returns order number and customer name together (a read model). The collection-like interface makes each call look free; it isn't.</p>" },
+    { tag: "scenario", prompt: "Your service tests use an in-memory <code>OrderRepository</code> and all pass. In staging, paid orders stay \"open\". The service loads an order, calls <code>order.markPaid()</code>, and returns. What is wrong, and how do you make the tests catch it?",
+      hint: "Who saw the change in the tests, and who in staging?",
+      reveal: "<p>The service never calls <code>save(order)</code>. The in-memory repository handed out its stored object, so the change was \"saved\" by accident in the tests; the database-backed one built a new object from rows, and the change was lost. Fix the service (call <code>save</code>, or use a Unit of Work, 08-03), and fix the fake: copy on the way in and out so it behaves like the database. Best: run the same contract tests against both implementations.</p>" },
+  ]));
+</script>
+</body>
+</html>

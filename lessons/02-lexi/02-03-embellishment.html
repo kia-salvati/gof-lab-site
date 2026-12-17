@@ -1,0 +1,928 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>02-03 Lexi 3: embellishing the user interface · GoF Lab</title>
+  <link rel="stylesheet" href="../../assets/style.css">
+  <style>
+    /* page-local: the step badge in a section title, the memory hook, the term list, the page's own pictures (.lx-…) */
+    h2 .step { display: inline-block; margin-right: 8px; padding: 1px 9px; border-radius: 99px; font: 700 12px var(--mono); letter-spacing: .06em;
+      text-transform: uppercase; vertical-align: 3px; color: var(--accent); border: 1px solid var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
+    .hook { margin: 18px 0; padding: 16px 20px; border: 1px solid var(--abstract); border-radius: var(--radius); text-align: center;
+      background: color-mix(in srgb, var(--abstract) 8%, var(--bg-raised)); }
+    .hook b { display: block; font-size: 1.25rem; line-height: 1.35; }
+    .hook span { color: var(--text-dim); font-size: 14.5px; }
+    .fields.plain td:first-child { font-family: var(--sans); font-size: 14px; font-weight: 600; }
+    /* the page's own pictures: a terminal screen (.lx-term), a chain of objects (.lx-chain) */
+    .lx-fig { margin: 14px 0; padding: 14px 16px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg-sunken); }
+    .lx-two { display: grid; gap: 14px 22px; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); align-items: start; }
+    .lx-panel { margin: 0; min-width: 0; }
+    .lx-panel figcaption, .lx-cap { margin: 0 0 8px; font: 600 12px var(--mono); letter-spacing: .04em; color: var(--text-dim); }
+    .lx-term { margin: 0; padding: 10px 12px; font: 13px/1.45 var(--mono); white-space: pre; overflow-x: auto; max-width: 100%; color: var(--text);
+      background: var(--bg); border: 1px solid var(--line); border-radius: 8px; }
+    .lx-term .hi { border-radius: 3px; background: color-mix(in srgb, var(--accent) 22%, transparent); }
+    .lx-term .dim { color: var(--text-dim); }
+    .lx-chain { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; margin: 0 0 8px; font-size: 13px; color: var(--text-dim); }
+    .lx-mini { text-align: left; }
+    @media (max-width: 480px) { .lx-fig { padding: 12px 10px; } }
+    dl.terms { display: grid; grid-template-columns: minmax(0, 12em) minmax(0, 1fr); gap: 6px 14px; }
+    dl.terms dt { font-weight: 700; } dl.terms dd { margin: 0; color: var(--text-dim); }
+    @media (max-width: 560px) { dl.terms { grid-template-columns: minmax(0, 1fr); } dl.terms dd { margin-bottom: 6px; } }
+  </style>
+  <link rel="manifest" href="../../manifest.webmanifest">
+  <meta name="theme-color" content="#0f1419">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="GoF Lab">
+  <link rel="icon" type="image/svg+xml" href="../../assets/pwa/icon.svg">
+  <link rel="apple-touch-icon" href="../../assets/pwa/apple-touch-icon.png">
+  <link rel="stylesheet" href="../../assets/pwa/pwa.css">
+  <script defer src="../../assets/pwa/pwa.js"></script>
+</head>
+<body>
+<nav class="topbar">
+  <a class="brand" href="../../index.html">GoF Lab</a>
+  <a href="../../index.html#roadmap">Course map</a>
+  <a href="../glossary.html">Glossary</a>
+  <a href="../../index.html#m02">02 Lexi case study</a>
+  <a href="02-03-embellishment.html">02-03 Embellishment</a>
+</nav>
+
+<main>
+  <span class="lesson-tag">Module 02 · Lesson 03 · ~50 min</span>
+  <h1>Lexi 3: embellishing the user interface — transparent enclosure</h1>
+  <p class="lede">Lexi draws a <b>border</b> around the page and adds <b>scroll bars</b>. Both may come and go while the program runs, in any order, and the rest of the program should not even know they are there.
+    Subclassing can't do that. Wrapping can: an embellishment is a glyph that <b>encloses one glyph</b> and looks exactly like one. That idea is <b>transparent enclosure</b>, and the pattern is <b>Decorator</b>.</p>
+
+  <div class="grid lesson-head">
+    <div class="card"><h4>Goals</h4><ul>
+      <li>Explain why subclassing fails for embellishments: no change at run time, one class per combination</li>
+      <li>Choose who contains whom (the border holds the glyph) and explain why Border must be a Glyph</li>
+      <li>Write a MonoGlyph that forwards by default, and a Border that extends <code>draw</code> with a qualified parent call</li>
+      <li>Predict what changes when you swap the order of Border and Scroller</li>
+      <li>Spot the Decorator pattern behind transparent enclosure</li>
+    </ul></div>
+    <div class="card"><h4>Needs</h4><ul>
+      <li><a href="02-01-document-structure.html">02-01</a> glyphs and recursive composition</li>
+      <li><a href="../00-oo-foundations/00-04-composition-and-delegation.html">00-04</a> composition and delegation</li>
+    </ul></div>
+    <div class="card"><h4>New words</h4><ul>
+      <li><a href="../glossary.html#embellishment">embellishment</a>: decoration around part of the interface (border, scroll bar) that is not content</li>
+      <li><a href="../glossary.html#transparent-enclosure">transparent enclosure</a>: a one-child wrapper with the same interface as what it wraps</li>
+      <li><a href="../glossary.html#monoglyph">MonoGlyph</a>: Lexi's abstract glyph with exactly one child, forwarding to it</li>
+      <li><a href="../glossary.html#decorator">Decorator</a>: adds responsibilities to an object by wrapping it</li>
+    </ul></div>
+  </div>
+
+  <div class="colorkey">
+    <span class="chip c-client">client code: the editor</span>
+    <span class="chip c-abstract">abstract type: Glyph, MonoGlyph</span>
+    <span class="chip c-concrete">concrete class: Border, Scroller, Composition</span>
+    <span class="chip c-message">a forwarded call (delegation)</span>
+    <span class="chip c-instance">a live object</span>
+    <span class="chip c-state">data: bounds, scroll offset, clip</span>
+    <span class="chip c-fail">what breaks (only in problem steps)</span>
+  </div>
+  <p class="muted small">Replaces the book's pages 56–60 (section 2.4 "Embellishing the User Interface"). Code is in C++, Java and JavaScript; mini-Lexi itself is C++20.</p>
+
+  <!-- ═══════════════════════════════ ① SEE IT -->
+  <h2 id="problem"><span class="step">① See it</span>The design problem: add a border and scroll bars</h2>
+  <p>Two embellishments (p. 56): a <b>border</b> around the text-editing area, to mark the page, and <b>scroll bars</b> to view different parts of it. The book's requirements:</p>
+  <div class="grid">
+    <div class="card"><h4>Easy to add and remove</h4><p>…especially at run time.</p></div>
+    <div class="card"><h4>Not by inheritance</h4><p>The book says so up front, and explains why next.</p></div>
+    <div class="card"><h4>Invisible to the rest</h4><p>Best of all, the rest of the user interface can't tell an embellishment is present: then putting one on or taking it off changes no other class.</p></div>
+  </div>
+  <dl class="terms">
+    <dt>embellishment</dt><dd>Something that decorates part of the interface without being part of its content: a border, a scroll bar, a drop shadow.</dd>
+  </dl>
+  <p>Embellishing is <b>extending existing code</b> (p. 56). The obvious tool is inheritance. Two things go wrong with it:</p>
+  <div id="problem-picture"></div>
+  <div class="pair">
+    <div class="card comp c-fail"><h4>1 · No run-time rearranging</h4><p>Embellishments added by subclassing are fixed when the object is created. Taking the border off a running document means making a different kind of object.</p></div>
+    <div class="card comp c-fail"><h4>2 · Class explosion</h4><p><code>BorderedComposition</code>, <code>ScrollableComposition</code>, <code>BorderedScrollableComposition</code>… In the extreme, a class for every combination of embellishments: unworkable as their variety grows.</p></div>
+  </div>
+
+  <h2 id="alternatives"><span class="step">① See it</span>Composition instead: but who composes whom?</h2>
+  <p><b>Object composition</b> is more workable and flexible (p. 56). Make the embellishment itself an object, say a <code>Border</code>. Now there are two candidates, the glyph and the border, and you must decide <b>who contains whom</b>:</p>
+  <div class="table-scroll">
+    <table class="fields plain stack">
+      <tr><th>Option</th><th>Consequence</th><th>Verdict</th></tr>
+      <tr><td>The <b>glyph contains the border</b> (a border field inside the glyph)</td><td>Every glyph subclass that may have a border must be changed to know about borders, and again for scroll bars, shadows…</td><td>rejected</td></tr>
+      <tr><td>The <b>border contains the glyph</b></td><td>Natural: the border surrounds the glyph on screen. All border-drawing code stays in <code>Border</code>; other classes are left alone.</td><td>chosen</td></tr>
+    </table>
+  </div>
+  <p>And what is a <code>Border</code>? It has an appearance, which suggests it is a glyph. The more compelling reason (p. 57): <b>clients shouldn't care</b> whether a glyph has a border.
+    They tell a plain glyph to draw itself; they must be able to tell a bordered one the same thing, the same way. So <code>Border</code>'s interface must match <code>Glyph</code>'s: make <code>Border</code> a <b>subclass of Glyph</b>.</p>
+
+  <h2 id="solution"><span class="step">① See it</span>The solution: transparent enclosure</h2>
+  <dl class="terms">
+    <dt>transparent enclosure</dt><dd>(1) <b>single-child composition</b> + (2) <b>compatible interfaces</b>. Clients generally can't tell the component from its enclosure (the child's parent), especially when the enclosure just delegates every operation to the component.</dd>
+    <dt>component</dt><dd>The one glyph an enclosure contains.</dd>
+  </dl>
+  <p>An enclosure can do more than delegate (p. 57): it can <b>add work before and/or after</b> forwarding an operation, and it can effectively <b>add state</b> to the component (a scroll offset, a border style). Clients still see one glyph.</p>
+
+  <h3 id="monoglyph">MonoGlyph: the abstract embellishment</h3>
+  <p>Apply transparent enclosure to every glyph that embellishes another: define <code>MonoGlyph</code>, an abstract subclass of <code>Glyph</code> for "embellishment glyphs" (p. 57–58).
+    A MonoGlyph keeps a pointer to the one glyph it wraps, its component, and <b>passes every request on</b> to it; left alone it is completely transparent: <code>MonoGlyph::Draw(w)</code> just asks the component to draw itself on <code>w</code>.
+    Subclasses re-implement at least one forwarding operation.</p>
+  <div id="monoglyph-diagram"></div>
+  <ol class="cd-roles" data-for="monoglyph-diagram">
+    <li><b>Same interface as Glyph</b>: a <code>MonoGlyph</code> is a <code>Glyph</code>, so clients can't tell an embellished glyph from a plain one (transparent).</li>
+    <li><b>Exactly one component</b>, owned: the glyph it encloses.</li>
+    <li><b>Forward by default</b>: every operation is passed on to the component.</li>
+    <li><b>Extend</b>: a subclass does its own work before or after the forwarded call.</li>
+  </ol>
+  <div class="grid">
+    <div class="card"><h4>Border extends Draw</h4><p><b>Border</b> first lets the component draw (by calling the parent-class operation <code>MonoGlyph::Draw</code>), then draws the border with a private <code>DrawBorder</code> (p. 58).
+    That <b>extends</b> the parent operation instead of <b>replacing</b> it: drop the <code>MonoGlyph::Draw</code> call and the page vanishes inside an empty frame (the lab's break-it 1).</p></div>
+    <div class="card"><h4>Dispatch fact: a qualified call is not virtual</h4><p><code>MonoGlyph::draw(window)</code> names the class, so C++ calls exactly that version: it is <b>statically bound</b>, not dispatched.
+    That is why it can sit inside <code>Border::draw</code>. A plain <code>draw(window)</code> there would be a virtual call on <code>this</code>, land in <code>Border::draw</code> again and recurse forever.
+    Java's <code>super.draw(w)</code> and JavaScript's <code>super.draw(w)</code> are the same kind of call: they go straight to the parent's version, never to an override.</p></div>
+    <div class="card"><h4>Scroller shifts and clips</h4><p><b>Scroller</b> draws its component <b>shifted</b>: where it lands depends on where its two scroll bars stand (the bars are embellishments the Scroller adds itself). It also has the graphics system <b>clip</b> drawing to the Scroller's own rectangle,
+    so whatever is scrolled out of view stays hidden.</p></div>
+  </div>
+  <div class="book-vs"><b>The book; here</b> The book's Scroller adds two scroll bars itself. mini-Lexi's stage-3 Scroller has none: scroll bars are widgets, and widgets come from the look-and-feel factory, so they arrive in stage 4 (lesson 02-04) as one vertical bar handed to the Scroller.
+    Clipping is a <code>Window::ClipScope</code> object that narrows the window's clip while it lives (RAII). And the book's MonoGlyph forwards <b>every</b> request, child management included; mini-Lexi's forwards appearance and hit detection, while <code>child(0)</code> and <code>remove</code> describe the enclosure itself, so the editor can take the document back out to re-order embellishments.</div>
+
+  <h3 id="order">Putting it together, and why order matters</h3>
+  <p>To give Lexi's editing area both: compose the existing <code>Composition</code> in a <code>Scroller</code>, and that in a <code>Border</code> (Fig. 2.8). Reverse the order, the bordered composition inside the scroller, and the border <b>scrolls along with the text</b>;
+    whether you want that depends on the program (p. 59). The point: transparent enclosure makes such experiments easy, and keeps clients free of embellishment code.</p>
+  <div id="order-compare"></div>
+  <p>Note also that a border composes <b>one</b> glyph, not two or more (p. 59). You could give "embellishing several objects at once" a meaning, but then embellishment gets mixed with every kind of composition: row embellishment, column embellishment…
+    Classes for those compositions already exist. Better: let the existing classes do the composing, and write new classes only to decorate what they build. When embellishing stays separate from every other way of composing, the embellishment classes are simpler and fewer, and no composition code is written twice.</p>
+
+  <h3 id="decorator">The pattern: Decorator</h3>
+  <p>The <b>Decorator</b> pattern describes the classes and objects that make embellishing by transparent enclosure work (p. 59–60). Full lesson: <a href="../04-structural/04-04-decorator.html">04-04</a> Decorator.
+    In the pattern, "embellishment" means more than borders: <b>anything that adds responsibilities to an object</b>. The book's examples: a syntax tree that gains semantic actions, a state machine that gains transitions, a web of persistent objects that gains attribute tags.</p>
+
+  <div class="hook" id="hook">
+    <b>Wrap, don't subclass: a decorator is the thing it decorates, plus a little.</b>
+    <span>One child, the same interface, forward, then add your part.</span>
+  </div>
+
+  <!-- ═══════════════════════════════ ② WHY -->
+  <h2 id="why"><span class="step">② Why</span>Why this design, where you meet it, what it is not for</h2>
+  <div class="grid">
+    <div class="card"><h4>Why it exists</h4><p>Responsibilities added and removed per object, at run time, in any order, with one small class per responsibility instead of one per combination.</p></div>
+    <div class="card"><h4>Where you meet it</h4><p>Java: <code>new BufferedInputStream(new FileInputStream(f))</code> and <code>Collections.unmodifiableList(list)</code> wrap and forward (drift D-K9). JS: a function that wraps another (logging, memoizing), or an object that wraps a service with the same methods.
+      <b>Unreal:</b> UMG's Border and Size Box are content widgets that wrap exactly one child and add a frame or a size rule.</p></div>
+    <div class="card"><h4>What it costs</h4><p>Many small look-alike objects; debugging means unwrapping. Identity: the decorator is not the same object as the component, so code that compares objects or downcasts sees through the disguise.</p></div>
+  </div>
+  <div class="book-vs"><b>The book; today</b> Drift item D-K9. JavaScript has a <i>decorators</i> proposal (<code>@logged</code> on a class or method), which is a <b>language feature</b>, not this pattern, and is still a TC39 proposal, not standard JavaScript (TypeScript has its own version). Python's <code>@decorator</code> syntax is likewise a function wrapper. Same word, related idea, different thing.</div>
+  <h3 id="not-for">🚫 Not for</h3>
+  <ul>
+    <li><b>Changing what an object is</b> (its interface). A decorator keeps the interface; to convert one interface into another, use Adapter (<a href="../04-structural/04-01-adapter.html">04-01</a>).</li>
+    <li><b>Groups.</b> An embellishment of several objects at once is a composition (Row, Column), not a decorator (the book's own argument, p. 59).</li>
+    <li><b>Code that depends on object identity or concrete type</b>: <code>dynamic_cast&lt;Composition*&gt;</code> on a bordered document fails.</li>
+    <li><b>One fixed combination</b> that never changes: a single class may be simpler than a chain of wrappers.</li>
+  </ul>
+
+  <!-- ═══════════════════════════════ ③ CHECK IT -->
+  <h2 id="check"><span class="step">③ Check it</span>Ten questions</h2>
+  <p>Eight to choose, two to think through. No score. Every option explains itself after you choose.</p>
+  <div id="embellishment-quiz"></div>
+
+  <!-- ═══════════════════════════════ ④ DO IT -->
+  <h2 id="code"><span class="step">④ Do it</span>Border and Scroller in three languages</h2>
+  <p>A text block, wrapped two ways. The client function <code>show</code> never asks what it was given. The Java and JavaScript versions are <b>reference</b> versions of mini-Lexi's MonoGlyph classes.</p>
+  <div class="code-tabs" data-example="02-03/embellishments">
+<pre data-lang="cpp">// Embellishment by transparent enclosure: Border and Scroller wrap any glyph and look like one.
+// (mini-Lexi's src/monoglyph.hpp is the full version.)
+#include &lt;algorithm&gt;
+#include &lt;iostream&gt;
+#include &lt;memory&gt;
+#include &lt;string&gt;
+#include &lt;utility&gt;
+#include &lt;vector&gt;
+
+struct Point { int x = 0, y = 0; };
+struct Rect { Point at, size; bool contains(Point p) const { return p.x &gt;= at.x &amp;&amp; p.x &lt; at.x + size.x &amp;&amp; p.y &gt;= at.y &amp;&amp; p.y &lt; at.y + size.y; } };
+
+class Window {                                     // a character grid with a clip rectangle
+public:
+    Window(int width, int height) : rows_(static_cast&lt;std::size_t&gt;(height), std::string(static_cast&lt;std::size_t&gt;(width), ' ')), clip_{{0, 0}, {width, height}} {}
+    void put(Point p, char c) { if (clip_.contains(p)) rows_[static_cast&lt;std::size_t&gt;(p.y)][static_cast&lt;std::size_t&gt;(p.x)] = c; }
+    Rect clip() const { return clip_; }
+    void setClip(Rect clip) { clip_ = clip; }
+    void print() const { for (const auto&amp; row : rows_) std::cout &lt;&lt; row.substr(0, row.find_last_not_of(' ') + 1) &lt;&lt; '\n'; }
+private:
+    std::vector&lt;std::string&gt; rows_;
+    Rect clip_;
+};
+
+class Glyph {
+public:
+    virtual ~Glyph() = default;
+    virtual Point extent() const = 0;
+    virtual void layout(Point at) { bounds_ = {at, extent()}; }
+    virtual void draw(Window&amp; w) const = 0;
+    Rect bounds() const { return bounds_; }
+protected:
+    Rect bounds_;
+};
+
+class TextBlock : public Glyph {                   // stands in for Lexi's Composition: some lines of text
+public:
+    explicit TextBlock(std::vector&lt;std::string&gt; lines) : lines_(std::move(lines)) {}
+    Point extent() const override {
+        int width = 0;
+        for (const auto&amp; line : lines_) width = std::max(width, static_cast&lt;int&gt;(line.size()));
+        return {width, static_cast&lt;int&gt;(lines_.size())};
+    }
+    void draw(Window&amp; w) const override {
+        for (std::size_t y = 0; y &lt; lines_.size(); ++y)
+            for (std::size_t x = 0; x &lt; lines_[y].size(); ++x)
+                w.put({bounds_.at.x + static_cast&lt;int&gt;(x), bounds_.at.y + static_cast&lt;int&gt;(y)}, lines_[y][x]);
+    }
+private:
+    std::vector&lt;std::string&gt; lines_;
+};
+
+class MonoGlyph : public Glyph {                   // encloses ONE glyph and forwards to it
+public:
+    explicit MonoGlyph(std::unique_ptr&lt;Glyph&gt; component) : component_(std::move(component)) {}
+    Point extent() const override { return component_-&gt;extent(); }
+    void layout(Point at) override { component_-&gt;layout(at); bounds_ = component_-&gt;bounds(); }
+    void draw(Window&amp; w) const override { component_-&gt;draw(w); }
+private:
+    std::unique_ptr&lt;Glyph&gt; component_;
+};
+
+class Border : public MonoGlyph {
+public:
+    using MonoGlyph::MonoGlyph;
+    Point extent() const override { const Point inner = MonoGlyph::extent(); return {inner.x + 2, inner.y + 2}; }
+    void layout(Point at) override { MonoGlyph::layout({at.x + 1, at.y + 1}); bounds_ = {at, extent()}; }
+    void draw(Window&amp; w) const override {
+        MonoGlyph::draw(w);                        // extend, don't replace: the component first...
+        drawBorder(w);                             // ...then the frame
+    }
+private:
+    void drawBorder(Window&amp; w) const {
+        const Rect r = bounds_;
+        for (int x = 0; x &lt; r.size.x; ++x)
+            for (int y = 0; y &lt; r.size.y; ++y) {
+                const bool edgeX = x == 0 || x == r.size.x - 1, edgeY = y == 0 || y == r.size.y - 1;
+                if (edgeX || edgeY) w.put({r.at.x + x, r.at.y + y}, edgeX &amp;&amp; edgeY ? '+' : edgeY ? '-' : '|');
+            }
+    }
+};
+
+class Scroller : public MonoGlyph {
+public:
+    Scroller(std::unique_ptr&lt;Glyph&gt; component, Point view, int scrollY) : MonoGlyph(std::move(component)), view_(view), scrollY_(scrollY) {}
+    Point extent() const override { return view_; }
+    void layout(Point at) override { MonoGlyph::layout({at.x, at.y - scrollY_}); bounds_ = {at, view_}; }
+    void draw(Window&amp; w) const override {
+        const Rect saved = w.clip();
+        w.setClip(bounds_);                        // clip to the view
+        MonoGlyph::draw(w);
+        w.setClip(saved);
+    }
+private:
+    Point view_;
+    int scrollY_;
+};
+
+std::unique_ptr&lt;Glyph&gt; text() { return std::make_unique&lt;TextBlock&gt;(std::vector&lt;std::string&gt;{"Lexi", "wraps", "glyphs"}); }
+
+void show(const std::string&amp; title, Glyph&amp; glyph) {        // the client: it never asks what it got
+    std::cout &lt;&lt; title &lt;&lt; ":\n";
+    glyph.layout({0, 0});
+    Window window(glyph.extent().x, glyph.extent().y);
+    glyph.draw(window);
+    window.print();
+}
+
+int main() {
+    auto plain = text();
+    show("text", *plain);
+    Border outside(std::make_unique&lt;Scroller&gt;(text(), Point{6, 2}, 1));
+    show("border(scroller(text)), scrolled 1", outside);
+    Scroller inside(std::make_unique&lt;Border&gt;(text()), Point{8, 2}, 1);
+    show("scroller(border(text)), scrolled 1", inside);
+}</pre>
+<pre data-lang="java">// Embellishment by transparent enclosure: Border and Scroller wrap any glyph and look like one.
+// Reference version of mini-Lexi's MonoGlyph classes (the full editor is C++).
+import java.util.Arrays;
+import java.util.List;
+
+public class Main {
+    record Point(int x, int y) {}
+    record Rect(Point at, Point size) {
+        boolean contains(Point p) { return p.x() &gt;= at.x() &amp;&amp; p.x() &lt; at.x() + size.x() &amp;&amp; p.y() &gt;= at.y() &amp;&amp; p.y() &lt; at.y() + size.y(); }
+    }
+
+    static final class Window {                            // a character grid with a clip rectangle
+        private final char[][] rows;
+        private Rect clip;
+        Window(int width, int height) {
+            rows = new char[height][width];
+            for (char[] row : rows) Arrays.fill(row, ' ');
+            clip = new Rect(new Point(0, 0), new Point(width, height));
+        }
+        void put(Point p, char c) { if (clip.contains(p)) rows[p.y()][p.x()] = c; }
+        Rect clip() { return clip; }
+        void setClip(Rect clip) { this.clip = clip; }
+        void print() { for (char[] row : rows) System.out.println(new String(row).stripTrailing()); }
+    }
+
+    abstract static class Glyph {
+        protected Rect bounds = new Rect(new Point(0, 0), new Point(0, 0));
+        abstract Point extent();
+        void layout(Point at) { bounds = new Rect(at, extent()); }
+        abstract void draw(Window w);
+        Rect bounds() { return bounds; }
+    }
+
+    static final class TextBlock extends Glyph {           // stands in for Lexi's Composition: some lines of text
+        private final List&lt;String&gt; lines;
+        TextBlock(List&lt;String&gt; lines) { this.lines = lines; }
+        @Override Point extent() { return new Point(lines.stream().mapToInt(String::length).max().orElse(0), lines.size()); }
+        @Override void draw(Window w) {
+            for (int y = 0; y &lt; lines.size(); y++)
+                for (int x = 0; x &lt; lines.get(y).length(); x++) w.put(new Point(bounds.at().x() + x, bounds.at().y() + y), lines.get(y).charAt(x));
+        }
+    }
+
+    abstract static class MonoGlyph extends Glyph {        // encloses ONE glyph and forwards to it
+        private final Glyph component;
+        MonoGlyph(Glyph component) { this.component = component; }
+        @Override Point extent() { return component.extent(); }
+        @Override void layout(Point at) { component.layout(at); bounds = component.bounds(); }
+        @Override void draw(Window w) { component.draw(w); }
+    }
+
+    static final class Border extends MonoGlyph {
+        Border(Glyph component) { super(component); }
+        @Override Point extent() { Point inner = super.extent(); return new Point(inner.x() + 2, inner.y() + 2); }
+        @Override void layout(Point at) { super.layout(new Point(at.x() + 1, at.y() + 1)); bounds = new Rect(at, extent()); }
+        @Override void draw(Window w) {
+            super.draw(w);                                 // extend, don't replace: the component first...
+            drawBorder(w);                                 // ...then the frame
+        }
+        private void drawBorder(Window w) {
+            Point at = bounds.at(), size = bounds.size();
+            for (int x = 0; x &lt; size.x(); x++)
+                for (int y = 0; y &lt; size.y(); y++) {
+                    boolean edgeX = x == 0 || x == size.x() - 1, edgeY = y == 0 || y == size.y() - 1;
+                    if (edgeX || edgeY) w.put(new Point(at.x() + x, at.y() + y), edgeX &amp;&amp; edgeY ? '+' : edgeY ? '-' : '|');
+                }
+        }
+    }
+
+    static final class Scroller extends MonoGlyph {
+        private final Point view;
+        private final int scrollY;
+        Scroller(Glyph component, Point view, int scrollY) { super(component); this.view = view; this.scrollY = scrollY; }
+        @Override Point extent() { return view; }
+        @Override void layout(Point at) { super.layout(new Point(at.x(), at.y() - scrollY)); bounds = new Rect(at, view); }
+        @Override void draw(Window w) {
+            Rect saved = w.clip();
+            w.setClip(bounds);                             // clip to the view
+            try { super.draw(w); } finally { w.setClip(saved); }
+        }
+    }
+
+    static Glyph text() { return new TextBlock(List.of("Lexi", "wraps", "glyphs")); }
+
+    static void show(String title, Glyph glyph) {          // the client: it never asks what it got
+        System.out.println(title + ":");
+        glyph.layout(new Point(0, 0));
+        Window window = new Window(glyph.extent().x(), glyph.extent().y());
+        glyph.draw(window);
+        window.print();
+    }
+
+    public static void main(String[] args) {
+        show("text", text());
+        show("border(scroller(text)), scrolled 1", new Border(new Scroller(text(), new Point(6, 2), 1)));
+        show("scroller(border(text)), scrolled 1", new Scroller(new Border(text()), new Point(8, 2), 1));
+    }
+}</pre>
+<pre data-lang="js">// Embellishment by transparent enclosure: Border and Scroller wrap any glyph and look like one.
+// Reference version of mini-Lexi's MonoGlyph classes (the full editor is C++).
+
+const contains = ({ at, size }, { x, y }) =&gt; x &gt;= at.x &amp;&amp; x &lt; at.x + size.x &amp;&amp; y &gt;= at.y &amp;&amp; y &lt; at.y + size.y;
+
+class Window {                                           // a character grid with a clip rectangle
+  #rows;
+  clip;
+  constructor(width, height) {
+    this.#rows = Array.from({ length: height }, () =&gt; Array(width).fill(" "));
+    this.clip = { at: { x: 0, y: 0 }, size: { x: width, y: height } };
+  }
+  put(p, c) { if (contains(this.clip, p)) this.#rows[p.y][p.x] = c; }
+  print() { for (const row of this.#rows) console.log(row.join("").trimEnd()); }
+}
+
+class Glyph {
+  bounds = { at: { x: 0, y: 0 }, size: { x: 0, y: 0 } };
+  layout(at) { this.bounds = { at, size: this.extent() }; }
+}
+
+class TextBlock extends Glyph {                          // stands in for Lexi's Composition: some lines of text
+  #lines;
+  constructor(lines) { super(); this.#lines = lines; }
+  extent() { return { x: Math.max(...this.#lines.map((l) =&gt; l.length)), y: this.#lines.length }; }
+  draw(w) {
+    this.#lines.forEach((line, y) =&gt; [...line].forEach((c, x) =&gt; w.put({ x: this.bounds.at.x + x, y: this.bounds.at.y + y }, c)));
+  }
+}
+
+class MonoGlyph extends Glyph {                          // encloses ONE glyph and forwards to it
+  #component;
+  constructor(component) { super(); this.#component = component; }
+  extent() { return this.#component.extent(); }
+  layout(at) { this.#component.layout(at); this.bounds = this.#component.bounds; }
+  draw(w) { this.#component.draw(w); }
+}
+
+class Border extends MonoGlyph {
+  extent() { const inner = super.extent(); return { x: inner.x + 2, y: inner.y + 2 }; }
+  layout(at) { super.layout({ x: at.x + 1, y: at.y + 1 }); this.bounds = { at, size: this.extent() }; }
+  draw(w) {
+    super.draw(w);                                       // extend, don't replace: the component first...
+    this.#drawBorder(w);                                 // ...then the frame
+  }
+  #drawBorder(w) {
+    const { at, size } = this.bounds;
+    for (let x = 0; x &lt; size.x; x++)
+      for (let y = 0; y &lt; size.y; y++) {
+        const edgeX = x === 0 || x === size.x - 1, edgeY = y === 0 || y === size.y - 1;
+        if (edgeX || edgeY) w.put({ x: at.x + x, y: at.y + y }, edgeX &amp;&amp; edgeY ? "+" : edgeY ? "-" : "|");
+      }
+  }
+}
+
+class Scroller extends MonoGlyph {
+  #view; #scrollY;
+  constructor(component, view, scrollY) { super(component); this.#view = view; this.#scrollY = scrollY; }
+  extent() { return this.#view; }
+  layout(at) { super.layout({ x: at.x, y: at.y - this.#scrollY }); this.bounds = { at, size: this.#view }; }
+  draw(w) {
+    const saved = w.clip;
+    w.clip = this.bounds;                                // clip to the view
+    try { super.draw(w); } finally { w.clip = saved; }
+  }
+}
+
+const text = () =&gt; new TextBlock(["Lexi", "wraps", "glyphs"]);
+
+const show = (title, glyph) =&gt; {                         // the client: it never asks what it got
+  console.log(`${title}:`);
+  glyph.layout({ x: 0, y: 0 });
+  const window = new Window(glyph.extent().x, glyph.extent().y);
+  glyph.draw(window);
+  window.print();
+};
+
+show("text", text());
+show("border(scroller(text)), scrolled 1", new Border(new Scroller(text(), { x: 6, y: 2 }, 1)));
+show("scroller(border(text)), scrolled 1", new Scroller(new Border(text()), { x: 8, y: 2 }, 1));</pre>
+<pre data-lang="book-cpp" data-label="C++98, as in the book (p. 57–58) · sketch, not compiled">// "C++98, as in the book": our own code, in the book's style and with its names (Fig. 2.7, pp. 57-58).
+// Not compiled by the course checker: it needs the book's Glyph and Window classes.
+class MonoGlyph : public Glyph {
+public:
+    MonoGlyph(Glyph* component) : _component(component) { }
+    virtual void Draw(Window* w) { _component-&gt;Draw(w); }     // forwards every request
+    virtual void Bounds(Rect&amp; r) { _component-&gt;Bounds(r); }
+    // ... Intersects, Insert, Remove, Child, Parent forward the same way
+protected:
+    Glyph* _component;
+};
+
+class Border : public MonoGlyph {
+public:
+    Border(Glyph* component) : MonoGlyph(component) { }
+    virtual void Draw(Window* w) {
+        MonoGlyph::Draw(w);       // extend the parent operation: the component draws first
+        DrawBorder(w);            // then the border
+    }
+private:
+    void DrawBorder(Window*);
+};
+
+class Scroller : public MonoGlyph {
+public:
+    Scroller(Glyph* component) : MonoGlyph(component) { }
+    virtual void Draw(Window* w);    // clip to its bounds, draw the component at the scroll offset
+};
+
+// Fig. 2.8: the Composition inside a Scroller inside a Border.
+//   Glyph* screen = new Border(new Scroller(composition));</pre>
+  </div>
+  <pre class="out" data-example="02-03/embellishments">text:
+Lexi
+wraps
+glyphs
+border(scroller(text)), scrolled 1:
++------+
+|wraps |
+|glyphs|
++------+
+scroller(border(text)), scrolled 1:
+|Lexi  |
+|wraps |</pre>
+
+  <h2 id="mini-lexi"><span class="step">④ Do it</span>mini-Lexi, stage 3</h2>
+  <p>Stage 3 adds <code>monoglyph.hpp</code>. Nothing in <code>glyph.hpp</code> or <code>compositor.hpp</code> changes. New commands: <code>embellish NAME…</code> (outermost first; alone, it removes them all), <code>view W H</code> and <code>scroll X Y</code>.</p>
+  <div class="code-tabs" data-example="02-03/mini-lexi-stage-3">
+<pre data-lang="cpp">// excerpt: src/monoglyph.hpp
+class MonoGlyph : public Glyph {
+public:
+    explicit MonoGlyph(std::unique_ptr&lt;Glyph&gt; component) : component_(std::move(component)) {
+        if (!component_) throw std::invalid_argument("an embellishment needs a glyph to enclose");
+        setParent(*component_, this);
+    }
+
+    // ── transparent by default: every request goes to the component ──
+    void draw(Window&amp; window) const override { component().draw(window); }
+    Point extent() const override { return component().extent(); }
+    void layout(Point origin) override {
+        component().layout(origin);
+        setBounds(component().bounds());
+    }
+
+    // ── structure: exactly one child ──
+    // ...
+};
+
+    // Extends the inherited operation instead of replacing it (book p. 58): the component first, then the frame.
+    void draw(Window&amp; window) const override {
+        MonoGlyph::draw(window);
+        drawBorder(window);
+    }</pre>
+  </div>
+  <p>The editor re-orders embellishments without a single type check: it asks the document's parent, whatever it is, to give the document back, drops the old chain, and wraps again (<code>editor.hpp</code>):</p>
+  <div class="code-tabs" data-example="02-03/mini-lexi-stage-3">
+<pre data-lang="cpp">// excerpt: src/editor.hpp
+    // The document leaves whatever encloses it (its parent hands ownership back); the rest of the old chrome is dropped.
+    std::unique_ptr&lt;Glyph&gt; detachDocument() {
+        Glyph* holder = document_-&gt;parent();
+        if (holder == nullptr) return std::move(root_);
+        std::unique_ptr&lt;Glyph&gt; document = holder-&gt;remove(*document_);
+        root_.reset();
+        return document;
+    }
+
+    // Wraps innermost first: for "border scroller" the scroller encloses the document and the border encloses the scroller.
+    std::unique_ptr&lt;Glyph&gt; embellish(std::unique_ptr&lt;Glyph&gt; glyph) {
+        for (auto name = embellishments_.rbegin(); name != embellishments_.rend(); ++name) {
+            if (*name == "border") {
+                glyph = std::make_unique&lt;Border&gt;(std::move(glyph));
+            } else {
+                auto scroller = std::make_unique&lt;Scroller&gt;(std::move(glyph), viewSize_);
+                scroller-&gt;scrollTo(scrollRequest_);
+                scroller_ = scroller.get();
+                glyph = std::move(scroller);
+            }
+        }
+        return glyph;
+    }</pre>
+  </div>
+  <p>A demo run:</p>
+  <pre class="out" data-example="02-03/mini-lexi-stage-3">&gt; insert Embellishments wrap the document. Each one is a glyph that encloses one glyph.
+&gt; set-width 18
+&gt; embellish border
+&gt; render
++------------------+
+|Embellishments    |
+|wrap the document.|
+|Each one is a     |
+|glyph that        |
+|encloses one      |
+|glyph.            |
++------------------+
+&gt; embellish border scroller
+&gt; render
++------------------+
+|Embellishments    |
+|wrap the document.|
+|Each one is a     |
++------------------+
+&gt; scroll 0 2
+scrolled to (0,2)
+&gt; render
++------------------+
+|Each one is a     |
+|glyph that        |
+|encloses one      |
++------------------+
+&gt; hit 0 0
+hit (0,0): Border
+&gt; embellish scroller border
+&gt; render
+|wrap the document.|
+|Each one is a     |
+|glyph that        |
+&gt; hit 0 0
+hit (0,0): Border in Scroller
+&gt; hit 3 1
+hit (3,1): 'c' in Row in Composition in Border in Scroller
+&gt; embellish
+&gt; render
+Embellishments
+wrap the document.
+Each one is a
+glyph that
+encloses one
+glyph.</pre>
+  <p class="muted small">After <code>embellish scroller border</code> the border is inside the view: scrolled by 2 rows, its top edge is gone. The two <code>hit 0 0</code> lines show the order at work: with the border outside, the corner cell is the <code>Border</code> itself; with the scroller outside, it is the border's left edge <em>inside</em> the <code>Scroller</code>. <code>hit 3 1</code> finds a character through every layer.</p>
+
+  <h2 id="across-languages"><span class="step">④ Do it</span>🔀 Across languages</h2>
+  <div class="table-scroll">
+    <table class="fields plain stack" style="min-width: 760px">
+      <tr><th>Idea</th><th>C++20</th><th>Java 21+</th><th>JavaScript</th></tr>
+      <tr><td>Same interface as the component</td><td>derive from the abstract base (<code>Glyph</code>)</td><td>implement the interface / extend the abstract class</td><td>offer the same methods (duck typing)</td></tr>
+      <tr><td>Hold the one component</td><td><code>std::unique_ptr&lt;Glyph&gt; component_</code> (owns it)</td><td><code>private final Glyph component</code></td><td><code>#component</code></td></tr>
+      <tr><td>Forward everything</td><td>write each forwarding member</td><td>write each one (IDEs generate them)</td><td>write them, or a <code>Proxy</code> that forwards whatever is asked</td></tr>
+      <tr><td>Extend one operation</td><td><code>MonoGlyph::draw(w); drawBorder(w);</code></td><td><code>super.draw(w); drawBorder(w);</code></td><td><code>super.draw(w); this.#drawBorder(w);</code></td></tr>
+      <tr><td>Why that call doesn't recurse</td><td>a qualified call (<code>Base::f()</code>) is statically bound: no virtual dispatch</td><td><code>super.f()</code> calls the parent's method directly, never an override</td><td><code>super.f()</code> looks the method up on the parent's prototype, never on <code>this</code></td></tr>
+      <tr><td>Undo a temporary change</td><td>RAII object (<code>ClipScope</code>)</td><td><code>try { … } finally { restore }</code></td><td><code>try { … } finally { restore }</code></td></tr>
+      <tr><td>Library example</td><td>(none standard; wrapper ranges/views compose similarly)</td><td><code>java.io</code> streams, <code>Collections.unmodifiable…</code></td><td>wrapping functions; the decorators proposal is not standard yet</td></tr>
+    </table>
+  </div>
+
+  <h2 id="refactor"><span class="step">④ Do it</span>Refactor: one subclass per combination → one enclosure per embellishment</h2>
+  <div id="embellish-refactor"></div>
+
+  <!-- ═══════════════════════════════ one picture -->
+  <h2 id="one-picture">One picture</h2>
+  <div id="one-picture-figure"></div>
+
+  <div class="recap">
+    <h2>Recap</h2>
+    <ul>
+      <li>Embellishments (border, scroll bars) must be easy to add and remove at run time, without inheritance, and invisible to the rest of the interface.</li>
+      <li>Inheritance fails twice: no run-time rearranging, and a <b>class explosion</b> (one class per combination).</li>
+      <li>Composition: the <b>border contains the glyph</b> (border code stays in Border); and Border <b>is a Glyph</b>, so clients treat bordered and plain glyphs alike.</li>
+      <li><b>Transparent enclosure</b> = single-child composition + compatible interfaces. The enclosure delegates, may add work before/after, and may add state.</li>
+      <li><b>MonoGlyph</b> forwards everything; <b>Border</b> extends <code>Draw</code> (parent first, then the frame); <b>Scroller</b> draws at an offset and clips. Order matters: a border inside the scroller scrolls with the text.</li>
+      <li>One child only: composition stays the job of Row and Column. The pattern is <b>Decorator</b> (<a href="../04-structural/04-04-decorator.html">04-04</a>): adding responsibilities to an object.</li>
+    </ul>
+  </div>
+
+  <div class="callout">
+    <strong>🧪 Lab: <code>labs/02-03_embellishment/</code></strong>
+    mini-Lexi stage 3. You write MonoGlyph's forwarding, Border's draw and layout, the Scroller's offset and clip, and the editor's wrapping in the order the user asks for.
+    Then try <code>embellish border scroller</code>, <code>scroll</code>, and the reverse order. Break it → fix it: a border that replaces instead of extends, and a scroller without a clip.
+    Check it with <code>node tools/check-code.mjs labs --only 02-03</code>.
+    <p class="muted small lab-private">The labs and the runnable example projects are part of the private course repo and aren't included on this site. Every example's code is on the page.</p>
+  </div>
+
+  <div class="callout book">
+    <strong>The book: pages 56–60</strong>
+    Covered: the two embellishments and their requirements; why not inheritance (no run-time rearranging, class explosion: BorderedComposition, ScrollableComposition, BorderedScrollableComposition); object composition and who composes whom;
+    Border as a Glyph subclass for uniform treatment; transparent enclosure (single-child composition, compatible interfaces, delegation, work before/after, added state); MonoGlyph and its forwarding Draw (Fig. 2.7); Border::Draw extending the parent operation; Scroller's offset and clipping;
+    Composition in a Scroller in a Border (Fig. 2.8) and the reversed order; why a border composes one glyph; Decorator and its broader meaning. Drift item D-K9 is labeled.
+    Added here: the rejected "glyph contains the border" option spelled out, RAII clipping, re-ordering embellishments at run time, mini-Lexi stage 3.
+    <p class="small"><b>Sources.</b> Gamma, Helm, Johnson, Vlissides, <i>Design Patterns</i> (1994), pp. 56–60 ·
+      <a href="https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/io/BufferedInputStream.html">Java SE 21: BufferedInputStream</a> ·
+      <a href="https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/Collections.html">Java SE 21: Collections</a> ·
+      <a href="https://github.com/tc39/proposal-decorators">TC39: the decorators proposal</a> ·
+      <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Proxy">MDN: Proxy</a>.</p>
+    <p class="small">Page numbers follow the electronic edition of the book; printed editions number pages differently.</p>
+  </div>
+  <div class="next-prev">
+    <a href="02-02-formatting.html"><small>◀ Back</small>02-02 · Lexi 2: formatting</a>
+    <a class="next" href="02-04-look-and-feel.html"><small>Next ▶</small>02-04 · Lexi 4: multiple look-and-feel standards</a>
+  </div>
+</main>
+
+<script src="../../assets/lab.js"></script>
+<script src="02-03-picture.js"></script>
+<script>
+  GofLab.markCurrentNav();
+  const { $ } = GofLab;
+
+  /* ── ③ Check it ── */
+  GofLab.quiz($("embellishment-quiz"), [
+    { tag: "what", prompt: "<b>Transparent enclosure</b> combines which two ideas?",
+      options: [
+        { text: "Single-child composition and compatible interfaces", correct: true, explain: "One component inside; from outside it looks like the component." },
+        { text: "Multiple inheritance and templates", explain: "Neither is involved." },
+        { text: "A hidden class and a public factory", explain: "That's closer to Abstract Factory (02-04)." },
+        { text: "Copying the component and drawing the copy", explain: "The enclosure holds the real component and forwards to it." },
+      ] },
+    { tag: "what", prompt: "What does <code>MonoGlyph</code> do by default?",
+      options: [
+        { text: "Forwards every request to its one component, so it is invisible", correct: true, explain: "Subclasses re-implement at least one operation (p. 57–58)." },
+        { text: "Draws a border", explain: "That's Border, a subclass." },
+        { text: "Holds any number of children", explain: "Exactly one: that's the 'mono'." },
+        { text: "Nothing: it is an empty interface", explain: "It stores a component and forwards to it." },
+      ] },
+    { tag: "why", prompt: "Why did the book put the glyph <b>inside the border</b> rather than a border inside each glyph?",
+      options: [
+        { text: "All border code stays in Border, and glyph classes don't change to learn about borders", correct: true, explain: "The other way, every glyph subclass would need border (and scroll bar, shadow…) awareness." },
+        { text: "Because borders are bigger than glyphs", explain: "On screen yes, but the reason is where the code lives." },
+        { text: "Because C++ can't put objects inside objects", explain: "It can." },
+        { text: "To save memory", explain: "Not the argument." },
+      ] },
+    { tag: "why", prompt: "Why is <code>Border</code> a subclass of <code>Glyph</code>?",
+      options: [
+        { text: "Clients must treat bordered and plain glyphs the same way, so the interfaces must match", correct: true, explain: "The 'more compelling reason' (p. 57); having an appearance is the lesser one." },
+        { text: "To inherit the component's data", explain: "It doesn't inherit the component; it holds it." },
+        { text: "Because every class must derive from Glyph", explain: "Compositors don't." },
+        { text: "To be able to have many children", explain: "It has exactly one." },
+      ] },
+    { tag: "how", prompt: "You delete the <code>MonoGlyph::draw(window)</code> line from <code>Border::draw</code>. What appears?",
+      options: [
+        { text: "An empty frame: the border replaced the operation instead of extending it", correct: true, explain: "The lab's break-it 1." },
+        { text: "The text without a frame", explain: "The frame is still drawn; the component is not." },
+        { text: "Nothing changes", explain: "The component is only drawn through that call." },
+        { text: "A compile error", explain: "It compiles; it's a behavior bug." },
+      ] },
+    { tag: "how", prompt: "mini-Lexi: <code>embellish scroller border</code>, then <code>scroll 0 2</code>. Where is the frame's top edge?",
+      options: [
+        { text: "Scrolled out of view, with the text: the border is inside the scroller", correct: true, explain: "Scroller(Border(Composition)): the frame is content of the view." },
+        { text: "Fixed at the top of the screen", explain: "That's the other order, Border(Scroller(…))." },
+        { text: "Drawn twice", explain: "There is one border." },
+        { text: "It can't be: the order is fixed", explain: "Transparent enclosure makes the order a run-time choice." },
+      ] },
+    { tag: "where", prompt: "Which Java API is built like Lexi's embellishments?",
+      options: [
+        { text: "<code>java.io</code> streams: <code>new BufferedInputStream(new FileInputStream(f))</code>", correct: true, explain: "Each wrapper is an InputStream holding one InputStream, adding buffering, decompression…" },
+        { text: "<code>java.util.HashMap</code>", explain: "A plain collection." },
+        { text: "<code>Thread.sleep</code>", explain: "A static method." },
+        { text: "<code>record</code> classes", explain: "A language feature for data classes." },
+      ] },
+    { tag: "notfor", prompt: "When is a decorator the <b>wrong</b> tool?",
+      options: [
+        { text: "When the wrapper must present a different interface than the wrapped object", correct: true, explain: "That's Adapter (04-01); a decorator keeps the interface." },
+        { text: "When responsibilities change at run time", explain: "Its best case." },
+        { text: "When combinations of extras multiply", explain: "Its best case too." },
+        { text: "When the rest of the code shouldn't know about the extra", explain: "That's transparency, the goal." },
+      ] },
+    { tag: "scenario", prompt: "Add a <b>drop shadow</b> embellishment to mini-Lexi. Which classes do you write or change?",
+      hint: "How many classes does a new embellishment need now? Who else changes?",
+      reveal: "<p>One new class, <code>Shadow : MonoGlyph</code>: <code>extent()</code> = component + {1, 1}, <code>layout</code> places the component at the origin, <code>draw</code> forwards, then draws a shade along the right and bottom edges. Plus one name in the editor's <code>embellish</code> command. <code>Composition</code>, <code>Border</code>, <code>Scroller</code> and every glyph stay untouched, and every order (shadow outside the border, inside it) works at once. With inheritance you would have doubled the number of classes.</p>" },
+    { tag: "scenario", prompt: "A teammate writes <code>if (auto* c = dynamic_cast&lt;Composition*&gt;(&amp;root)) c-&gt;setLineWidth(30);</code>. It worked yesterday and does nothing today. Why?",
+      hint: "What is the root after <code>embellish border</code>?",
+      reveal: "<p>Today the root is a <code>Border</code> enclosing the composition: transparent for drawing, but not for type tests, so the cast fails. Decorators break identity and concrete-type checks. Keep a separate (non-owning) reference to the object you need, as mini-Lexi's editor does with <code>document_</code>, or add the operation to the shared interface if every glyph should support it.</p>" },
+  ]);
+
+  /* visual-pass:start */
+  /* ── ① the problem: embellishing by inheritance ── */
+  GofLab.infographic($("problem-picture"), {
+    id: "problem-picture", title: "Embellishing by inheritance: one subclass per combination", sub: "every card is a subclass of <code>Composition</code>; the arrows read \"is extended by\"",
+    label: "Composition gets the subclasses BorderedComposition and ScrollableComposition, then one for both, one for the other order, and with a third embellishment 15 classes; and an object of BorderedComposition cannot lose its border while running",
+    items: [
+      { id: "comp", icon: "text", label: "Composition", tone: "concrete", x: 0, y: 1.5, compact: { x: 0, y: 1.5 } },
+      { id: "b", icon: "square", label: "Bordered…", sub: "…Composition", tone: "concrete", x: 2, y: 0, compact: { x: 1, y: 0 } },
+      { id: "s", icon: "line", label: "Scrollable…", sub: "…Composition", tone: "concrete", x: 2, y: 1, compact: { x: 1, y: 1 } },
+      { id: "bs", icon: "layers", label: "Bordered Scrollable…", sub: "both? another class", tone: "fail", x: 2, y: 2, compact: { x: 1, y: 2 } },
+      { id: "sb", icon: "layers", label: "Scrollable Bordered…", sub: "other order? another class", tone: "fail", x: 2, y: 3, compact: { x: 1, y: 3 } },
+      { id: "more", icon: "alert", label: "15 classes", sub: "3 embellishments, with order", tone: "fail", x: 4, y: 3, compact: { x: 2, y: 3 } },
+      { id: "obj", icon: "lock", label: "a Bordered… object", sub: "its class is fixed", tone: "instance", x: 4, y: 0, compact: { x: 2, y: 0 } },
+    ],
+    badges: [{ on: "obj", mark: "no" }],
+    arrows: [
+      { from: "comp", to: "b", n: 1, route: "fan", tone: "plumbing", note: "<b><code>BorderedComposition</code></b>: a subclass that draws a frame after the text." },
+      { from: "comp", to: "s", n: 2, route: "fan", tone: "plumbing", note: "<b><code>ScrollableComposition</code></b>: a subclass that clips and offsets." },
+      { from: "comp", to: "bs", n: 3, route: "fan", tone: "fail", note: "<b>Both?</b> <code>BorderedScrollableComposition</code>: another class, with the code of the first two copied." },
+      { from: "comp", to: "sb", n: 4, route: "fan", tone: "fail", note: "<b>The border inside the scroller?</b> A different order, so another class: <code>ScrollableBorderedComposition</code>." },
+      { from: "sb", to: "more", n: 5, tone: "fail", note: "<b>Add a drop shadow</b>: one class per combination and order. 2 embellishments → 4 classes; 3 → 15." },
+      { from: "b", to: "obj", n: 6, style: "blocked", note: "<b>And at run time:</b> a running object can't lose its border. Its class is fixed when it is created." },
+    ],
+    steps: [
+      { title: "A border: one subclass", text: "<code>BorderedComposition</code> overrides <code>draw</code>. Fine so far.", highlight: ["comp", "b", 1] },
+      { title: "Scrolling: another subclass", text: "<code>ScrollableComposition</code>. Still fine, as long as nobody wants both.", highlight: ["comp", "b", "s", 1, 2] },
+      { title: "Both: a third class", text: "<code>BorderedScrollableComposition</code> repeats the code of the other two.", highlight: ["comp", "b", "s", "bs", 1, 2, 3] },
+      { title: "The other order: a fourth class", text: "A border <i>inside</i> the scroller behaves differently (it scrolls away), so it is one more class.", highlight: ["comp", "b", "s", "bs", "sb", 1, 2, 3, 4] },
+      { title: "A third embellishment: the tree explodes", text: "With a drop shadow there is one class per combination and order: 15 instead of 4.", highlight: ["comp", "b", "s", "bs", "sb", "more", 1, 2, 3, 4, 5] },
+      { title: "And at run time: nothing can change", text: "Inheritance is fixed when the object is created. A <code>BorderedComposition</code> object can't lose its border while the program runs." },
+    ],
+  });
+
+  /* ── ① MonoGlyph (book Fig. 2.7), with mini-Lexi's names ── */
+  GofLab.classDiagram($("monoglyph-diagram"), {
+    id: "monoglyph-diagram", label: "MonoGlyph is a Glyph and owns exactly one Glyph, its component; Border and Scroller inherit from MonoGlyph",
+    classes: [
+      { id: "glyph", name: "Glyph", abstract: true, role: "<b>Glyph.</b> The interface clients use. They never learn whether a glyph is embellished.",
+        methods: [{ sig: "draw(Window&)", abstract: true }, { sig: "extent(): Point", abstract: true }, "layout(Point)", "child(index): Glyph*"] },
+      { id: "mono", name: "MonoGlyph", abstract: true, role: "<b>MonoGlyph.</b> The abstract embellishment: a glyph with exactly one child, to which it forwards every operation. <code>remove(component)</code> gives the component back.",
+        fields: ["- component: Glyph"], methods: ["draw(w)", "extent()", "layout(p)", "child(0): component", "remove(component)"] },
+      { id: "border", name: "Border", role: "<b>Border.</b> Lets the component draw, then draws a frame around it. Two cells wider and taller than its component.",
+        fields: ["- style: FrameStyle"], methods: ["draw(w)", "extent(): component + 2x2", "- drawBorder(w)"] },
+      { id: "scroller", name: "Scroller", role: "<b>Scroller.</b> Places its component shifted by the scroll offset and clips drawing to its view.",
+        fields: ["- viewSize: Point", "- scrollOffset: Point"], methods: ["draw(w): clip, forward", "layout(p): at p − offset"] },
+    ],
+    relations: [
+      { from: "mono", to: "glyph", type: "inherits" },
+      { from: "mono", to: "glyph", type: "composes", label: "component", many: "1" },
+      { from: "border", to: "mono", type: "inherits" },
+      { from: "scroller", to: "mono", type: "inherits" },
+    ],
+    notes: [
+      { id: "fwd", on: "mono.draw", text: "forward:\n  component->draw(w)" },
+      { id: "ext", on: "border.draw", text: "extend:\n  MonoGlyph::draw(w);\n  drawBorder(w);" },
+    ],
+    callouts: [{ on: "mono", n: 1 }, { on: "mono.component", n: 2 }, { on: "mono.draw", n: 3 }, { on: "border.draw", n: 4 }],
+    layout: { rows: [["glyph"], ["mono", "fwd"], ["ext", "border", "scroller"]] },
+    compact: [["glyph"], ["mono"], ["fwd"], ["border", "scroller"], ["ext"]],
+    legend: { composes: "owns (unique_ptr)" },
+    start: 4,
+    steps: [
+      { title: "Same interface as Glyph", text: "<b>MonoGlyph</b> inherits from <b>Glyph</b>. Wherever a glyph is expected, an embellished one fits: that is the \"transparent\" part.", highlight: ["glyph", "mono"], relations: [0] },
+      { title: "Exactly one component", text: "It owns one glyph (filled diamond). That glyph may be a composition, or another MonoGlyph: embellishments nest.", highlight: ["glyph", "mono", "mono.component"], relations: [1] },
+      { title: "Forward by default", text: "<code>draw</code>, <code>extent</code>, <code>layout</code>: each just calls the same operation on the component.", highlight: ["mono", "mono.draw", "mono.extent", "mono.layout"], notes: ["fwd"] },
+      { title: "Extend: work before or after the forward", text: "<b>Border</b> calls <code>MonoGlyph::draw</code> first, then draws the frame. <b>Scroller</b> sets a clip and an offset, then forwards.", highlight: ["mono", "border", "scroller", "border.draw", "scroller.draw"], relations: [2, 3], notes: ["ext"] },
+      { title: "The whole structure", text: "Two small classes, any combination, any order, and no client changes." },
+    ],
+  });
+
+  /* ── ① why order matters (book Fig. 2.8): both orders, with the stage-3 demo's screens (example 02-03/mini-lexi-stage-3) ── */
+  const chain = (...names) => `<div class="lx-mini"><div class="lx-chain">${names.map((name) => `<span class="chip c-instance">${name}</span>`).join("→")}</div>`;
+  GofLab.compare($("order-compare"), {
+    id: "order-compare", title: "The same three objects, two orders", cols: 2, diff: false,
+    cards: [
+      { title: "<code>Border(Scroller(Composition))</code>", sub: "the book's Fig. 2.8 order · <code>embellish border scroller</code>", tone: "instance", icon: "square",
+        mini: { html: `${chain("aBorder", "aScroller", "aComposition")}<pre class="lx-term">+------------------+
+|Each one is a     |
+|glyph that        |
+|encloses one      |
++------------------+</pre></div>` },
+        rows: [
+          { label: "What happens", items: ["The frame stays put; the text scrolls inside it."] },
+          { label: "Who is outermost", items: ["<code>hit 0 0</code> prints <code>hit (0,0): Border</code>"] },
+        ] },
+      { title: "<code>Scroller(Border(Composition))</code>", sub: "the other order · <code>embellish scroller border</code>", tone: "instance", icon: "line",
+        mini: { html: `${chain("aScroller", "aBorder", "aComposition")}<pre class="lx-term">|wrap the document.|
+|Each one is a     |
+|glyph that        |</pre></div>` },
+        rows: [
+          { label: "What happens", items: ["The frame is content now: its top edge scrolled out of view."] },
+          { label: "Who is outermost", items: ["<code>hit 0 0</code> prints <code>hit (0,0): Border in Scroller</code>"] },
+        ] },
+    ],
+  });
+
+  /* ── ④ refactor: subclasses per combination → two MonoGlyphs ── */
+  GofLab.refactor($("embellish-refactor"), {
+    id: "embellish-refactor", lang: "cpp",
+    before: { title: "An embellishment is a subclass", code: `
+      // before: an embellishment is a subclass; combinations are more subclasses
+      class BorderedComposition : public Composition {
+      public:
+          using Composition::Composition;
+          void layout(Rect area) override { Composition::layout(inset(area)); frame_ = area; }
+          void draw(Window& w) const override { Composition::draw(w); w.drawRect(frame_); }
+      private:
+          Rect frame_;
+      };
+      class ScrollableComposition : public Composition {
+      public:
+          ScrollableComposition(std::vector<std::string> lines, int scrollY) : Composition(std::move(lines)), scrollY_(scrollY) {}
+          void layout(Rect area) override { Composition::layout(shiftedUp(area, scrollY_)); view_ = area; }
+          void draw(Window& w) const override { ClipScope clip(w, view_); Composition::draw(w); }
+      private:
+          int scrollY_;
+          Rect view_;
+      };
+      class BorderedScrollableComposition : public Composition {   // both, copied
+      public:
+          BorderedScrollableComposition(std::vector<std::string> lines, int scrollY) : Composition(std::move(lines)), scrollY_(scrollY) {}
+          void layout(Rect area) override { Composition::layout(shiftedUp(inset(area), scrollY_)); view_ = inset(area); frame_ = area; }
+          void draw(Window& w) const override { { ClipScope clip(w, view_); Composition::draw(w); } w.drawRect(frame_); }
+      private:
+          int scrollY_;
+          Rect view_;
+          Rect frame_;
+      };
+      // border inside the scroller? one more class. Remove the border at run time? impossible.` },
+    after: { title: "An embellishment is a glyph that encloses one glyph", code: `
+      // after: an embellishment is a glyph that encloses one glyph
+      class Border : public MonoGlyph {
+      public:
+          using MonoGlyph::MonoGlyph;
+          void layout(Rect area) override { MonoGlyph::layout(inset(area)); setBounds(area); }
+          void draw(Window& w) const override { MonoGlyph::draw(w); w.drawRect(bounds()); }
+      };
+      class Scroller : public MonoGlyph {
+      public:
+          Scroller(std::unique_ptr<Glyph> component, int scrollY) : MonoGlyph(std::move(component)), scrollY_(scrollY) {}
+          void layout(Rect area) override { MonoGlyph::layout(shiftedUp(area, scrollY_)); setBounds(area); }
+          void draw(Window& w) const override { ClipScope clip(w, bounds()); MonoGlyph::draw(w); }
+      private:
+          int scrollY_;
+      };
+
+      auto screen = std::make_unique<Border>(std::make_unique<Scroller>(makeDocument(), 1));
+      auto other  = std::make_unique<Scroller>(std::make_unique<Border>(makeDocument()), 1);` },
+    moved: [
+      { from: [2, 9], to: [2, 7], label: "<code>BorderedComposition</code> becomes <code>Border</code>", text: "The same two steps, draw the inside and then the frame, but the inside is now <i>any</i> glyph: <code>MonoGlyph::draw</code> forwards to the component." },
+      { from: [10, 18], to: [8, 15], label: "<code>ScrollableComposition</code> becomes <code>Scroller</code>", text: "Clip and offset, then forward. It no longer knows what it scrolls." },
+      { from: [19, 28], to: 17, label: "A combination is built, not written", text: "No class for \"both\": nest one object in the other when the program runs. The copied layout and draw code of <code>BorderedScrollableComposition</code> is gone." },
+      { from: 29, to: 18, label: "Any order, changeable at run time", text: "The other order is the other nesting, around its <b>own</b> document (a <code>unique_ptr</code> can be moved from only once). Removing the border is taking one object out of the chain." },
+    ],
+    note: "Three subclasses (and counting) became two small classes. Combinations and their order are decided by the code that builds the objects. Both panes are one program (<code>examples/02-03/embellish-refactor</code>): <code>BorderedScrollableComposition</code> and <code>Border(Scroller(document))</code> draw the same screen.",
+  });
+
+  /* ── the lesson in one picture ── */
+  GofLab.onePicture($("one-picture-figure"), "02-03");
+  /* visual-pass:end */
+</script>
+</body>
+</html>

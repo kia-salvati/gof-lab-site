@@ -1,0 +1,1504 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>05-06 Memento · GoF Lab</title>
+  <link rel="stylesheet" href="../../assets/style.css">
+  <style>
+    /* page-local: the step badge in a section title, the memory hook, issue numbers, then/now cards */
+    h2 .step { display: inline-block; margin-right: 8px; padding: 1px 9px; border-radius: 99px; font: 700 12px var(--mono); letter-spacing: .06em;
+      text-transform: uppercase; vertical-align: 3px; color: var(--accent); border: 1px solid var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
+    .hook { margin: 18px 0; padding: 16px 20px; border: 1px solid var(--abstract); border-radius: var(--radius); text-align: center;
+      background: color-mix(in srgb, var(--abstract) 8%, var(--bg-raised)); }
+    .hook b { display: block; font-size: 1.25rem; line-height: 1.35; }
+    .hook span { color: var(--text-dim); font-size: 14.5px; }
+    .cd-roles ul { margin: 4px 0 2px; padding-left: 1.15em; }
+    .fields.plain td:first-child { font-family: var(--sans); font-size: 14px; font-weight: 600; }
+    .issue-n { display: inline-block; min-width: 1.7em; margin-right: 6px; padding: 0 6px; border-radius: 6px; text-align: center; font: 700 13px/1.6 var(--mono);
+      color: var(--on-color); background: var(--plumbing); vertical-align: 1px; }
+    .then-now { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); }
+    .then-now > .card { margin: 0; }
+    .card h4 .chip { margin-left: 6px; vertical-align: 1px; }
+  </style>
+  <link rel="manifest" href="../../manifest.webmanifest">
+  <meta name="theme-color" content="#0f1419">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="GoF Lab">
+  <link rel="icon" type="image/svg+xml" href="../../assets/pwa/icon.svg">
+  <link rel="apple-touch-icon" href="../../assets/pwa/apple-touch-icon.png">
+  <link rel="stylesheet" href="../../assets/pwa/pwa.css">
+  <script defer src="../../assets/pwa/pwa.js"></script>
+</head>
+<body>
+<nav class="topbar">
+  <a class="brand" href="../../index.html">GoF Lab</a>
+  <a href="../../index.html#roadmap">Course map</a>
+  <a href="../glossary.html">Glossary</a>
+  <a href="../../index.html#m05">05 Behavioral patterns</a>
+  <a href="05-06-memento.html">05-06 Memento</a>
+</nav>
+
+<main>
+  <span class="lesson-tag">Module 05 · Lesson 06 · ~60 min</span>
+  <h1>Memento: save an object's state without opening it up</h1>
+  <p class="lede">Undo in an editor, a checkpoint in a game, "roll back to before the import": all need yesterday's state of an object. But that state is private, and it should stay private.
+    <b>Memento</b> lets the object pack its own state into a sealed package that others can keep and hand back, but not open.</p>
+
+  <div class="grid lesson-head">
+    <div class="card"><h4>Goals</h4><ul>
+      <li>Draw the Memento structure: Originator, Memento with a narrow and a wide interface, Caretaker</li>
+      <li>Explain why "undo by doing the opposite" can fail, and what a memento restores instead</li>
+      <li>Write a memento in C++ with <code>friend</code>, in Java with a private nested record, in JavaScript with private fields or a <code>WeakMap</code></li>
+      <li>Choose between full snapshots and incremental changes, and say what each costs</li>
+      <li>Spot the classic bug: a snapshot that shares mutable data with the live object</li>
+    </ul></div>
+    <div class="card"><h4>Needs</h4><ul>
+      <li><a href="../00-oo-foundations/00-01-objects-interfaces-dispatch.html">00-01</a> encapsulation: an object's data is its own</li>
+      <li><a href="../03-creational/03-04-prototype.html">03-04</a> Prototype (shallow vs deep copies)</li>
+      <li><a href="05-04-iterator.html">05-04</a> Iterator (a cursor is a small memento)</li>
+      <li><a href="05-02-command.html">05-02</a> Command (undo, which mementos often serve)</li>
+    </ul></div>
+    <div class="card"><h4>New words</h4><ul>
+      <li><a href="../glossary.html#memento">Memento</a> (Token): a snapshot of an object's internal state that only that object can read</li>
+      <li><a href="../glossary.html#originator">originator</a>: the object whose state is saved; it makes and reads its mementos</li>
+      <li><a href="../glossary.html#caretaker">caretaker</a>: the object that keeps mementos and hands them back without looking inside</li>
+      <li><a href="../glossary.html#narrow-and-wide-interface">narrow and wide interface</a>: what the caretaker may do with a memento (almost nothing) vs what the originator may do (read and write all of it)</li>
+      <li><a href="../glossary.html#friend-class">friend class</a>: a C++ class that may use another class's private members; here, how the memento opens up to its originator only</li>
+      <li><a href="../glossary.html#incremental-memento">incremental memento</a>: stores only what changed, so mementos must be restored in order</li>
+    </ul></div>
+  </div>
+
+  <div class="colorkey">
+    <span class="chip c-client">client code: the editor, the undo button</span>
+    <span class="chip c-abstract">abstract type: the narrow interface</span>
+    <span class="chip c-concrete">concrete class: ConstraintSolver, MoveCommand…</span>
+    <span class="chip c-message">a call: createMemento / setMemento</span>
+    <span class="chip c-instance">a live object</span>
+    <span class="chip c-state">state: what the memento holds</span>
+    <span class="chip c-creation">creation of a memento</span>
+    <span class="chip c-plumbing">plumbing: program output, attempts that fail</span>
+    <span class="chip c-fail">what breaks (only in problem steps)</span>
+  </div>
+  <p class="muted small">Replaces the book's Memento chapter (pages 316–325) and the glossary's "friend class" (page 400): every section of it is here, in the order <b>① See it → ② Why → ③ Check it → ④ Do it</b>.
+    Code is in C++, Java and JavaScript: pick a tab once and every listing on the page follows.</p>
+
+  <!-- ═══════════════════════════════ ① SEE IT -->
+  <h2 id="problem"><span class="step">① See it</span>The problem: undo needs state you're not allowed to see</h2>
+  <p>Checkpoints and undo let users step back out of an operation they were only trying, or out of a mistake. Both need the object's <b>earlier state</b>, saved somewhere outside it. But objects keep some or all of their state to themselves.
+    Make it public so others can save it, and you break encapsulation: every client can now depend on the internals, and the class becomes harder to keep correct and to change.</p>
+  <div id="problem-picture"></div>
+
+  <h2 id="solution"><span class="step">① See it</span>The solution: the object packs its own snapshot</h2>
+  <p>A <b>memento</b> holds a snapshot of the internal state of one other object; that other object is the memento's <b>originator</b>. When the undo code needs a checkpoint, it <b>asks the originator</b> for a memento. The originator fills it with whatever describes its current state.
+    Only the originator can put information in or take it out: to everyone else, the memento is <b>opaque</b>.</p>
+  <div id="solution-picture"></div>
+  <div class="grid">
+    <div class="card comp c-concrete"><h4>1. Only the owner packs</h4><p>The originator decides what goes into the snapshot, so nothing private has to become public.</p></div>
+    <div class="card comp c-state"><h4>2. Sealed for everyone else</h4><p>The caretaker can hold, store and pass the memento, and nothing more: the <b>narrow</b> interface.</p></div>
+    <div class="card comp c-message"><h4>3. Only the owner unpacks</h4><p>The originator reads it all back (the <b>wide</b> interface) and is exactly where it was.</p></div>
+  </div>
+
+  <h2 id="analogy"><span class="step">① See it</span>Real-world analogy: a sealed envelope at the notary</h2>
+  <p>You write down where you hid something, seal it in an envelope and leave it with a notary. The notary files it, keeps it safe and gives it back when you ask, but never opens it. Only you know how to read what is inside, and the note can be in your own shorthand.</p>
+  <div id="analogy-picture"></div>
+  <div class="table-scroll">
+    <table class="fields plain stack">
+      <tr><th>In the picture</th><th>In the code</th><th>Role</th></tr>
+      <tr><td>You, who write and read the note</td><td><code>ConstraintSolver</code></td><td><b class="s-concrete">Originator</b></td></tr>
+      <tr><td>The sealed envelope</td><td><code>ConstraintSolverMemento</code></td><td><b class="s-state">Memento</b></td></tr>
+      <tr><td>"File it, give it back": all the notary may do</td><td>the public destructor only (C++), a marker interface (Java), a frozen token (JS)</td><td><b class="s-abstract">narrow interface</b></td></tr>
+      <tr><td>The notary</td><td><code>MoveCommand</code>, the undo history</td><td><b class="s-client">Caretaker</b></td></tr>
+    </table>
+  </div>
+  <p class="muted small"><b>Where the analogy stops.</b> A caretaker can't see how big a memento is (<a href="#consequences">consequence 5</a>), and a careless memento can stay <b>connected</b> to the live object and change after it was sealed (the lab's break-it).</p>
+
+  <h2 id="motivation"><span class="step">① See it</span>Watch it run: undoing a move in a diagram editor</h2>
+  <p>The book's example (pp. 316–317): in a graphical editor a <b>line connects two rectangles</b> and stretches to stay connected when either moves. A <b>constraint solver</b> keeps the connections: it turns each one into equations, solves them after every change, and moves the graphics so the connections hold.</p>
+  <p>How do you undo a move? The obvious answer: remember the distance and move the object back. That does not guarantee that everything returns to where it was. If the connection has some <b>slack</b>, moving the rectangle back need not undo what the solver did to the other one.
+    The solver's public interface may simply not be enough to reverse its effects exactly; undo must reach the solver's own state, without the solver showing its internals to the undo code.</p>
+  <div id="slack-scene"></div>
+  <p class="muted small">Our own drawing of the situation the book shows on p. 317, with the example's numbers: one character per unit of x.</p>
+  <p>With a memento, undo goes like this: (1) as a side effect of the move, the editor asks the solver for a memento; (2) the solver creates one, a <code>SolverState</code> holding the current state of its equations and variables, and returns it;
+    (3) when the user undoes the move, the editor hands the <code>SolverState</code> back; (4) from it, the solver puts its equations and variables back into <b>exactly</b> their earlier state. The solver trusts other objects with what it needs to go back, without showing them its structure.</p>
+  <div class="code-tabs" data-example="05-06/constraint-solver">
+<pre data-lang="cpp">// Originator: keeps the connection and its own variables (where it last put each follower).
+class ConstraintSolver {
+public:
+    // The memento. Public: only the destructor (the narrow interface a caretaker sees).
+    class Memento {
+    public:
+        ~Memento() = default;
+
+    private:
+        friend class ConstraintSolver;                       // the wide interface is for the solver only
+        explicit Memento(std::map&lt;const Graphic*, int&gt; variables) : variables_(std::move(variables)) {}
+        std::map&lt;const Graphic*, int&gt; variables_;
+    };
+
+    // "leader" and "follower" are joined by a line that may stretch up to maxLength.
+    void addConstraint(Graphic&amp; leader, Graphic&amp; follower, int maxLength) {
+        leader_ = &amp;leader;
+        follower_ = &amp;follower;
+        maxLength_ = maxLength;
+        variables_[follower_] = follower.x();
+    }
+
+    // Keeps the line no longer than maxLength by pulling the follower; slack means it may not move at all.
+    void solve() {
+        int&amp; x = variables_[follower_];
+        if (x - leader_-&gt;x() &gt; maxLength_) x = leader_-&gt;x() + maxLength_;
+        if (leader_-&gt;x() - x &gt; maxLength_) x = leader_-&gt;x() - maxLength_;
+        follower_-&gt;placeAt(x);
+    }
+
+    // make_unique can't reach the private constructor, so new goes straight into the unique_ptr (no raw owner)
+    std::unique_ptr&lt;Memento&gt; createMemento() const { return std::unique_ptr&lt;Memento&gt;(new Memento(variables_)); }
+    void setMemento(const Memento&amp; memento) { variables_ = memento.variables_; }
+
+private:
+    Graphic* leader_ = nullptr;
+    Graphic* follower_ = nullptr;
+    int maxLength_ = 0;
+    std::map&lt;const Graphic*, int&gt; variables_;               // the solver's internal state
+};
+// …
+// The book's MoveCommand: a caretaker. It holds the memento and hands it back; it can't read it.
+class MoveCommand {
+public:
+    MoveCommand(Graphic&amp; target, int delta, ConstraintSolver&amp; solver) : target_(target), delta_(delta), solver_(solver) {}
+    void execute() {
+        state_ = solver_.createMemento();                   // take a memento before changing anything
+        target_.move(delta_);
+        solver_.solve();
+    }
+    void unexecute() {
+        target_.move(-delta_);
+        solver_.setMemento(*state_);                         // restore the solver's own state
+        solver_.solve();
+    }
+    void unexecuteWithoutMemento() {                         // the "obvious" undo, for comparison
+        target_.move(-delta_);
+        solver_.solve();
+    }
+
+private:
+    Graphic&amp; target_;
+    int delta_;
+    ConstraintSolver&amp; solver_;
+    std::unique_ptr&lt;ConstraintSolver::Memento&gt; state_;
+};</pre>
+<pre data-lang="java">// Originator: keeps the connection and its own variables (where it last put each follower).
+final class ConstraintSolver {
+    // The narrow interface: a caretaker can hold a Memento and nothing else.
+    interface Memento {}
+
+    // The wide interface: a private record, so only the solver can read its components.
+    private record SolverState(Map&lt;Graphic, Integer&gt; variables) implements Memento {}
+
+    private Graphic leader, follower;
+    private int maxLength;
+    private final Map&lt;Graphic, Integer&gt; variables = new HashMap&lt;&gt;();   // the solver's internal state
+
+    // "leader" and "follower" are joined by a line that may stretch up to maxLength.
+    void addConstraint(Graphic leader, Graphic follower, int maxLength) {
+        this.leader = leader;
+        this.follower = follower;
+        this.maxLength = maxLength;
+        variables.put(follower, follower.x());
+    }
+
+    // Keeps the line no longer than maxLength by pulling the follower; slack means it may not move at all.
+    void solve() {
+        int x = variables.get(follower);
+        if (x - leader.x() &gt; maxLength) x = leader.x() + maxLength;
+        if (leader.x() - x &gt; maxLength) x = leader.x() - maxLength;
+        variables.put(follower, x);
+        follower.placeAt(x);
+    }
+
+    Memento createMemento() { return new SolverState(Map.copyOf(variables)); }
+
+    void setMemento(Memento memento) {
+        if (!(memento instanceof SolverState state)) throw new IllegalArgumentException("not my memento");
+        variables.clear();
+        variables.putAll(state.variables());
+    }
+}
+// …
+// The book's MoveCommand: a caretaker. It holds the memento and hands it back; it can't read it.
+final class MoveCommand {
+    private final Graphic target;
+    private final int delta;
+    private final ConstraintSolver solver;
+    private ConstraintSolver.Memento state;
+
+    MoveCommand(Graphic target, int delta, ConstraintSolver solver) { this.target = target; this.delta = delta; this.solver = solver; }
+
+    void execute() {
+        state = solver.createMemento();                     // take a memento before changing anything
+        target.move(delta);
+        solver.solve();
+    }
+
+    void unexecute() {
+        target.move(-delta);
+        solver.setMemento(state);                            // restore the solver's own state
+        solver.solve();
+    }
+
+    void unexecuteWithoutMemento() {                         // the "obvious" undo, for comparison
+        target.move(-delta);
+        solver.solve();
+    }
+}</pre>
+<pre data-lang="js">// Originator: keeps the connection and its own variables (where it last put each follower).
+class ConstraintSolver {
+  // The memento a caretaker gets is an empty, frozen token (the book's "also known as").
+  // Its contents live in a WeakMap that only this class can reach: the wide interface.
+  static #states = new WeakMap();
+  #leader; #follower; #maxLength; #variables = new Map();   // the solver's internal state
+
+  // "leader" and "follower" are joined by a line that may stretch up to maxLength.
+  addConstraint(leader, follower, maxLength) {
+    [this.#leader, this.#follower, this.#maxLength] = [leader, follower, maxLength];
+    this.#variables.set(follower, follower.x);
+  }
+
+  // Keeps the line no longer than maxLength by pulling the follower; slack means it may not move at all.
+  solve() {
+    let x = this.#variables.get(this.#follower);
+    if (x - this.#leader.x &gt; this.#maxLength) x = this.#leader.x + this.#maxLength;
+    if (this.#leader.x - x &gt; this.#maxLength) x = this.#leader.x - this.#maxLength;
+    this.#variables.set(this.#follower, x);
+    this.#follower.placeAt(x);
+  }
+
+  createMemento() {
+    const token = Object.freeze({});
+    ConstraintSolver.#states.set(token, new Map(this.#variables));
+    return token;
+  }
+
+  setMemento(token) {
+    const saved = ConstraintSolver.#states.get(token);
+    if (!saved) throw new Error("not my memento");
+    this.#variables = new Map(saved);
+  }
+}
+// …
+// The book's MoveCommand: a caretaker. It holds the memento and hands it back; it can't read it.
+class MoveCommand {
+  #target; #delta; #solver; #state = null;
+  constructor(target, delta, solver) { [this.#target, this.#delta, this.#solver] = [target, delta, solver]; }
+  execute() {
+    this.#state = this.#solver.createMemento();               // take a memento before changing anything
+    this.#target.move(this.#delta);
+    this.#solver.solve();
+  }
+  unexecute() {
+    this.#target.move(-this.#delta);
+    this.#solver.setMemento(this.#state);                      // restore the solver's own state
+    this.#solver.solve();
+  }
+  unexecuteWithoutMemento() {                                  // the "obvious" undo, for comparison
+    this.#target.move(-this.#delta);
+    this.#solver.solve();
+  }
+}</pre>
+  </div>
+  <pre class="out" data-example="05-06/constraint-solver">start: A at 0, B at 10 (the line between them may stretch to 12)
+move A by -5: A at -5, B at 7 (the solver pulled B along)
+undo by moving A back: A at 0, B at 7 (wrong: B stays where it was pulled)
+undo with a memento: A at 0, B at 10 (exact)
+the MoveCommand held its memento and never looked inside it</pre>
+  <p class="muted small">The rectangles and the "stretch to 12" rule are ours: the book leaves the solver's internals out. The C++ <code>MoveCommand</code> cannot read the memento even if it tries: <code>state_-&gt;variables_</code> fails to compile with "is private within this context".</p>
+
+  <h2 id="structure"><span class="step">① See it</span>The structure: three roles, two interfaces</h2>
+  <p>The book's Structure (p. 318). The numbers are the roles in the list below.</p>
+  <div id="structure-diagram"></div>
+  <p class="muted small">Our UML of the book's Structure (p. 318). <b>Ours in this picture:</b> <code>~Memento()</code> as the narrow interface (from the book's Implementation, p. 320) and the filled diamond:
+    the book draws its aggregation diamond, which means ownership, and says the caretaker deletes the mementos it keeps (consequence 5); our C++ holds them in <code>std::unique_ptr</code>.</p>
+
+  <h3 id="participants">Participants</h3>
+  <p class="muted small">In <code>code</code>: who plays the role in the editor.</p>
+  <ol class="cd-roles" data-for="structure">
+    <li><b>Memento</b> <code>SolverState / ConstraintSolver::Memento</code>
+      <ul>
+        <li>holds some of the originator's internal state; the originator alone chooses how much;</li>
+        <li>keeps out every object but the originator. It has, in effect, <b>two interfaces</b>: the caretaker sees a <b>narrow</b> one, which only lets it pass the memento on; the originator sees a <b>wide</b> one, with everything it needs to return to its earlier state.
+          Ideally only the originator that <b>made</b> a memento may read it.</li>
+      </ul></li>
+    <li><b>Originator</b> <code>ConstraintSolver</code>
+      <ul><li>packs its present internal state into a new memento;</li><li>reads a memento to become that earlier self again.</li></ul></li>
+    <li><b>Caretaker</b> <code>MoveCommand, the undo mechanism</code>
+      <ul><li>stores the mementos and is answerable for not losing them;</li><li>treats each one as a closed box: no reading, no changing.</li></ul></li>
+  </ol>
+
+  <h2 id="collaborations"><span class="step">① See it</span>Collaborations: ask, keep, hand back</h2>
+  <p>A caretaker asks an originator for a memento, holds it for a while, and passes it back. Sometimes it never passes it back: the originator may never need to go back. Mementos are <b>passive</b>: only the originator that made one sets or reads its state.</p>
+  <div id="memento-lanes"></div>
+
+  <div class="hook" id="hook">
+    <b>The object packs, the caretaker keeps, nobody else opens.</b>
+    <span>A memento is a sealed snapshot: saved outside the object, readable only inside it.</span>
+  </div>
+
+  <!-- ═══════════════════════════════ ② WHY -->
+  <h2 id="intent"><span class="step">② Why</span>Intent, and when to use it</h2>
+  <div class="callout why">
+    <strong>Intent</strong>
+    Let an object hand out a <b>sealed snapshot</b> of its private state for others to keep, and later <b>rebuild itself</b> from it, with its internals <b>closed</b> to everyone else the whole time.
+  </div>
+  <div class="grid">
+    <div class="card"><h4>The problem before</h4><p>Undo either did the inverse operation (which can miss side effects) or read and wrote the object's fields from outside (which breaks encapsulation and forgets new fields).</p></div>
+    <div class="card"><h4>Why it was built this way</h4><p>Only the object knows what "its state" really is. So it packs the snapshot itself, and everyone else gets something they can store but not read.</p></div>
+    <div class="card"><h4>Also known as</h4><p><b>Token</b>: from the outside a memento is just a token you hand back. Today: "snapshot", "checkpoint", "save state", and in databases "savepoint".</p></div>
+  </div>
+
+  <h3 id="applicability">Use it when both are true</h3>
+  <div class="pair">
+    <div class="card"><h4>✅ Both</h4>
+      <ul>
+        <li>You must save a snapshot of an object's state (or a part of it) to <b>restore it later</b>, <b>and</b></li>
+        <li>handing that state out through a direct interface would reveal <b>how the object is built</b> and so break its encapsulation.</li>
+      </ul></div>
+    <div class="card"><h4 id="not-for">🚫 Not for</h4>
+      <ul>
+        <li>State that is <b>public anyway</b> (a plain record, a DTO): copy it; a memento class adds nothing.</li>
+        <li>Huge states changed often, where a full copy per step is too slow: store <b>increments</b> (<a href="#impl-2">issue 2</a>) or use Command's inverse operations.</li>
+        <li>State that lives <b>outside</b> the object (files, other services, the network): a snapshot of the object cannot bring those back.</li>
+        <li>Undo of an operation whose exact inverse is cheap and safe (adding 1, toggling a flag): Command's <code>unexecute</code> is enough.</li>
+      </ul></div>
+  </div>
+
+  <h2 id="known-uses"><span class="step">② Why</span>Where it is used</h2>
+  <h3 id="uses-then">Then: the book's Known Uses (pp. 323–324)</h3>
+  <div class="then-now">
+    <div class="card"><h4>Unidraw's CSolver <span class="chip c-plumbing">graphics</span></h4><p>The sample code is modeled on <code>CSolver</code>, the class Unidraw uses to keep connected graphics connected [VL90].</p></div>
+    <div class="card"><h4>Dylan collections <span class="chip c-plumbing">language</span></h4><p>Dylan's collections iterate with a <b>state</b> object [App92]: a memento for the state of an iteration. Each collection represents it however it likes, and the representation is completely hidden from clients.
+      The book translates it to C++ with a <code>Collection</code> that has <code>CreateInitialState</code>, <code>Next</code>, <code>IsDone</code>, <code>CurrentItem</code>, <code>Copy</code> (it marks a point in an iteration), <code>Append</code> and <code>Remove</code>: running code in <a href="#iteration-state">Iteration as a memento</a>.</p></div>
+    <div class="card"><h4>QOCA <span class="chip c-plumbing">constraints</span></h4><p>The QOCA constraint toolkit keeps <b>incremental</b> mementos [HHMV92]: a memento holds only the constraint variables that changed since the last solution, usually a small subset.
+      That is enough to go back one solution; going back further means restoring the mementos in between, so they can't be set in any order, and QOCA relies on a history mechanism.</p></div>
+  </div>
+
+  <h3 id="uses-today">Today</h3>
+  <div class="book-vs"><b>The book; today</b> Drift D-K18 and D-L12. The language claims were checked against MDN and the Java documentation; the Unreal card was checked through search results of Epic's documentation; the others describe common practice, not one product.</div>
+  <div class="then-now">
+    <div class="card"><h4>Editor undo histories <span class="chip c-plumbing">apps</span></h4><p>Text and image editors keep snapshots or changes for undo and redo. The <code>editor-history</code> example in <a href="#impl-2">issue 2</a> does both and counts what each keeps.</p></div>
+    <div class="card"><h4>Immutable state history <span class="chip c-plumbing">frontend</span></h4><p>UI state stores that never change a state object but replace it can keep the old ones: each is a free snapshot, and "time-travel" debugging steps through them. Immutable values make a memento a reference instead of a copy.</p></div>
+    <div class="card"><h4>Database savepoints <span class="chip c-plumbing">backend</span></h4><p>SQL's <code>SAVEPOINT name</code> and <code>ROLLBACK TO SAVEPOINT name</code>: you hold a name (a token), the database alone knows what it means. A memento with a narrow interface of exactly one string.</p></div>
+    <div class="card"><h4>Save games <span class="chip c-instance">Unreal</span></h4><p>A <code>USaveGame</code> subclass holds what a game decides to keep; <code>UGameplayStatics::SaveGameToSlot</code> writes it and <code>LoadGameFromSlot</code> gives it back (Epic's docs recommend the async versions for large data or saving during play).
+      The game, like an originator, decides what goes in; the slot system, like a caretaker, stores it without interpreting it.
+      <span class="muted small">Checked via search results of Epic's "Saving and Loading Your Game" page on 2026-12-14; the originator/caretaker reading is ours.</span></p></div>
+  </div>
+
+  <h2 id="consequences"><span class="step">② Why</span>What you get, and what it costs</h2>
+  <div class="grid">
+    <div class="card comp c-concrete"><h4>✅ 1. Encapsulation kept</h4><p>Information only the originator should manage, but that must be stored outside it, stays hidden. Other objects are shielded from possibly complex originator internals.</p></div>
+    <div class="card comp c-concrete"><h4>✅ 2. A simpler originator</h4><p>In other designs that keep encapsulation, the originator stores every version of its state that clients asked for, and carries all that storage. With mementos the <b>clients</b> manage what they asked for, and don't have to tell the originator when they are done.</p></div>
+    <div class="card comp c-fail"><h4>🚫 3. It may be expensive</h4><p>If the originator must copy a lot of information, or clients make and return mementos often, the overhead can be large. Unless saving and restoring the state is cheap, the pattern may not fit: see incremental mementos (<a href="#impl-2">issue 2</a>).</p></div>
+    <div class="card comp c-fail"><h4>🚫 4. Narrow and wide interfaces are hard</h4><p>Some languages make it difficult to ensure that only the originator can read a memento's state (<a href="#impl-1">issue 1</a>).</p></div>
+    <div class="card comp c-fail"><h4>🚫 5. Hidden costs of caring</h4><p>The caretaker must delete the mementos it keeps, yet it cannot tell how big any of them is. An otherwise lightweight caretaker can end up holding a lot of memory.</p></div>
+  </div>
+
+  <h3 id="overuse">🚫 Over-use</h3>
+  <ul>
+    <li><b>Snapshots by reflection.</b> A generic "serialize everything" undo saves caches, handles and locks, and couples the history to every private field: the encapsulation problem again, automated.</li>
+    <li><b>Unbounded history.</b> Every keystroke a full copy, forever. Cap the history (the lab's capacity) or store changes.</li>
+    <li><b>Shallow snapshots.</b> A memento that shares a mutable list with the live object is not a snapshot at all (the lab's break-it).</li>
+    <li><b>Mementos as an API.</b> Once other code reads a memento's fields "just this once", it is a public data structure and the originator can no longer change its representation.</li>
+  </ul>
+
+  <!-- ═══════════════════════════════ ③ CHECK IT -->
+  <h2 id="check"><span class="step">③ Check it</span>Twelve questions</h2>
+  <p>Ten to choose, two to think through. No score. Every option explains itself after you choose.</p>
+  <div id="memento-quiz"></div>
+
+  <!-- ═══════════════════════════════ ④ DO IT -->
+  <h2 id="how-to-implement"><span class="step">④ Do it</span>How to implement it: 7 steps</h2>
+  <ol class="howto">
+    <li class="c-concrete"><b>Pick the originator and what "its state" is</b>
+      <p>Only what you need to return exactly: the solver's variables, not the graphics it can recompute. Leave out caches and handles. (<a href="#motivation">motivation</a>)</p></li>
+    <li class="c-state"><b>Make the memento class</b>
+      <p>A small value class whose data only the originator can reach: C++ <code>friend</code>, a Java private nested record behind a marker interface, a JS token with a private <code>WeakMap</code>. (<a href="#impl-1">issue 1</a>)</p></li>
+    <li class="c-fail"><b>Copy deeply, or share only what can't change</b>
+      <p>A list inside the memento must not be the live list. Copy it, or share an immutable copy. (the lab's break-it)</p></li>
+    <li class="c-creation"><b>Add <code>createMemento()</code> and <code>setMemento()</code></b>
+      <p>On the originator. Restore must leave the originator consistent, including links others hold to its parts. (<a href="#sample-code">code</a>)</p></li>
+    <li class="c-client"><b>Write the caretaker</b>
+      <p>An undo stack, a command's field, a save slot. It stores and returns mementos and never reads them. (<a href="#collaborations">collaborations</a>)</p></li>
+    <li class="c-plumbing"><b>Decide full snapshots or increments</b>
+      <p>Increments are small but must be applied in order. (<a href="#impl-2">issue 2</a>)</p></li>
+    <li class="c-abstract"><b>Bound the cost</b>
+      <p>Cap the history, drop old mementos, measure their size. The caretaker can't see it. (<a href="#consequences">consequence 5</a>)</p></li>
+  </ol>
+
+  <h2 id="implementation"><span class="step">④ Do it</span>Two implementation questions</h2>
+
+  <h3 id="impl-1"><span class="issue-n">1</span>Language support for two interfaces</h3>
+  <p>A memento has a <b>wide</b> interface for its originator and a <b>narrow</b> one for everybody else. Ideally the language offers two levels of static protection. C++ does it with a <b>friend class</b>: a class that a second class declares its friend gets the same access to the second class's operations and data as that class has itself.
+    Make the Originator a friend of Memento and make the wide interface (<code>SetState</code>, <code>GetState</code>, the constructor, the state) <b>private</b>; only the narrow interface, here just the destructor, is <b>public</b>. The Originator offers <code>CreateMemento()</code> and <code>SetMemento(const Memento*)</code>.</p>
+  <div class="code-tabs" data-example="05-06/constraint-solver">
+<pre data-lang="book-cpp" data-label="C++98, as in the book (p. 322)">// ---- Memento ---------------------------------------------------------------------------------
+class ConstraintSolverMemento {
+public:
+    virtual ~ConstraintSolverMemento() { }
+private:
+    friend class ConstraintSolver;
+    ConstraintSolverMemento(int endX) : _endX(endX) { }
+    // private constraint solver state
+    int _endX;
+};</pre>
+<pre data-lang="cpp">    // The memento. Public: only the destructor (the narrow interface a caretaker sees).
+    class Memento {
+    public:
+        ~Memento() = default;
+
+    private:
+        friend class ConstraintSolver;                       // the wide interface is for the solver only
+        explicit Memento(std::map&lt;const Graphic*, int&gt; variables) : variables_(std::move(variables)) {}
+        std::map&lt;const Graphic*, int&gt; variables_;
+    };</pre>
+<pre data-lang="java">    // The narrow interface: a caretaker can hold a Memento and nothing else.
+    interface Memento {}
+
+    // The wide interface: a private record, so only the solver can read its components.
+    private record SolverState(Map&lt;Graphic, Integer&gt; variables) implements Memento {}</pre>
+<pre data-lang="js">  // The memento a caretaker gets is an empty, frozen token (the book's "also known as").
+  // Its contents live in a WeakMap that only this class can reach: the wide interface.
+  static #states = new WeakMap();
+// …
+  createMemento() {
+    const token = Object.freeze({});
+    ConstraintSolver.#states.set(token, new Map(this.#variables));
+    return token;
+  }
+// …
+  setMemento(token) {
+    const saved = ConstraintSolver.#states.get(token);
+    if (!saved) throw new Error("not my memento");
+    this.#variables = new Map(saved);
+  }</pre>
+  </div>
+  <div class="book-vs"><b>The book; today</b> Drift D-L12. C++ still has <code>friend</code>, and a <b>nested</b> class (our C++20 tab) is the tidy way: <code>ConstraintSolver::Memento</code> names the relationship. Java has no friends, but a <b>private nested record</b> (records are final since Java 16, JEP 395) behind a public marker interface gives the same split: the caretaker can only hold a <code>Memento</code>; only the solver can see <code>SolverState</code>'s components.
+    JavaScript's <code>#private</code> fields are private to one class body, so the memento is a frozen, empty token and its contents live in a <code>static #states</code> <code>WeakMap</code> that only the solver can reach; a forgotten token is garbage-collected with its entry.
+    The book's glossary (p. 400) defines a friend class without naming any pattern. In the catalog the idea shows up in Memento, Iterator (<a href="05-04-iterator.html#impl-6">05-04 issue 6</a>) and State (<a href="05-08-state.html#sample-context">05-08</a>: <code>TCPState</code> is a friend of <code>TCPConnection</code>).</div>
+
+  <h3 id="impl-2"><span class="issue-n">2</span>Storing incremental changes</h3>
+  <p>If mementos are created and handed back in a <b>predictable order</b>, a memento can store just the <b>incremental change</b> to the originator's state. Undoable commands in a history list are the example (lesson <a href="05-02-command.html">05-02</a>): the list fixes the order in which commands are undone and redone,
+    so each command's memento can hold only the change it made, not the full state of every object it touched. In the Motivation, the solver could store only the internal structures that changed to keep the line connected, not the absolute positions.</p>
+  <p>Count it for the example below: a document of 1000 characters and three edits. Press <b>👁 See it</b>, then try the what-ifs.
+    <span class="muted">The base numbers are the example's output; the what-ifs are computed the same way and are not runs of the example.</span></p>
+  <div class="formula wrap" id="increment-explain">
+    <span class="eq">full snapshots keep <span class="s-state" data-sym="full">1000 + 1005 + 1012</span> = 3017 characters</span>
+    <span class="eq">incremental changes keep <span class="s-concrete" data-sym="inc">5 + 7 + 1</span> = 13 characters</span>
+  </div>
+  <div class="code-tabs" data-example="05-06/editor-history">
+<pre data-lang="cpp">// Originator: a document. Its text is private; it hands out and accepts snapshots of itself.
+class Document {
+public:
+    class Snapshot {                                    // memento: copyable value, opaque to others
+    public:
+        std::size_t size() const { return text_.size(); }   // the caretaker may ask how big it is, nothing else
+
+    private:
+        friend class Document;
+        explicit Snapshot(std::string text) : text_(std::move(text)) {}
+        std::string text_;
+    };
+
+    explicit Document(std::string text) : text_(std::move(text)) {}
+    void insert(std::size_t at, const std::string&amp; words) { text_.insert(at, words); }
+    void erase(std::size_t at, std::size_t count) { text_.erase(at, count); }
+    std::string preview(std::size_t n) const { return "\"" + text_.substr(0, n) + "...\""; }
+    std::size_t length() const { return text_.size(); }
+
+    Snapshot save() const { return Snapshot(text_); }
+    void restore(const Snapshot&amp; snapshot) { text_ = snapshot.text_; }
+
+private:
+    std::string text_;
+};
+// …
+// Caretaker 1: a full snapshot before every edit. Simple, any order works, costs the whole text each time.
+class SnapshotHistory {
+public:
+    explicit SnapshotHistory(Document&amp; doc) : doc_(doc) {}
+    void apply(const Edit&amp; edit) {
+        undo_.push_back(doc_.save());
+        redo_.clear();
+        doc_.insert(edit.at, edit.words);
+    }
+    void undo() { redo_.push_back(doc_.save()); doc_.restore(undo_.back()); undo_.pop_back(); }
+    void redo() { undo_.push_back(doc_.save()); doc_.restore(redo_.back()); redo_.pop_back(); }
+    std::size_t kept() const {
+        std::size_t total = 0;
+        for (const Document::Snapshot&amp; s : undo_) total += s.size();
+        return total;
+    }
+    std::size_t count() const { return undo_.size(); }
+
+private:
+    Document&amp; doc_;
+    std::vector&lt;Document::Snapshot&gt; undo_, redo_;
+};
+// …
+// Caretaker 2: only the change. Small, but the changes must be undone newest first (a stack).
+class IncrementalHistory {
+public:
+    explicit IncrementalHistory(Document&amp; doc) : doc_(doc) {}
+    void apply(const Edit&amp; edit) {
+        doc_.insert(edit.at, edit.words);
+        undo_.push_back(edit);
+        redo_.clear();
+    }
+    void undo() { const Edit e = undo_.back(); undo_.pop_back(); doc_.erase(e.at, e.words.size()); redo_.push_back(e); }
+    void redo() { const Edit e = redo_.back(); redo_.pop_back(); doc_.insert(e.at, e.words); undo_.push_back(e); }
+    std::size_t kept() const {
+        std::size_t total = 0;
+        for (const Edit&amp; e : undo_) total += e.words.size();
+        return total;
+    }
+    std::size_t count() const { return undo_.size(); }
+
+private:
+    Document&amp; doc_;
+    std::vector&lt;Edit&gt; undo_, redo_;
+};</pre>
+<pre data-lang="java">// Originator: a document. Its text is private; it hands out and accepts snapshots of itself.
+final class Document {
+    interface Snapshot { int size(); }                         // narrow: a caretaker may ask the size, nothing else
+
+    private record Saved(String text) implements Snapshot {    // wide: a record only Document can see
+        public int size() { return text.length(); }
+    }
+
+    private final StringBuilder text;
+    Document(String text) { this.text = new StringBuilder(text); }
+    void insert(int at, String words) { text.insert(at, words); }
+    void erase(int at, int count) { text.delete(at, at + count); }
+    String preview(int n) { return "\"" + text.substring(0, n) + "...\""; }
+    int length() { return text.length(); }
+
+    Snapshot save() { return new Saved(text.toString()); }     // a String is immutable: safe to keep
+    void restore(Snapshot snapshot) {
+        if (!(snapshot instanceof Saved saved)) throw new IllegalArgumentException("not my snapshot");
+        text.setLength(0);
+        text.append(saved.text());
+    }
+}
+// …
+// Caretaker 1: a full snapshot before every edit. Simple, any order works, costs the whole text each time.
+final class SnapshotHistory implements History {
+    private final Document doc;
+    private final Deque&lt;Document.Snapshot&gt; undo = new ArrayDeque&lt;&gt;(), redo = new ArrayDeque&lt;&gt;();
+    SnapshotHistory(Document doc) { this.doc = doc; }
+    public void apply(Edit edit) { undo.push(doc.save()); redo.clear(); doc.insert(edit.at(), edit.words()); }
+    public void undo() { redo.push(doc.save()); doc.restore(undo.pop()); }
+    public void redo() { undo.push(doc.save()); doc.restore(redo.pop()); }
+    public int count() { return undo.size(); }
+    public int kept() { return undo.stream().mapToInt(Document.Snapshot::size).sum(); }
+}
+// …
+// Caretaker 2: only the change. Small, but the changes must be undone newest first (a stack).
+final class IncrementalHistory implements History {
+    private final Document doc;
+    private final Deque&lt;Edit&gt; undo = new ArrayDeque&lt;&gt;(), redo = new ArrayDeque&lt;&gt;();
+    IncrementalHistory(Document doc) { this.doc = doc; }
+    public void apply(Edit edit) { doc.insert(edit.at(), edit.words()); undo.push(edit); redo.clear(); }
+    public void undo() { Edit e = undo.pop(); doc.erase(e.at(), e.words().length()); redo.push(e); }
+    public void redo() { Edit e = redo.pop(); doc.insert(e.at(), e.words()); undo.push(e); }
+    public int count() { return undo.size(); }
+    public int kept() { return undo.stream().mapToInt(e -&gt; e.words().length()).sum(); }
+}</pre>
+<pre data-lang="js">// Originator: a document. Its state is private; it hands out opaque snapshot tokens.
+class Document {
+  static #saved = new WeakMap();           // token -&gt; deep copy of the state (only Document can read it)
+  #state;
+  constructor(text) { this.#state = { text, edits: [] }; }
+  insert(at, words) {
+    const t = this.#state.text;
+    this.#state.text = t.slice(0, at) + words + t.slice(at);
+    this.#state.edits.push(words);
+  }
+  erase(at, count) {
+    const t = this.#state.text;
+    this.#state.text = t.slice(0, at) + t.slice(at + count);
+    this.#state.edits.pop();
+  }
+  preview(n) { return `"${this.#state.text.slice(0, n)}..."`; }
+  get length() { return this.#state.text.length; }
+
+  save() {
+    const token = Object.freeze({ size: this.#state.text.length });   // narrow: the size, nothing else
+    Document.#saved.set(token, structuredClone(this.#state));        // deep: the edits array is copied too
+    return token;
+  }
+  restore(token) {
+    const saved = Document.#saved.get(token);
+    if (!saved) throw new Error("not my snapshot");
+    this.#state = structuredClone(saved);
+  }
+}
+// …
+// Caretaker 1: a full snapshot before every edit. Simple, any order works, costs the whole text each time.
+class SnapshotHistory {
+  #doc; #undo = []; #redo = [];
+  constructor(doc) { this.#doc = doc; }
+  apply({ at, words }) { this.#undo.push(this.#doc.save()); this.#redo = []; this.#doc.insert(at, words); }
+  undo() { this.#redo.push(this.#doc.save()); this.#doc.restore(this.#undo.pop()); }
+  redo() { this.#undo.push(this.#doc.save()); this.#doc.restore(this.#redo.pop()); }
+  count() { return this.#undo.length; }
+  kept() { return this.#undo.reduce((sum, s) =&gt; sum + s.size, 0); }
+}
+// …
+// Caretaker 2: only the change. Small, but the changes must be undone newest first (a stack).
+class IncrementalHistory {
+  #doc; #undo = []; #redo = [];
+  constructor(doc) { this.#doc = doc; }
+  apply(edit) { this.#doc.insert(edit.at, edit.words); this.#undo.push(edit); this.#redo = []; }
+  undo() { const e = this.#undo.pop(); this.#doc.erase(e.at, e.words.length); this.#redo.push(e); }
+  redo() { const e = this.#redo.pop(); this.#doc.insert(e.at, e.words); this.#undo.push(e); }
+  count() { return this.#undo.length; }
+  kept() { return this.#undo.reduce((sum, e) =&gt; sum + e.words.length, 0); }
+}</pre>
+  </div>
+  <pre class="out" data-example="05-06/editor-history">a document of 1000 characters, then 3 edits: "Hello" at 0, ", world" at 5, "!" at 12
+now: "Hello, world!..." (1013 characters)
+full snapshots: undo, undo -&gt; "Hello..." · redo -&gt; "Hello, world..."
+  kept for undo: 3 snapshots, 3017 characters
+incremental changes: undo, undo -&gt; "Hello..." · redo -&gt; "Hello, world..."
+  kept for undo: 3 changes, 13 characters</pre>
+  <p class="muted small">The JavaScript snapshot uses <code>structuredClone</code>, a deep copy built into the platform (Baseline since March 2022); it would throw a <code>DataCloneError</code> on a function and drops class prototypes, so keep mementos to plain data. Java's snapshot holds a <code>String</code>, which is immutable: keeping it is already safe.
+    The incremental history here is Command-style: each change knows how to reverse itself; that is why it must be a stack.</p>
+
+  <h2 id="sample-code"><span class="step">④ Do it</span>Sample code: MoveCommand and the constraint solver</h2>
+  <p>The book's sample (pp. 321–322) is the Motivation's editor. <code>MoveCommand</code> objects (Command, lesson <a href="05-02-command.html">05-02</a>) move a graphic and undo the move: the editor calls <code>Execute</code> to move and <code>Unexecute</code> to undo.
+    Each command keeps three things: the graphic it moves, the distance, and a <code>ConstraintSolverMemento</code>.</p>
+  <div class="book-vs"><b>The book; here</b> The "C++98, as in the book" tab is <b>this course's code</b> in the book's style, with the book's names (<code>MoveCommand</code>, <code>Execute</code>, <code>Unexecute</code>, <code>ConstraintSolver</code>, <code>Instance</code>, <code>Solve</code>, <code>AddConstraint</code>, <code>RemoveConstraint</code>, <code>CreateMemento</code>, <code>SetMemento</code>, <code>ConstraintSolverMemento</code>).
+    <b>Ours, not the book's:</b> <code>Point</code> and <code>Graphic</code>, the solver's state and its rule (a line that may stretch to 12; the book leaves the internals out), <code>RemoveConstraint</code>'s body, <code>MoveCommand</code>'s destructor and copy protection (the book never deletes <code>_state</code>, and a second <code>Execute</code> would leak the first memento), and <code>main</code>.
+    The modern tabs pass the solver in instead of using a Singleton (lesson <a href="../03-creational/03-05-singleton.html">03-05</a>) and hold the memento in a <code>std::unique_ptr</code> (drift D-C1).</div>
+
+  <h4 id="sample-solver">1. The Originator and its memento</h4>
+  <p><code>ConstraintSolver</code> is a <b>Singleton</b>. Its key operation is <code>Solve</code>, which solves the constraints registered with <code>AddConstraint</code> (and dropped with <code>RemoveConstraint</code>). For undo, <code>CreateMemento</code> externalizes its state into a <code>ConstraintSolverMemento</code>, and <code>SetMemento</code> returns it to an earlier state.
+    The memento's destructor is public; its constructor and state are private, and <code>ConstraintSolver</code> is its friend.</p>
+  <div class="code-tabs" data-example="05-06/constraint-solver">
+<pre data-lang="book-cpp" data-label="C++98, as in the book (p. 322)">// ---- Originator (a Singleton, lesson 03-05) -------------------------------------------------
+class ConstraintSolver {
+public:
+    static ConstraintSolver* Instance();
+
+    void Solve();
+    void AddConstraint(Graphic* startConnection, Graphic* endConnection);
+    void RemoveConstraint(Graphic* startConnection, Graphic* endConnection);
+
+    ConstraintSolverMemento* CreateMemento();
+    void SetMemento(ConstraintSolverMemento*);
+private:
+    ConstraintSolver() : _start(0), _end(0), _endX(0) { }
+    static ConstraintSolver* _instance;
+    // nontrivial state and operations for enforcing connectivity semantics (ours: one line)
+    Graphic* _start;
+    Graphic* _end;
+    int _endX;                                         // where the solver last put the end graphic
+};
+// …
+// ---- Memento ---------------------------------------------------------------------------------
+class ConstraintSolverMemento {
+public:
+    virtual ~ConstraintSolverMemento() { }
+private:
+    friend class ConstraintSolver;
+    ConstraintSolverMemento(int endX) : _endX(endX) { }
+    // private constraint solver state
+    int _endX;
+};
+// …
+ConstraintSolverMemento* ConstraintSolver::CreateMemento () {
+    return new ConstraintSolverMemento(_endX);
+}
+// …
+void ConstraintSolver::SetMemento (ConstraintSolverMemento* memento) {
+    _endX = memento-&gt;_endX;
+}</pre>
+<pre data-lang="cpp">// Originator: keeps the connection and its own variables (where it last put each follower).
+class ConstraintSolver {
+public:
+    // The memento. Public: only the destructor (the narrow interface a caretaker sees).
+    class Memento {
+    public:
+        ~Memento() = default;
+
+    private:
+        friend class ConstraintSolver;                       // the wide interface is for the solver only
+        explicit Memento(std::map&lt;const Graphic*, int&gt; variables) : variables_(std::move(variables)) {}
+        std::map&lt;const Graphic*, int&gt; variables_;
+    };
+
+    // "leader" and "follower" are joined by a line that may stretch up to maxLength.
+    void addConstraint(Graphic&amp; leader, Graphic&amp; follower, int maxLength) {
+        leader_ = &amp;leader;
+        follower_ = &amp;follower;
+        maxLength_ = maxLength;
+        variables_[follower_] = follower.x();
+    }
+
+    // Keeps the line no longer than maxLength by pulling the follower; slack means it may not move at all.
+    void solve() {
+        int&amp; x = variables_[follower_];
+        if (x - leader_-&gt;x() &gt; maxLength_) x = leader_-&gt;x() + maxLength_;
+        if (leader_-&gt;x() - x &gt; maxLength_) x = leader_-&gt;x() - maxLength_;
+        follower_-&gt;placeAt(x);
+    }
+
+    // make_unique can't reach the private constructor, so new goes straight into the unique_ptr (no raw owner)
+    std::unique_ptr&lt;Memento&gt; createMemento() const { return std::unique_ptr&lt;Memento&gt;(new Memento(variables_)); }
+    void setMemento(const Memento&amp; memento) { variables_ = memento.variables_; }
+
+private:
+    Graphic* leader_ = nullptr;
+    Graphic* follower_ = nullptr;
+    int maxLength_ = 0;
+    std::map&lt;const Graphic*, int&gt; variables_;               // the solver's internal state
+};</pre>
+<pre data-lang="java">// Originator: keeps the connection and its own variables (where it last put each follower).
+final class ConstraintSolver {
+    // The narrow interface: a caretaker can hold a Memento and nothing else.
+    interface Memento {}
+
+    // The wide interface: a private record, so only the solver can read its components.
+    private record SolverState(Map&lt;Graphic, Integer&gt; variables) implements Memento {}
+
+    private Graphic leader, follower;
+    private int maxLength;
+    private final Map&lt;Graphic, Integer&gt; variables = new HashMap&lt;&gt;();   // the solver's internal state
+
+    // "leader" and "follower" are joined by a line that may stretch up to maxLength.
+    void addConstraint(Graphic leader, Graphic follower, int maxLength) {
+        this.leader = leader;
+        this.follower = follower;
+        this.maxLength = maxLength;
+        variables.put(follower, follower.x());
+    }
+
+    // Keeps the line no longer than maxLength by pulling the follower; slack means it may not move at all.
+    void solve() {
+        int x = variables.get(follower);
+        if (x - leader.x() &gt; maxLength) x = leader.x() + maxLength;
+        if (leader.x() - x &gt; maxLength) x = leader.x() - maxLength;
+        variables.put(follower, x);
+        follower.placeAt(x);
+    }
+
+    Memento createMemento() { return new SolverState(Map.copyOf(variables)); }
+
+    void setMemento(Memento memento) {
+        if (!(memento instanceof SolverState state)) throw new IllegalArgumentException("not my memento");
+        variables.clear();
+        variables.putAll(state.variables());
+    }
+}</pre>
+<pre data-lang="js">// Originator: keeps the connection and its own variables (where it last put each follower).
+class ConstraintSolver {
+  // The memento a caretaker gets is an empty, frozen token (the book's "also known as").
+  // Its contents live in a WeakMap that only this class can reach: the wide interface.
+  static #states = new WeakMap();
+  #leader; #follower; #maxLength; #variables = new Map();   // the solver's internal state
+
+  // "leader" and "follower" are joined by a line that may stretch up to maxLength.
+  addConstraint(leader, follower, maxLength) {
+    [this.#leader, this.#follower, this.#maxLength] = [leader, follower, maxLength];
+    this.#variables.set(follower, follower.x);
+  }
+
+  // Keeps the line no longer than maxLength by pulling the follower; slack means it may not move at all.
+  solve() {
+    let x = this.#variables.get(this.#follower);
+    if (x - this.#leader.x &gt; this.#maxLength) x = this.#leader.x + this.#maxLength;
+    if (this.#leader.x - x &gt; this.#maxLength) x = this.#leader.x - this.#maxLength;
+    this.#variables.set(this.#follower, x);
+    this.#follower.placeAt(x);
+  }
+
+  createMemento() {
+    const token = Object.freeze({});
+    ConstraintSolver.#states.set(token, new Map(this.#variables));
+    return token;
+  }
+
+  setMemento(token) {
+    const saved = ConstraintSolver.#states.get(token);
+    if (!saved) throw new Error("not my memento");
+    this.#variables = new Map(saved);
+  }
+}</pre>
+  </div>
+
+  <h4 id="sample-command">2. The Caretaker: MoveCommand</h4>
+  <p><code>Execute</code> takes a memento <b>before</b> it moves the graphic, then moves it and solves. <code>Unexecute</code> moves the graphic back, sets the solver's state to the saved one, and finally solves again.</p>
+  <div class="code-tabs" data-example="05-06/constraint-solver">
+<pre data-lang="book-cpp" data-label="C++98, as in the book (pp. 321–322)">// ---- Caretaker: MoveCommand (Command, lesson 05-02) ------------------------------------------
+class MoveCommand {
+public:
+    MoveCommand(Graphic* target, const Point&amp; delta) : _state(0), _delta(delta), _target(target) { }
+    ~MoveCommand() { delete _state; }
+    void Execute();
+    void Unexecute();
+private:
+    MoveCommand(const MoveCommand&amp;);
+    MoveCommand&amp; operator=(const MoveCommand&amp;);
+    ConstraintSolverMemento* _state;
+    Point _delta;
+    Graphic* _target;
+};
+// …
+void MoveCommand::Execute () {
+    ConstraintSolver* solver = ConstraintSolver::Instance();
+    delete _state;                                     // ours: a second Execute would leak the first memento
+    _state = solver-&gt;CreateMemento();                  // create a memento
+    _target-&gt;Move(_delta);
+    solver-&gt;Solve();
+}
+// …
+void MoveCommand::Unexecute () {
+    ConstraintSolver* solver = ConstraintSolver::Instance();
+    _target-&gt;Move(-_delta);
+    solver-&gt;SetMemento(_state);                        // restore solver state
+    solver-&gt;Solve();
+}</pre>
+<pre data-lang="cpp">// The book's MoveCommand: a caretaker. It holds the memento and hands it back; it can't read it.
+class MoveCommand {
+public:
+    MoveCommand(Graphic&amp; target, int delta, ConstraintSolver&amp; solver) : target_(target), delta_(delta), solver_(solver) {}
+    void execute() {
+        state_ = solver_.createMemento();                   // take a memento before changing anything
+        target_.move(delta_);
+        solver_.solve();
+    }
+    void unexecute() {
+        target_.move(-delta_);
+        solver_.setMemento(*state_);                         // restore the solver's own state
+        solver_.solve();
+    }
+    void unexecuteWithoutMemento() {                         // the "obvious" undo, for comparison
+        target_.move(-delta_);
+        solver_.solve();
+    }
+
+private:
+    Graphic&amp; target_;
+    int delta_;
+    ConstraintSolver&amp; solver_;
+    std::unique_ptr&lt;ConstraintSolver::Memento&gt; state_;
+};</pre>
+<pre data-lang="java">// The book's MoveCommand: a caretaker. It holds the memento and hands it back; it can't read it.
+final class MoveCommand {
+    private final Graphic target;
+    private final int delta;
+    private final ConstraintSolver solver;
+    private ConstraintSolver.Memento state;
+
+    MoveCommand(Graphic target, int delta, ConstraintSolver solver) { this.target = target; this.delta = delta; this.solver = solver; }
+
+    void execute() {
+        state = solver.createMemento();                     // take a memento before changing anything
+        target.move(delta);
+        solver.solve();
+    }
+
+    void unexecute() {
+        target.move(-delta);
+        solver.setMemento(state);                            // restore the solver's own state
+        solver.solve();
+    }
+
+    void unexecuteWithoutMemento() {                         // the "obvious" undo, for comparison
+        target.move(-delta);
+        solver.solve();
+    }
+}</pre>
+<pre data-lang="js">// The book's MoveCommand: a caretaker. It holds the memento and hands it back; it can't read it.
+class MoveCommand {
+  #target; #delta; #solver; #state = null;
+  constructor(target, delta, solver) { [this.#target, this.#delta, this.#solver] = [target, delta, solver]; }
+  execute() {
+    this.#state = this.#solver.createMemento();               // take a memento before changing anything
+    this.#target.move(this.#delta);
+    this.#solver.solve();
+  }
+  unexecute() {
+    this.#target.move(-this.#delta);
+    this.#solver.setMemento(this.#state);                      // restore the solver's own state
+    this.#solver.solve();
+  }
+  unexecuteWithoutMemento() {                                  // the "obvious" undo, for comparison
+    this.#target.move(-this.#delta);
+    this.#solver.solve();
+  }
+}</pre>
+  </div>
+  <p class="muted small" id="book-output"><b>Which tab prints what.</b> The modern tabs print the four lines of <a href="#motivation">Watch it run</a>: start, the move, the wrong undo without a memento and the exact undo with one. The "C++98, as in the book" program runs only the book's design: start (A at 0, B at 10), <code>Execute</code> (A at −5, B at 7), <code>Unexecute</code> (A at 0, B at 10).</p>
+
+  <h3 id="iteration-state">Iteration as a memento (the book's Dylan example)</h3>
+  <p>The Known Uses translate Dylan's iteration into C++: the <b>collection</b> does the stepping, and the client holds only a state object. <code>CreateInitialState</code> returns a fresh state; <code>Next</code> advances it (in effect, it increments an index); <code>IsDone</code> says whether it has passed the last element; <code>CurrentItem</code> returns the element it points to;
+    <code>Copy</code> duplicates a state, which <b>marks a point</b> in the iteration. A client loop: get an initial state; while not done, process the current item and call <code>Next</code>; at the end delete the state.</p>
+  <div class="code-tabs" data-example="05-06/iteration-state">
+<pre data-lang="cpp">// The memento: opaque to clients. The collection is ITS friend (the reverse of a friend iterator).
+template &lt;typename Item&gt;
+class IterationState {
+public:
+    ~IterationState() = default;
+
+private:
+    friend class Collection&lt;Item&gt;;
+    explicit IterationState(std::size_t index) : index_(index) {}
+    std::size_t index_;
+};
+// …
+template &lt;typename Item&gt;
+class Collection {
+public:
+    using State = IterationState&lt;Item&gt;;
+    void append(Item item) { items_.push_back(std::move(item)); }
+
+    // make_unique can't reach the private constructor, so new goes straight into the unique_ptr (no raw owner)
+    std::unique_ptr&lt;State&gt; createInitialState() const { return std::unique_ptr&lt;State&gt;(new State(0)); }
+    void next(State&amp; state) const { ++state.index_; }
+    bool isDone(const State&amp; state) const { return state.index_ &gt;= items_.size(); }
+    const Item&amp; currentItem(const State&amp; state) const { return items_.at(state.index_); }
+    std::unique_ptr&lt;State&gt; copy(const State&amp; state) const { return std::unique_ptr&lt;State&gt;(new State(state.index_)); }
+
+private:
+    std::vector&lt;Item&gt; items_;
+};</pre>
+<pre data-lang="java">final class Collection&lt;Item&gt; {
+    interface IterationState {}                                   // what clients hold: opaque
+
+    private static final class Position implements IterationState { // what the collection reads
+        private int index;
+        private Position(int index) { this.index = index; }
+    }
+
+    private final List&lt;Item&gt; items = new ArrayList&lt;&gt;();
+    void append(Item item) { items.add(item); }
+
+    IterationState createInitialState() { return new Position(0); }
+    void next(IterationState state) { at(state).index++; }
+    boolean isDone(IterationState state) { return at(state).index &gt;= items.size(); }
+    Item currentItem(IterationState state) { return items.get(at(state).index); }
+    IterationState copy(IterationState state) { return new Position(at(state).index); }
+
+    private static Position at(IterationState state) {
+        if (!(state instanceof Position position)) throw new IllegalArgumentException("not a state of this collection");
+        return position;
+    }
+}</pre>
+<pre data-lang="js">class Collection {
+  static #index = new WeakMap();         // token -&gt; position; clients hold only the frozen token
+  #items = [];
+  append(item) { this.#items.push(item); }
+
+  #state(index) { const token = Object.freeze({}); Collection.#index.set(token, index); return token; }
+  #at(token) {
+    if (!Collection.#index.has(token)) throw new Error("not a state of this collection");
+    return Collection.#index.get(token);
+  }
+
+  createInitialState() { return this.#state(0); }
+  next(token) { Collection.#index.set(token, this.#at(token) + 1); }
+  isDone(token) { return this.#at(token) &gt;= this.#items.length; }
+  currentItem(token) { return this.#items[this.#at(token)]; }
+  copy(token) { return this.#state(this.#at(token)); }
+}</pre>
+  </div>
+  <pre class="out" data-example="05-06/iteration-state">walk with one state: apple banana cherry
+two states at once: apple+banana apple+cherry banana+cherry
+mark after banana with Copy, walk to the end, resume from the mark: cherry</pre>
+  <p>Two benefits, says the book: several states can be <b>in use at once</b> over one collection (iterators offer that too), and iteration needs <b>no broken encapsulation</b>. Only the collection interprets the memento. Other designs make iterator classes friends of their collections (<a href="05-04-iterator.html#impl-6">05-04 issue 6</a>);
+    here it is the other way around: the collection is a friend of the state.</p>
+  <div class="book-vs"><b>The book; here</b> Book slip S28 (p. 324): the text says "Collection is a friend of the IteratorState", but the class is called <code>IterationState</code> everywhere else.
+    Book slip S48 (p. 325): footnote 7 says the loop's <code>delete state</code> is skipped if <code>ProcessItem</code> throws: the loop calls <code>Process</code>, not <code>ProcessItem</code>. The point stands: an exception leaks the state in C++ (not in Dylan, which is garbage-collected), and the fix is the clean-up proxy of <a href="05-04-iterator.html#impl-5">05-04 issue 5</a>; our C++ tab simply uses <code>std::unique_ptr</code>.
+    The book makes the same link from the other side: a cursor is a simple memento (<a href="05-04-iterator.html#impl-2">05-04 issue 2</a>).</div>
+
+  <h2 id="across-languages"><span class="step">④ Do it</span>🔀 Across languages</h2>
+  <div class="table-scroll">
+    <table class="fields plain stack" style="min-width: 760px">
+      <tr><th>Question</th><th>C++20</th><th>Java 21+</th><th>JavaScript</th></tr>
+      <tr><td>Wide interface for the originator only</td><td><code>friend class Originator</code>, or a nested class with private members</td><td>a private nested record (or class) behind a public marker interface</td><td>a <code>static #</code> <code>WeakMap</code> from token to state, or <code>#private</code> fields inside the originator's own class</td></tr>
+      <tr><td>Narrow interface</td><td>public destructor (plus, if you want, a label or a size)</td><td>the marker interface's methods</td><td>a frozen token (with a label, if you want)</td></tr>
+      <tr><td>Does the compiler stop the caretaker?</td><td><b>yes</b>: "is private within this context"</td><td><b>yes</b>, for a private nested type</td><td>no compiler; the <code>WeakMap</code> is simply out of reach</td></tr>
+      <tr><td>Copying the state</td><td>value members copy; watch pointers and <code>shared_ptr</code>s</td><td><code>List.copyOf</code>, records of immutable values</td><td><code>structuredClone</code> (deep; throws on functions)</td></tr>
+      <tr><td>Who frees mementos</td><td>the caretaker (<code>std::unique_ptr</code>, containers of values)</td><td>the garbage collector, once the caretaker drops them</td><td>the garbage collector; <code>WeakMap</code> entries go with their token</td></tr>
+      <tr><td>Immutable snapshot for free</td><td><code>std::shared_ptr&lt;const T&gt;</code> to a copy</td><td>records + <code>List.copyOf</code>, <code>String</code></td><td><code>Object.freeze</code> (shallow!)</td></tr>
+    </table>
+  </div>
+  <div class="callout">
+    <strong>Heading to Unreal C++?</strong>
+    A <code>USaveGame</code> is a memento you write to disk: decide what goes in (not the whole actor), and remember that object pointers don't survive a reload, so save ids or names and look the objects up again.
+    <span class="chip c-instance">Unreal</span> <span class="muted small">Module 07 goes there.</span>
+  </div>
+
+  <h2 id="refactor"><span class="step">④ Do it</span>Refactor: getters and setters for the save code → a memento</h2>
+  <p>The smell: setters that exist only so that save or undo code can put fields back, and a checkpoint struct that lists the fields by hand. Every new field is a chance to forget one.</p>
+  <div id="memento-refactor"></div>
+  <pre class="out" data-example="05-06/exposed-to-memento">before: the checkpoint code copies fields through public getters and setters
+  restored: health 100, x 0, ammo 3 (ammo was added later; the checkpoint code never heard of it)
+after: the player saves and restores itself
+  restored: health 100, x 0, ammo 10</pre>
+  <p class="muted small">The Java and JavaScript versions are in <code>examples/05-06/exposed-to-memento/</code>. In the JavaScript "after", the memento is a frozen plain object: callers <b>can</b> read it, but not change it; use a <code>WeakMap</code> token (as in the solver example) when even reading must be impossible.</p>
+
+  <h2 id="related"><span class="step">④ Do it</span>Related patterns</h2>
+  <p>Three ways to make "undo" or "go back" possible. They differ in <b>what is stored</b>.</p>
+  <div id="related-compare"></div>
+
+  <h3 id="related-book">How the book connects them (p. 324)</h3>
+  <div class="grid">
+    <div class="card"><h4>Command <span class="muted small"><a href="05-02-command.html">05-02</a></span></h4><p>Commands can use mementos to keep the state their undoable operations need, as <code>MoveCommand</code> does.</p></div>
+    <div class="card"><h4>Iterator <span class="muted small"><a href="05-04-iterator.html">05-04</a></span></h4><p>Mementos can be used for iteration, as in the Dylan example above.</p></div>
+    <div class="card"><h4>Also met in this lesson</h4><p><b>Singleton</b> (<a href="../03-creational/03-05-singleton.html">03-05</a>): the book's <code>ConstraintSolver</code>. <b>Prototype</b> (<a href="../03-creational/03-04-prototype.html">03-04</a>): the same deep-vs-shallow copy question.</p></div>
+  </div>
+
+  <!-- ═══════════════════════════════ one picture -->
+  <h2 id="one-picture">One picture</h2>
+  <p>The whole lesson on one page. Screenshot it or print it. The numbers follow the lesson's order.</p>
+  <div id="one-picture-figure"></div>
+
+  <div class="recap">
+    <h2>Recap</h2>
+    <ul>
+      <li><b>Memento</b> (Token) = a snapshot of an object's private state that the object itself packs and unpacks; others can keep it but not read it.</li>
+      <li><b>Roles:</b> Originator (makes and reads mementos), Memento (narrow interface for others, wide for its originator), Caretaker (keeps them, never looks inside).</li>
+      <li><b>Why not "undo by doing the opposite"?</b> Side effects such as the solver's pull don't reverse; the memento restores the exact state.</li>
+      <li><b>Consequences:</b> encapsulation kept, originator simpler; but copies can be expensive, narrow/wide is hard in some languages, and caretakers can't see what they store.</li>
+      <li><b>Language support:</b> C++ <code>friend</code> or a nested class; Java a private nested record behind an interface; JS a token and a private <code>WeakMap</code>.</li>
+      <li><b>Increments:</b> store only changes when mementos come back in order (a history stack); full snapshots allow any order but cost the whole state.</li>
+      <li><b>Pitfall:</b> a snapshot that shares mutable data with the live object; copy, or share only immutable copies.</li>
+      <li><b>Known uses:</b> Unidraw's CSolver, Dylan's iteration states (<code>Copy</code> marks a point), QOCA's incremental mementos; today editor histories, savepoints, save games.</li>
+    </ul>
+  </div>
+
+  <div class="callout">
+    <strong>🧪 Lab: <code>labs/05-06_memento/</code></strong>
+    You write checkpoints for a game hero in C++20: a <code>Checkpoint</code> only the <code>Player</code> can read (<code>friend</code>), <code>save</code> and <code>restore</code>, and a <code>CheckpointHistory</code> with undo, redo and a capacity.
+    Break it → fix it: a checkpoint that shares the hero's bag shows every later pickup "in the past" until you copy it; then a restore that replaces the bag cuts off the HUD.
+    Finished Java and JavaScript versions sit next to yours. Check it with <code>node tools/check-code.mjs labs --only 05-06</code>: ⏳ until done, ✓ when right.
+    <p class="muted small lab-private">The labs and the runnable example projects are part of the private course repo and aren't included on this site. Every example's code is on the page.</p>
+  </div>
+
+  <div class="callout book">
+    <strong>The book: Memento (pages 316–325) and "friend class" (page 400)</strong>
+    This lesson covers every section: Intent, Also Known As (Token), Motivation (the connected rectangles, slack, the ConstraintSolver and the four-step undo with SolverState), Applicability, Structure, Participants, Collaborations, the five Consequences,
+    the two Implementation issues (language support with <code>friend</code>, incremental changes), Sample Code (<code>MoveCommand</code>, <code>ConstraintSolver</code>, <code>ConstraintSolverMemento</code>, <code>Execute</code>, <code>Unexecute</code>), Known Uses (Unidraw, Dylan's iteration states with footnote 7, QOCA) and Related Patterns.
+    Book slips S28 and S48 and drift D-L12, D-K18 and D-C1 are labeled.
+    Added here, beyond the book: the problem → solution pictures, the notary analogy, the how-to steps, the wrong undo without a memento as running code, snapshots vs increments with real counts, mementos in Java and JavaScript, today's known uses, the across-languages table, the refactor, the over-use list.
+    <p class="small"><b>Sources.</b> Gamma, Helm, Johnson, Vlissides, <i>Design Patterns</i> (1994), pp. 316–325, 400 ·
+      <a href="https://developer.mozilla.org/en-US/docs/Web/API/Window/structuredClone">MDN: structuredClone()</a> ·
+      <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Classes/Private_elements">MDN: private elements</a> ·
+      <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/WeakMap">MDN: WeakMap</a> ·
+      <a href="https://openjdk.org/jeps/395">JEP 395: Records</a> ·
+      <a href="https://en.cppreference.com/w/cpp/language/friend">cppreference: friend declaration</a> ·
+      <a href="https://dev.epicgames.com/documentation/en-us/unreal-engine/saving-and-loading-your-game-in-unreal-engine">Epic: Saving and Loading Your Game</a>.</p>
+    <p class="small">Page numbers follow the electronic edition of the book; printed editions number pages differently.</p>
+  </div>
+  <div class="next-prev">
+    <a href="05-05-mediator.html"><small>◀ Back</small>05-05 · Mediator</a>
+    <a class="next" href="05-07-observer.html"><small>Next ▶</small>05-07 · Observer</a>
+  </div>
+</main>
+
+<script src="../../assets/lab.js"></script>
+<script src="05-06-picture.js"></script>
+<script>
+  GofLab.markCurrentNav();
+  const { $ } = GofLab;
+
+  /* ── ① the problem (B at 7 / B at 10: examples/05-06/constraint-solver) ── */
+  GofLab.infographic($("problem-picture"), {
+    id: "problem-picture", title: "The problem: undo needs state it is not allowed to see", sub: "three ways to get at it, and none is good",
+    label: "An undo history needs the private state of a constraint solver; reading it directly is not allowed; getters and setters open it to everyone; undoing by the opposite move gives a different result",
+    items: [
+      { id: "undo", icon: "undo", label: "Undo history", sub: "needs the earlier state", tone: "client", x: 0, y: 1, compact: { x: 0, y: 1 } },
+      { id: "priv", icon: "lock", label: "Private state", sub: "the solver's equations, variables", tone: "state", x: 1.6, y: 0, compact: { x: 1, y: 0 } },
+      { id: "open", icon: "key", label: "Open it up", sub: "getters and setters", tone: "plumbing", x: 1.6, y: 1, compact: { x: 1, y: 1 } },
+      { id: "back", icon: "undo", label: "Move back", sub: "+5 undoes -5?", tone: "plumbing", x: 1.6, y: 2, compact: { x: 1, y: 2 } },
+    ],
+    arrows: [
+      { from: "undo", to: "priv", n: 1, route: "fan", style: "blocked", tone: "fail", compact: { style: "dashed" }, note: "<b>Read it directly?</b> The state is private to the <code>ConstraintSolver</code>. The undo code cannot see it, and should not." },
+      { from: "undo", to: "open", n: 2, route: "fan", tone: "fail", note: "<b>Option A: getters and setters for everything.</b> Now every client can read and write the internals. Encapsulation is broken." },
+      { from: "undo", to: "back", n: 3, route: "fan", style: "blocked", tone: "fail", compact: { style: "dashed" }, note: "<b>Option B: undo by doing the opposite.</b> Move A back by +5. The solver does not pull B back: B stays at 7 instead of 10." },
+    ],
+    badges: [{ on: "open", mark: "warn" }, { on: "back", mark: "no" }],
+    steps: [
+      { title: "Undo needs yesterday's state", text: "To put things back, the undo history needs what the solver knew before the move. That knowledge is private.", highlight: ["undo", "priv", 1], hide: ["open", 2, "back", 3] },
+      { title: "Option A: getters and setters for everything", text: "It works today. But the box is now open to every client, each of them can depend on the internals, and the class is harder to keep correct and to change.", highlight: ["undo", "open", 2], hide: ["back", 3] },
+      { title: "Option B: undo by doing the opposite", text: "Moving A by -5 made the solver pull B from 10 to 7. Moving A back by +5 leaves B at 7: the public interface is not enough to reverse what the solver did.", highlight: ["undo", "back", 3] },
+      { title: "The whole problem", text: "We need the <b>exact</b> earlier state, stored outside the object, without opening the object." },
+    ],
+  });
+
+  /* ── ① the solution ── */
+  GofLab.infographic($("solution-picture"), {
+    id: "solution-picture", title: "The solution: a sealed snapshot", sub: "the originator packs it · the caretaker keeps it · only the originator opens it",
+    label: "The undo history asks the constraint solver for a memento; the solver packs its own state into a sealed memento; the undo history keeps it unopened and hands it back on undo; the solver unpacks it",
+    items: [
+      { id: "care", icon: "undo", label: "Undo history", sub: "caretaker", tone: "client", x: 0, y: 0, compact: { x: 0, y: 0 } },
+      { id: "orig", icon: "gear", label: "ConstraintSolver", sub: "originator", tone: "concrete", x: 3, y: 0, compact: { x: 0, y: 2.8 } },
+      { id: "mem", icon: "lock", label: "Memento", sub: "sealed", tone: "state", x: 1.5, y: 1.5, compact: { x: 1, y: 1.4 } },
+    ],
+    arrows: [
+      { from: "care", to: "orig", n: 1, shift: -12, note: "<b><code>createMemento()</code>.</b> Before the move, the caretaker asks the originator for a snapshot." },
+      { from: "orig", to: "mem", n: 2, tone: "creation", bend: "vh", compact: { bend: "hv" }, note: "<b>The originator packs its own state.</b> It alone decides what goes in. Here: where it last put B, 10." },
+      { from: "mem", to: "care", n: 3, tone: "state", bend: "hv", compact: { bend: "vh" }, note: "<b>The caretaker keeps the memento.</b> Its view of it is narrow: hold it, pass it back, delete it. It cannot look inside." },
+      { from: "care", to: "orig", n: 4, shift: 12, note: "<b><code>setMemento(m)</code>.</b> On undo, the caretaker hands the memento back. The originator unpacks it and is exactly where it was: B back at 10." },
+    ],
+    badges: [{ on: "mem", mark: "B = 10", tone: "state" }],
+    steps: [
+      { title: "Ask the originator for a memento", text: "The caretaker does not copy anything itself. It asks: <code>createMemento()</code>.", highlight: ["care", "orig", 1] },
+      { title: "It packs its own state", text: "The solver creates a memento and fills it with whatever describes its present state. Nothing private became public.", highlight: ["orig", "mem", 2] },
+      { title: "The caretaker keeps it, and can't open it", text: "To the undo history the memento is an opaque token. The narrow interface: hold it, pass it back.", highlight: ["mem", "care", 3] },
+      { title: "On undo, the caretaker hands it back", text: "<code>setMemento(m)</code>: the same object that made the memento gets it again.", highlight: ["care", "orig", 4] },
+      { title: "The originator unpacks it: the exact state", text: "Only the solver reads what is inside (the wide interface). In the example B is back at 10, not at 7.", highlight: ["orig", "mem"] },
+      { title: "The whole solution", text: "State saved outside the object, readable only inside it. The example's last line: the MoveCommand held its memento and never looked inside it." },
+    ],
+  });
+
+  /* ── ① analogy ── */
+  GofLab.infographic($("analogy-picture"), {
+    id: "analogy-picture", title: "Real-world analogy: a sealed envelope at the notary", sub: "you write it · the notary files it · only you read it",
+    label: "You write a note in your own shorthand and seal it in an envelope; a notary files the envelope unopened and returns it when you ask; only you can read it",
+    items: [
+      { id: "notary", icon: "cabinet", label: "Notary", sub: "files and returns", tone: "client", x: 0, y: 0, compact: { x: 0, y: 0 } },
+      { id: "you", icon: "person", label: "You", sub: "write and read the note", tone: "concrete", x: 3, y: 0, compact: { x: 0, y: 2.8 } },
+      { id: "env", icon: "envelope", label: "Sealed envelope", sub: "a note in your shorthand", tone: "state", x: 1.5, y: 1.5, compact: { x: 1, y: 1.4 } },
+    ],
+    arrows: [
+      { from: "you", to: "env", n: 1, tone: "creation", bend: "vh", compact: { bend: "hv" }, note: "<b>You write and seal.</b> What goes into the note is your decision." },
+      { from: "env", to: "notary", n: 2, tone: "state", bend: "hv", compact: { bend: "vh" }, note: "<b>The notary files it, unopened.</b> Filing and returning is all a notary does with it." },
+      { from: "notary", to: "you", n: 3, note: "<b>Months later you ask for it back.</b> The notary hands over the same envelope." },
+    ],
+    steps: [
+      { title: "You write and seal", text: "A note in your own shorthand, in an envelope with a seal.", highlight: ["you", "env", 1] },
+      { title: "The notary files it, unopened", text: "The notary is responsible for keeping it safe, not for what it says.", highlight: ["env", "notary", 2] },
+      { title: "Months later you ask for it back", text: "The notary returns the envelope. Nothing in it has been read or changed.", highlight: ["notary", "you", 3] },
+      { title: "Only you read it", text: "Even opened, the shorthand means something only to you: the wide interface belongs to the one who wrote the note.", highlight: ["you", "env"] },
+      { title: "The whole picture", text: "You = originator, the envelope = memento, the notary = caretaker." },
+    ],
+  });
+
+  /* ── ① Motivation: the slack (lines of examples/05-06/constraint-solver) ── */
+  const slackRow = (name, a, b) => (name.padEnd(11) + " ".repeat(a + 5) + "A" + "=".repeat(b - a - 1) + "B").padEnd(29) + String(b - a).padStart(3);
+  GofLab.infographic($("slack-scene"), {
+    id: "slack-scene", title: "Undoing a move: why moving back is not enough", sub: "A and B are joined by a line that may stretch to 12",
+    label: "Rectangle A at 0 and rectangle B at 10, joined by a line that may be 12 long; moving A by minus 5 pulls B to 7; moving A back leaves B at 7; restoring the solver's memento puts B back at 10",
+    compact: "same", cardW: 190,
+    items: [
+      { id: "pos", label: "Positions", tone: "plumbing", x: 0, y: 0, span: 3,
+        screen: ["x          -5   0      7  10 line", slackRow("start", 0, 10), slackRow("move A -5", -5, 7), [slackRow("move back", 0, 7).slice(0, 23), { text: "B", tone: "bad", id: "wrong" }, slackRow("move back", 0, 7).slice(24)],
+          [slackRow("memento", 0, 10).slice(0, 26), { text: "B", tone: "ok", id: "exact" }, slackRow("memento", 0, 10).slice(27)]] },
+      { id: "back", label: "Move back", sub: "+5: B stays at 7", tone: "plumbing", x: 0, y: 1.1 },
+      { id: "move", label: "Move A", sub: "-5: B pulled to 7", tone: "client", x: 1, y: 1.1 },
+      { id: "mem", label: "Memento", sub: "B back at 10", tone: "state", x: 2, y: 1.1 },
+    ],
+    arrows: [
+      { from: "move", to: "back", n: 1, style: "blocked", note: "<b>Undo by moving A back.</b> A is at 0 again; the line is 7 long, shorter than 12, so nothing pulls B. It stays at 7: wrong." },
+      { from: "move", to: "mem", n: 2, tone: "ok", note: "<b>Undo with a memento.</b> Move A back <b>and</b> give the solver its saved variable. It puts B at 10: exact." },
+    ],
+    badges: [{ on: "back", mark: "no" }, { on: "mem", mark: "ok" }],
+    steps: [
+      { title: "Start", text: "A at 0, B at 10. The line between them is 10 long and may stretch to 12.", highlight: ["pos", "pos.2"], screen: { pos: 2 }, hide: ["back", "mem", 1, 2] },
+      { title: "Move A by -5", text: "The line would be 15 long, more than 12. The solver pulls B along: A at -5, B at 7. The solver remembers where it put B.", highlight: ["pos", "move", "pos.3"], screen: { pos: 3 }, hide: ["back", "mem", 1, 2] },
+      { title: "Undo by moving A back", text: "A at 0, B at 7. The line now has slack, so the solver has no reason to move B. The picture is not the one before the move.", highlight: ["pos", "move", "back", 1, "pos.4", "pos.wrong"], screen: { pos: 4 }, hide: ["mem", 2] },
+      { title: "Undo with a memento", text: "The command hands the solver the memento it took before the move. The solver restores its own variable and solves: A at 0, B at 10.", highlight: ["pos", "move", "mem", 2, "pos.5", "pos.exact"] },
+      { title: "The whole run", text: "The inverse operation went through the solver's public interface and missed. The memento went through its private state and hit." },
+    ],
+  });
+
+  /* ── ① Structure (p. 318) ── */
+  GofLab.classDiagram($("structure-diagram"), {
+    id: "structure", label: "Memento: an Originator creates a Memento from its state and reads one back; a Caretaker keeps mementos",
+    classes: [
+      { id: "Originator", name: "Originator", role: "<b>Originator</b> (ConstraintSolver). Creates a memento holding a snapshot of its current state; uses a memento to restore that state.",
+        fields: ["state"], methods: [{ sig: "setMemento(m: Memento)", note: "<code>state = m-&gt;getState()</code>" }, { sig: "createMemento(): Memento", note: "<code>return new Memento(state)</code>" }] },
+      { id: "Memento", name: "Memento", kind: "state", role: "<b>Memento</b> (ConstraintSolver::Memento, the book's SolverState). Stores the originator's state and protects it against access by anyone but the originator.",
+        fields: ["state"], methods: [{ sig: "getState()", note: "the <b>wide</b> interface, with <code>setState()</code>: for the Originator only (in C++: <code>friend</code>)" }, "setState()", { sig: "\u200b~Memento()", note: "ours in this picture: the <b>narrow</b> interface, all a caretaker may use" }] },
+      { id: "Caretaker", name: "Caretaker", kind: "client", role: "<b>Caretaker</b> (MoveCommand, the undo mechanism). Keeps the memento safe; never operates on it or looks at its contents." },
+    ],
+    relations: [
+      { from: "Originator", to: "Memento", type: "creates" },
+      { from: "Caretaker", to: "Memento", type: "composes", label: "memento" },
+    ],
+    callouts: [{ on: "Memento", n: 1 }, { on: "Originator", n: 2 }, { on: "Caretaker", n: 3 }],
+    layout: { rows: [["Originator", "Memento", "Caretaker"]], gapX: 70 },
+    compact: [["Originator"], ["Memento"], ["Caretaker"]],
+    steps: [
+      { title: "① Memento: the snapshot", text: "It stores as much of the originator's state as the originator chose to put in.", highlight: ["Memento", "Memento.state"] },
+      { title: "Two interfaces on one class", text: "<b>Wide</b>, for the originator: <code>getState()</code>, <code>setState()</code>. <b>Narrow</b>, for everyone else: nothing but passing it on and destroying it.", highlight: ["Memento", "Memento.getState", "Memento.setState", "Memento.~Memento"] },
+      { title: "② Originator: packs and unpacks", text: "<code>createMemento()</code> makes a memento from its state (the dashed arrow). <code>setMemento(m)</code> reads one back.", highlight: ["Originator", "Memento", "Originator.createMemento", "Originator.setMemento"], relations: [0] },
+      { title: "③ Caretaker: keeps it", text: "It holds the memento and owns it (the filled diamond): it must not lose it, and it deletes it when it is no longer needed. It never calls the wide interface.", highlight: ["Caretaker", "Memento"], relations: [1] },
+      { title: "The whole pattern", text: "No line joins Caretaker and Originator's state. The state travels out and back inside a memento only its originator can read." },
+    ],
+  });
+
+  /* ── ① Collaborations (p. 319), with the calls of examples/05-06/constraint-solver ── */
+  GofLab.lanes($("memento-lanes"), {
+    id: "memento-lanes", title: "Collaborations: a move, and its undo", sub: "aCaretaker = a MoveCommand · anOriginator = the ConstraintSolver",
+    label: "The move command asks the solver for a memento and keeps it, then moves A and lets the solver solve; later it moves A back, hands the memento to the solver, which reads its saved variables, and solves again",
+    lanes: [
+      { id: "care", label: "aCaretaker", sub: "MoveCommand", kind: "client", short: "command" },
+      { id: "orig", label: "anOriginator", sub: "the solver", kind: "concrete", short: "solver" },
+      { id: "mem", label: "aMemento", kind: "data", short: "memento" },
+      { id: "a", label: "A", sub: "a Graphic", kind: "object" },
+    ],
+    messages: [
+      { from: "care", to: "orig", label: "createMemento()" },
+      { from: "orig", to: "mem", kind: "create" },
+      { from: "orig", to: "care", kind: "return", label: "it", note: "B = 10" },
+      { from: "care", to: "a", label: "move(-5)" },
+      { from: "care", to: "orig", label: "solve()", note: "B → 7" },
+      { from: "care", to: "a", label: "move(+5)" },
+      { from: "care", to: "orig", label: "setMemento()" },
+      { from: "orig", to: "mem", label: "read variables", note: "B = 10" },
+      { from: "care", to: "orig", label: "solve()", note: "B → 10" },
+    ],
+    groups: [{ from: 1, to: 5, kind: "frame", label: "execute" }, { from: 6, to: 9, kind: "frame", label: "unexecute, later" }],
+    steps: [
+      { title: "① ② ③ Ask for a memento, before changing anything", text: "The command calls <code>createMemento()</code>. The solver creates a memento from its variables (the book draws this as <code>new Memento</code> followed by <code>SetState</code>) and returns it. The command stores it.", upto: 3, highlight: [1, 2, 3] },
+      { title: "④ ⑤ Do the move", text: "A moves by -5 and the solver solves: the line would be too long, so B is pulled to 7.", upto: 5, highlight: [4, 5] },
+      { title: "⑥ Later: the user undoes the move", text: "First the opposite move: A goes back by +5. On its own this would leave B at 7.", upto: 6 },
+      { title: "⑦ ⑧ Hand the memento back", text: "<code>setMemento(aMemento)</code>. The solver, and only the solver, reads the saved variables out of it (the book: <code>GetState</code>): B = 10.", upto: 8, highlight: [7, 8] },
+      { title: "⑨ Solve again", text: "With its own state restored, the solver puts everything where it was: A at 0, B at 10 (exact).", upto: 9 },
+      { all: true, title: "The whole exchange", text: "The caretaker made two calls on the originator that mention the memento (① ⑦) and none on the memento itself. A caretaker may also never hand it back: then the memento is simply deleted." },
+    ],
+  });
+
+  /* ── ④ issue 2: full snapshots or increments (base numbers: examples/05-06/editor-history; the what-ifs use the same rules) ── */
+  const EDITS = [{ at: 0, words: "Hello" }, { at: 5, words: ", world" }, { at: 12, words: "!" }];
+  const EXTRA_EDIT = { at: 13, words: " Bye" };
+  const group = (n) => n.toLocaleString("en-US");
+  const historyOf = (S) => {
+    const edits = S.more ? [...EDITS, EXTRA_EDIT] : EDITS;
+    const snaps = []; let length = S.size;
+    for (const edit of edits) { snaps.push(length); length += edit.words.length; }                 /* SnapshotHistory: the whole text before every edit */
+    const lengths = edits.map((edit) => edit.words.length);                                           /* IncrementalHistory: the inserted words */
+    let text = edits.reduce((t, edit) => t.slice(0, edit.at) + edit.words + t.slice(edit.at), ".".repeat(S.size));
+    for (const edit of S.oldest ? edits : [...edits].reverse()) text = text.slice(0, edit.at) + text.slice(edit.at + edit.words.length);   /* undo all, as IncrementalHistory.undo does */
+    let wrong = 0; for (const ch of text) if (ch !== ".") wrong += 1;
+    const sum = (list) => list.reduce((a, b) => a + b, 0);
+    return { edits, snaps, lengths, full: sum(snaps), inc: sum(lengths), wrong, starts: text.slice(0, 10) };
+  };
+  GofLab.explain($("increment-explain"), {
+    says: "A snapshot history keeps the whole document once per edit. An incremental history keeps only what each edit inserted, and pays for it with a fixed undo order.",
+    parts: [
+      { key: "full", means: "the length of the document before edit 1, 2 and 3: each snapshot is a whole copy", fig: "full" },
+      { key: "inc", means: "the lengths of the three inserted texts: \"Hello\", \", world\", \"!\"", fig: "inc" },
+    ],
+    figureTitle: "Count what each history keeps",
+    figure: { kind: "html", label: "The edits of the example, what a snapshot history and an incremental history keep for them, and the result of undoing everything", digits: 0,
+      data: () => ({ size: 1000, more: 0, oldest: 0 }),
+      stages: ["edits", "full", "inc", "order"],
+      render: (S, shown, h) => {
+        const H = historyOf(S);
+        let html = h.title(`A document of ${group(S.size)} characters, then ${H.edits.length} edits`);
+        html += H.edits.map((edit, k) => h.row({ fig: "edits", at: 1, n: k + 1, min: "10em", state: shown >= 1 ? "" : "off", label: `insert <code>${h.esc(JSON.stringify(edit.words))}</code> at ${edit.at}`,
+          value: `${edit.words.length} character${edit.words.length === 1 ? "" : "s"}` })).join("");
+        html += h.cards([
+          h.card({ fig: "full", at: 2, kind: "state", state: shown >= 2 ? "in" : "off", title: "Full snapshots", note: "a whole copy before every edit",
+            lines: [...H.snaps.map((n, k) => `before edit ${k + 1}: ${group(n)}`), { html: `kept: <b>${group(H.full)}</b> characters`, mark: true }] }),
+          h.card({ fig: "inc", at: 3, kind: "concrete", state: shown >= 3 ? "in" : "off", title: "Incremental changes", note: "only what was inserted, and where",
+            lines: [...H.lengths.map((n, k) => `edit ${k + 1}: ${n}`), { html: `kept: <b>${group(H.inc)}</b> characters`, mark: true }] }),
+        ]);
+        if (shown >= 4) html += h.out({ fig: "order", at: 4, tone: H.wrong ? "bad" : undefined,
+          html: H.wrong ? `Increments undone oldest first: the document starts with <code>${h.esc(JSON.stringify(H.starts))}</code>` : "Increments undone newest first: the document is the original again",
+          note: H.wrong ? `${H.wrong} characters are wrong` : "0 characters are wrong" });
+        return html;
+      },
+      values: (S, base) => {
+        const now = historyOf(S), was = historyOf(base || S);
+        return { count: now.edits.length, sizeText: group(S.size), full: now.full, inc: now.inc, fullText: group(now.full), fullWas: group(was.full), incWas: was.inc, ratio: Math.round(now.full / now.inc),
+          snapSum: now.snaps.map(group).join(" + "), incSum: now.lengths.join(" + "), wrong: now.wrong };
+      },
+      results: (S, base) => {
+        const now = historyOf(S), was = base ? historyOf(base) : null;
+        const full = { label: "full snapshots keep", kind: "state", value: group(now.full) }, inc = { label: "increments keep", kind: "concrete", value: now.inc };
+        const wrong = { label: "wrong after undoing all", kind: now.wrong ? "fail" : "concrete", value: now.wrong };
+        if (was) { full.before = group(was.full); inc.before = was.inc; wrong.before = was.wrong; }
+        return [full, inc, wrong];
+      } },
+    steps: [
+      { title: "The edits", html: "A document of {sizeText} characters. The user inserts {count} pieces of text, one after the other.", stage: "edits" },
+      { title: "Full snapshots: a copy before every edit", html: "Each memento is the whole text as it was: {snapSum} = <b>{fullText}</b> characters kept for undo.", stage: "full" },
+      { title: "Increments: only the change", html: "Each memento is the inserted text and its place: {incSum} = <b>{inc}</b> characters. About {ratio} times less.", stage: "inc" },
+      { title: "The price: a fixed order", html: "A change says \"remove this many characters at this place\". That is only right while every later change has already been undone. Characters wrong after undoing all {count}: <b>{wrong}</b>.", stage: "order" },
+    ],
+    start: "last",
+    whatIf: [
+      { label: "A 100,000-character document", set: { size: 100000 }, step: 3,
+        html: "Snapshots grow with the document: {fullWas} → <b>{fullText}</b> characters. Increments only know the edits: still <b>{inc}</b>." },
+      { label: "A fourth edit: \" Bye\" at 13", set: { more: 1 }, step: 3,
+        html: "One more edit costs the snapshot history one more whole document: {fullWas} → <b>{fullText}</b>. The incremental history grows by the 4 new characters: {incWas} → <b>{inc}</b>." },
+      { label: "Undo the oldest change first", set: { oldest: 1 }, step: 3,
+        html: "Taking out \"Hello\" first shifts everything behind it, so the other two changes erase at places that no longer hold their text: <b>{wrong}</b> characters end up wrong. Increments must be undone newest first. A snapshot history has no such rule: any saved snapshot restores the whole text." },
+    ],
+    whatIfReset: "Back to the example's numbers",
+    why: ["A snapshot stands on its own: large, and restorable in any order.",
+      "An increment depends on the changes around it: small, and only valid in sequence. A history list provides exactly that sequence, which is why the book ties incremental mementos to undoable commands."],
+    again: [{ href: "#uses-then", label: "QOCA", note: "a known use: incremental mementos that can't be set in any order" }],
+  });
+
+  /* ── ④ refactor: the code is examples/05-06/exposed-to-memento/cpp/main.cpp ── */
+  GofLab.refactor($("memento-refactor"), {
+    id: "memento", lang: "cpp",
+    before: { title: "Outside code saves the player", code: `
+      // BEFORE: the player opens up its state so outside code can save it. Every new field is a new chance to forget one.
+      namespace before {
+      class Player {
+      public:
+          int health() const { return health_; }
+          int x() const { return x_; }
+          int ammo() const { return ammo_; }                 // added in a later version
+          void setHealth(int h) { health_ = h; }             // setters that exist only for the checkpoint code
+          void setX(int x) { x_ = x; }
+          void takeHit(int damage) { health_ -= damage; }
+          void walk(int dx) { x_ += dx; }
+          void shoot() { --ammo_; }
+
+      private:
+          int health_ = 100, x_ = 0, ammo_ = 10;
+      };
+
+      struct Checkpoint {                                    // written when the player had two fields
+          int health, x;
+      };
+
+      Checkpoint save(const Player& p) { return {p.health(), p.x()}; }
+      void load(Player& p, const Checkpoint& c) { p.setHealth(c.health); p.setX(c.x); }
+      }  // namespace before` },
+    after: { title: "The player saves itself", code: `
+      // AFTER: the player makes its own memento. Nothing is public that wasn't public before.
+      namespace after {
+      class Player {
+      public:
+          class Memento {
+          private:
+              friend class Player;
+              int health_, x_, ammo_;                        // a new field is added here AND in the two functions below
+              Memento(int h, int x, int a) : health_(h), x_(x), ammo_(a) {}
+          };
+
+          int health() const { return health_; }
+          int x() const { return x_; }
+          int ammo() const { return ammo_; }
+          void takeHit(int damage) { health_ -= damage; }
+          void walk(int dx) { x_ += dx; }
+          void shoot() { --ammo_; }
+
+          Memento save() const { return Memento(health_, x_, ammo_); }
+          void restore(const Memento& m) { health_ = m.health_; x_ = m.x_; ammo_ = m.ammo_; }
+
+      private:
+          int health_ = 100, x_ = 0, ammo_ = 10;
+      };
+      }  // namespace after` },
+    moved: [
+      { from: [8, 9], to: null, label: "The setters go", text: "<code>setHealth</code> and <code>setX</code> existed only so that the checkpoint code could put fields back. Every other client could call them too.", kind: "client" },
+      { from: [18, 20], to: [5, 10], label: "The checkpoint moves into the player", text: "The outside struct listed two fields by hand and never heard of <code>ammo</code>. The nested <code>Memento</code> sits next to the fields, is all private, and names <code>Player</code> as its friend.", kind: "state" },
+      { from: 22, to: 19, label: "save() becomes the player's own operation", text: "The originator packs its own state: <code>createMemento</code> under another name. It needs no getters.", kind: "creation" },
+      { from: 23, to: 20, label: "…and so does restore()", text: "The originator unpacks it: <code>setMemento</code>. Only <code>Player</code> can read the memento's fields.", kind: "message" },
+    ],
+    note: "Before: restored: health 100, x 0, ammo 3 (ammo was added later; the checkpoint code never heard of it). After: restored: health 100, x 0, ammo 10. A new field is still added in three places, but all three are now inside one class.",
+  });
+
+  /* ── ④ Related patterns ── */
+  const mini = (items, arrows) => ({ compact: "same", items, arrows });
+  GofLab.compare($("related-compare"), {
+    id: "related-compare", title: "Memento · Command · Prototype",
+    cards: [
+      { title: "Memento", sub: "this lesson: a sealed snapshot of state", tone: "state", icon: "lock", picked: "This lesson",
+        mini: mini([{ id: "o", label: "Originator", tone: "concrete", x: 0, y: 0 }, { id: "m", label: "Memento", sub: "sealed", tone: "state", x: 1, y: 0 }, { id: "c", label: "Caretaker", tone: "client", x: 1, y: 1 }], [{ from: "o", to: "m", tone: "creation" }, { from: "c", to: "m" }]),
+        rows: [
+          { label: "Purpose", items: ["Restore an exact earlier state without exposing it"] },
+          { label: "What is stored", items: ["<b>State</b>"] },
+          { label: "Who may read it", items: ["Only the originator that made it"] },
+          { label: "Use when", items: ["Inverse operations can't restore exactly"] },
+          { label: "Watch out", items: ["Size", "Shallow copies"] },
+        ], link: { href: "#structure", label: "Structure" } },
+      { title: "Command", sub: "05-02: an operation that knows its inverse", tone: "message", icon: "bolt",
+        mini: mini([{ id: "i", label: "Invoker", tone: "client", x: 0, y: 0 }, { id: "c", label: "Command", sub: "execute, unexecute", tone: "message", x: 1, y: 0 }, { id: "r", label: "Receiver", tone: "concrete", x: 1, y: 1 }], [{ from: "i", to: "c" }, { from: "c", to: "r" }]),
+        rows: [
+          { label: "Purpose", items: ["An operation as an object; undo by the inverse operation"] },
+          { label: "What is stored", items: ["An <b>operation</b> and its arguments"] },
+          { label: "Who may read it", items: ["Nobody has to: the invoker only calls execute and unexecute"] },
+          { label: "Use when", items: ["Each operation has a clean inverse"] },
+          { label: "Watch out", items: ["Inverses that miss side effects (the slack example)"] },
+        ], link: { href: "05-02-command.html", label: "05-02 Command" } },
+      { title: "Prototype", sub: "03-04: a whole copied object", tone: "instance", icon: "copy",
+        mini: mini([{ id: "c", label: "Client", tone: "client", x: 0, y: 0 }, { id: "p", label: "Prototype", sub: "clone()", tone: "concrete", x: 1, y: 0 }, { id: "n", label: "A copy", sub: "live, public", tone: "instance", x: 1, y: 1 }], [{ from: "c", to: "p" }, { from: "p", to: "n", tone: "creation" }]),
+        rows: [
+          { label: "Purpose", items: ["Make new objects by copying an existing one"] },
+          { label: "What is stored", items: ["A whole <b>object</b>"] },
+          { label: "Who may read it", items: ["Anyone: a clone is an ordinary object"] },
+          { label: "Use when", items: ["You need a second live object"] },
+          { label: "Watch out", items: ["A clone is a public, live object, not a sealed state"] },
+        ], link: { href: "../03-creational/03-04-prototype.html", label: "03-04 Prototype" } },
+    ],
+  });
+
+  /* ── one picture ── */
+  GofLab.onePicture($("one-picture-figure"), "05-06");
+
+  /* ── ③ the quiz ── */
+  /* In the data the right option is written first. PLACES[k] = where question k shows it (0 = A, 1 = B, 2 = C). */
+  const PLACES = [1, 0, 2, 1, 2, 0, 2, 1, 0, 1];
+  const placed = (questions) => { let k = 0; return questions.map((q) => { if (!q.options) return q; const [right, ...rest] = q.options; const at = PLACES[k++ % PLACES.length]; rest.splice(at, 0, right); return { ...q, options: rest }; }); };
+  GofLab.quiz($("memento-quiz"), placed([
+    { tag: "what", prompt: "Who may read the state inside a memento?", options: [
+      { text: "Only the originator that made it.", correct: true, explain: "That is the wide interface. Everyone else, the caretaker included, sees only the narrow one." },
+      { text: "The caretaker, because it stores it.", explain: "The caretaker keeps it safe and never looks inside." },
+      { text: "Anyone: a memento is a public copy of the state.", explain: "Then it would be a data structure, and encapsulation would be gone." }] },
+    { tag: "what", prompt: "In the book's editor, which object is the caretaker?", options: [
+      { text: "The undo mechanism: here the <code>MoveCommand</code> that holds the memento.", correct: true, explain: "It asks the solver for a memento, keeps it, and hands it back on undo." },
+      { text: "The <code>ConstraintSolver</code>.", explain: "That is the originator: it makes and reads the memento." },
+      { text: "The rectangle being moved.", explain: "The rectangle is moved; its position is not what the memento saves." }] },
+    { tag: "why", prompt: "Why can't undo just move the rectangle back by the same distance?", options: [
+      { text: "With slack in the connection, the solver's earlier pull on the other rectangle is not reversed.", correct: true, explain: "In the example B stays at 7 instead of 10. Only the solver's saved state restores it exactly." },
+      { text: "Because moving back is slower than restoring.", explain: "Speed is not the issue; correctness is." },
+      { text: "Because rectangles cannot move twice.", explain: "They can; the result is just not the earlier picture." }] },
+    { tag: "why", prompt: "Consequence 2 says mementos simplify the originator. How?", options: [
+      { text: "Clients keep the versions they asked for, so the originator stores no history of its own.", correct: true, explain: "And clients need not tell the originator when they are done with a version." },
+      { text: "The originator no longer needs private fields.", explain: "It keeps them all; that is the point." },
+      { text: "The memento does the originator's work.", explain: "Mementos are passive: they only hold state." }] },
+    { tag: "where", prompt: "Which of these is closest to a memento with a one-string narrow interface?", options: [
+      { text: "A SQL savepoint: you hold its name; only the database knows what it means.", correct: true, explain: "<code>SAVEPOINT s1</code> … <code>ROLLBACK TO SAVEPOINT s1</code>: a token you hand back." },
+      { text: "A public getter that returns the object's fields.", explain: "That opens the state: the problem, not the pattern." },
+      { text: "A log file anyone can read.", explain: "Readable by anyone, and not meant for restoring one object." }] },
+    { tag: "where", prompt: "In the book's Dylan-style iteration, what is the memento?", options: [
+      { text: "The <code>IterationState</code>: the collection steps it; clients only hold it.", correct: true, explain: "The reverse of a friend iterator: the collection is the state's friend, and <code>Copy</code> marks a point." },
+      { text: "The collection.", explain: "The collection is the originator here." },
+      { text: "Each element of the collection.", explain: "Elements are the data being walked, not the walk's state." }] },
+    { tag: "how", prompt: "How does C++ give a memento a narrow and a wide interface?", options: [
+      { text: "The state and constructor are private, the destructor public, and the originator is declared a <code>friend class</code>.", correct: true, explain: "A friend has the same access as the class itself. The caretaker gets a compile error if it reads the state." },
+      { text: "With <code>protected</code> members the caretaker inherits.", explain: "Then any subclass could read it, and the caretaker would need to be one." },
+      { text: "With a public getter that checks the caller at run time.", explain: "C++ checks access at compile time; a run-time check is weaker and slower." }] },
+    { tag: "how", prompt: "Incremental mementos store only what changed. What do they cost?", options: [
+      { text: "They must be restored in order: going back several steps means applying every step in between, newest first.", correct: true, explain: "QOCA relies on a history for this; the editor example's incremental history is a stack." },
+      { text: "They are always larger than full snapshots.", explain: "The opposite: 13 vs 3017 characters in the example." },
+      { text: "They break encapsulation.", explain: "Encapsulation is not the issue; order is." }] },
+    { tag: "notfor", prompt: "A <code>Counter</code> with one public <code>value</code>. You want undo for <code>increment()</code>. Memento?", options: [
+      { text: "No: the state is public and the inverse (decrement) is exact; a command's unexecute is enough.", correct: true, explain: "Memento pays off when state is private or the inverse can't restore exactly." },
+      { text: "Yes: every undo needs a memento.", explain: "Over-use." },
+      { text: "Yes, but only in Java.", explain: "The language doesn't change this." }] },
+    { tag: "notfor", prompt: "Your snapshot holds a reference to the live object's list instead of a copy. What happens?", options: [
+      { text: "Later changes to the list show up in the snapshot too, so restoring brings back today's list.", correct: true, explain: "The lab's break-it: copy, or share only an immutable copy." },
+      { text: "Nothing: references are cheaper and work the same.", explain: "Cheaper, and wrong: the snapshot is not frozen in time." },
+      { text: "The compiler refuses it.", explain: "In C++ <code>shared_ptr&lt;T&gt;</code> even converts to <code>shared_ptr&lt;const T&gt;</code> silently." }] },
+    { tag: "scenario", prompt: "A drawing app keeps a full copy of a 50 MB canvas for every brush stroke, for undo. Memory explodes after a few minutes. What do you change?",
+      hint: "Consequences 3 and 5, and issue 2.",
+      reveal: "<p>Store <b>increments</b>: for each stroke, only the tiles (or the region) it changed, as they were before. The history is a stack anyway, so the order requirement costs nothing. Cap the history (say 100 steps) and drop the oldest.</p><p>Optionally keep a full snapshot every N steps, so jumping far back doesn't replay hundreds of increments. And let the caretaker know sizes through the narrow interface (a <code>bytes()</code> method), so it can enforce a memory budget without reading the contents.</p>" },
+    { tag: "scenario", prompt: "A teammate proposes: \"For save games, just serialize every field of every actor with reflection. No memento classes to write.\" What do you answer?",
+      hint: "What gets saved, and who decides?",
+      reveal: "<p>You would save things that must not be restored (caches, handles, pointers that are invalid after loading) and couple every save file to every private field: rename a field and old saves break. The memento idea is that the <b>object decides</b> what its state is.</p><p>Give each saveable object a small snapshot type (in Unreal, a <code>USaveGame</code> with the fields you choose), store ids instead of pointers, and version the format. More code up front, far fewer broken saves.</p>" },
+  ]));
+</script>
+</body>
+</html>

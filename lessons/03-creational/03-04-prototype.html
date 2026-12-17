@@ -1,0 +1,2286 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>03-04 Prototype · GoF Lab</title>
+  <link rel="stylesheet" href="../../assets/style.css">
+  <style>
+    /* page-local: the step badge in a section title, the memory hook */
+    h2 .step { display: inline-block; margin-right: 8px; padding: 1px 9px; border-radius: 99px; font: 700 12px var(--mono); letter-spacing: .06em;
+      text-transform: uppercase; vertical-align: 3px; color: var(--accent); border: 1px solid var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
+    .hook { margin: 18px 0; padding: 16px 20px; border: 1px solid var(--abstract); border-radius: var(--radius); text-align: center;
+      background: color-mix(in srgb, var(--abstract) 8%, var(--bg-raised)); }
+    .hook b { display: block; font-size: 1.25rem; line-height: 1.35; }
+    .hook span { color: var(--text-dim); font-size: 14.5px; }
+    .cd-roles ul { margin: 4px 0 2px; padding-left: 1.15em; }
+    .fields.plain td:first-child { font-family: var(--sans); font-size: 14px; font-weight: 600; }
+    .issue-n { display: inline-block; min-width: 1.7em; margin-right: 6px; padding: 0 6px; border-radius: 6px; text-align: center; font: 700 13px/1.6 var(--mono);
+      color: var(--on-color); background: var(--plumbing); vertical-align: 1px; }
+    .then-now { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); }
+    .then-now > .card { margin: 0; }
+    .card h4 .chip { margin-left: 6px; vertical-align: 1px; }
+  </style>
+  <link rel="manifest" href="../../manifest.webmanifest">
+  <meta name="theme-color" content="#0f1419">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="GoF Lab">
+  <link rel="icon" type="image/svg+xml" href="../../assets/pwa/icon.svg">
+  <link rel="apple-touch-icon" href="../../assets/pwa/apple-touch-icon.png">
+  <link rel="stylesheet" href="../../assets/pwa/pwa.css">
+  <script defer src="../../assets/pwa/pwa.js"></script>
+</head>
+<body>
+<nav class="topbar">
+  <a class="brand" href="../../index.html">GoF Lab</a>
+  <a href="../../index.html#roadmap">Course map</a>
+  <a href="../glossary.html">Glossary</a>
+  <a href="../../index.html#m03">03 Creational patterns</a>
+  <a href="03-04-prototype.html">03-04 Prototype</a>
+</nav>
+
+<main>
+  <span class="lesson-tag">Module 03 · Lesson 04 · ~60 min</span>
+  <h1>Prototype: make new objects by copying an example</h1>
+  <p class="lede">A framework's tool must create objects of classes the framework has never heard of. Instead of naming a class, give the tool an <b>example object</b>
+    and let it ask the example for a copy. <b>Prototype</b> turns "which class?" into "which object?": new kinds become new <i>objects</i>, set up at run time, not new subclasses.</p>
+
+  <div class="grid lesson-head">
+    <div class="card"><h4>Goals</h4><ul>
+      <li>Draw the Prototype structure from memory: a client holding a prototype and calling <code>clone()</code></li>
+      <li>Explain why cloning lets a framework create application classes it cannot name</li>
+      <li>Write a correct <code>clone()</code> in C++ (<code>std::unique_ptr&lt;Base&gt;</code>), Java (copy constructors) and JavaScript</li>
+      <li>Choose between a shallow and a deep copy, and spot a shared part before it bites</li>
+      <li>Build a prototype manager that registers new kinds while the program runs</li></ul></div>
+    <div class="card"><h4>Needs</h4><ul>
+      <li><a href="../00-oo-foundations/00-01-objects-interfaces-dispatch.html">00-01</a> objects and dynamic binding (and JavaScript's <a href="../00-oo-foundations/00-01-objects-interfaces-dispatch.html#prototype-chain">prototype chain</a>)</li>
+      <li><a href="../00-oo-foundations/00-04-composition-and-delegation.html">00-04</a> composition and delegation</li>
+      <li><a href="../04-structural/04-03-composite.html">04-03</a> Composite (a clone of a composite must copy its children)</li>
+      <li><a href="03-01-abstract-factory.html">03-01</a> the maze and Abstract Factory; <a href="03-03-factory-method.html">03-03</a> Factory Method (the alternative Prototype competes with)</li></ul></div>
+    <div class="card"><h4>New words</h4><ul>
+      <li><a href="../glossary.html#prototype">prototype</a>: an example object that new objects are copied from</li>
+      <li><a href="../glossary.html#clone">clone</a>: an operation that returns a copy of the object it is called on</li>
+      <li><a href="../glossary.html#shallow-copy">shallow copy</a>: a copy whose parts are shared with the original</li>
+      <li><a href="../glossary.html#deep-copy">deep copy</a>: a copy whose parts are copies too, so the two are independent</li>
+      <li><a href="../glossary.html#prototype-manager">prototype manager</a>: a registry that stores prototypes under keys</li>
+      <li><a href="../glossary.html#covariant-return-type">covariant return type</a>: an override that returns a more specific type than the method it overrides</li>
+      <li><a href="../glossary.html#prototype-chain">prototype chain</a>: how a JavaScript object finds properties it does not have itself</li></ul></div>
+  </div>
+
+  <div class="colorkey">
+    <span class="chip c-client">client code: the caller (GraphicTool)</span>
+    <span class="chip c-abstract">abstract type: Prototype (Graphic)</span>
+    <span class="chip c-concrete">concrete class: ConcretePrototype</span>
+    <span class="chip c-message">a call between objects</span>
+    <span class="chip c-instance">a live object (the prototype, a clone)</span>
+    <span class="chip c-state">data: values that are copied</span>
+    <span class="chip c-creation">creation: <code>clone()</code></span>
+    <span class="chip c-fail">what breaks (only in problem steps)</span>
+  </div>
+  <p class="muted small">Replaces the book's Prototype chapter (pages 133–143): every section of it is here, in the order <b>① See it → ② Why → ③ Check it → ④ Do it</b>.
+    Code is in C++, Java and JavaScript: pick a tab once and every listing on the page follows.</p>
+
+  <!-- ═══════════════════════════════ ① SEE IT -->
+  <h2 id="problem"><span class="step">① See it</span>The problem: a tool that cannot name your class</h2>
+  <p>A team builds a music-score editor on top of a general framework for graphical editors. The framework has a palette of tools; a <code>GraphicTool</code> adds a new graphic to the document when you click.
+    But the notes and staves are the <b>application's</b> classes. The framework's <code>GraphicTool</code> was compiled long before they existed, so it cannot write <code>new HalfNote</code>.</p>
+  <div id="problem-picture"></div>
+  <p>Subclassing works, and produces a hierarchy of tools that mirrors the hierarchy of graphics. The question is the book's: <b>object composition</b> is the flexible alternative to subclassing, so how can the
+    framework <b>configure</b> one <code>GraphicTool</code> class with the kind of graphic each tool should make?</p>
+
+  <h2 id="solution"><span class="step">① See it</span>The solution: give the tool an example, and ask it for a copy</h2>
+  <p>Every graphic gets one operation: <code>clone()</code>, "make a copy of yourself". Each tool holds a graphic, its <b>prototype</b>, and clicking the tool clones it.
+    The tool still names no music class; the object it holds knows its own class.</p>
+  <div id="solution-picture"></div>
+  <div class="grid">
+    <div class="card comp c-abstract"><h4>1. One operation: <code>clone()</code></h4><p>Declared on the abstract <code>Graphic</code>. Every concrete graphic implements it by copying itself.</p></div>
+    <div class="card comp c-client"><h4>2. The client holds an object</h4><p><code>GraphicTool</code> is configured with a prototype <b>object</b>, not a class. Composition replaces subclassing.</p></div>
+    <div class="card comp c-creation"><h4>3. Creation = copying</h4><p>The clone is a new, independent object of the prototype's own class. Then the client sets what differs (here, the position).</p></div>
+  </div>
+
+  <h2 id="analogy"><span class="step">① See it</span>Real-world analogy: a filled-in form on the copier</h2>
+  <p>The office needs fifty registration forms, mostly filled in the same way. Nobody explains the form to the copier. You fill in one sample, put it on the glass, press Copy, then write the different name on each copy.</p>
+  <div id="analogy-picture"></div>
+  <div class="table-scroll">
+    <table class="fields plain stack">
+      <tr><th>In the picture</th><th>In the code</th><th>Role</th></tr>
+      <tr><td>The clerk who wants more forms</td><td><code>GraphicTool::click()</code></td><td><b class="s-client">Client</b></td></tr>
+      <tr><td>"Anything that can go on the glass"</td><td>the abstract class <code>Graphic</code> with <code>clone()</code></td><td><b class="s-abstract">Prototype</b></td></tr>
+      <tr><td>The filled-in sample form</td><td>a <code>MusicalNote("half note", 2)</code> object held by the tool</td><td><b class="s-concrete">ConcretePrototype</b></td></tr>
+      <tr><td>Writing each name after copying</td><td><code>moveTo(x, line)</code> or <code>initialize(…)</code> on the clone</td><td>initializing clones (issue 3)</td></tr>
+      <tr><td>Copy the folder's cover, or every page</td><td>shallow copy (shared parts) or deep copy (copied parts)</td><td>implementing <code>clone()</code> (issue 2)</td></tr>
+    </table>
+  </div>
+  <p class="muted small"><b>Where the analogy stops.</b> A copier copies paper and knows nothing about forms. In code, the <b>object copies itself</b>: only it knows its class and which of its parts must be copied too.
+    That is why <code>clone()</code> is an operation of the prototype, not of the client.</p>
+
+  <h2 id="motivation"><span class="step">① See it</span>Watch it run: the music editor's palette</h2>
+  <p>The book's Motivation as a program. Four tools, one <code>GraphicTool</code> class. Whole and half notes are not even separate classes here: they are two <code>MusicalNote</code> objects with different values,
+    which is the book's next step ("reduce the number of classes even further").</p>
+  <div id="palette-lanes"></div>
+  <div class="code-tabs" data-example="03-04/music-tools">
+<pre data-lang="cpp">// Prototype, the book's Motivation: a music editor's palette. Every tool is the same GraphicTool class,
+// set up with a different prototype; clicking a tool clones its prototype into the score.
+#include &lt;iostream&gt;
+#include &lt;memory&gt;
+#include &lt;string&gt;
+#include &lt;utility&gt;
+#include &lt;vector&gt;
+
+// Prototype: every graphic can copy itself.
+class Graphic {
+public:
+    virtual ~Graphic() = default;
+    virtual std::unique_ptr&lt;Graphic&gt; clone() const = 0;
+    virtual std::string describe() const = 0;
+
+    void moveTo(int x, int line) {
+        x_ = x;
+        line_ = line;
+    }
+
+protected:
+    Graphic() = default;
+    Graphic(const Graphic&amp;) = default;   // clone() uses it; protected, so clients cannot slice-copy a Graphic
+    std::string position() const { return "at x " + std::to_string(x_) + ", line " + std::to_string(line_); }
+
+private:
+    int x_ = 0;
+    int line_ = 0;
+};
+
+// ConcretePrototypes. One note class: a whole note and a half note differ only in their values.
+class MusicalNote : public Graphic {
+public:
+    MusicalNote(std::string name, int beats) : name_(std::move(name)), beats_(beats) {}
+    std::unique_ptr&lt;Graphic&gt; clone() const override { return std::make_unique&lt;MusicalNote&gt;(*this); }
+    std::string describe() const override { return name_ + " (" + std::to_string(beats_) + " beats) " + position(); }
+
+private:
+    std::string name_;
+    int beats_;
+};
+
+class Staff : public Graphic {
+public:
+    std::unique_ptr&lt;Graphic&gt; clone() const override { return std::make_unique&lt;Staff&gt;(*this); }
+    std::string describe() const override { return "staff (5 lines) " + position(); }
+};
+
+// The document the tools add to.
+class Score {
+public:
+    void add(std::unique_ptr&lt;Graphic&gt; graphic) { graphics_.push_back(std::move(graphic)); }
+    void print() const {
+        std::cout &lt;&lt; "score:\n";
+        for (const auto&amp; graphic : graphics_) std::cout &lt;&lt; "  " &lt;&lt; graphic-&gt;describe() &lt;&lt; '\n';
+    }
+
+private:
+    std::vector&lt;std::unique_ptr&lt;Graphic&gt;&gt; graphics_;
+};
+
+// Client: the framework's GraphicTool. It knows only Graphic, never MusicalNote or Staff.
+class GraphicTool {
+public:
+    GraphicTool(std::string name, std::unique_ptr&lt;Graphic&gt; prototype) : name_(std::move(name)), prototype_(std::move(prototype)) {}
+
+    void click(Score&amp; score, int x, int line) const {
+        auto graphic = prototype_-&gt;clone();   // "make me one of what you are"
+        graphic-&gt;moveTo(x, line);
+        score.add(std::move(graphic));
+        std::cout &lt;&lt; "click " &lt;&lt; name_ &lt;&lt; " at x " &lt;&lt; x &lt;&lt; ", line " &lt;&lt; line &lt;&lt; '\n';
+    }
+    const std::string&amp; name() const { return name_; }
+    const Graphic&amp; prototype() const { return *prototype_; }
+
+private:
+    std::string name_;
+    std::unique_ptr&lt;Graphic&gt; prototype_;
+};
+
+int main() {
+    std::vector&lt;GraphicTool&gt; palette;
+    palette.emplace_back("staff", std::make_unique&lt;Staff&gt;());
+    palette.emplace_back("whole note", std::make_unique&lt;MusicalNote&gt;("whole note", 4));
+    palette.emplace_back("half note", std::make_unique&lt;MusicalNote&gt;("half note", 2));
+    std::cout &lt;&lt; "palette:";
+    for (const auto&amp; tool : palette) std::cout &lt;&lt; " [" &lt;&lt; tool.name() &lt;&lt; "]";
+    std::cout &lt;&lt; '\n';
+
+    Score score;
+    palette[0].click(score, 0, 0);
+    palette[1].click(score, 1, 3);
+    palette[2].click(score, 2, 5);
+    palette[2].click(score, 3, 4);
+
+    // A new kind of note without a new class: a new prototype with other values.
+    palette.emplace_back("dotted half", std::make_unique&lt;MusicalNote&gt;("dotted half note", 3));
+    std::cout &lt;&lt; "new tool, no new class: [" &lt;&lt; palette.back().name() &lt;&lt; "]\n";
+    palette[3].click(score, 4, 2);
+
+    score.print();
+    std::cout &lt;&lt; "the half-note prototype after 2 clicks: " &lt;&lt; palette[2].prototype().describe() &lt;&lt; '\n';
+}</pre>
+<pre data-lang="java">// Prototype, the book's Motivation: a music editor's palette. Every tool is the same GraphicTool class,
+// set up with a different prototype; clicking a tool clones its prototype into the score.
+import java.util.ArrayList;
+import java.util.List;
+
+// Prototype: every graphic can copy itself. Copy constructors, not Object.clone() (see "Across languages").
+abstract class Graphic {
+    private int x = 0;
+    private int line = 0;
+
+    protected Graphic() {}
+    protected Graphic(Graphic other) {   // copies the state Graphic owns
+        this.x = other.x;
+        this.line = other.line;
+    }
+
+    abstract Graphic copy();
+    abstract String describe();
+
+    void moveTo(int x, int line) {
+        this.x = x;
+        this.line = line;
+    }
+
+    protected String position() { return "at x " + x + ", line " + line; }
+}
+
+// ConcretePrototypes. One note class: a whole note and a half note differ only in their values.
+final class MusicalNote extends Graphic {
+    private final String name;
+    private final int beats;
+
+    MusicalNote(String name, int beats) {
+        this.name = name;
+        this.beats = beats;
+    }
+    private MusicalNote(MusicalNote other) {
+        super(other);
+        this.name = other.name;
+        this.beats = other.beats;
+    }
+
+    @Override MusicalNote copy() { return new MusicalNote(this); }   // covariant return: still a MusicalNote
+    @Override String describe() { return name + " (" + beats + " beats) " + position(); }
+}
+
+final class Staff extends Graphic {
+    Staff() {}
+    private Staff(Staff other) { super(other); }
+
+    @Override Staff copy() { return new Staff(this); }
+    @Override String describe() { return "staff (5 lines) " + position(); }
+}
+
+// The document the tools add to.
+final class Score {
+    private final List&lt;Graphic&gt; graphics = new ArrayList&lt;&gt;();
+
+    void add(Graphic graphic) { graphics.add(graphic); }
+    void print() {
+        System.out.println("score:");
+        for (Graphic graphic : graphics) System.out.println("  " + graphic.describe());
+    }
+}
+
+// Client: the framework's GraphicTool. It knows only Graphic, never MusicalNote or Staff.
+record GraphicTool(String name, Graphic prototype) {
+    void click(Score score, int x, int line) {
+        Graphic graphic = prototype.copy();   // "make me one of what you are"
+        graphic.moveTo(x, line);
+        score.add(graphic);
+        System.out.println("click " + name + " at x " + x + ", line " + line);
+    }
+}
+
+public final class Main {
+    private Main() {}
+
+    public static void main(String[] args) {
+        List&lt;GraphicTool&gt; palette = new ArrayList&lt;&gt;();
+        palette.add(new GraphicTool("staff", new Staff()));
+        palette.add(new GraphicTool("whole note", new MusicalNote("whole note", 4)));
+        palette.add(new GraphicTool("half note", new MusicalNote("half note", 2)));
+        StringBuilder names = new StringBuilder("palette:");
+        for (GraphicTool tool : palette) names.append(" [").append(tool.name()).append("]");
+        System.out.println(names);
+
+        Score score = new Score();
+        palette.get(0).click(score, 0, 0);
+        palette.get(1).click(score, 1, 3);
+        palette.get(2).click(score, 2, 5);
+        palette.get(2).click(score, 3, 4);
+
+        // A new kind of note without a new class: a new prototype with other values.
+        palette.add(new GraphicTool("dotted half", new MusicalNote("dotted half note", 3)));
+        System.out.println("new tool, no new class: [" + palette.getLast().name() + "]");
+        palette.get(3).click(score, 4, 2);
+
+        score.print();
+        System.out.println("the half-note prototype after 2 clicks: " + palette.get(2).prototype().describe());
+    }
+}</pre>
+<pre data-lang="js">// Prototype, the book's Motivation: a music editor's palette. Every tool is the same GraphicTool class,
+// set up with a different prototype; clicking a tool clones its prototype into the score.
+
+// Prototype: every graphic can copy itself.
+class Graphic {
+  #x = 0;
+  #line = 0;
+
+  clone() { throw new Error(`${this.constructor.name} must implement clone()`); }
+  describe() { throw new Error(`${this.constructor.name} must implement describe()`); }
+
+  moveTo(x, line) {
+    this.#x = x;
+    this.#line = line;
+  }
+
+  position() { return `at x ${this.#x}, line ${this.#line}`; }
+  copyPositionFrom(other) { this.moveTo(other.#x, other.#line); }   // #private fields are not copied by spread or structuredClone
+}
+
+// ConcretePrototypes. One note class: a whole note and a half note differ only in their values.
+class MusicalNote extends Graphic {
+  #name;
+  #beats;
+  constructor(name, beats) {
+    super();
+    this.#name = name;
+    this.#beats = beats;
+  }
+  clone() {
+    const copy = new MusicalNote(this.#name, this.#beats);
+    copy.copyPositionFrom(this);
+    return copy;
+  }
+  describe() { return `${this.#name} (${this.#beats} beats) ${this.position()}`; }
+}
+
+class Staff extends Graphic {
+  clone() {
+    const copy = new Staff();
+    copy.copyPositionFrom(this);
+    return copy;
+  }
+  describe() { return `staff (5 lines) ${this.position()}`; }
+}
+
+// The document the tools add to.
+class Score {
+  #graphics = [];
+  add(graphic) { this.#graphics.push(graphic); }
+  print() {
+    console.log("score:");
+    for (const graphic of this.#graphics) console.log(`  ${graphic.describe()}`);
+  }
+}
+
+// Client: the framework's GraphicTool. It knows only "something with clone()", never MusicalNote or Staff.
+class GraphicTool {
+  constructor(name, prototype) {
+    this.name = name;
+    this.prototype = prototype;
+  }
+  click(score, x, line) {
+    const graphic = this.prototype.clone();   // "make me one of what you are"
+    graphic.moveTo(x, line);
+    score.add(graphic);
+    console.log(`click ${this.name} at x ${x}, line ${line}`);
+  }
+}
+
+const palette = [
+  new GraphicTool("staff", new Staff()),
+  new GraphicTool("whole note", new MusicalNote("whole note", 4)),
+  new GraphicTool("half note", new MusicalNote("half note", 2)),
+];
+console.log(`palette: ${palette.map((tool) =&gt; `[${tool.name}]`).join(" ")}`);
+
+const score = new Score();
+palette[0].click(score, 0, 0);
+palette[1].click(score, 1, 3);
+palette[2].click(score, 2, 5);
+palette[2].click(score, 3, 4);
+
+// A new kind of note without a new class: a new prototype with other values.
+palette.push(new GraphicTool("dotted half", new MusicalNote("dotted half note", 3)));
+console.log(`new tool, no new class: [${palette.at(-1).name}]`);
+palette[3].click(score, 4, 2);
+
+score.print();
+console.log(`the half-note prototype after 2 clicks: ${palette[2].prototype.describe()}`);</pre>
+</div>
+  <pre class="out" data-example="03-04/music-tools">palette: [staff] [whole note] [half note]
+click staff at x 0, line 0
+click whole note at x 1, line 3
+click half note at x 2, line 5
+click half note at x 3, line 4
+new tool, no new class: [dotted half]
+click dotted half at x 4, line 2
+score:
+  staff (5 lines) at x 0, line 0
+  whole note (4 beats) at x 1, line 3
+  half note (2 beats) at x 2, line 5
+  half note (2 beats) at x 3, line 4
+  dotted half note (3 beats) at x 4, line 2
+the half-note prototype after 2 clicks: half note (2 beats) at x 0, line 0</pre>
+  <div class="grid">
+    <div class="card"><h4>The tool names no music class</h4><p><code>GraphicTool</code> only calls <code>clone()</code> and <code>moveTo()</code> on a <code>Graphic</code>. It would work unchanged for a class written next year.</p></div>
+    <div class="card"><h4>A new kind is a new object</h4><p>"dotted half note" took one line: a new <code>MusicalNote</code> with 3 beats as a new tool's prototype. No class, no recompile of the framework.</p></div>
+    <div class="card"><h4>The prototype is untouched</h4><p>The last line: after two clicks the half-note prototype is still at x 0, line 0. Each clone is a separate object.</p></div>
+  </div>
+  <div class="book-vs"><b>The book; here</b> The book draws the music classes (<code>Staff</code>, <code>MusicalNote</code>, <code>WholeNote</code>, <code>HalfNote</code>) and the framework classes (<code>Tool</code>, <code>GraphicTool</code>, <code>Graphic</code>) but shows no code.
+    The program, the positions and the "dotted half" tool are this course's. The music editor is based on the Unidraw framework (Known Uses).</div>
+
+  <h2 id="structure"><span class="step">① See it</span>The structure: three roles</h2>
+  <p>The book's Structure diagram (p. 135). The numbers ①–③ are the roles in the list below.</p>
+  <div id="structure-diagram"></div>
+
+  <h3 id="participants">Participants</h3>
+  <ol class="cd-roles" data-for="structure">
+    <li><b>Prototype</b> <code>Graphic</code>
+      <ul><li>declares the interface for cloning itself: <code>clone()</code>.</li></ul></li>
+    <li><b>ConcretePrototype</b> <code>Staff, WholeNote, HalfNote</code> (here: <code>Staff</code>, <code>MusicalNote</code>)
+      <ul><li>implements <code>clone()</code>: returns a copy of itself, of its own class.</li></ul></li>
+    <li><b>Client</b> <code>GraphicTool</code>
+      <ul><li>gets every new object it needs from a prototype's <code>clone()</code>, never from a constructor.</li></ul></li>
+  </ol>
+
+  <h2 id="collaborations"><span class="step">① See it</span>One request: "clone yourself"</h2>
+  <p>The book's Collaborations is one line: the client asks a prototype to clone itself. With a prototype manager (<a href="#impl-1">issue 1</a>) there is one more step in front: find the prototype by name.</p>
+  <div id="collab-lanes"></div>
+  <div class="grid">
+    <div class="card comp c-message"><h4>The client asks</h4><p>It sends <code>clone()</code> to an object it holds (or looked up). It does not know the object's class.</p></div>
+    <div class="card comp c-creation"><h4>The prototype copies itself</h4><p>Only the prototype knows its class and its parts, so the copying code lives there, once per class.</p></div>
+    <div class="card comp c-state"><h4>The client adjusts the copy</h4><p>Position, a name, the rooms a door joins: whatever differs is set <b>after</b> cloning (<a href="#impl-3">issue 3</a>).</p></div>
+  </div>
+
+  <div class="hook" id="hook">
+    <b>Don't say which class. Show an example and say "one more like this".</b>
+    <span>Prototype = a factory that is an object. New kinds are new example objects, registered while the program runs.</span>
+  </div>
+
+  <!-- ═══════════════════════════════ ② WHY -->
+  <h2 id="intent"><span class="step">② Why</span>Intent, and when to use it</h2>
+  <div class="callout why">
+    <strong>Intent</strong>
+    Show which <b>kind of object</b> to make with an example instance, the <b>prototype</b>, and make each new object as a <b>copy</b> of that example.
+  </div>
+  <div class="grid">
+    <div class="card"><h4>The problem before</h4><p>Code that creates objects had to name a class. A framework could not name the application's classes, so it needed a subclass (a factory method) per product: a parallel hierarchy.</p></div>
+    <div class="card"><h4>Why it was built this way</h4><p>In C++ a class is not an object you can pass around. An <b>instance</b> is. Let the instance stand for its class, and let it make copies.</p></div>
+    <div class="card"><h4>Also known as</h4><p>The book lists <b>no other name</b>. Today you will hear "clone", "template object", or in games "prefab" and "archetype".</p></div>
+  </div>
+
+  <h3 id="applicability">Use it when</h3>
+  <div class="pair">
+    <div class="card"><h4>✅ The book's conditions</h4>
+      <p>The system must stay independent of how its products are made, put together and represented, <b>and</b> one of these holds:</p>
+      <ul>
+        <li>the classes to instantiate are only known <b>at run time</b>, for example loaded dynamically;</li>
+        <li>you want to avoid a hierarchy of <b>factories that mirrors</b> the hierarchy of products;</li>
+        <li>instances of a class come in only <b>a few combinations of state</b>: keep one prototype per combination and clone it, instead of constructing and configuring by hand each time.</li>
+      </ul></div>
+    <div class="card"><h4 id="not-for">🚫 Not for</h4>
+      <ul>
+        <li>Classes you can name where you create them. <code>new Room(n)</code> is clearer than cloning a room prototype.</li>
+        <li>Objects that <b>cannot be copied</b> meaningfully: an open socket, a file handle, a thread, a database connection.</li>
+        <li>Big graphs with <b>cycles and shared parts</b>, when nobody can say what a copy should share. Cloning forces that decision; if it has no answer, don't clone.</li>
+        <li>Immutable values. If nothing can change, share the object; a copy buys nothing.</li>
+        <li>In JavaScript, replacing <code>class</code> with <code>Object.create</code> "because JS is prototype-based": that is the language's delegation, not this pattern (<a href="#across-languages">across languages</a>).</li>
+      </ul></div>
+  </div>
+
+  <h2 id="known-uses"><span class="step">② Why</span>Where it is used</h2>
+  <h3 id="uses-then">Then: the book's Known Uses (pp. 142–143)</h3>
+  <div class="then-now">
+    <div class="card"><h4>Sketchpad <span class="chip c-plumbing">1963</span></h4><p>Ivan Sutherland's Sketchpad is perhaps the first example of the pattern: drawings built from copies of master drawings.</p></div>
+    <div class="card"><h4>ThingLab <span class="chip c-plumbing">simulation</span></h4><p>The first widely known use in an object-oriented language: a user could build a composite object and <b>promote it to a prototype</b> by putting it in a library of reusable objects.
+      The <a href="#sample-manager">prototype manager</a> example does the same with a chord.</p></div>
+    <div class="card"><h4>Goldberg/Robson and Coplien <span class="chip c-plumbing">books</span></h4><p>The Smalltalk-80 book mentions prototypes as a pattern; Coplien's <i>Advanced C++</i> describes C++ idioms related to Prototype in much more detail, with many variations.</p></div>
+    <div class="card"><h4>etgdb <span class="chip c-plumbing">debugger UI</span></h4><p>An ET++ front end for line-oriented debuggers. Each debugger has a <code>DebuggerAdaptor</code> subclass (<code>GdbAdaptor</code>, <code>SunDbxAdaptor</code>). etgdb reads the adaptor's <b>name</b> from an environment variable,
+      looks up a prototype of that name in a global table and clones it. A new debugger = link in a new adaptor; no list in etgdb changes.</p></div>
+    <div class="card"><h4>Mode Composer <span class="chip c-plumbing">UI</span></h4><p>Its "interaction technique library" stores prototypes of interaction techniques. Any technique built with Mode Composer can be put into the library as a prototype, so the set is unlimited.</p></div>
+    <div class="card"><h4>Unidraw <span class="chip c-plumbing">framework</span></h4><p>The music editor of the Motivation is based on the Unidraw drawing framework.</p></div>
+  </div>
+
+  <h3 id="uses-today">Today</h3>
+  <div class="book-vs"><b>The book; today</b> None of the book's systems is in daily use. Prototype lives on in game engines, in JavaScript's own object model, and in every "duplicate" command (drift D-K5, D-L5).
+    Items marked "not verified" were not checked against official documentation for this lesson.</div>
+  <div class="then-now">
+    <div class="card"><h4>Game prefabs <span class="chip c-instance">games</span></h4><p>A designer builds a configured enemy once (components, values, children) and the engine spawns copies of it: Unity calls it a prefab; Unreal spawns actors from a class whose
+      default object holds the configured values. This is consequence 2 and 3 at industrial scale. The lab is a small spawner. <span class="muted small">Engine details not verified here; lesson <a href="../07-games-and-modern-cpp/07-04-object-pool.html">07-04</a> Object Pool returns to spawning.</span></p></div>
+    <div class="card"><h4>"Duplicate" in every editor <span class="chip c-plumbing">UI</span></h4><p>Ctrl+D on a slide, a layer, a node: the book's discussion (lesson <a href="03-06-creational-discussion.html">03-06</a>) points out that <code>clone()</code> gives you this command for free.</p></div>
+    <div class="card"><h4>JavaScript objects <span class="chip c-plumbing">JS</span></h4><p>JavaScript is a prototype-based language: an object can be created with <code>Object.create(proto)</code> and <b>delegates</b> to it through the <a href="../00-oo-foundations/00-01-objects-interfaces-dispatch.html#prototype-chain">prototype chain</a>.
+      That is Self's model, the book's "built into prototype-based languages". It shares, it does not copy: see <a href="#across-languages">across languages</a>.</p></div>
+    <div class="card"><h4>Copy APIs <span class="chip c-plumbing">libraries</span></h4><p>C++ copy constructors, Java copy constructors and <code>copy()</code> methods, JS <code>structuredClone()</code> (a built-in deep copy of plain data, available in browsers since 2022).
+      Each has rules about what is shared: <a href="#impl-2">issue 2</a>.</p></div>
+    <div class="card"><h4>Configuration templates <span class="chip c-plumbing">backend</span></h4><p>A base HTTP request with headers set, copied and adjusted per call; a "default order" copied for each new order; test fixtures built from one sample object. Clone, then initialize.</p></div>
+  </div>
+
+  <h2 id="consequences"><span class="step">② Why</span>What you get, and what it costs</h2>
+  <p>Shared with Abstract Factory (<a href="03-01-abstract-factory.html">03-01</a>) and Builder (<a href="03-02-builder.html">03-02</a>): the client does not know the concrete product classes, so it knows fewer names, and it works with application-specific classes without being changed. On top of that:</p>
+  <div class="grid">
+    <div class="card comp c-concrete"><h4>✅ 1. Products added and removed at run time</h4><p>Register a prototypical instance with the client and a new product class is in the system. More flexible than the other creational patterns: prototypes can come and go while it runs.</p></div>
+    <div class="card comp c-concrete"><h4>✅ 2. New objects by varying values</h4><p>New "kinds" are existing classes with other values, registered as prototypes. Users can define new "classes" without programming; one <code>GraphicTool</code> class makes any number of music objects.</p></div>
+    <div class="card comp c-concrete"><h4>✅ 3. New objects by varying structure</h4><p>A user-built structure (a sub-circuit, a chord) can be a prototype too, as long as its <code>clone()</code> is a <b>deep</b> copy. Such programs are full of Composite and Decorator.</p></div>
+    <div class="card comp c-concrete"><h4>✅ 4. Fewer subclasses</h4><p>No Creator hierarchy parallel to the products (as Factory Method tends to produce). The benefit is largest in C++; Smalltalk and Objective-C can use class objects as creators already.</p></div>
+    <div class="card comp c-concrete"><h4>✅ 5. Classes loaded at run time</h4><p>Code cannot call the constructor of a class it was not compiled against. If the runtime registers one instance of each loaded class with a prototype manager, the program can clone it. ET++ did this.</p></div>
+    <div class="card comp c-fail"><h4>🚫 Every class must implement <code>clone()</code></h4><p>Hard to add to classes that already exist, to classes with parts that cannot be copied, and to structures with circular references.</p></div>
+  </div>
+
+  <h3 id="overuse">🚫 Over-use</h3>
+  <ul>
+    <li><b>Cloning instead of constructing.</b> If the client knows the class and the values, <code>new</code> with arguments says more than "copy this and change four fields".</li>
+    <li><b>Prototypes that drift.</b> A prototype is a mutable object somewhere. Someone changes it "just for this level" and every later clone changes too. Keep prototypes read-only after setup.</li>
+    <li><b>The accidental shallow copy.</b> A default copy that shares a list or a child; the bug shows up far away, when one clone's change appears in another (<a href="#impl-2">issue 2</a>, the lab's break-it).</li>
+    <li><b><code>Cloneable</code> everywhere</b> in Java. Its contract is weak and its copy is shallow; prefer copy constructors or a <code>copy()</code> method (<a href="#across-languages">across languages</a>).</li>
+  </ul>
+
+  <!-- ═══════════════════════════════ ③ CHECK IT -->
+  <h2 id="check"><span class="step">③ Check it</span>Twelve questions</h2>
+  <p>Ten to choose, two to think through. No score. Every option explains itself after you choose.</p>
+  <div id="prototype-quiz"></div>
+
+  <!-- ═══════════════════════════════ ④ DO IT -->
+  <h2 id="how-to-implement"><span class="step">④ Do it</span>How to implement it: 7 steps</h2>
+  <p>The order to follow when you apply Prototype to your own code. Each step names where this lesson shows it.</p>
+  <ol class="howto">
+    <li class="c-plumbing"><b>Check that you need it</b>
+      <p>Code that must create objects of classes it cannot (or should not) name, or many objects that differ only in a few values. Otherwise construct directly (<a href="#not-for">not for</a>).</p></li>
+    <li class="c-abstract"><b>Declare <code>clone()</code> on the base type</b>
+      <p>C++: <code>virtual std::unique_ptr&lt;Base&gt; clone() const = 0;</code> and a <code>protected</code> copy constructor. Java: an abstract <code>copy()</code>. JS: a <code>clone()</code> method. (<a href="#motivation">music tools</a>)</p></li>
+    <li class="c-concrete"><b>Implement it in every concrete class</b>
+      <p>Usually one line through the copy constructor. In C++ and Java <b>every</b> concrete subclass overrides it, even one with no fields of its own: otherwise its clones come out as the parent class, and nothing warns you. JavaScript can avoid this with <code>new this.constructor(…)</code> in the base class, if every subclass constructor takes the same arguments. (<a href="#sample-products">sample code</a>)</p></li>
+    <li class="c-state"><b>Decide, part by part, what a copy shares</b>
+      <p>Values: copy. Owned children: clone them (deep). Shared, immutable things (a font, a texture): share. Back-pointers: re-point. (<a href="#impl-2">issue 2</a>)</p></li>
+    <li class="c-message"><b>Give clones a way to be initialized</b>
+      <p>Keep <code>clone()</code> parameterless; add setters or an <code>initialize(…)</code> for what differs per copy. (<a href="#impl-3">issue 3</a>)</p></li>
+    <li class="c-client"><b>Hand prototypes to the client, or register them</b>
+      <p>A constructor parameter (<code>MazePrototypeFactory</code>), or a prototype manager keyed by name when the set changes at run time. (<a href="#impl-1">issue 1</a>)</p></li>
+    <li class="c-instance"><b>Test the copy</b>
+      <p>Same class and values · a different object · changing the clone leaves the prototype alone · the same for every nested part. (the lab)</p></li>
+  </ol>
+
+  <h2 id="implementation"><span class="step">④ Do it</span>Three implementation questions</h2>
+  <p>Prototype matters most in a static language such as C++: there a class is no object, and little type information exists at run time. It matters less in Smalltalk and Objective-C, where a
+    <b>class object</b> already acts as a prototype for its instances. And it is <b>built into</b> prototype-based languages like Self, where every object is created by cloning one.
+    The book then discusses three issues (pp. 137–138):</p>
+  <div class="table-scroll">
+    <table class="fields plain stack">
+      <tr><th>Issue</th><th>The question</th><th>Short answer</th></tr>
+      <tr><td><a href="#impl-1">1 Prototype manager</a></td><td>Who keeps the prototypes when their number is not fixed?</td><td>A registry: register / unregister under a key, look up, clone.</td></tr>
+      <tr><td><a href="#impl-2">2 Implementing clone</a></td><td>What does a copy share with the original?</td><td>Decide part by part. Structures usually need a deep copy.</td></tr>
+      <tr><td><a href="#impl-3">3 Initializing clones</a></td><td>How do clones get their own values?</td><td>Not through <code>clone()</code>'s parameters: set them after cloning.</td></tr>
+    </table>
+  </div>
+
+  <h3 id="impl-1"><span class="issue-n">1</span>Using a prototype manager</h3>
+  <ul>
+    <li><b>What:</b> when prototypes are created and destroyed while the program runs, keep them in a <b>registry</b>. Clients do not hold prototypes; they ask the registry for one by key, then clone it.</li>
+    <li><b>Operations:</b> register a prototype under a key, unregister it, look it up. Clients can also <b>browse</b> the registry: list what exists, change it, without writing code.</li>
+    <li><b>Why:</b> that is consequence 1 and 5 in practice: new products (even from dynamically loaded code) become available by registration.</li>
+  </ul>
+  <p id="sample-manager">The user selects three notes and saves them as a tool: a new prototype, a composite one, added while the program runs.</p>
+  <div class="code-tabs" data-example="03-04/prototype-manager">
+<pre data-lang="cpp">// Prototype, implementation issue 1: a prototype manager. Prototypes are registered under a name,
+// can be listed, added and removed while the program runs; clients clone by name.
+#include &lt;iostream&gt;
+#include &lt;map&gt;
+#include &lt;memory&gt;
+#include &lt;string&gt;
+#include &lt;utility&gt;
+#include &lt;vector&gt;
+
+class Graphic {
+public:
+    virtual ~Graphic() = default;
+    virtual std::unique_ptr&lt;Graphic&gt; clone() const = 0;
+    virtual std::string describe() const = 0;
+
+protected:
+    Graphic() = default;
+    Graphic(const Graphic&amp;) = default;
+};
+
+class MusicalNote : public Graphic {
+public:
+    MusicalNote(std::string name, int beats) : name_(std::move(name)), beats_(beats) {}
+    std::unique_ptr&lt;Graphic&gt; clone() const override { return std::make_unique&lt;MusicalNote&gt;(*this); }
+    std::string describe() const override { return name_ + " (" + std::to_string(beats_) + (beats_ == 1 ? " beat)" : " beats)"); }
+
+private:
+    std::string name_;
+    int beats_;
+};
+
+class Staff : public Graphic {
+public:
+    std::unique_ptr&lt;Graphic&gt; clone() const override { return std::make_unique&lt;Staff&gt;(*this); }
+    std::string describe() const override { return "staff (5 lines)"; }
+};
+
+// A structure the user built: its clone must copy the parts too (a deep copy).
+class Chord : public Graphic {
+public:
+    void add(std::unique_ptr&lt;Graphic&gt; note) { notes_.push_back(std::move(note)); }
+    std::unique_ptr&lt;Graphic&gt; clone() const override {
+        auto copy = std::make_unique&lt;Chord&gt;();
+        for (const auto&amp; note : notes_) copy-&gt;add(note-&gt;clone());
+        return copy;
+    }
+    std::string describe() const override {
+        std::string text = "chord [";
+        for (std::size_t i = 0; i &lt; notes_.size(); ++i) text += (i ? ", " : "") + notes_[i]-&gt;describe();
+        return text + "]";
+    }
+
+private:
+    std::vector&lt;std::unique_ptr&lt;Graphic&gt;&gt; notes_;
+};
+
+// The prototype manager: an associative store of prototypes.
+class PrototypeManager {
+public:
+    void registerAs(const std::string&amp; name, std::unique_ptr&lt;Graphic&gt; prototype) { prototypes_[name] = std::move(prototype); }
+    void unregister(const std::string&amp; name) { prototypes_.erase(name); }
+
+    std::unique_ptr&lt;Graphic&gt; create(const std::string&amp; name) const {
+        const auto found = prototypes_.find(name);
+        return found == prototypes_.end() ? nullptr : found-&gt;second-&gt;clone();
+    }
+
+    std::string names() const {
+        std::string text;
+        for (const auto&amp; [name, prototype] : prototypes_) text += (text.empty() ? "" : ", ") + name;
+        return text;
+    }
+
+private:
+    std::map&lt;std::string, std::unique_ptr&lt;Graphic&gt;&gt; prototypes_;
+};
+
+void show(const PrototypeManager&amp; manager, const std::string&amp; name) {
+    const auto graphic = manager.create(name);
+    std::cout &lt;&lt; "create(\"" &lt;&lt; name &lt;&lt; "\"): " &lt;&lt; (graphic ? graphic-&gt;describe() : "no such prototype") &lt;&lt; '\n';
+}
+
+int main() {
+    PrototypeManager manager;
+    manager.registerAs("whole note", std::make_unique&lt;MusicalNote&gt;("whole note", 4));
+    manager.registerAs("half note", std::make_unique&lt;MusicalNote&gt;("half note", 2));
+    manager.registerAs("staff", std::make_unique&lt;Staff&gt;());
+    std::cout &lt;&lt; "registered: " &lt;&lt; manager.names() &lt;&lt; '\n';
+    show(manager, "half note");
+
+    // At run time the user selects three notes and saves them as a new tool: no new class, no recompile.
+    auto chord = std::make_unique&lt;Chord&gt;();
+    chord-&gt;add(std::make_unique&lt;MusicalNote&gt;("C", 1));
+    chord-&gt;add(std::make_unique&lt;MusicalNote&gt;("E", 1));
+    chord-&gt;add(std::make_unique&lt;MusicalNote&gt;("G", 1));
+    manager.registerAs("C major chord", std::move(chord));
+    std::cout &lt;&lt; "the user saves a selection as \"C major chord\"\n";
+    std::cout &lt;&lt; "registered: " &lt;&lt; manager.names() &lt;&lt; '\n';
+    show(manager, "C major chord");
+
+    manager.unregister("whole note");
+    std::cout &lt;&lt; "unregister(\"whole note\")\n";
+    show(manager, "whole note");
+}</pre>
+<pre data-lang="java">// Prototype, implementation issue 1: a prototype manager. Prototypes are registered under a name,
+// can be listed, added and removed while the program runs; clients clone by name.
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.TreeMap;
+
+interface Graphic {
+    Graphic copy();
+    String describe();
+}
+
+// Records with final fields: nothing in them can change, so even a shared copy would be safe. copy() keeps the contract uniform.
+record MusicalNote(String name, int beats) implements Graphic {
+    @Override public MusicalNote copy() { return new MusicalNote(name, beats); }
+    @Override public String describe() { return name + " (" + beats + (beats == 1 ? " beat)" : " beats)"); }
+}
+
+record Staff() implements Graphic {
+    @Override public Staff copy() { return new Staff(); }
+    @Override public String describe() { return "staff (5 lines)"; }
+}
+
+// A structure the user built: its copy must copy the parts too (a deep copy).
+final class Chord implements Graphic {
+    private final List&lt;Graphic&gt; notes = new ArrayList&lt;&gt;();
+
+    void add(Graphic note) { notes.add(note); }
+
+    @Override public Chord copy() {
+        Chord copy = new Chord();
+        for (Graphic note : notes) copy.add(note.copy());
+        return copy;
+    }
+    @Override public String describe() {
+        List&lt;String&gt; parts = new ArrayList&lt;&gt;();
+        for (Graphic note : notes) parts.add(note.describe());
+        return "chord [" + String.join(", ", parts) + "]";
+    }
+}
+
+// The prototype manager: an associative store of prototypes.
+final class PrototypeManager {
+    private final Map&lt;String, Graphic&gt; prototypes = new TreeMap&lt;&gt;();
+
+    void register(String name, Graphic prototype) { prototypes.put(name, prototype); }
+    void unregister(String name) { prototypes.remove(name); }
+
+    Optional&lt;Graphic&gt; create(String name) { return Optional.ofNullable(prototypes.get(name)).map(Graphic::copy); }
+
+    String names() { return String.join(", ", prototypes.keySet()); }
+}
+
+public final class Main {
+    private Main() {}
+
+    static void show(PrototypeManager manager, String name) {
+        System.out.println("create(\"" + name + "\"): " + manager.create(name).map(Graphic::describe).orElse("no such prototype"));
+    }
+
+    public static void main(String[] args) {
+        PrototypeManager manager = new PrototypeManager();
+        manager.register("whole note", new MusicalNote("whole note", 4));
+        manager.register("half note", new MusicalNote("half note", 2));
+        manager.register("staff", new Staff());
+        System.out.println("registered: " + manager.names());
+        show(manager, "half note");
+
+        // At run time the user selects three notes and saves them as a new tool: no new class, no recompile.
+        Chord chord = new Chord();
+        chord.add(new MusicalNote("C", 1));
+        chord.add(new MusicalNote("E", 1));
+        chord.add(new MusicalNote("G", 1));
+        manager.register("C major chord", chord);
+        System.out.println("the user saves a selection as \"C major chord\"");
+        System.out.println("registered: " + manager.names());
+        show(manager, "C major chord");
+
+        manager.unregister("whole note");
+        System.out.println("unregister(\"whole note\")");
+        show(manager, "whole note");
+    }
+}</pre>
+<pre data-lang="js">// Prototype, implementation issue 1: a prototype manager. Prototypes are registered under a name,
+// can be listed, added and removed while the program runs; clients clone by name.
+class MusicalNote {
+  constructor(name, beats) {
+    this.name = name;
+    this.beats = beats;
+  }
+  clone() { return new MusicalNote(this.name, this.beats); }
+  describe() { return `${this.name} (${this.beats}${this.beats === 1 ? " beat)" : " beats)"}`; }
+}
+
+class Staff {
+  clone() { return new Staff(); }
+  describe() { return "staff (5 lines)"; }
+}
+
+// A structure the user built: its clone must copy the parts too (a deep copy).
+class Chord {
+  #notes = [];
+  add(note) { this.#notes.push(note); }
+  clone() {
+    const copy = new Chord();
+    for (const note of this.#notes) copy.add(note.clone());
+    return copy;
+  }
+  describe() { return `chord [${this.#notes.map((note) =&gt; note.describe()).join(", ")}]`; }
+}
+
+// The prototype manager: an associative store of prototypes.
+class PrototypeManager {
+  #prototypes = new Map();
+
+  register(name, prototype) { this.#prototypes.set(name, prototype); }
+  unregister(name) { this.#prototypes.delete(name); }
+
+  create(name) { return this.#prototypes.get(name)?.clone() ?? null; }
+
+  names() { return [...this.#prototypes.keys()].sort().join(", "); }
+}
+
+function show(manager, name) {
+  console.log(`create("${name}"): ${manager.create(name)?.describe() ?? "no such prototype"}`);
+}
+
+const manager = new PrototypeManager();
+manager.register("whole note", new MusicalNote("whole note", 4));
+manager.register("half note", new MusicalNote("half note", 2));
+manager.register("staff", new Staff());
+console.log(`registered: ${manager.names()}`);
+show(manager, "half note");
+
+// At run time the user selects three notes and saves them as a new tool: no new class, no recompile.
+const chord = new Chord();
+chord.add(new MusicalNote("C", 1));
+chord.add(new MusicalNote("E", 1));
+chord.add(new MusicalNote("G", 1));
+manager.register("C major chord", chord);
+console.log('the user saves a selection as "C major chord"');
+console.log(`registered: ${manager.names()}`);
+show(manager, "C major chord");
+
+manager.unregister("whole note");
+console.log('unregister("whole note")');
+show(manager, "whole note");</pre>
+</div>
+  <pre class="out" data-example="03-04/prototype-manager">registered: half note, staff, whole note
+create("half note"): half note (2 beats)
+the user saves a selection as "C major chord"
+registered: C major chord, half note, staff, whole note
+create("C major chord"): chord [C (1 beat), E (1 beat), G (1 beat)]
+unregister("whole note")
+create("whole note"): no such prototype</pre>
+  <div class="book-vs"><b>The book; here</b> The book's Smalltalk sample (p. 141–142) is a prototype manager inside the maze factory: a dictionary <code>partCatalog</code> maps names (<code>#room</code>, <code>#wall</code>, <code>#door</code>) to prototypes,
+    and <code>make: partName</code> answers a <code>copy</code> of the matching one, using the <code>copy</code> every Smalltalk object inherits. <code>CreateMaze on:</code> then asks for <code>#room</code> twice (placed at 1@1 and 2@1),
+    a <code>#door</code> between them and <code>#wall</code>s for the other sides. Same pattern, keys instead of constructor arguments.</div>
+
+  <h3 id="impl-2"><span class="issue-n">2</span>Implementing the clone operation</h3>
+  <ul>
+    <li><b>The hard part</b> of the whole pattern, especially with circular references.</li>
+    <li><b>Language help is shallow:</b> Smalltalk's inherited <code>copy</code> and C++'s default copy constructor copy member by member. A pointer is copied, not what it points to, so the copy and the original <b>share</b> it.
+      That is the <b>shallow copy versus deep copy</b> problem.</li>
+    <li><b>Shallow</b> is simple and often enough. <b>Deep</b> is usually needed for prototypes with structure, because clone and original must be independent: the clone's parts must be clones of the prototype's parts.</li>
+    <li><b>Cloning forces you to decide</b> what, if anything, is shared.</li>
+    <li><b>Save + Load:</b> if objects can save themselves to a buffer and load from one, <code>clone()</code> can be "save, then load right back": a deep copy for free, at the cost of speed.</li>
+  </ul>
+  <p>The same three copies as objects. Press <b>👁 See it</b>, then try the what-ifs: watch which gate objects the copy holds.</p>
+  <div class="formula wrap" id="shallow-deep-picture">
+    <span class="eq">shallow copy = a new <span class="s-instance" data-sym="circuit">circuit</span> + the <span class="s-state" data-sym="gates">same gates</span></span>
+    <span class="eq">deep copy = a new <span class="s-instance" data-sym="circuit">circuit</span> + <span class="s-state" data-sym="gates">copies of the gates</span></span>
+  </div>
+  <div class="code-tabs" data-example="03-04/shallow-deep">
+<pre data-lang="cpp">// Prototype, implementation issue 2: shallow copy, deep copy, and clone by save + load.
+// A circuit editor keeps a "half adder" sub-circuit as a prototype; a clone must not change it.
+#include &lt;iostream&gt;
+#include &lt;memory&gt;
+#include &lt;sstream&gt;
+#include &lt;string&gt;
+#include &lt;utility&gt;
+#include &lt;vector&gt;
+
+struct Gate {
+    std::string kind;   // "XOR", "AND", ...
+};
+
+class Circuit {
+public:
+    Circuit(std::string name, const std::vector&lt;std::string&gt;&amp; kinds) : name_(std::move(name)) {
+        for (const auto&amp; kind : kinds) gates_.push_back(std::make_shared&lt;Gate&gt;(Gate{kind}));
+    }
+
+    // Shallow: the default copy constructor copies member by member. The vector is new,
+    // but its shared_ptrs point at the SAME gates as the prototype's.
+    std::unique_ptr&lt;Circuit&gt; shallowCopy() const { return std::make_unique&lt;Circuit&gt;(*this); }
+
+    // Deep: the copy gets its own gates.
+    std::unique_ptr&lt;Circuit&gt; clone() const {
+        auto copy = std::make_unique&lt;Circuit&gt;(*this);
+        for (auto&amp; gate : copy-&gt;gates_) gate = std::make_shared&lt;Gate&gt;(*gate);
+        return copy;
+    }
+
+    // Save + Load: write the circuit to a buffer and read a new one back.
+    std::string save() const {
+        std::string text = name_ + "|";
+        for (std::size_t i = 0; i &lt; gates_.size(); ++i) text += (i ? "," : "") + gates_[i]-&gt;kind;
+        return text;
+    }
+    static std::unique_ptr&lt;Circuit&gt; load(const std::string&amp; text) {
+        const auto bar = text.find('|');
+        std::vector&lt;std::string&gt; kinds;
+        std::istringstream list(text.substr(bar + 1));
+        for (std::string kind; std::getline(list, kind, ',');) kinds.push_back(kind);
+        return std::make_unique&lt;Circuit&gt;(text.substr(0, bar), kinds);
+    }
+
+    void setGate(std::size_t index, std::string kind) { gates_.at(index)-&gt;kind = std::move(kind); }
+
+    std::string describe() const {
+        std::string text = name_ + " [";
+        for (std::size_t i = 0; i &lt; gates_.size(); ++i) text += (i ? ", " : "") + gates_[i]-&gt;kind;
+        return text + "]";
+    }
+
+private:
+    std::string name_;
+    std::vector&lt;std::shared_ptr&lt;Gate&gt;&gt; gates_;
+};
+
+Circuit halfAdder() { return Circuit("half adder", {"XOR", "AND"}); }
+
+void tryCopy(const std::string&amp; how, const std::string&amp; newKind, std::unique_ptr&lt;Circuit&gt; (*copyOf)(const Circuit&amp;)) {
+    const Circuit prototype = halfAdder();
+    auto copy = copyOf(prototype);
+    copy-&gt;setGate(0, newKind);
+    std::cout &lt;&lt; how &lt;&lt; ", its first gate set to " &lt;&lt; newKind &lt;&lt; '\n';
+    std::cout &lt;&lt; "  copy:      " &lt;&lt; copy-&gt;describe() &lt;&lt; '\n';
+    std::cout &lt;&lt; "  prototype: " &lt;&lt; prototype.describe() &lt;&lt; '\n';
+}
+
+int main() {
+    std::cout &lt;&lt; "prototype: " &lt;&lt; halfAdder().describe() &lt;&lt; '\n';
+    tryCopy("shallow copy", "OR", [](const Circuit&amp; c) { return c.shallowCopy(); });
+    tryCopy("deep clone", "NAND", [](const Circuit&amp; c) { return c.clone(); });
+    tryCopy("save + load", "NOR", [](const Circuit&amp; c) { return Circuit::load(c.save()); });
+    std::cout &lt;&lt; "saved form: " &lt;&lt; halfAdder().save() &lt;&lt; '\n';
+}</pre>
+<pre data-lang="java">// Prototype, implementation issue 2: shallow copy, deep copy, and clone by save + load.
+// A circuit editor keeps a "half adder" sub-circuit as a prototype; a clone must not change it.
+import java.util.ArrayList;
+import java.util.List;
+import java.util.function.UnaryOperator;
+
+final class Gate {
+    String kind;   // "XOR", "AND", ...
+
+    Gate(String kind) { this.kind = kind; }
+    Gate(Gate other) { this.kind = other.kind; }
+}
+
+final class Circuit implements Cloneable {
+    private final String name;
+    private final List&lt;Gate&gt; gates;
+
+    Circuit(String name, List&lt;String&gt; kinds) {
+        this.name = name;
+        this.gates = new ArrayList&lt;&gt;();
+        for (String kind : kinds) gates.add(new Gate(kind));
+    }
+
+    // Deep: a copy constructor that copies every gate.
+    Circuit(Circuit other) {
+        this.name = other.name;
+        this.gates = new ArrayList&lt;&gt;();
+        for (Gate gate : other.gates) gates.add(new Gate(gate));
+    }
+
+    // Shallow: Object.clone() copies the fields. The copy's `gates` is the SAME list, holding the SAME gates.
+    @Override public Circuit clone() {
+        try {
+            return (Circuit) super.clone();
+        } catch (CloneNotSupportedException impossible) {   // we implement Cloneable, so it cannot happen
+            throw new AssertionError(impossible);
+        }
+    }
+
+    // Save + Load: write the circuit to a buffer and read a new one back.
+    String save() {
+        List&lt;String&gt; kinds = new ArrayList&lt;&gt;();
+        for (Gate gate : gates) kinds.add(gate.kind);
+        return name + "|" + String.join(",", kinds);
+    }
+    static Circuit load(String text) {
+        int bar = text.indexOf('|');
+        return new Circuit(text.substring(0, bar), List.of(text.substring(bar + 1).split(",")));
+    }
+
+    void setGate(int index, String kind) { gates.get(index).kind = kind; }
+
+    String describe() {
+        List&lt;String&gt; kinds = new ArrayList&lt;&gt;();
+        for (Gate gate : gates) kinds.add(gate.kind);
+        return name + " [" + String.join(", ", kinds) + "]";
+    }
+}
+
+public final class Main {
+    private Main() {}
+
+    static Circuit halfAdder() { return new Circuit("half adder", List.of("XOR", "AND")); }
+
+    static void tryCopy(String how, String newKind, UnaryOperator&lt;Circuit&gt; copyOf) {
+        Circuit prototype = halfAdder();
+        Circuit copy = copyOf.apply(prototype);
+        copy.setGate(0, newKind);
+        System.out.println(how + ", its first gate set to " + newKind);
+        System.out.println("  copy:      " + copy.describe());
+        System.out.println("  prototype: " + prototype.describe());
+    }
+
+    public static void main(String[] args) {
+        System.out.println("prototype: " + halfAdder().describe());
+        tryCopy("shallow copy", "OR", Circuit::clone);
+        tryCopy("deep clone", "NAND", Circuit::new);
+        tryCopy("save + load", "NOR", circuit -&gt; Circuit.load(circuit.save()));
+        System.out.println("saved form: " + halfAdder().save());
+    }
+}</pre>
+<pre data-lang="js">// Prototype, implementation issue 2: shallow copy, deep copy, and clone by save + load.
+// A circuit editor keeps a "half adder" sub-circuit as a prototype; a clone must not change it.
+class Circuit {
+  constructor(name, kinds) {
+    this.name = name;
+    this.gates = kinds.map((kind) =&gt; ({ kind }));
+  }
+
+  // Shallow: a new object with the same prototype and the same property values.
+  // Its `gates` is the SAME array, holding the SAME gate objects.
+  shallowCopy() { return Object.assign(Object.create(Object.getPrototypeOf(this)), this); }
+
+  // Deep: the copy gets its own gates.
+  clone() { return new Circuit(this.name, this.gates.map((gate) =&gt; gate.kind)); }
+
+  // Save + Load: write the circuit to a buffer and read a new one back.
+  save() { return `${this.name}|${this.gates.map((gate) =&gt; gate.kind).join(",")}`; }
+  static load(text) {
+    const [name, list] = text.split("|");
+    return new Circuit(name, list.split(","));
+  }
+
+  setGate(index, kind) { this.gates[index].kind = kind; }
+
+  describe() { return `${this.name} [${this.gates.map((gate) =&gt; gate.kind).join(", ")}]`; }
+}
+
+const halfAdder = () =&gt; new Circuit("half adder", ["XOR", "AND"]);
+
+function tryCopy(how, newKind, copyOf) {
+  const prototype = halfAdder();
+  const copy = copyOf(prototype);
+  copy.setGate(0, newKind);
+  console.log(`${how}, its first gate set to ${newKind}`);
+  console.log(`  copy:      ${copy.describe()}`);
+  console.log(`  prototype: ${prototype.describe()}`);
+}
+
+console.log(`prototype: ${halfAdder().describe()}`);
+tryCopy("shallow copy", "OR", (circuit) =&gt; circuit.shallowCopy());
+tryCopy("deep clone", "NAND", (circuit) =&gt; circuit.clone());
+tryCopy("save + load", "NOR", (circuit) =&gt; Circuit.load(circuit.save()));
+console.log(`saved form: ${halfAdder().save()}`);</pre>
+</div>
+  <pre class="out" data-example="03-04/shallow-deep">prototype: half adder [XOR, AND]
+shallow copy, its first gate set to OR
+  copy:      half adder [OR, AND]
+  prototype: half adder [OR, AND]
+deep clone, its first gate set to NAND
+  copy:      half adder [NAND, AND]
+  prototype: half adder [XOR, AND]
+save + load, its first gate set to NOR
+  copy:      half adder [NOR, AND]
+  prototype: half adder [XOR, AND]
+saved form: half adder|XOR,AND</pre>
+  <div class="book-vs"><b>The book; today</b> Each language's "free" copy is shallow, but differently (drift D-C6, D-L5):
+    <b>C++</b>: the default copy constructor copies members; <code>shared_ptr</code> members end up shared, while <b>value</b> members (<code>std::vector&lt;Gate&gt;</code>) are copied, so a class built from values is deep by default.
+    <code>unique_ptr</code> members make the default copy <b>not compile</b>: C++ forces you to write the deep clone.
+    <b>Java</b>: <code>Object.clone()</code> is <code>protected</code>, needs <code>Cloneable</code> or throws <code>CloneNotSupportedException</code>, and its javadoc says it makes a shallow copy; the shared list above is the result. Copy constructors are the usual advice.
+    <b>JavaScript</b>: spread and <code>Object.assign</code> are shallow; <code>structuredClone()</code> is deep and handles cycles. It throws a <code>DataCloneError</code> on functions, and it drops getters, <code>#private</code> fields and the prototype chain: a class instance comes back as a plain object.</div>
+
+  <h3 id="impl-3"><span class="issue-n">3</span>Initializing clones</h3>
+  <ul>
+    <li><b>The need:</b> some clients use the clone as it is; others must set part of its state (a position, a room number, the rooms a door joins).</li>
+    <li><b>Not through <code>clone()</code>:</b> the values differ from class to class (a door needs two rooms, a wall none). Parameters on <code>clone()</code> would destroy the <b>uniform</b> cloning interface.</li>
+    <li><b>Instead:</b> use the setters the class already has, right after cloning; or add an <code>initialize(…)</code> operation that takes the values (the sample's <code>Door::initialize(r1, r2)</code>).</li>
+    <li><b>Beware deep copies:</b> a deep clone may own parts that <code>initialize</code> replaces; those copies must be released first (in C++20, assigning a new <code>unique_ptr</code> does it).</li>
+  </ul>
+
+  <h2 id="sample-code"><span class="step">④ Do it</span>Sample code: a maze factory made of prototypes</h2>
+  <p>Lesson <a href="03-01-abstract-factory.html">03-01</a> built mazes with a <code>MazeFactory</code> and one subclass per kind of maze (<code>BombedMazeFactory</code>, <code>EnchantedMazeFactory</code>). Prototype replaces those subclasses with one class,
+    <code>MazePrototypeFactory</code>, configured with <b>four prototype objects</b>: a maze, a wall, a room and a door. A different maze = different prototypes, no new factory class.</p>
+  <div id="maze-prototype-diagram"></div>
+  <ol class="cd-roles" data-for="maze-prototype">
+    <li><b>Prototype</b> <code>Maze</code>, <code>Wall</code>, <code>Room</code>, <code>Door</code>: each has <code>clone()</code>.</li>
+    <li><b>ConcretePrototype</b> <code>BombedWall</code>, <code>RoomWithABomb</code>: override <code>clone()</code> to copy their own class.</li>
+    <li><b>Client</b> <code>MazePrototypeFactory</code>: it is the one that calls <code>clone()</code>.</li>
+    <li><code>MazeGame</code>: unchanged from <a href="03-01-abstract-factory.html">03-01</a>; it sees a <code>MazeFactory</code>.</li>
+  </ol>
+  <div class="book-vs"><b>The book; here</b> The "C++98, as in the book" tab is <b>this course's code</b> in the book's style with the book's class names, on top of lesson <a href="03-01-abstract-factory.html">03-01</a>'s C++98 maze. The book shows <code>MakeWall</code>, <code>MakeDoor</code>, <code>Door</code>
+    and <code>BombedWall</code>; <code>MakeMaze</code>, <code>MakeRoom</code>, <code>Room::Clone</code>, <code>Maze::Clone</code> and deleting the prototypes are ours ("the other member functions are similar", says the book). The modern tabs own the prototypes with
+    <code>std::unique_ptr</code> and count the clones. The maze files are <a href="03-01-abstract-factory.html">03-01</a>'s plus the marked additions, as the book itself does ("compare this Door to the one on page 96").</div>
+
+  <h4 id="sample-products">1. The parts learn to clone themselves</h4>
+  <p>A prototype needs a <code>clone()</code> and a copy constructor; a door also needs <code>initialize(r1, r2)</code>, because a clone of the prototype door joins no rooms yet. <code>BombedWall</code> must override <code>clone()</code> and copy its <code>bomb</code> flag. <code>RoomWithABomb</code> has no fields of its own and overrides it too (C++, Java): without that override its clones would be plain rooms, and the output's "room 1 with a bomb" would read "room 1".</p>
+  <div class="code-tabs" data-example="03-04/maze-prototype">
+<pre data-lang="cpp">// excerpt: maze.hpp
+class Door : public MapSite {
+public:
+    Door() = default;                                   // Prototype: a door that joins no rooms yet
+    Door(Room* room1, Room* room2) : room1_(room1), room2_(room2) {}
+
+    virtual std::unique_ptr&lt;Door&gt; clone() const { return std::make_unique&lt;Door&gt;(*this); }   // Prototype
+    void initialize(Room* room1, Room* room2) {         // Prototype: set the clone's rooms
+        room1_ = room1;
+        room2_ = room2;
+    }
+
+    Room* otherSideFrom(const Room&amp; room) const { return &amp;room == room1_ ? room2_ : room1_; }
+    bool isOpen() const { return isOpen_; }
+    void open() { isOpen_ = true; }
+    void close() { isOpen_ = false; }
+
+    void enter(Player&amp; player) override {
+        if (!isOpen_) {
+            std::cout &lt;&lt; "the door is closed: you hurt your nose\n";
+            return;
+        }
+        otherSideFrom(*player.room())-&gt;enter(player);
+    }
+    std::string describe() const override {
+        return "door " + std::to_string(room1_-&gt;roomNo()) + "-" + std::to_string(room2_-&gt;roomNo());
+    }
+
+private:
+    Room* room1_ = nullptr;
+    Room* room2_ = nullptr;
+    bool isOpen_ = true;                                // ours: the book does not say how a door starts
+};
+
+// excerpt: main.cpp
+// ---- Two products of the bombed game, now with clone() ----
+
+class BombedWall : public Wall {
+public:
+    explicit BombedWall(bool hasBomb = true) : bomb_(hasBomb) {}
+    // Returns a Wall pointer to a new BombedWall: clients never need to know (or cast to) the subclass.
+    std::unique_ptr&lt;Wall&gt; clone() const override { return std::make_unique&lt;BombedWall&gt;(*this); }
+    bool hasBomb() const { return bomb_; }
+    std::string describe() const override { return bomb_ ? "bombed wall" : "wall (bomb removed)"; }
+
+private:
+    bool bomb_;   // copied by the copy constructor, so every clone has the prototype's bomb
+};
+
+class RoomWithABomb : public Room {
+public:
+    using Room::Room;
+    std::unique_ptr&lt;Room&gt; clone() const override { return std::make_unique&lt;RoomWithABomb&gt;(*this); }
+    std::string describe() const override { return Room::describe() + " with a bomb"; }
+};</pre>
+<pre data-lang="java">// excerpt: Main.java
+class Door implements MapSite {
+    private Room room1;
+    private Room room2;
+    private boolean isOpen = true;                      // ours: the book does not say how a door starts
+
+    Door() {}                                           // Prototype: a door that joins no rooms yet
+    Door(Room room1, Room room2) {
+        this.room1 = room1;
+        this.room2 = room2;
+    }
+    protected Door(Door other) {                        // Prototype: copy constructor
+        this.room1 = other.room1;
+        this.room2 = other.room2;
+        this.isOpen = other.isOpen;
+    }
+
+    Door copy() { return new Door(this); }             // Prototype
+    void initialize(Room room1, Room room2) {           // Prototype: set the copy's rooms
+        this.room1 = room1;
+        this.room2 = room2;
+    }
+
+    Room otherSideFrom(Room room) { return room == room1 ? room2 : room1; }
+    boolean isOpen() { return isOpen; }
+    void open() { isOpen = true; }
+    void close() { isOpen = false; }
+
+    @Override public void enter(Player player) {
+        if (!isOpen) {
+            System.out.println("the door is closed: you hurt your nose");
+            return;
+        }
+        otherSideFrom(player.room()).enter(player);
+    }
+    @Override public String describe() { return "door " + room1.roomNo() + "-" + room2.roomNo(); }
+}
+
+// excerpt: Main.java
+// ---- Two products of the bombed game, now with copy() ----
+
+class BombedWall extends Wall {
+    private final boolean bomb;   // copied by the copy constructor, so every copy has the prototype's bomb
+
+    BombedWall(boolean hasBomb) { this.bomb = hasBomb; }
+    BombedWall() { this(true); }
+    private BombedWall(BombedWall other) {
+        super(other);
+        this.bomb = other.bomb;
+    }
+
+    // Declared to return Wall in Wall; a BombedWall here. Clients that hold a Wall never need to cast.
+    @Override BombedWall copy() { return new BombedWall(this); }
+    boolean hasBomb() { return bomb; }
+    @Override public String describe() { return bomb ? "bombed wall" : "wall (bomb removed)"; }
+}
+
+class RoomWithABomb extends Room {
+    RoomWithABomb(int roomNo) { super(roomNo); }
+    private RoomWithABomb(RoomWithABomb other) { super(other); }
+
+    @Override RoomWithABomb copy() { return new RoomWithABomb(this); }
+    @Override public String describe() { return super.describe() + " with a bomb"; }
+}</pre>
+<pre data-lang="js">// excerpt: maze.mjs
+export class Door extends MapSite {
+  #room1;
+  #room2;
+  #isOpen = true;                                       // ours: the book does not say how a door starts
+
+  constructor(room1 = null, room2 = null) {           // Prototype: no rooms = a prototype door
+    super();
+    this.#room1 = room1;
+    this.#room2 = room2;
+  }
+
+  clone() {                                             // Prototype
+    const copy = new this.constructor(this.#room1, this.#room2);
+    copy.#isOpen = this.#isOpen;
+    return copy;
+  }
+  initialize(room1, room2) {                            // Prototype: set the clone's rooms
+    this.#room1 = room1;
+    this.#room2 = room2;
+  }
+
+  otherSideFrom(room) { return room === this.#room1 ? this.#room2 : this.#room1; }
+  isOpen() { return this.#isOpen; }
+  open() { this.#isOpen = true; }
+  close() { this.#isOpen = false; }
+
+  enter(player) {
+    if (!this.#isOpen) {
+      console.log("the door is closed: you hurt your nose");
+      return;
+    }
+    this.otherSideFrom(player.room()).enter(player);
+  }
+  describe() { return `door ${this.#room1.roomNo()}-${this.#room2.roomNo()}`; }
+}
+
+// excerpt: main.mjs
+// ---- Two products of the bombed game, now with clone() ----
+
+class BombedWall extends Wall {
+  #bomb;
+  constructor(hasBomb = true) {
+    super();
+    this.#bomb = hasBomb;
+  }
+  clone() { return new BombedWall(this.#bomb); }   // overrides clone() to copy its bomb flag
+  hasBomb() { return this.#bomb; }
+  describe() { return this.#bomb ? "bombed wall" : "wall (bomb removed)"; }
+}
+
+class RoomWithABomb extends Room {
+  describe() { return `${super.describe()} with a bomb`; }   // clone() is inherited: Room uses this.constructor
+}</pre>
+<pre data-lang="book-cpp" data-label="C++98, as in the book (pp. 140–141)">// excerpt: main.cpp
+class Door : public MapSite {
+public:
+    Door(Room* room1 = 0, Room* room2 = 0) : _room1(room1), _room2(room2), _isOpen(true) { }
+    Door(const Door&amp;);
+
+    virtual void Initialize(Room*, Room*);
+    virtual Door* Clone() const;
+
+    virtual void Enter(Player&amp; player) {
+        if (!_isOpen) {
+            cout &lt;&lt; "the door is closed: you hurt your nose\n";
+            return;
+        }
+        OtherSideFrom(player.CurrentRoom())-&gt;Enter(player);
+    }
+    Room* OtherSideFrom(Room* room) { return room == _room1 ? _room2 : _room1; }
+    virtual string Describe() const {
+        return "door " + NumberText(_room1-&gt;RoomNo()) + "-" + NumberText(_room2-&gt;RoomNo());
+    }
+private:
+    Room* _room1;
+    Room* _room2;
+    bool _isOpen;
+};
+
+// excerpt: main.cpp
+Door::Door (const Door&amp; other) : MapSite(other) {
+    _room1 = other._room1;
+    _room2 = other._room2;
+    _isOpen = other._isOpen;                            // ours
+}
+
+void Door::Initialize (Room* r1, Room* r2) {
+    _room1 = r1;
+    _room2 = r2;
+}
+
+Door* Door::Clone () const {
+    return new Door(*this);
+}
+
+class BombedWall : public Wall {
+public:
+    BombedWall(bool bomb = true) : _bomb(bomb) { }
+    BombedWall(const BombedWall&amp;);
+
+    virtual Wall* Clone() const;
+    bool HasBomb() { return _bomb; }
+    virtual string Describe() const { return _bomb ? "bombed wall" : "wall (bomb removed)"; }   // ours
+private:
+    bool _bomb;
+};
+
+BombedWall::BombedWall (const BombedWall&amp; other) : Wall(other) {
+    _bomb = other._bomb;
+}
+
+Wall* BombedWall::Clone () const {
+    return new BombedWall(*this);
+}
+
+class RoomWithABomb : public Room {
+public:
+    RoomWithABomb(int n) : Room(n) { }
+    virtual Room* Clone() const { return new RoomWithABomb(*this); }
+    virtual string Describe() const { return Room::Describe() + " with a bomb"; }
+};</pre>
+</div>
+  <p>Look at <code>BombedWall::clone()</code>: it returns a <b>Wall</b> pointer that points to a new <b>BombedWall</b>. The client holds a <code>Wall</code> and never needs to downcast the result.</p>
+  <div class="book-vs"><b>The book; today</b> The book's <code>Clone()</code> returns the base pointer (<code>Wall*</code>). C++ has allowed <b>covariant return types</b> for raw pointers and references since C++98, so <code>BombedWall* Clone() const</code> may override <code>Wall* Clone() const</code>;
+    covariance does <b>not</b> work through <code>std::unique_ptr</code>, so the modern idiom is <code>std::unique_ptr&lt;Wall&gt; clone() const</code> in every class (drift D-C6). Java allows covariant returns (<code>BombedWall copy()</code> in the Java tab).</div>
+
+  <h4 id="sample-factory">2. <code>MazePrototypeFactory</code></h4>
+  <p>The constructor takes the four prototypes. Each <code>make…</code> clones one; <code>makeRoom</code> and <code>makeDoor</code> then initialize the clone.</p>
+  <div class="code-tabs" data-example="03-04/maze-prototype">
+<pre data-lang="cpp">// ---- Prototype: one factory class, configured with objects instead of subclassed ----
+
+class MazePrototypeFactory : public MazeFactory {
+public:
+    MazePrototypeFactory(std::unique_ptr&lt;Maze&gt; m, std::unique_ptr&lt;Wall&gt; w, std::unique_ptr&lt;Room&gt; r, std::unique_ptr&lt;Door&gt; d)
+        : prototypeMaze_(std::move(m)), prototypeWall_(std::move(w)), prototypeRoom_(std::move(r)), prototypeDoor_(std::move(d)) {}
+
+    std::unique_ptr&lt;Maze&gt; makeMaze() const override { ++mazes_; return prototypeMaze_-&gt;clone(); }
+    std::unique_ptr&lt;Wall&gt; makeWall() const override { ++walls_; return prototypeWall_-&gt;clone(); }
+    std::unique_ptr&lt;Room&gt; makeRoom(int n) const override {
+        ++rooms_;
+        auto room = prototypeRoom_-&gt;clone();
+        room-&gt;initialize(n);          // a clone needs its own number
+        return room;
+    }
+    std::unique_ptr&lt;Door&gt; makeDoor(Room&amp; r1, Room&amp; r2) const override {
+        ++doors_;
+        auto door = prototypeDoor_-&gt;clone();
+        door-&gt;initialize(&amp;r1, &amp;r2);   // a clone needs its own rooms
+        return door;
+    }
+
+    std::string clonesMade() const {
+        return std::to_string(walls_) + " walls, " + std::to_string(rooms_) + " rooms, " + std::to_string(doors_) + " door, " +
+               std::to_string(mazes_) + " maze";
+    }
+
+private:
+    std::unique_ptr&lt;Maze&gt; prototypeMaze_;
+    std::unique_ptr&lt;Wall&gt; prototypeWall_;
+    std::unique_ptr&lt;Room&gt; prototypeRoom_;
+    std::unique_ptr&lt;Door&gt; prototypeDoor_;
+    mutable int mazes_ = 0, walls_ = 0, rooms_ = 0, doors_ = 0;   // ours: to show what was cloned
+};</pre>
+<pre data-lang="java">// ---- Prototype: one factory class, configured with objects instead of subclassed ----
+
+class MazePrototypeFactory extends MazeFactory {
+    private final Maze prototypeMaze;
+    private final Wall prototypeWall;
+    private final Room prototypeRoom;
+    private final Door prototypeDoor;
+    private int mazes = 0, walls = 0, rooms = 0, doors = 0;   // ours: to show what was copied
+
+    MazePrototypeFactory(Maze m, Wall w, Room r, Door d) {
+        prototypeMaze = m;
+        prototypeWall = w;
+        prototypeRoom = r;
+        prototypeDoor = d;
+    }
+
+    @Override Maze makeMaze() { mazes++; return prototypeMaze.copy(); }
+    @Override Wall makeWall() { walls++; return prototypeWall.copy(); }
+    @Override Room makeRoom(int n) {
+        rooms++;
+        Room room = prototypeRoom.copy();
+        room.initialize(n);           // a copy needs its own number
+        return room;
+    }
+    @Override Door makeDoor(Room r1, Room r2) {
+        doors++;
+        Door door = prototypeDoor.copy();
+        door.initialize(r1, r2);      // a copy needs its own rooms
+        return door;
+    }
+
+    String clonesMade() { return walls + " walls, " + rooms + " rooms, " + doors + " door, " + mazes + " maze"; }
+}</pre>
+<pre data-lang="js">// ---- Prototype: one factory class, configured with objects instead of subclassed ----
+
+class MazePrototypeFactory extends MazeFactory {
+  #prototypeMaze;
+  #prototypeWall;
+  #prototypeRoom;
+  #prototypeDoor;
+  #made = { mazes: 0, walls: 0, rooms: 0, doors: 0 };   // ours: to show what was cloned
+
+  constructor(m, w, r, d) {
+    super();
+    this.#prototypeMaze = m;
+    this.#prototypeWall = w;
+    this.#prototypeRoom = r;
+    this.#prototypeDoor = d;
+  }
+
+  makeMaze() { this.#made.mazes++; return this.#prototypeMaze.clone(); }
+  makeWall() { this.#made.walls++; return this.#prototypeWall.clone(); }
+  makeRoom(n) {
+    this.#made.rooms++;
+    const room = this.#prototypeRoom.clone();
+    room.initialize(n);           // a clone needs its own number
+    return room;
+  }
+  makeDoor(r1, r2) {
+    this.#made.doors++;
+    const door = this.#prototypeDoor.clone();
+    door.initialize(r1, r2);      // a clone needs its own rooms
+    return door;
+  }
+
+  clonesMade() {
+    const { mazes, walls, rooms, doors } = this.#made;
+    return `${walls} walls, ${rooms} rooms, ${doors} door, ${mazes} maze`;
+  }
+}</pre>
+<pre data-lang="book-cpp" data-label="C++98, as in the book (pp. 138–139)">// ---- Prototype -------------------------------------------------------------------
+class MazePrototypeFactory : public MazeFactory {
+public:
+    MazePrototypeFactory(Maze*, Wall*, Room*, Door*);
+    virtual ~MazePrototypeFactory();                    // ours: the book never deletes the prototypes
+
+    virtual Maze* MakeMaze() const;
+    virtual Room* MakeRoom(int) const;
+    virtual Wall* MakeWall() const;
+    virtual Door* MakeDoor(Room*, Room*) const;
+
+private:
+    Maze* _prototypeMaze;
+    Room* _prototypeRoom;
+    Wall* _prototypeWall;
+    Door* _prototypeDoor;
+};
+
+MazePrototypeFactory::MazePrototypeFactory (
+    Maze* m, Wall* w, Room* r, Door* d
+) {
+    _prototypeMaze = m;
+    _prototypeWall = w;
+    _prototypeRoom = r;
+    _prototypeDoor = d;
+}
+
+MazePrototypeFactory::~MazePrototypeFactory () {
+    delete _prototypeMaze;
+    delete _prototypeWall;
+    delete _prototypeRoom;
+    delete _prototypeDoor;
+}
+
+Maze* MazePrototypeFactory::MakeMaze () const {
+    return _prototypeMaze-&gt;Clone();
+}
+
+Wall* MazePrototypeFactory::MakeWall () const {
+    return _prototypeWall-&gt;Clone();
+}
+
+Room* MazePrototypeFactory::MakeRoom (int n) const {
+    Room* room = _prototypeRoom-&gt;Clone();
+    room-&gt;Initialize(n);
+    return room;
+}
+
+Door* MazePrototypeFactory::MakeDoor (Room* r1, Room *r2) const {
+    Door* door = _prototypeDoor-&gt;Clone();
+    door-&gt;Initialize(r1, r2);
+    return door;
+}</pre>
+</div>
+
+  <h4 id="sample-client">3. Two mazes from one factory class</h4>
+  <p><code>MazeGame::createMaze</code> is <a href="03-01-abstract-factory.html">03-01</a>'s, unchanged. <code>simpleMazeFactory</code> gets plain parts; <code>bombedMazeFactory</code> gets a <code>BombedWall</code> and a <code>RoomWithABomb</code>.
+    The third factory is ours: a <code>BombedWall(false)</code> prototype makes a new kind of maze <b>by value</b>, without a class (consequence 2).</p>
+  <div class="code-tabs" data-example="03-04/maze-prototype">
+<pre data-lang="cpp">// ---- The client: 03-01's CreateMaze, unchanged ----
+
+class MazeGame {
+public:
+    std::unique_ptr&lt;Maze&gt; createMaze(const MazeFactory&amp; factory) const {
+        auto aMaze = factory.makeMaze();
+        Room&amp; r1 = aMaze-&gt;addRoom(factory.makeRoom(1));
+        Room&amp; r2 = aMaze-&gt;addRoom(factory.makeRoom(2));
+        std::shared_ptr&lt;Door&gt; aDoor = factory.makeDoor(r1, r2);
+
+        r1.setSide(Direction::North, factory.makeWall());
+        r1.setSide(Direction::East, aDoor);
+        r1.setSide(Direction::South, factory.makeWall());
+        r1.setSide(Direction::West, factory.makeWall());
+
+        r2.setSide(Direction::North, factory.makeWall());
+        r2.setSide(Direction::East, factory.makeWall());
+        r2.setSide(Direction::South, factory.makeWall());
+        r2.setSide(Direction::West, aDoor);
+
+        return aMaze;
+    }
+};
+
+int main() {
+    MazeGame game;
+
+    std::cout &lt;&lt; "-- simpleMazeFactory: prototypes Maze, Wall, Room, Door --\n";
+    const MazePrototypeFactory simpleMazeFactory(std::make_unique&lt;Maze&gt;(), std::make_unique&lt;Wall&gt;(),
+                                                 std::make_unique&lt;Room&gt;(0), std::make_unique&lt;Door&gt;());
+    game.createMaze(simpleMazeFactory)-&gt;print();
+
+    std::cout &lt;&lt; "-- bombedMazeFactory: prototypes Maze, BombedWall, RoomWithABomb, Door --\n";
+    const MazePrototypeFactory bombedMazeFactory(std::make_unique&lt;Maze&gt;(), std::make_unique&lt;BombedWall&gt;(),
+                                                 std::make_unique&lt;RoomWithABomb&gt;(0), std::make_unique&lt;Door&gt;());
+    game.createMaze(bombedMazeFactory)-&gt;print();
+    std::cout &lt;&lt; "cloned: " &lt;&lt; bombedMazeFactory.clonesMade() &lt;&lt; '\n';
+
+    std::cout &lt;&lt; "-- a third maze, no new class: walls whose bomb was removed --\n";
+    const MazePrototypeFactory defusedMazeFactory(std::make_unique&lt;Maze&gt;(), std::make_unique&lt;BombedWall&gt;(false),
+                                                  std::make_unique&lt;Room&gt;(0), std::make_unique&lt;Door&gt;());
+    game.createMaze(defusedMazeFactory)-&gt;print();
+}</pre>
+<pre data-lang="java">// ---- The client: 03-01's CreateMaze, unchanged ----
+
+class MazeGame {
+    Maze createMaze(MazeFactory factory) {
+        Maze aMaze = factory.makeMaze();
+        Room r1 = aMaze.addRoom(factory.makeRoom(1));
+        Room r2 = aMaze.addRoom(factory.makeRoom(2));
+        Door aDoor = factory.makeDoor(r1, r2);
+
+        r1.setSide(Direction.NORTH, factory.makeWall());
+        r1.setSide(Direction.EAST, aDoor);
+        r1.setSide(Direction.SOUTH, factory.makeWall());
+        r1.setSide(Direction.WEST, factory.makeWall());
+
+        r2.setSide(Direction.NORTH, factory.makeWall());
+        r2.setSide(Direction.EAST, factory.makeWall());
+        r2.setSide(Direction.SOUTH, factory.makeWall());
+        r2.setSide(Direction.WEST, aDoor);
+
+        return aMaze;
+    }
+}
+
+public class Main {
+    public static void main(String[] args) {
+        MazeGame game = new MazeGame();
+
+        System.out.println("-- simpleMazeFactory: prototypes Maze, Wall, Room, Door --");
+        MazePrototypeFactory simpleMazeFactory = new MazePrototypeFactory(new Maze(), new Wall(), new Room(0), new Door());
+        game.createMaze(simpleMazeFactory).print();
+
+        System.out.println("-- bombedMazeFactory: prototypes Maze, BombedWall, RoomWithABomb, Door --");
+        MazePrototypeFactory bombedMazeFactory = new MazePrototypeFactory(new Maze(), new BombedWall(), new RoomWithABomb(0), new Door());
+        game.createMaze(bombedMazeFactory).print();
+        System.out.println("cloned: " + bombedMazeFactory.clonesMade());
+
+        System.out.println("-- a third maze, no new class: walls whose bomb was removed --");
+        MazePrototypeFactory defusedMazeFactory = new MazePrototypeFactory(new Maze(), new BombedWall(false), new Room(0), new Door());
+        game.createMaze(defusedMazeFactory).print();
+    }
+}</pre>
+<pre data-lang="js">// ---- The client: 03-01's CreateMaze, unchanged ----
+
+class MazeGame {
+  createMaze(factory) {
+    const aMaze = factory.makeMaze();
+    const r1 = aMaze.addRoom(factory.makeRoom(1));
+    const r2 = aMaze.addRoom(factory.makeRoom(2));
+    const aDoor = factory.makeDoor(r1, r2);
+
+    r1.setSide(Direction.North, factory.makeWall());
+    r1.setSide(Direction.East, aDoor);
+    r1.setSide(Direction.South, factory.makeWall());
+    r1.setSide(Direction.West, factory.makeWall());
+
+    r2.setSide(Direction.North, factory.makeWall());
+    r2.setSide(Direction.East, factory.makeWall());
+    r2.setSide(Direction.South, factory.makeWall());
+    r2.setSide(Direction.West, aDoor);
+
+    return aMaze;
+  }
+}
+
+const game = new MazeGame();
+
+console.log("-- simpleMazeFactory: prototypes Maze, Wall, Room, Door --");
+const simpleMazeFactory = new MazePrototypeFactory(new Maze(), new Wall(), new Room(0), new Door());
+game.createMaze(simpleMazeFactory).print();
+
+console.log("-- bombedMazeFactory: prototypes Maze, BombedWall, RoomWithABomb, Door --");
+const bombedMazeFactory = new MazePrototypeFactory(new Maze(), new BombedWall(), new RoomWithABomb(0), new Door());
+game.createMaze(bombedMazeFactory).print();
+console.log(`cloned: ${bombedMazeFactory.clonesMade()}`);
+
+console.log("-- a third maze, no new class: walls whose bomb was removed --");
+const defusedMazeFactory = new MazePrototypeFactory(new Maze(), new BombedWall(false), new Room(0), new Door());
+game.createMaze(defusedMazeFactory).print();</pre>
+<pre data-lang="book-cpp" data-label="C++98, as in the book (p. 140)">// ---- the client: 03-01's CreateMaze ---------------------------------------------
+class MazeGame {
+public:
+    Maze* CreateMaze(MazeFactory&amp; factory);
+};
+
+Maze* MazeGame::CreateMaze (MazeFactory&amp; factory) {
+    Maze* aMaze = factory.MakeMaze();
+    Room* r1 = factory.MakeRoom(1);
+    Room* r2 = factory.MakeRoom(2);
+    Door* aDoor = factory.MakeDoor(r1, r2);
+
+    aMaze-&gt;AddRoom(r1);
+    aMaze-&gt;AddRoom(r2);
+
+    r1-&gt;SetSide(North, factory.MakeWall());
+    r1-&gt;SetSide(East, aDoor);
+    r1-&gt;SetSide(South, factory.MakeWall());
+    r1-&gt;SetSide(West, factory.MakeWall());
+
+    r2-&gt;SetSide(North, factory.MakeWall());
+    r2-&gt;SetSide(East, factory.MakeWall());
+    r2-&gt;SetSide(South, factory.MakeWall());
+    r2-&gt;SetSide(West, aDoor);
+
+    return aMaze;
+}
+
+int main() {
+    MazeGame game;
+
+    cout &lt;&lt; "-- simpleMazeFactory: prototypes Maze, Wall, Room, Door --\n";
+    MazePrototypeFactory simpleMazeFactory(
+        new Maze, new Wall, new Room(0), new Door
+    );
+    Maze* maze = game.CreateMaze(simpleMazeFactory);
+    maze-&gt;Print();
+    delete maze;
+
+    cout &lt;&lt; "-- bombedMazeFactory: prototypes Maze, BombedWall, RoomWithABomb, Door --\n";
+    MazePrototypeFactory bombedMazeFactory(
+        new Maze, new BombedWall,
+        new RoomWithABomb(0), new Door
+    );
+    maze = game.CreateMaze(bombedMazeFactory);
+    maze-&gt;Print();
+    delete maze;
+    return 0;
+}</pre>
+</div>
+  <pre class="out" data-example="03-04/maze-prototype">-- simpleMazeFactory: prototypes Maze, Wall, Room, Door --
+room 1: north wall, south wall, east door 1-2, west wall
+room 2: north wall, south wall, east wall, west door 1-2
+-- bombedMazeFactory: prototypes Maze, BombedWall, RoomWithABomb, Door --
+room 1 with a bomb: north bombed wall, south bombed wall, east door 1-2, west bombed wall
+room 2 with a bomb: north bombed wall, south bombed wall, east bombed wall, west door 1-2
+cloned: 6 walls, 2 rooms, 1 door, 1 maze
+-- a third maze, no new class: walls whose bomb was removed --
+room 1: north wall (bomb removed), south wall (bomb removed), east door 1-2, west wall (bomb removed)
+room 2: north wall (bomb removed), south wall (bomb removed), east wall (bomb removed), west door 1-2</pre>
+  <p class="muted small" id="book-output"><b>Which tab prints what.</b> The output above is the modern tabs': 10 lines. The "C++98, as in the book" tab prints the first two mazes (lines 1–6), like the book's own two factories.
+    <b>Book slip:</b> the text before <code>bombedMazeFactory</code> says it makes a maze with "a BombedDoor"; its code (and the classes) use <code>BombedWall</code> (drift S12).</p>
+
+  <h2 id="across-languages"><span class="step">④ Do it</span>🔀 Across languages</h2>
+  <p>Every language has a built-in copy; none of them is the pattern by itself. The question is always: <b>does the copy keep the class, and what does it share?</b></p>
+  <div class="table-scroll">
+    <table class="fields plain stack" style="min-width: 760px">
+      <tr><th>Question</th><th>C++20</th><th>Java 21+</th><th>JavaScript</th></tr>
+      <tr><td>The clone operation</td><td><code>virtual std::unique_ptr&lt;Base&gt; clone() const</code>, written with the copy constructor</td><td>a <code>copy()</code> method using a copy constructor (covariant return allowed)</td><td>a <code>clone()</code> method; <code>new this.constructor(…)</code> keeps a subclass's class</td></tr>
+      <tr><td>The language's own copy</td><td>copy constructor: member-wise; values deep, pointers shared</td><td><code>Object.clone()</code>: <code>protected</code>, needs <code>Cloneable</code>, shallow</td><td>spread / <code>Object.assign</code>: shallow; <code>structuredClone</code>: deep data, no class, no <code>#private</code>, throws on functions</td></tr>
+      <tr><td>Copying through the base type</td><td><code>Base b = derived;</code> <b>slices</b> (only the base part is copied): hence a virtual <code>clone()</code> and a protected copy constructor</td><td>no slicing (only references are copied); still needs a virtual <code>copy()</code></td><td>no slicing; still needs <code>clone()</code></td></tr>
+      <tr><td>"Classes are objects"</td><td>no: that is why Prototype matters most here</td><td>partly: <code>Class&lt;T&gt;</code> and constructor references (<code>Goblin::new</code>) can act as factories</td><td>yes: a class is a value you can pass; a factory can be just the class</td></tr>
+      <tr><td>Prototype-based objects</td><td>not in the language</td><td>not in the language</td><td><b>yes</b>: <code>Object.create(proto)</code> makes an object that <b>delegates</b> to <code>proto</code> (it shares, it does not copy). That is Self's model, the book's "built into prototype-based languages"</td></tr>
+    </table>
+  </div>
+  <div class="callout">
+    <strong>JavaScript's prototypes are not the Prototype pattern</strong>
+    In JavaScript, an object's <b>prototype</b> is another object it delegates to when it lacks a property: change the prototype and every object linked to it sees the change
+    (<a href="../00-oo-foundations/00-01-objects-interfaces-dispatch.html#prototype-chain">00-01, the prototype chain</a>). The <b>pattern</b> makes an independent <b>copy</b>: change the prototype and existing clones stay as they are.
+    Same word, opposite sharing. The Self language the book cites did both: objects were created by copying a prototype, and shared behavior through parent links.
+  </div>
+  <div class="callout">
+    <strong>Heading to Unreal C++?</strong>
+    Unreal objects are created by the engine from a <b>class</b> plus that class's default object, and Blueprints act like configured prototypes for designers. The questions of this lesson stay: what does a spawned copy share
+    (a mesh, a material) and what is its own (health, position)? <span class="chip c-instance">Unreal</span> <span class="muted small">Not verified against Epic's docs in this lesson; Module 07 goes there.</span>
+  </div>
+
+  <h2 id="refactor"><span class="step">④ Do it</span>Refactor: one tool subclass per product → one tool with a prototype</h2>
+  <p>The smell that asks for Prototype: a family of subclasses that differ <b>only</b> in which class they instantiate (<code>WholeNoteTool</code>, <code>HalfNoteTool</code>, …). Each is a factory method override (lesson <a href="03-03-factory-method.html">03-03</a>); together they mirror the product hierarchy.</p>
+  <div id="tools-refactor"></div>
+  <p class="muted small">The "after" side is the <a href="#motivation">music editor program</a>. Lesson <a href="03-06-creational-discussion.html">03-06</a> compares the three ways (Factory Method, Abstract Factory, Prototype) on exactly this tool.</p>
+
+  <h2 id="related"><span class="step">④ Do it</span>Related patterns</h2>
+  <p>Three creational patterns answer "make me a product without naming its class". They differ in <b>what</b> you configure the client with.</p>
+  <div id="related-compare"></div>
+
+  <h3 id="related-book">How the book connects them (p. 143)</h3>
+  <div class="grid">
+    <div class="card"><h4>Abstract Factory <span class="muted small"><a href="03-01-abstract-factory.html">03-01</a></span></h4><p>A competitor in some ways (discussed in <a href="03-06-creational-discussion.html">03-06</a>), and a partner: an abstract factory can <b>store prototypes</b> and clone them to make its products. That is exactly <code>MazePrototypeFactory</code>.</p></div>
+    <div class="card"><h4>Composite <span class="muted small">04-03</span> and Decorator <span class="muted small"><a href="../04-structural/04-04-decorator.html">04-04</a></span></h4><p>Designs that use them heavily often benefit from Prototype: a user-built composite (a sub-circuit, a chord) becomes a prototype, if its clone is deep.</p></div>
+    <div class="card"><h4>Also met in this lesson</h4><p>A prototype manager is often a Singleton (<a href="03-05-singleton.html">03-05</a>). Factory Method is what Prototype replaces when the tool subclasses multiply (<a href="03-03-factory-method.html">03-03</a>). Memento also copies state, but to restore it later, not to create new objects (<a href="../05-behavioral/05-06-memento.html">05-06</a>).</p></div>
+  </div>
+
+  <!-- ═══════════════════════════════ one picture -->
+  <h2 id="one-picture">One picture</h2>
+  <p>The whole lesson on one page. Screenshot it or print it. The numbers follow the picture's own reading order.</p>
+  <div id="one-picture-figure"></div>
+
+  <div class="recap">
+    <h2>Recap</h2>
+    <ul>
+      <li><b>Prototype</b> = create objects by <b>copying an example object</b>. The client holds the prototype and calls <code>clone()</code>; it never names a concrete class.</li>
+      <li><b>Three roles:</b> Prototype (declares <code>clone()</code>), ConcretePrototype (copies itself), Client (asks for a clone).</li>
+      <li><b>You get:</b> products added at run time, new kinds by values or by structure, no parallel factory hierarchy, classes loaded at run time. <b>You pay:</b> every class must implement <code>clone()</code>, and that can be hard.</li>
+      <li><b>Three issues:</b> a prototype manager (registry by key) · shallow vs deep copy (decide what is shared; save + load is one deep copy) · initialize clones after cloning, not through <code>clone()</code>'s parameters.</li>
+      <li><b>Today:</b> C++ <code>std::unique_ptr&lt;Base&gt; clone() const</code> + a protected copy constructor; Java copy constructors (not <code>Cloneable</code>); JS a <code>clone()</code> method (<code>structuredClone</code> drops the class).</li>
+      <li><b>Don't confuse:</b> JavaScript's prototype chain <b>shares</b> by delegation; the pattern <b>copies</b>.</li>
+      <li><b>Not for:</b> classes you can simply construct, objects that cannot be copied, immutable values.</li>
+    </ul>
+  </div>
+
+  <div class="callout">
+    <strong>🧪 Lab: <code>labs/03-04_prototype/</code></strong>
+    You build a monster spawner in C++20: a <code>Goblin</code> that clones itself, a <code>Squad</code> whose clone copies its members (deep), and a <code>Spawner</code> that clones prototypes by name and places the clone.
+    Break it → fix it: make the squad's copy shallow and watch three tests turn ✗ when one squad's damage hits the prototype. Finished Java (copy constructors) and JavaScript versions sit next to yours.
+    Check it with <code>node tools/check-code.mjs labs --only 03-04</code>: ⏳ until done, ✓ when right.
+    <p class="muted small lab-private">The labs and the runnable example projects are part of the private course repo and aren't included on this site. Every example's code is on the page.</p>
+  </div>
+
+  <div class="callout book">
+    <strong>The book: Prototype (pages 133–143)</strong>
+    This lesson covers every section: Intent, Motivation (the music editor), Applicability, Structure, Participants, Collaborations, the consequences and the liability, the three Implementation issues,
+    Sample Code (C++ and Smalltalk), Known Uses and Related Patterns, and the footnote on Composite and Decorator. The book has no "Also Known As" for this pattern.
+    Book slip: "a BombedDoor" on p. 140 should be <code>BombedWall</code> (drift S12).
+    Added here, beyond the book: the problem → solution pictures, the copier analogy, the how-to steps, running code for the music editor, the prototype manager and shallow vs deep copies,
+    covariant returns and <code>unique_ptr</code>, Java's <code>Cloneable</code> and JavaScript's <code>structuredClone</code>, prototype-based JavaScript, today's known uses, Java and JavaScript versions of everything, the lab.
+    <p class="small"><b>Sources.</b> Gamma, Helm, Johnson, Vlissides, <i>Design Patterns</i> (1994), pp. 133–143 ·
+      <a href="https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Object.html#clone()">Oracle: Object.clone()</a> (shallow copy, <code>Cloneable</code>) ·
+      <a href="https://developer.mozilla.org/en-US/docs/Web/API/Window/structuredClone">MDN: structuredClone()</a> ·
+      <a href="https://developer.mozilla.org/en-US/docs/Web/API/Web_Workers_API/Structured_clone_algorithm">MDN: the structured clone algorithm</a> (what it does not copy) ·
+      <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Object/create">MDN: Object.create()</a> ·
+      <a href="https://en.cppreference.com/w/cpp/language/virtual">cppreference: virtual functions</a> (covariant return types).</p>
+    <p class="small">Page numbers follow the electronic edition of the book; printed editions number pages differently.</p>
+  </div>
+  <div class="next-prev">
+    <a href="03-03-factory-method.html"><small>◀ Back</small>03-03 · Factory Method</a>
+    <a class="next" href="03-05-singleton.html"><small>Next ▶</small>03-05 · Singleton</a>
+  </div>
+</main>
+
+<script src="../../assets/lab.js"></script>
+<script src="03-04-picture.js"></script>
+<script>
+  GofLab.markCurrentNav();
+  const { $ } = GofLab;
+
+  /* ═══ visual pass: widgets ═══ */
+  /* ── ① the problem: the framework's tool cannot name the application's classes ── */
+  const LATER = ["tDot", "dot"];
+  GofLab.infographic($("problem-picture"), {
+    id: "problem-picture", title: "The problem: one tool subclass per music class",
+    sub: "left: the framework, compiled earlier · middle: the obvious fix · right: the application's classes",
+    label: "The framework's GraphicTool cannot name the music classes; the obvious fix is one tool subclass per music class, and every new kind of note then costs two classes",
+    dense: true,
+    items: [
+      { id: "tool", icon: "gear", label: "Tool", sub: "abstract", tone: "abstract", x: 0, y: 0, compact: { x: 0, y: 0 } },
+      { id: "gtool", icon: "brush", label: "GraphicTool", sub: "adds a graphic", tone: "client", x: 0, y: 1.3, compact: { x: 1, y: 0 } },
+      { id: "q", label: "new ???", sub: "no class name", tone: "fail", x: 0, y: 2.8, compact: { x: 1, y: 1.25 } },
+      { id: "tStaff", label: "StaffTool", tone: "creation", x: 1.3, y: 0, compact: { x: 0, y: 2.40 } },
+      { id: "tWhole", label: "WholeNoteTool", tone: "creation", x: 1.3, y: 1, compact: { x: 0, y: 3.40 } },
+      { id: "tHalf", label: "HalfNoteTool", tone: "creation", x: 1.3, y: 2, compact: { x: 0, y: 4.40 } },
+      { id: "tQuarter", label: "QuarterNoteTool", tone: "creation", x: 1.3, y: 3, compact: { x: 0, y: 5.40 } },
+      { id: "tDot", label: "DottedHalfTool", sub: "new class 2", tone: "fail", x: 1.3, y: 4, compact: { x: 0, y: 6.40 } },
+      { id: "staff", label: "Staff", tone: "concrete", x: 2.6, y: 0, compact: { x: 1.12, y: 2.40 } },
+      { id: "whole", label: "WholeNote", tone: "concrete", x: 2.6, y: 1, compact: { x: 1.12, y: 3.40 } },
+      { id: "half", label: "HalfNote", tone: "concrete", x: 2.6, y: 2, compact: { x: 1.12, y: 4.40 } },
+      { id: "quarter", label: "QuarterNote", tone: "concrete", x: 2.6, y: 3, compact: { x: 1.12, y: 5.40 } },
+      { id: "dot", label: "DottedHalf", sub: "new class 1", tone: "concrete", x: 2.6, y: 4, compact: { x: 1.12, y: 6.40 } },
+    ],
+    frames: [
+      { id: "fw", label: "Framework", tone: "plumbing", items: ["tool", "gtool", "q"] },
+      { id: "fix", label: "Tool subclasses", tone: "creation", items: ["tStaff", "tWhole", "tHalf", "tQuarter", "tDot"] },
+      { id: "app", label: "Application", tone: "concrete", items: ["staff", "whole", "half", "quarter", "dot"] },
+    ],
+    arrows: [
+      { from: "gtool", to: "q", n: 1, style: "blocked", note: "<b>Blocked.</b> <code>GraphicTool</code> must create a graphic, but the framework was compiled before the music classes existed. It has no class name to write after <code>new</code>." },
+      { from: "tStaff", to: "staff", n: 2, label: "new", compact: { label: "" }, tone: "creation", note: "<b>The obvious fix.</b> One <code>GraphicTool</code> subclass per music class. Each differs from the others only in the class it instantiates: a parallel hierarchy." },
+      { from: "tWhole", to: "whole", n: 2, tone: "creation" },
+      { from: "tHalf", to: "half", n: 2, tone: "creation" },
+      { from: "tQuarter", to: "quarter", n: 2, tone: "creation" },
+      { from: "tDot", to: "dot", n: 3, label: "new", compact: { label: "" }, tone: "fail", note: "<b>The cost.</b> A new kind of note (a dotted half) is a new music class <b>and</b> a new tool class, forever in step." },
+    ],
+    badges: [{ on: "tDot", mark: "warn" }],
+    steps: [
+      { title: "The framework's tool", text: "<code>GraphicTool</code> is a <code>Tool</code> of a general framework for graphical editors. Clicking it adds a new graphic to the document.",
+        highlight: ["tool", "gtool"], hide: ["q", "fix", "tStaff", "tWhole", "tHalf", "tQuarter", ...LATER, 2, 3] },
+      { title: "It cannot name your classes", text: "Notes and staves belong to the application. The framework cannot write <code>new HalfNote</code>: it does not know that class exists.",
+        highlight: ["gtool", "q", "app", 1], hide: ["fix", "tStaff", "tWhole", "tHalf", "tQuarter", ...LATER, 2, 3] },
+      { title: "A tool subclass per music class", text: "Subclassing works: <code>WholeNoteTool</code>, <code>HalfNoteTool</code>, … Four music classes, four tool classes that differ in one word.",
+        highlight: ["fix", "app", 2], hide: [...LATER, 3] },
+      { title: "Every new kind costs two classes", text: "A dotted half note: one class for the note, one more for its tool. The tool hierarchy mirrors the music hierarchy and grows with it.",
+        highlight: ["tDot", "dot", 3] },
+      { title: "The whole problem", text: "The framework needs to create objects whose classes it cannot name, and subclassing the tool for each one doubles the class count. ① ② ③ under the picture say it in order." },
+    ],
+  });
+
+  /* ── ① the solution: one tool class, a prototype object per tool (numbers: examples/03-04/music-tools) ── */
+  GofLab.infographic($("solution-picture"), {
+    id: "solution-picture", title: "The solution: every tool holds an example and copies it",
+    sub: "one GraphicTool class · four tool objects · four prototypes",
+    label: "Four GraphicTool objects each hold a prototype graphic; clicking the half-note tool clones its prototype, moves the copy to x 2, line 5 and adds it to the score",
+    dense: true,
+    items: [
+      { id: "user", icon: "person", label: "User", sub: "clicks a tool", tone: "client", x: 0, y: 3, compact: { x: 0, y: 3 } },
+      { id: "tStaff", label: "staff tool", sub: "GraphicTool", tone: "client", x: 1.2, y: 0, compact: { x: 1, y: 0 } },
+      { id: "tWhole", label: "whole-note tool", sub: "GraphicTool", tone: "client", x: 1.2, y: 1, compact: { x: 1, y: 1 } },
+      { id: "tDot", label: "dotted-half tool", sub: "GraphicTool", tone: "client", x: 1.2, y: 2, compact: { x: 1, y: 2 } },
+      { id: "tHalf", label: "half-note tool", sub: "GraphicTool", tone: "client", x: 1.2, y: 3, compact: { x: 1, y: 3 } },
+      { id: "pStaff", label: "staff", sub: "5 lines", tone: "instance", x: 2.4, y: 0, compact: { x: 2, y: 0 } },
+      { id: "pWhole", label: "whole note", sub: "4 beats", tone: "instance", x: 2.4, y: 1, compact: { x: 2, y: 1 } },
+      { id: "pDot", label: "dotted half", sub: "3 beats", tone: "instance", x: 2.4, y: 2, compact: { x: 2, y: 2 } },
+      { id: "pHalf", label: "half note", sub: "2 beats · x 0, line 0", tone: "instance", x: 2.4, y: 3, compact: { x: 2, y: 3 } },
+      { id: "score", icon: "file", label: "Score", sub: "the document", tone: "plumbing", x: 3.7, y: 1.8, compact: { x: 1, y: 4.3 } },
+      { id: "copy", icon: "copy", label: "the copy", sub: "half note · x 2, line 5", tone: "instance", x: 3.7, y: 3, compact: { x: 2, y: 4.3 } },
+    ],
+    frames: [
+      { id: "palette", label: "Palette", tone: "client", items: ["tStaff", "tWhole", "tDot", "tHalf"] },
+      { id: "graphics", label: "Prototypes", tone: "abstract", items: ["pStaff", "pWhole", "pDot", "pHalf"] },
+    ],
+    arrows: [
+      { from: "tStaff", to: "pStaff", tone: "plumbing" },
+      { from: "tWhole", to: "pWhole", tone: "plumbing" },
+      { from: "user", to: "tHalf", n: 1, style: "fat", tone: "client", note: "<b>Click.</b> The user picks the half-note tool and clicks in the score at x 2, line 5." },
+      { from: "tHalf", to: "pHalf", n: 2, label: "clone()", compact: { label: "" }, note: "<b>Ask.</b> The tool sends <code>clone()</code> to the graphic it holds. It knows only <code>Graphic</code>." },
+      { from: "pHalf", to: "copy", n: 3, tone: "creation", note: "<b>Copy.</b> The prototype makes a new object of its own class with its own values: a half note, 2 beats." },
+      { from: "copy", to: "score", n: 4, label: "add", compact: { label: "" }, tone: "message", note: "<b>Place.</b> The tool moves the copy to x 2, line 5 and adds it to the score. The prototype stays at x 0, line 0." },
+      { from: "tDot", to: "pDot", n: 5, tone: "concrete", note: "<b>A new kind.</b> A \"dotted half\" tool is a new <code>GraphicTool</code> object with a new prototype (3 beats). No new class." },
+    ],
+    badges: [{ on: "pDot", mark: "ok" }],
+    steps: [
+      { title: "The user clicks a tool", text: "The palette holds tool <b>objects</b> of one class, <code>GraphicTool</code>. Each was given a graphic when the palette was set up: its prototype.",
+        highlight: ["user", "palette", "graphics", 1], hide: ["tDot", "pDot", 5, "copy", 3, 4] },
+      { title: "The tool asks its prototype: clone()", text: "No <code>new</code>, no class name. <code>clone()</code> is declared on <code>Graphic</code>, so the tool works with any graphic, also ones written years later.",
+        highlight: ["tHalf", "pHalf", 2], hide: ["tDot", "pDot", 5, "copy", 3, 4] },
+      { title: "The prototype copies itself", text: "The half note knows its class and its values (2 beats). The copy is a separate object.", highlight: ["pHalf", "copy", 3], hide: ["tDot", "pDot", 5, 4] },
+      { title: "The copy goes into the score", text: "The tool sets what differs, the position (x 2, line 5), and adds the copy. The prototype is still at x 0, line 0, ready for the next click.",
+        highlight: ["copy", "score", "tHalf", 4], hide: ["tDot", "pDot", 5] },
+      { title: "A new kind of note = a new object", text: "A dotted half note is the same class with other values (3 beats). Give a tool that prototype and the palette has a new tool. Nothing was compiled.",
+        highlight: ["tDot", "pDot", 5] },
+      { title: "The whole solution", text: "One tool class, configured with objects. Creation is copying: ① click, ② <code>clone()</code>, ③ the copy, ④ place it; ⑤ a new kind is a new prototype." },
+    ],
+  });
+
+  /* ── ① analogy: a sample form on the copier ── */
+  const FOLDER = ["folder", "cover", "every", 5];
+  GofLab.infographic($("analogy-picture"), {
+    id: "analogy-picture", title: "A filled-in form on the copier", sub: "the sample is the prototype · each copy gets its own name afterwards",
+    label: "A clerk puts a filled-in sample form on a copier, takes the copies and writes a different name on each; copying a folder means copying only its cover or every page",
+    compact: "same",
+    items: [
+      { id: "clerk", icon: "person", label: "Clerk", sub: "wants 50 forms", tone: "client", x: 0, y: 0 },
+      { id: "copier", icon: "copy", label: "Copier", sub: "knows no forms", tone: "plumbing", x: 1, y: 0 },
+      { id: "copies", icon: "layers", label: "Copies", sub: "same as the sample", tone: "instance", x: 2, y: 0 },
+      { id: "sample", icon: "file", label: "Sample form", sub: "filled in once", tone: "instance", x: 1, y: 1.15 },
+      { id: "pen", icon: "brush", label: "Pen", sub: "a name per copy", tone: "state", x: 2, y: 1.15 },
+      { id: "cover", label: "Cover only", sub: "two covers, the same pages", tone: "fail", x: 0, y: 2.5 },
+      { id: "folder", icon: "folder", label: "A folder", sub: "cover + 3 pages", tone: "concrete", x: 1, y: 2.5 },
+      { id: "every", label: "Every page", sub: "two full folders", tone: "ok", x: 2, y: 2.5 },
+    ],
+    arrows: [
+      { from: "clerk", to: "copier", n: 1, style: "fat", tone: "client", note: "<b>\"Copy.\"</b> The clerk asks for more of the same. Nobody explains what a registration form is." },
+      { from: "copier", to: "sample", n: 2, note: "<b>The sample</b> on the glass is the prototype: one finished example." },
+      { from: "copier", to: "copies", n: 3, tone: "creation", note: "<b>Copies come out</b>, each a separate sheet with everything the sample had." },
+      { from: "pen", to: "copies", n: 4, tone: "state", note: "<b>Then the differences.</b> The clerk writes another name on each copy: initializing the clone." },
+      { from: "folder", to: "cover", n: 5, tone: "fail", note: "<b>A folder.</b> Copy only the cover and both covers hold the <b>same</b> pages: a note on a page shows up in both (shallow). Copy every page and the two folders are independent (deep)." },
+      { from: "folder", to: "every", n: 5, tone: "concrete" },
+    ],
+    badges: [{ on: "cover", mark: "no" }, { on: "every", mark: "ok" }],
+    steps: [
+      { title: "Press Copy", text: "The clerk needs fifty forms that are mostly alike. One request: copy.", highlight: ["clerk", "copier", 1], hide: FOLDER },
+      { title: "The sample is the prototype", text: "A form filled in once. The copier needs no description of it, only the thing itself.", highlight: ["copier", "sample", 2], hide: FOLDER },
+      { title: "Copies come out", text: "New sheets, same contents. The sample stays on the glass, unchanged.", highlight: ["copier", "copies", 3], hide: FOLDER },
+      { title: "Each copy gets its own name", text: "What differs is written in <b>after</b> copying. In code: <code>moveTo(x, line)</code> or <code>initialize(…)</code> on the clone.", highlight: ["pen", "copies", 4], hide: FOLDER },
+      { title: "A folder: the cover, or every page?", text: "Copying a thing that has parts forces a decision. <b>Cover only</b> = shallow copy: the parts are shared. <b>Every page</b> = deep copy: the parts are copied too.",
+        highlight: ["folder", "cover", "every", 5] },
+      { title: "The whole picture", text: "An example, a copy, then the differences; and for anything with parts, a decision about what is shared." },
+    ],
+  });
+
+  /* ── ① Motivation as a sequence (numbers: examples/03-04/music-tools) ── */
+  GofLab.lanes($("palette-lanes"), {
+    id: "palette-lanes", title: "One click on the half-note tool",
+    label: "The user clicks the half-note tool; the tool asks its prototype to clone itself, moves the clone to x 2, line 5 and adds it to the score",
+    lanes: [
+      { id: "user", label: "user", kind: "client", icon: "person" },
+      { id: "tool", label: "tool", sub: ": GraphicTool", kind: "client", icon: "brush" },
+      { id: "proto", label: "prototype", sub: "half note, 2 beats", kind: "object", icon: "file", short: "proto" },
+      { id: "score", label: "score", sub: ": Score", kind: "plumbing", icon: "list" },
+      { id: "clone", label: "clone", sub: "a new half note", kind: "object", icon: "copy" },
+    ],
+    messages: [
+      { from: "user", to: "tool", label: "click(2, 5)", note: "x 2, line 5", text: "The user clicks in the score with the half-note tool. Output line 4: <code>click half note at x 2, line 5</code>." },
+      { from: "tool", to: "proto", label: "clone()", text: "The tool asks the graphic it holds for a copy. It does not know that it is a <code>MusicalNote</code>." },
+      { from: "proto", to: "clone", kind: "create", label: "copy", text: "The prototype creates a new object of its own class with its own values: half note, 2 beats, at x 0, line 0." },
+      { from: "proto", to: "tool", kind: "return", label: "the clone", text: "The tool gets the new object back, typed as <code>Graphic</code>." },
+      { from: "tool", to: "clone", label: "moveTo(2, 5)", text: "The tool sets what differs from the prototype: the position." },
+      { from: "tool", to: "score", label: "add(clone)", text: "The clone joins the document: <code>half note (2 beats) at x 2, line 5</code>." },
+    ],
+    doneTitle: "The whole click",
+    done: "Six messages, and the tool named no music class. The program's last line: <code>the half-note prototype after 2 clicks: half note (2 beats) at x 0, line 0</code>. The prototype never moved.",
+  });
+
+  /* ── ① Structure (book p. 135) ── */
+  GofLab.classDiagram($("structure-diagram"), {
+    id: "structure", label: "Prototype: a Client holds a Prototype and calls clone(); two ConcretePrototypes implement clone() by copying themselves",
+    classes: [
+      { id: "client", name: "Client", kind: "client", role: "<b>Client</b> (GraphicTool). Gets every new object it needs from a prototype's <code>clone()</code>, never from a constructor.",
+        methods: [{ sig: "operation()", note: "<code>p = prototype-&gt;clone()</code>" }] },
+      { id: "prototype", name: "Prototype", abstract: true, role: "<b>Prototype</b> (Graphic). Declares the interface for cloning itself.",
+        methods: [{ sig: "clone()", abstract: true }] },
+      { id: "c1", name: "ConcretePrototype1", role: "<b>ConcretePrototype</b> (Staff). Implements the operation that copies itself.",
+        methods: [{ sig: "clone()", note: "return a copy of self" }] },
+      { id: "c2", name: "ConcretePrototype2", role: "<b>ConcretePrototype</b> (MusicalNote). Another class, the same promise: a copy of its own class.",
+        methods: [{ sig: "clone()", note: "return a copy of self" }] },
+    ],
+    relations: [
+      { from: "client", to: "prototype", type: "associates", label: "prototype" },
+      { from: "c1", to: "prototype", type: "inherits" },
+      { from: "c2", to: "prototype", type: "inherits" },
+    ],
+    callouts: [{ on: "prototype", n: 1 }, { on: "c1", n: 2 }, { on: "c2", n: 2 }, { on: "client", n: 3 }],
+    layout: { rows: [["client", "prototype"], [null, "c1", "c2"]], gapX: 70 },
+    compact: [["client", "prototype"], ["c1"], ["c2"]],
+    steps: [
+      { title: "Prototype declares clone()", text: "One abstract operation: \"give me a copy of yourself\". It is the whole interface of the pattern.", highlight: ["prototype", "prototype.clone"] },
+      { title: "Concrete classes copy themselves", text: "Each <b>ConcretePrototype</b> implements <code>clone()</code> and returns a new object of <b>its own</b> class. The copying code is written once per class.",
+        highlight: ["prototype", "c1", "c2", "c1.clone", "c2.clone"], relations: [1, 2] },
+      { title: "The client holds a prototype", text: "<b>Client</b> keeps a reference typed as <b>Prototype</b> and calls <code>clone()</code> on it. It never writes <code>new ConcretePrototype1</code>.",
+        highlight: ["client", "prototype", "client.operation", "prototype.clone"], relations: [0] },
+      { title: "The whole pattern", text: "Three roles. Swap the object behind <code>prototype</code> and the same client code makes a different product." },
+    ],
+  });
+
+  /* ── ① Collaborations, with a prototype manager (names: examples/03-04/prototype-manager) ── */
+  GofLab.lanes($("collab-lanes"), {
+    id: "collab-lanes", title: "Collaborations: create(\"C major chord\")",
+    label: "A client asks the prototype manager for C major chord; the manager asks that prototype to clone itself; the chord clones its three notes; the client receives the clone and initializes it",
+    lanes: [
+      { id: "client", label: "client", kind: "client", icon: "laptop" },
+      { id: "manager", label: "manager", sub: ": PrototypeManager", kind: "plumbing", icon: "cabinet", short: "mgr" },
+      { id: "proto", label: "prototype", sub: "C major chord", kind: "object", icon: "file", short: "proto" },
+      { id: "parts", label: "its notes", sub: "C, E, G", kind: "object", icon: "layers", short: "notes" },
+      { id: "clone", label: "clone", sub: "a new chord", kind: "object", icon: "copy" },
+    ],
+    messages: [
+      { from: "client", to: "manager", label: "create(name)", note: "\"C major chord\"", text: "The client asks by <b>name</b>. The manager is optional (<a href=\"#impl-1\">issue 1</a>): without it, the client holds the prototype itself and starts at ②." },
+      { from: "manager", to: "proto", label: "clone()", text: "The manager finds the prototype registered under that key and asks it to clone itself. This is the book's whole Collaborations section." },
+      { from: "proto", to: "parts", label: "clone() × 3", note: "C, E, G", text: "A chord has parts. A <b>deep</b> copy clones each of its three notes, so the clone shares nothing with the prototype (<a href=\"#impl-2\">issue 2</a>)." },
+      { from: "proto", to: "clone", kind: "create", label: "new chord", text: "The prototype builds the clone from the copied notes: <code>chord [C (1 beat), E (1 beat), G (1 beat)]</code>." },
+      { from: "proto", to: "manager", kind: "return", label: "the clone", text: "The clone goes back the way the request came." },
+      { from: "manager", to: "client", kind: "return", label: "the clone", text: "The client holds a new chord. It never named the class <code>Chord</code>." },
+      { from: "client", to: "clone", label: "moveTo(x, line)", tone: "state", text: "The client sets what differs on <b>its</b> copy: a position, or <code>initialize(…)</code> (<a href=\"#impl-3\">issue 3</a>)." },
+    ],
+    doneTitle: "The whole exchange",
+    done: "One request by name, one <code>clone()</code>, a deep copy of the parts, then the client's own values. Messages ① to ⑥ are line 5 of the <a href=\"#impl-1\">manager example's</a> output.",
+  });
+
+  /* ── ④ issue 2: shallow, deep, save + load as objects (numbers: examples/03-04/shallow-deep) ── */
+  const COPY_MODES = {
+    shallow: { how: "shallow copy", set: "OR", shared: true,
+      copyText: "A new circuit object, copied member by member. Its list holds the <b>same</b> two gate objects as the prototype's.",
+      setText: "The copy sets its first gate to OR. That gate is also the prototype's first gate: the prototype now prints <b>half adder [OR, AND]</b>. It is ruined for every later clone." },
+    deep: { how: "deep clone", set: "NAND",
+      copyText: "A new circuit object, and <code>clone()</code> also copies each gate: gates 3 and 4 are new objects.",
+      setText: "The copy sets its first gate to NAND. That is gate 3, its own. The prototype still prints <b>half adder [XOR, AND]</b>." },
+    save: { how: "save + load", set: "NOR", buffer: true,
+      copyText: "The prototype writes itself to a buffer, <code>half adder|XOR,AND</code>, and a new circuit is loaded from that text: new gates 3 and 4.",
+      setText: "The copy sets its first gate to NOR. The prototype still prints <b>half adder [XOR, AND]</b>: a deep copy, paid for with a round trip through text." },
+    value: { how: "copy by value", set: "OR", inline: true,
+      copyText: "C++ only, not in the example: with <code>std::vector&lt;Gate&gt;</code> the gates live <b>inside</b> the circuit, so the default copy constructor already copies them.",
+      setText: "The copy sets its first gate to OR. The prototype still prints <b>half adder [XOR, AND]</b>. Value members make the default copy deep; pointers and references make it shallow." },
+  };
+  const copyState = (S, shown) => {
+    const M = COPY_MODES[S.mode], changed = shown >= 3;
+    const protoKinds = [M.shared && changed ? M.set : "XOR", "AND"], copyKinds = [changed ? M.set : "XOR", "AND"];
+    return { M, changed, protoKinds, copyKinds, protoPrints: `half adder [${protoKinds.join(", ")}]`, copyPrints: `half adder [${copyKinds.join(", ")}]` };
+  };
+  GofLab.explain($("shallow-deep-picture"), {
+    says: "A copy of an object that has parts is either a new owner of the <b>same</b> parts, or a new owner of <b>copied</b> parts. Only the second one leaves the prototype alone.",
+    readAloud: [
+      ["a shallow copy", "is", { say: "a new circuit", key: "circuit" }, "that points to", { say: "the same gates", key: "gates" }],
+      ["a deep copy", "is", { say: "a new circuit", key: "circuit" }, "with", { say: "copies of the gates", key: "gates" }],
+    ],
+    parts: [
+      { key: "circuit", means: "the object you asked to copy: the half adder. Every kind of copy makes a new one.", fig: "circuit" },
+      { key: "gates", means: "the objects it refers to: gate XOR and gate AND. Shared or copied: that is the decision.", fig: "gates" },
+    ],
+    figureTitle: "Who holds which gate?",
+    figure: { kind: "html", label: "A half-adder prototype, a copy of it, and the gate objects each of them holds",
+      data: () => ({ mode: "shallow" }),
+      stages: ["proto", "copy", "set"],
+      render: (S, shown, h) => {
+        const { M, changed, protoKinds, copyKinds, protoPrints, copyPrints } = copyState(S, shown);
+        const copyGate = (i) => (M.shared ? i + 1 : i + 3);
+        const holds = (i, n, kind, bad) => (M.inline ? { html: `gates[${i}] = ${kind}`, mark: changed && bad !== undefined && i === 0 && bad }
+          : { html: `gates[${i}] → gate ${n}`, state: M.shared && bad ? "bad" : undefined });
+        let html = h.title(`The prototype and its copy (${M.how})`);
+        html += h.cards([
+          h.card({ fig: "circuit", at: 1, title: "prototype", kind: "instance", lines: ["half adder", holds(0, 1, protoKinds[0], false), holds(1, 2, protoKinds[1], false)] }),
+          ...(shown >= 2 ? [h.card({ fig: "circuit", at: 2, title: "copy", kind: "instance", state: "new", lines: ["half adder", holds(0, copyGate(0), copyKinds[0], true), holds(1, copyGate(1), copyKinds[1], true)] })] : []),
+        ]);
+        if (M.buffer && shown >= 2) html += h.code("half adder|XOR,AND") + `<p class="muted small" style="margin: 2px 0 8px">the saved form: the copy was loaded from this text</p>`;
+        if (!M.inline) {
+          html += h.title("The gate objects");
+          const gate = (n, kind, state, mark) => h.card({ fig: "gates", at: n > 2 ? 2 : 1, title: `gate ${n}`, kind: "state", state, lines: [{ html: kind, mark }] });
+          const gates = [gate(1, protoKinds[0], M.shared && changed ? "bad" : undefined, M.shared && changed), gate(2, "AND")];
+          if (shown >= 2 && !M.shared) gates.push(gate(3, copyKinds[0], "new", changed), gate(4, "AND", "new"));
+          html += h.cards(gates);
+        }
+        if (changed) html += h.out({ at: 3, tone: M.shared ? "bad" : undefined, html: `copy:      ${copyPrints}<br>prototype: ${protoPrints}`,
+          note: M.shared ? "the prototype changed with the copy" : "the prototype is unchanged" });
+        return html;
+      },
+      values: (S) => { const st = copyState(S, 3); return { how: st.M.how, set: st.M.set, copyText: st.M.copyText, setText: st.M.setText, proto: st.protoPrints, copy: st.copyPrints }; },
+      results: (S) => { const st = copyState(S, 3); return [{ label: "the copy prints", kind: "instance", value: st.copyPrints }, { label: "the prototype prints", kind: st.M.shared ? "fail" : "concrete", value: st.protoPrints }]; } },
+    steps: [
+      { title: "The prototype", html: "A circuit named <b>half adder</b> with a list of two gates: gate 1 is XOR, gate 2 is AND. It prints <code>half adder [XOR, AND]</code>.", stage: "proto" },
+      { title: "Copy it: {how}", html: "{copyText}", stage: "copy" },
+      { title: "Set the copy's first gate to {set}", html: "{setText}", stage: "set" },
+    ],
+    start: "last",
+    whatIf: [
+      { label: "Deep clone instead", set: { mode: "deep" }, step: 2, html: "<code>clone()</code> copies the gates too: the copy holds gates 3 and 4. Setting NAND changes gate 3 only. Copy: <b>{copy}</b>. Prototype: <b>{proto}</b>." },
+      { label: "Clone by save + load", set: { mode: "save" }, step: 2, html: "The prototype is written out as <code>half adder|XOR,AND</code> and read back as a new circuit with new gates. Copy: <b>{copy}</b>. Prototype: <b>{proto}</b>." },
+      { label: "C++: gates held by value", set: { mode: "value" }, step: 2, html: "No pointers, no separate gate objects: each circuit contains its gates, and the default copy copies them. Copy: <b>{copy}</b>. Prototype: <b>{proto}</b>. (Not in the example program.)" },
+    ],
+    whatIfReset: "Back to the shallow copy",
+    why: ["Language-provided copying is member by member: a pointer or reference is copied, the object behind it is not.",
+      "A prototype is used again and again. If a clone can change it, every later clone starts out wrong.",
+      "Sharing is sometimes right (an immutable font, a mesh). <code>clone()</code> is where you decide, part by part."],
+  });
+
+  /* ── ④ Sample code: the classes of examples/03-04/maze-prototype ── */
+  GofLab.classDiagram($("maze-prototype-diagram"), {
+    id: "maze-prototype", label: "MazePrototypeFactory is a MazeFactory that owns four prototypes (a Maze, a Wall, a Room, a Door) and clones them; BombedWall and RoomWithABomb override clone()",
+    classes: [
+      { id: "game", name: "MazeGame", kind: "client", role: "<b>MazeGame.</b> The same <code>createMaze(factory)</code> as in 03-01. It cannot tell a prototype factory from any other factory.", methods: ["createMaze(factory)"] },
+      { id: "factory", name: "MazeFactory", role: "<b>MazeFactory.</b> 03-01's factory: four <code>make…</code> operations that use <code>new</code>.", methods: ["makeMaze()", "makeWall()", "makeRoom(n)", "makeDoor(r1, r2)"] },
+      { id: "pf", name: "MazePrototypeFactory", kind: "creation", role: "<b>Client</b> of the pattern. Each <code>make…</code> clones one of its four prototypes, then initializes the clone.",
+        fields: ["prototypeMaze", "prototypeWall", "prototypeRoom", "prototypeDoor"], methods: [{ sig: "makeDoor(r1, r2)", note: "<code>door = prototypeDoor-&gt;clone(); door-&gt;initialize(r1, r2)</code>" }] },
+      { id: "mapsite", name: "MapSite", abstract: true, role: "<b>MapSite.</b> The abstract part of a maze, unchanged from 03-01.", methods: [{ sig: "enter()", abstract: true }] },
+      { id: "maze", name: "Maze", role: "<b>Prototype.</b> A maze clones itself with its rooms.", methods: ["clone()"] },
+      { id: "wall", name: "Wall", role: "<b>Prototype.</b> <code>clone()</code> is virtual: subclasses return their own kind.", methods: ["clone()"] },
+      { id: "room", name: "Room", role: "<b>Prototype.</b> A cloned room gets its number through <code>initialize(n)</code>.", methods: ["clone()", "initialize(n)"] },
+      { id: "door", name: "Door", role: "<b>Prototype.</b> A cloned door gets its two rooms through <code>initialize(r1, r2)</code>.", methods: ["clone()", "initialize(r1, r2)"] },
+      { id: "bombed", name: "BombedWall", role: "<b>ConcretePrototype.</b> Overrides <code>clone()</code>; the copy has the prototype's <code>bomb</code> value.", fields: ["bomb"], methods: ["clone()", "hasBomb()"] },
+      { id: "rwb", name: "RoomWithABomb", role: "<b>ConcretePrototype.</b> Overrides <code>clone()</code> so that the copy is a <code>RoomWithABomb</code>.", methods: ["clone()"] },
+    ],
+    relations: [
+      { from: "game", to: "factory", type: "associates" },
+      { from: "pf", to: "factory", type: "inherits" },
+      { from: "pf", to: "maze", type: "composes" },
+      { from: "pf", to: "wall", type: "composes" },
+      { from: "pf", to: "room", type: "composes" },
+      { from: "pf", to: "door", type: "composes" },
+      { from: "wall", to: "mapsite", type: "inherits" },
+      { from: "room", to: "mapsite", type: "inherits" },
+      { from: "door", to: "mapsite", type: "inherits" },
+      { from: "bombed", to: "wall", type: "inherits" },
+      { from: "rwb", to: "room", type: "inherits" },
+    ],
+    callouts: [{ on: "maze", n: 1 }, { on: "wall", n: 1 }, { on: "room", n: 1 }, { on: "door", n: 1 }, { on: "bombed", n: 2 }, { on: "rwb", n: 2 }, { on: "pf", n: 3 }, { on: "game", n: 4 }],
+    layout: { rows: [["factory", "game", "mapsite", null], ["pf", "wall", "room", "door"], ["maze", "bombed", "rwb", null]], grid: true, gapX: 36 },
+    compact: [["game", "factory"], ["pf", "mapsite"], ["maze", "door"], ["wall", "room"], ["bombed", "rwb"]],
+    steps: [
+      { title: "The factory holds prototypes", text: "<code>MazePrototypeFactory</code> is a <code>MazeFactory</code> that <b>owns</b> one example of each part (filled diamonds; <code>std::unique_ptr</code> in the code): a maze, a wall, a room, a door.",
+        highlight: ["pf", "factory", "maze", "wall", "room", "door", "pf.prototypeMaze", "pf.prototypeWall", "pf.prototypeRoom", "pf.prototypeDoor"], relations: [1, 2, 3, 4, 5] },
+      { title: "The parts clone themselves", text: "Every part class has <code>clone()</code>. A room and a door need values of their own, so they also get <code>initialize(…)</code>, called by the factory right after cloning.",
+        highlight: ["maze", "wall", "room", "door", "pf.makeDoor", "maze.clone", "wall.clone", "room.clone", "door.clone", "room.initialize", "door.initialize"], relations: [] },
+      { title: "Subclasses override clone()", text: "<code>BombedWall</code> and <code>RoomWithABomb</code> return copies of <b>their</b> class. Hand them to the factory as prototypes and the same factory class builds a bombed maze.",
+        highlight: ["wall", "room", "bombed", "rwb", "bombed.clone", "rwb.clone"], relations: [9, 10] },
+      { title: "MazeGame is unchanged", text: "<code>createMaze(factory)</code> is 03-01's code, line for line. It asks a <code>MazeFactory</code> for parts and never learns that they are clones.",
+        highlight: ["game", "factory", "pf"], relations: [0, 1] },
+      { title: "The whole sample", text: "One factory class, configured with objects. The example's three mazes are three sets of prototypes: <code>Wall</code>, <code>BombedWall</code>, and a <code>BombedWall</code> whose bomb was removed." },
+    ],
+  });
+
+  /* ── ④ Refactor: tool subclasses → one tool with a prototype ── */
+  GofLab.refactor($("tools-refactor"), {
+    id: "tools", lang: "cpp",
+    before: { title: "One tool subclass per product · sketch, not compiled", code: `
+      class Tool {
+      public:
+          virtual ~Tool() = default;
+          virtual std::unique_ptr<Graphic> create() const = 0;
+      };
+
+      class StaffTool : public Tool {
+          std::unique_ptr<Graphic> create() const override { return std::make_unique<Staff>(); }
+      };
+
+      class WholeNoteTool : public Tool {
+          std::unique_ptr<Graphic> create() const override { return std::make_unique<WholeNote>(); }
+      };
+
+      class HalfNoteTool : public Tool {
+          std::unique_ptr<Graphic> create() const override { return std::make_unique<HalfNote>(); }
+      };
+
+      // in main(): choosing a product = choosing a class
+      std::vector<std::unique_ptr<Tool>> palette;
+      palette.push_back(std::make_unique<StaffTool>());
+      palette.push_back(std::make_unique<WholeNoteTool>());
+      palette.push_back(std::make_unique<HalfNoteTool>());
+    ` },
+    after: { title: "One tool class, a prototype per tool", code: `
+      class GraphicTool {
+      public:
+          GraphicTool(std::string name, std::unique_ptr<Graphic> prototype) : name_(std::move(name)), prototype_(std::move(prototype)) {}
+
+          void click(Score& score, int x, int line) const {
+              auto graphic = prototype_->clone();   // "make me one of what you are"
+              graphic->moveTo(x, line);
+              score.add(std::move(graphic));
+              std::cout << "click " << name_ << " at x " << x << ", line " << line << '\\n';
+          }
+          const std::string& name() const { return name_; }
+          const Graphic& prototype() const { return *prototype_; }
+
+      private:
+          std::string name_;
+          std::unique_ptr<Graphic> prototype_;
+      };
+
+      // … in main():
+      std::vector<GraphicTool> palette;
+      palette.emplace_back("staff", std::make_unique<Staff>());
+      palette.emplace_back("whole note", std::make_unique<MusicalNote>("whole note", 4));
+      palette.emplace_back("half note", std::make_unique<MusicalNote>("half note", 2));
+    ` },
+    moved: [
+      { from: [1, 17], to: [1, 17], label: "Four classes become one", text: "<code>Tool</code> and its three subclasses differed only in the product they made. One <code>GraphicTool</code> with a <code>prototype_</code> member replaces them all.", kind: "client" },
+      { from: [8, 16], to: 6, label: "new X in each subclass → clone()", text: "Three overrides that each name a class become one line that names none: the object behind <code>prototype_</code> knows its own class.", kind: "creation" },
+      { from: [20, 23], to: [20, 23], label: "The choice moves to the palette setup", text: "Which product a tool makes was a <b>class</b> picked at compile time. Now it is an <b>object</b> handed to the constructor, so it can also be picked at run time.", kind: "instance" },
+    ],
+    note: "A new kind of note no longer needs a tool class, and with <code>MusicalNote(name, beats)</code> not even a note class: the example adds a \"dotted half\" tool with one <code>emplace_back</code>. The price: every graphic must implement <code>clone()</code>.",
+  });
+
+  /* ── ④ Related patterns: three ways to configure a client ── */
+  const mini = (items, arrows) => ({ compact: "same", items, arrows });
+  GofLab.compare($("related-compare"), {
+    id: "related-compare", title: "Prototype · Abstract Factory · Factory Method",
+    cards: [
+      { title: "Prototype", sub: "this lesson: copy an example", tone: "instance", icon: "copy", picked: "This lesson",
+        mini: mini([{ id: "c", label: "Client", tone: "client", x: 0, y: 0 }, { id: "p", label: "prototype", tone: "instance", x: 1, y: 0 }, { id: "k", label: "clone", tone: "instance", x: 1, y: 1 }],
+          [{ from: "c", to: "p" }, { from: "p", to: "k", tone: "creation" }]),
+        rows: [
+          { label: "Configure the client with", items: ["An <b>example object</b>, the prototype"] },
+          { label: "A new kind of product =", items: ["A new <b>object</b>, registered even at run time"] },
+          { label: "Classes added per kind", items: ["None"] },
+          { label: "Watch out", items: ["Every product class needs <code>clone()</code>", "Shallow or deep: decide what a copy shares"] },
+        ], link: { href: "#structure", label: "Structure" } },
+      { title: "Abstract Factory", sub: "03-01: a factory object for a family", tone: "abstract", icon: "factory",
+        mini: mini([{ id: "c", label: "Client", tone: "client", x: 0, y: 0 }, { id: "f", label: "Factory", tone: "abstract", x: 1, y: 0 }, { id: "k", label: "products", tone: "concrete", x: 1, y: 1 }],
+          [{ from: "c", to: "f" }, { from: "f", to: "k", tone: "creation" }]),
+        rows: [
+          { label: "Configure the client with", items: ["A <b>factory object</b> that makes a whole family"] },
+          { label: "A new kind of product =", items: ["A new <b>factory subclass</b>"] },
+          { label: "Classes added per kind", items: ["One factory class per family"] },
+          { label: "Watch out", items: ["A new product <b>type</b> changes every factory"] },
+        ], link: { href: "03-01-abstract-factory.html", label: "03-01 Abstract Factory" } },
+      { title: "Factory Method", sub: "03-03: a subclass decides", tone: "creation", icon: "branch",
+        mini: mini([{ id: "c", label: "Creator", tone: "abstract", x: 0, y: 0 }, { id: "s", label: "Subclass", tone: "concrete", x: 0, y: 1 }, { id: "k", label: "product", tone: "concrete", x: 1, y: 1 }],
+          [{ from: "s", to: "k", tone: "creation" }]),
+        rows: [
+          { label: "Configure the client with", items: ["A <b>subclass</b> of the creator: no object to hand over"] },
+          { label: "A new kind of product =", items: ["A new <b>creator subclass</b>"] },
+          { label: "Classes added per kind", items: ["One creator class per product"] },
+          { label: "Watch out", items: ["Parallel hierarchies: creators mirror products"] },
+        ], link: { href: "03-03-factory-method.html", label: "03-03 Factory Method" } },
+    ],
+  });
+
+  /* ── one picture ── */
+  GofLab.onePicture($("one-picture-figure"), "03-04");
+  /* ═══ end of the visual-pass widgets ═══ */
+
+  /* ── ③ the quiz ── */
+  /* In the data the right option is written first. PLACES[k] = where question k shows it (0 = A, 1 = B, 2 = C). */
+  const PLACES = [2, 0, 1, 1, 0, 2, 1, 2, 0, 1];
+  const placed = (questions) => { let k = 0; return questions.map((q) => { if (!q.options) return q; const [right, ...rest] = q.options; const at = PLACES[k++ % PLACES.length]; rest.splice(at, 0, right); return { ...q, options: rest }; }); };
+  GofLab.quiz($("prototype-quiz"), placed([
+    { tag: "what", prompt: "How does a Prototype client create a new object?", options: [
+      { text: "It asks an object it holds to clone itself.", correct: true, explain: "The whole Collaborations section. The client never names the concrete class." },
+      { text: "It calls a factory method that a subclass overrides.", explain: "That is Factory Method (03-03): configuring by subclassing the creator." },
+      { text: "It looks the class up by name and calls its constructor.", explain: "C++ cannot call a constructor of a class it cannot name; that is the gap Prototype fills." }] },
+    { tag: "what", prompt: "In the music editor, what makes the half-note tool different from the whole-note tool?", options: [
+      { text: "Only the prototype object it holds.", correct: true, explain: "Both are <code>GraphicTool</code> objects. Even the notes are one class, <code>MusicalNote</code>, with different values." },
+      { text: "Each is its own <code>GraphicTool</code> subclass.", explain: "That is the design the pattern replaces: subclasses that differ only in what they instantiate." },
+      { text: "They use different <code>Score</code> classes.", explain: "There is one score; the tools only differ in what they add to it." }] },
+    { tag: "why", prompt: "Why is Prototype most useful in C++ and less so in Smalltalk?", options: [
+      { text: "In Smalltalk a class is an object that can act as a creator; in C++ only instances can be passed around.", correct: true, explain: "The book's consequence 4 and the start of Implementation: class objects already act like prototypes in Smalltalk and Objective-C." },
+      { text: "Smalltalk has no copy operation.", explain: "It has one: every object inherits <code>copy</code>. The Smalltalk sample uses it." },
+      { text: "C++ objects are faster to copy.", explain: "Speed is not the argument. Being able to pass \"a kind of object\" around is." }] },
+    { tag: "why", prompt: "Why should <code>clone()</code> take no parameters?", options: [
+      { text: "Different classes would need different values; parameters would break the uniform cloning interface.", correct: true, explain: "Implementation issue 3. Set what differs after cloning: setters or <code>initialize(…)</code>." },
+      { text: "C++ virtual functions cannot have parameters.", explain: "They can. The reason is design, not syntax." },
+      { text: "Parameters would make the copy shallow.", explain: "Depth of the copy has nothing to do with parameters." }] },
+    { tag: "how", prompt: "In C++20, what should <code>BombedWall::clone()</code> return?", options: [
+      { text: "<code>std::unique_ptr&lt;Wall&gt;</code> pointing to a new <code>BombedWall</code>.", correct: true, explain: "Covariant returns work for raw pointers and references only; through <code>unique_ptr</code> the override must keep the base type." },
+      { text: "<code>std::unique_ptr&lt;BombedWall&gt;</code>.", explain: "Does not compile as an override: \"invalid covariant return type\". (Tested; the lab's README shows the message.)" },
+      { text: "<code>BombedWall</code> by value.", explain: "Returning by value through the base would slice the object, and it cannot override <code>Wall</code>'s version." }] },
+    { tag: "how", prompt: "A <code>Circuit</code> holds <code>std::vector&lt;std::shared_ptr&lt;Gate&gt;&gt;</code>. You clone it with the default copy constructor and change a gate in the copy. What happens to the prototype?", options: [
+      { text: "Its gate changes too: the copy shares the gate objects.", correct: true, explain: "The vector is copied, the pointers in it point to the same gates. The shallow-deep example prints <code>prototype: half adder [OR, AND]</code>." },
+      { text: "Nothing: the vector is copied, so everything in it is copied.", explain: "The vector holds pointers; copying a pointer does not copy the gate." },
+      { text: "It does not compile.", explain: "<code>shared_ptr</code> is copyable. With <code>unique_ptr</code> it would not compile, which is safer." }] },
+    { tag: "where", prompt: "Which of these is the Prototype pattern in use?", options: [
+      { text: "A game spawner that copies a configured enemy each time one appears.", correct: true, explain: "A prefab or archetype: configure once, copy many times, then set the position. The lab builds one." },
+      { text: "<code>Object.create(proto)</code> in JavaScript, with methods on <code>proto</code>.", explain: "That is delegation through the prototype chain: the new object shares <code>proto</code>, it is not a copy." },
+      { text: "A <code>static getInstance()</code> method.", explain: "That is Singleton (03-05)." }] },
+    { tag: "where", prompt: "In the book, how does etgdb support a new debugger?", options: [
+      { text: "A new <code>DebuggerAdaptor</code> is linked in; etgdb clones the prototype whose name an environment variable gives.", correct: true, explain: "The adaptor set is not hard-coded: a global table of named prototypes, looked up and cloned." },
+      { text: "etgdb is recompiled with a new <code>if</code> branch.", explain: "Exactly what the prototype table avoids." },
+      { text: "Each debugger subclasses etgdb.", explain: "The adaptors are the variable part, not etgdb." }] },
+    { tag: "notfor", prompt: "When is Prototype a <b>poor</b> choice?", options: [
+      { text: "The object owns an open network connection.", correct: true, explain: "Some things cannot be meaningfully copied: sockets, file handles, threads. The book's liability: clone is hard for such parts." },
+      { text: "Users must define new kinds of objects while the program runs.", explain: "That is consequence 1 and 2: the pattern's best case." },
+      { text: "The framework cannot name the application's classes.", explain: "That is the Motivation: the pattern's reason to exist." }] },
+    { tag: "notfor", prompt: "Your Java class implements <code>Cloneable</code> and overrides <code>clone()</code> with <code>super.clone()</code>. It holds a <code>List</code>. What is the risk?", options: [
+      { text: "The clone shares the same list with the original.", correct: true, explain: "<code>Object.clone()</code> makes a shallow copy (its javadoc). The shallow-deep example's Java tab shows the shared gates. Copy constructors make the depth explicit." },
+      { text: "It throws <code>CloneNotSupportedException</code>.", explain: "Only if the class does <b>not</b> implement <code>Cloneable</code>." },
+      { text: "<code>clone()</code> is deprecated for removal.", explain: "It is not deprecated. It is just weak: protected, a marker interface, shallow." }] },
+    { tag: "scenario", prompt: "Level designers want to save any group of placed enemies (a goblin squad with a shaman, all with tweaked stats) as a reusable \"encounter\" and drop copies into other levels, without programmers. How do you design it?",
+      hint: "Consequences 2 and 3, issue 1, and what a squad's copy must do.",
+      reveal: "<p>Make every enemy and every group a <code>Monster</code> with <code>clone()</code>; a group is a Composite whose <code>clone()</code> clones its members (a <b>deep</b> copy). \"Save as encounter\" registers the selected group in a <b>prototype manager</b> under the name the designer types. Placing an encounter = look up, clone, then set the position (initialize after cloning).</p><p>Decide what is shared: meshes and sounds are shared, read-only assets; health, position and AI state are copied. Keep registered prototypes read-only, or a tweak \"for this level\" silently changes every later copy. This is the lab, at the scale of a game editor.</p>" },
+    { tag: "scenario", prompt: "A teammate proposes making every request object in your Node service a clone of a \"default request\" prototype, using <code>structuredClone(defaultRequest)</code>. The request class has methods and <code>#private</code> fields. Will it work?",
+      hint: "What does the structured clone algorithm not copy?",
+      reveal: "<p>No. <code>structuredClone</code> copies data: the result is a <b>plain object</b>. The prototype chain is not copied (no methods), and class private elements are not duplicated. Functions inside would throw a <code>DataCloneError</code>.</p><p>Give the class its own <code>clone()</code> (a constructor call with the current values), or use a small factory function with defaults. Ask too whether cloning is needed at all: if the defaults never change, <code>new Request({ ...defaults, ...overrides })</code> is plainer.</p>" },
+  ]));
+</script>
+</body>
+</html>

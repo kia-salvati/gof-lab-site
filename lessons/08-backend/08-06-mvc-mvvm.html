@@ -1,0 +1,1628 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>08-06 MVC, MVP and MVVM today · GoF Lab</title>
+  <link rel="stylesheet" href="../../assets/style.css">
+  <style>
+    /* page-local: the step badge in a section title, the memory hook, issue numbers, then/now cards */
+    h2 .step { display: inline-block; margin-right: 8px; padding: 1px 9px; border-radius: 99px; font: 700 12px var(--mono); letter-spacing: .06em;
+      text-transform: uppercase; vertical-align: 3px; color: var(--accent); border: 1px solid var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
+    .hook { margin: 18px 0; padding: 16px 20px; border: 1px solid var(--abstract); border-radius: var(--radius); text-align: center;
+      background: color-mix(in srgb, var(--abstract) 8%, var(--bg-raised)); }
+    .hook b { display: block; font-size: 1.25rem; line-height: 1.35; }
+    .hook span { color: var(--text-dim); font-size: 14.5px; }
+    .cd-roles ul { margin: 4px 0 2px; padding-left: 1.15em; }
+    .fields.plain td:first-child { font-family: var(--sans); font-size: 14px; font-weight: 600; }
+    .issue-n { display: inline-block; min-width: 1.7em; margin-right: 6px; padding: 0 6px; border-radius: 6px; text-align: center; font: 700 13px/1.6 var(--mono);
+      color: var(--on-color); background: var(--plumbing); vertical-align: 1px; }
+    .then-now { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); }
+    .then-now > .card { margin: 0; }
+    .card h4 .chip { margin-left: 6px; vertical-align: 1px; }
+    pre[data-sketch] { white-space: pre; overflow-x: auto; }
+  </style>
+  <link rel="manifest" href="../../manifest.webmanifest">
+  <meta name="theme-color" content="#0f1419">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="GoF Lab">
+  <link rel="icon" type="image/svg+xml" href="../../assets/pwa/icon.svg">
+  <link rel="apple-touch-icon" href="../../assets/pwa/apple-touch-icon.png">
+  <link rel="stylesheet" href="../../assets/pwa/pwa.css">
+  <script defer src="../../assets/pwa/pwa.js"></script>
+</head>
+<body>
+<nav class="topbar">
+  <a class="brand" href="../../index.html">GoF Lab</a>
+  <a href="../../index.html#roadmap">Course map</a>
+  <a href="../glossary.html">Glossary</a>
+  <a href="../../index.html#m08">08 Backend</a>
+  <a href="08-06-mvc-mvvm.html">08-06 MVC, MVP and MVVM</a>
+</nav>
+
+<main>
+  <span class="lesson-tag">Module 08 · Lesson 06 · ~55 min</span>
+  <h1>MVC, MVP and MVVM today: three ways to keep the screen thin</h1>
+  <p class="lede">Lesson 01-02 showed the original MVC from Smalltalk-80: a model, views that subscribe to it, and controllers for input. The name survived, but the designs that carry it today are not one design.
+    A Spring controller answers an HTTP request and is gone; a <b>presenter</b> tells a passive screen exactly what to show; a <b>view model</b> exposes properties the screen binds to; a React-style app re-renders from one state object.
+    This lesson builds one small coffee-order screen all of these ways, so you can see what each one moves out of the view, and how the screen learns that something changed.</p>
+
+  <div class="grid lesson-head">
+    <div class="card"><h4>Goals</h4><ul>
+      <li>Draw server MVC, MVP and MVVM side by side and say who knows whom in each</li>
+      <li>Explain the two ways a screen stays in sync: the presenter pushes, or the view binds to observable state</li>
+      <li>Write an observable property, a view model and a presenter, and test them without a screen</li>
+      <li>Spot server "MVC" for what it is: a front controller, a controller per request, and a template</li>
+      <li>Choose a style for a backend page, a desktop or mobile form, and a web front end</li>
+    </ul></div>
+    <div class="card"><h4>Needs</h4><ul>
+      <li><a href="../01-introduction/01-02-mvc.html">01-02</a> MVC in Smalltalk (the triad and its three patterns)</li>
+      <li><a href="../05-behavioral/05-07-observer.html">05-07</a> Observer (subscribe, notify, unsubscribe)</li>
+      <li><a href="../05-behavioral/05-05-mediator.html">05-05</a> Mediator (one object coordinating widgets)</li>
+      <li><a href="../05-behavioral/05-02-command.html">05-02</a> Command (an action as an object)</li>
+    </ul></div>
+    <div class="card"><h4>New words</h4><ul>
+      <li><a href="../glossary.html#mvc-model-view-controller">MVC</a>: model, view and controller as separate objects</li>
+      <li><a href="../glossary.html#presentation-logic">presentation logic</a>: what the screen shows and when (a price text, a disabled button), as opposed to the business rules</li>
+      <li><a href="../glossary.html#presenter-mvp">presenter</a>: the MVP object that reacts to input and tells a passive view what to display</li>
+      <li><a href="../glossary.html#passive-view">passive view</a>: a view with setters and no logic of its own</li>
+      <li><a href="../glossary.html#view-model-mvvm">view model</a>: an object with the screen's state as observable properties and its actions as commands</li>
+      <li><a href="../glossary.html#data-binding">data binding</a>: framework code that copies a property into a widget whenever the property changes</li>
+      <li><a href="../glossary.html#front-controller">front controller</a>: one entry object that receives every web request and hands it to the right controller</li>
+      <li><a href="../glossary.html#one-way-data-flow">one-way data flow</a>: state is rendered; events become actions; a function makes the next state</li>
+    </ul></div>
+  </div>
+
+  <div class="colorkey">
+    <span class="chip c-client">the user, the browser, the request</span>
+    <span class="chip c-abstract">an interface (the passive view, a controller)</span>
+    <span class="chip c-concrete">the model, the presenter, the view model, a controller</span>
+    <span class="chip c-message">a call or a notification</span>
+    <span class="chip c-instance">a request, a model map, a state object</span>
+    <span class="chip c-plumbing">the framework: binder, front controller, template engine</span>
+    <span class="chip c-state">the screen's state: price, button, message</span>
+    <span class="chip c-fail">what breaks (only in problem steps)</span>
+  </div>
+  <p class="muted small">Beyond the book, built on it: <i>Design Patterns</i> uses Smalltalk-80 MVC to introduce Observer, Composite and Strategy (pp. 14–16, lesson 01-02). The variants here came later; this lesson retells Martin Fowler's essay "GUI Architectures", the Spring MVC reference and Microsoft's MVVM guide in our own words, with our own example.
+    Order: <b>① See it → ② Why → ③ Check it → ④ Do it</b>.</p>
+
+  <!-- ═══════════════════════════════ ① SEE IT -->
+  <h2 id="problem"><span class="step">① See it</span>The problem: the screen class that knows everything</h2>
+  <p>The quick way to build the coffee screen: one class owns the widgets and, in its click handlers, computes the price, enables the Order button, checks the shot limit and calls the order service.
+    It works, until you need to test the price rule (it only runs when a button is clicked on a real screen), show the same order on a web page (the rule is inside a desktop class), or change the button logic (it is spread over five handlers).
+    Fowler's essay calls this classic arrangement "Forms and Controls": the form holds the widgets and all the logic around them.</p>
+  <div id="problem-picture"></div>
+  <div class="grid">
+    <div class="card comp c-fail"><h4>Untestable rules</h4><p>The price and the button state are computed inside event handlers; testing them means driving widgets.</p></div>
+    <div class="card comp c-fail"><h4>Not reusable</h4><p>A second UI (web, mobile, a CLI) repeats the rules, and the copies drift apart.</p></div>
+    <div class="card comp c-fail"><h4>Scattered state</h4><p>"Is Order enabled?" is decided in several handlers; one of them forgets the case "no size yet".</p></div>
+  </div>
+
+  <h2 id="solution"><span class="step">① See it</span>The idea: separate the presentation, then pick a wiring</h2>
+  <p>Every variant starts with the same move, which Fowler names <b>Separated Presentation</b>: the business rules (here, <code>CoffeeMenu</code>: prices and the four-shot limit) live in a <b>model</b> that knows nothing about screens. What differs is the object between the model and the widgets, and how the widgets learn about changes:</p>
+  <div id="solution-picture"></div>
+  <div class="grid">
+    <div class="card comp c-concrete"><h4>Server MVC</h4><p>A controller per request reads parameters, asks the model, and returns a <b>view name plus a model map</b>; a template renders it once. No subscriptions.</p></div>
+    <div class="card comp c-concrete"><h4>MVP</h4><p>The view is passive: it forwards clicks to a <b>presenter</b> and exposes setters. The presenter decides and pushes every change.</p></div>
+    <div class="card comp c-concrete"><h4>MVVM</h4><p>A <b>view model</b> holds observable properties; the view binds to them. The view model never references the view.</p></div>
+    <div class="card comp c-concrete"><h4>One-way data flow</h4><p>One state object; the screen is a function of it; each event becomes an action that produces the next state.</p></div>
+  </div>
+
+  <h2 id="analogy"><span class="step">① See it</span>Real-world analogy: a newspaper, a producer, a scoreboard</h2>
+  <p>Think of three ways to show live election results. A <b>newspaper</b> prints an edition when you ask for one: the editor gathers the numbers, picks a layout, and the press prints it; the page never changes afterwards (server MVC).
+    A <b>TV producer</b> talks into the anchor's earpiece and says exactly what to read and when; the anchor adds nothing (MVP with a passive view).
+    A <b>stadium-style scoreboard</b> is wired to a data feed: whenever a number in the feed changes, the board changes, and the feed has no idea which boards are listening (MVVM's bindings).</p>
+  <div id="analogy-picture"></div>
+  <div class="table-scroll">
+    <table class="fields plain stack">
+      <tr><th>In the analogy</th><th>In the code</th><th>Role</th></tr>
+      <tr><td>The results office</td><td><code>CoffeeMenu</code></td><td><b class="s-concrete">model</b></td></tr>
+      <tr><td>The editor and the layout</td><td><code>OrderController</code>, the template</td><td><b class="s-concrete">controller</b> + <b class="s-plumbing">view</b> (server)</td></tr>
+      <tr><td>The producer and the anchor</td><td><code>OrderPresenter</code>, <code>OrderView</code></td><td><b class="s-concrete">presenter</b> + <b class="s-abstract">passive view</b></td></tr>
+      <tr><td>The feed and the wires</td><td><code>OrderViewModel</code>, <code>bind</code></td><td><b class="s-concrete">view model</b> + <b class="s-plumbing">data binding</b></td></tr>
+    </table>
+  </div>
+  <p class="muted small"><b>Where the analogy stops.</b> A scoreboard only displays; a real MVVM view also sends input back, by calling the view model's commands (and, with two-way binding, by writing to its properties).</p>
+
+  <h2 id="motivation"><span class="step">① See it</span>The run: one shop, four wirings</h2>
+  <p>Server side: a good order gets the view <code>order</code> and a model map; too many shots get the <code>error</code> view; an unknown path never reaches a controller.</p>
+<pre class="out" data-example="08-06/server-mvc">GET /order?size=M&amp;shots=2
+  front controller: /order -&gt; OrderController
+  controller: view "order", model {size=M, shots=2, price=$4.10}
+  view: &lt;p&gt;M coffee, 2 shots: $4.10&lt;/p&gt;
+GET /order?size=L&amp;shots=6
+  front controller: /order -&gt; OrderController
+  controller: view "error", model {message=1 to 4 shots, please}
+  view: &lt;p class="error"&gt;1 to 4 shots, please&lt;/p&gt;
+GET /menu
+  front controller: no route for /menu
+  view: &lt;p&gt;404: no page at /menu&lt;/p&gt;</pre>
+  <p>Client side: the same steps (pick M, add a shot, Order) three ways. The MVP run begins with one step more: Order is triggered before a size is picked, and the presenter refuses. After the shot, the presenter sends <code>setOrderEnabled(true)</code> again although nothing changed; the bound button hears nothing, because the view model notifies only real changes (picking M twice is silent too).</p>
+<pre class="out" data-example="08-06/client-ui">MVP (passive view):
+  view.showPrice(-)
+  view.setOrderEnabled(false)
+ Order is triggered before a size is picked
+  view.showMessage(pick a size first)
+ user picks M
+  view.showPrice($3.50)
+  view.setOrderEnabled(true)
+ user adds a shot
+  view.showPrice($4.10)
+  view.setOrderEnabled(true)
+ user clicks Order
+  view.showMessage(ordered: M, 2 shots, $4.10)
+MVVM (bindings):
+  [price label] -
+  [order button] disabled
+ user picks M
+  [price label] $3.50
+  [order button] enabled
+ user picks M again (no change: no notifications)
+ user adds a shot
+  [price label] $4.10
+ user clicks Order
+  [message] ordered: M, 2 shots, $4.10
+one-way data flow:
+  render: price - | order disabled
+ action size:M
+  render: price $3.50 | order enabled
+ action shot
+  render: price $4.10 | order enabled
+ action order
+  render: price $4.10 | order enabled | ordered: M, 2 shots, $4.10</pre>
+  <p class="muted small">Prices: S $3.00, M $3.50, L $4.00; the first shot is included and each extra one adds $0.60 (our shop). The code is in <a href="#sample-code">④ Sample code</a>.</p>
+
+  <h2 id="structure"><span class="step">① See it</span>The structure: who knows whom</h2>
+  <p>Our class diagram of the client side (drawn for this lesson). The arrows are the whole story: in MVP the presenter holds a reference to the view's interface; in MVVM nothing in the view model points at the view.</p>
+  <div id="structure-diagram"></div>
+
+  <h3 id="participants">Participants</h3>
+  <ol class="cd-roles" data-for="structure">
+    <li><b>Model</b> <code>CoffeeMenu</code>
+      <ul><li>business rules and data; no screen, no HTTP. The same in every variant.</li></ul></li>
+    <li><b>View</b> (MVP: passive) <code>OrderView</code>, <code>ConsoleOrderView</code>
+      <ul><li>displays what it is told and forwards user gestures; in MVP an interface of setters, so a test can fake it.</li></ul></li>
+    <li><b>Presenter</b> <code>OrderPresenter</code>
+      <ul><li>holds the screen's state and logic; on each user event it updates state and calls the view's setters.</li></ul></li>
+    <li><b>View model</b> <code>OrderViewModel</code>
+      <ul><li>holds the screen's state as observable properties and its actions as methods (commands); knows the model, never the view.</li></ul></li>
+    <li><b>Binder</b> <code>Observable.bind</code>, the framework's binding engine
+      <ul><li>copies a property into a widget now and after every change (Observer, 05-07).</li></ul></li>
+    <li><b>Front controller and controller</b> (server) <code>FrontController</code>, <code>OrderController</code>
+      <ul><li>one entry point picks a controller per request; the controller returns a view name and a model map; a template is the view.</li></ul></li>
+  </ol>
+
+  <h2 id="collaborations"><span class="step">① See it</span>Collaborations: a click, two ways</h2>
+  <p>The same user gesture, "add a shot", from the run. In MVP the presenter calls the view; in MVVM the view model only sets its own properties, and the binding carries the change to the widget.</p>
+  <div id="click-lanes"></div>
+  <div id="bind-lanes"></div>
+  <div id="server-lanes"></div>
+
+  <div class="hook" id="hook">
+    <b>The model never knows the screen. The question is only who tells the screen.</b>
+    <span>Server MVC: a template, once per request. MVP: the presenter, every time. MVVM: the binding, only on change.</span>
+  </div>
+
+  <!-- ═══════════════════════════════ ② WHY -->
+  <h2 id="intent"><span class="step">② Why</span>Intent, and when to use it</h2>
+  <div class="callout why">
+    <strong>Intent (our summary)</strong>
+    Keep the rules of the domain, and the decisions about what a screen shows, in ordinary objects that tests can drive; leave the widgets only the job of drawing and passing input on; then choose deliberately how those objects reach the screen: rendered once per request, pushed by a presenter, or pulled through bindings.
+  </div>
+  <p class="muted small">Our statement for the family. Fowler's essay presents the common core as Separated Presentation and each variant as a set of choices; the MVVM guide from Microsoft states its own aim as separating business and presentation logic from the UI. Neither sentence is reused here.</p>
+  <div class="grid">
+    <div class="card"><h4>From Smalltalk to today</h4><p>Smalltalk-80 MVC (1980s) paired a view and a controller per widget, both observing the model (01-02). <b>MVP</b> (1990s: IBM first, then Taligent; Dolphin Smalltalk spread it further; per Fowler) moved input handling into a presenter. Fowler's <b>Presentation Model</b> (2004) put screen state in a testable object; Microsoft's WPF team named its version <b>MVVM</b>. Web frameworks reused "MVC" for request handling. <span class="muted small">(Fowler's dates checked; the WPF and web-framework history not re-checked.)</span></p></div>
+    <div class="card"><h4>Why so many</h4><p>Each answers the same two questions differently: <b>where does presentation logic live</b>, and <b>how does the screen learn of a change</b>. The answers depend on the platform: HTTP has no live screen, desktop toolkits have widgets with setters, XAML and modern front ends have binding engines.</p></div>
+    <div class="card"><h4>Also known as</h4><p>MVVM ≈ <b>Presentation Model</b> (Fowler lists MVVM as another name for it). MVP variants: <b>Passive View</b> and <b>Supervising Controller</b> (Fowler's names; the second lets the view do simple bindings itself). Server MVC ≈ "Model 2" in early Java web frameworks. One-way data flow ≈ <b>Flux</b>, Redux, Elm's architecture <span class="muted small">(not re-checked)</span>.</p></div>
+  </div>
+
+  <h3 id="applicability">Use it when</h3>
+  <div class="pair">
+    <div class="card"><h4>✅ Pick by platform</h4>
+      <ul>
+        <li><b>Server MVC</b>: server-rendered HTML pages (Spring MVC with templates, Rails). For a JSON API the "view" is the serializer, and the controller is the only part left.</li>
+        <li><b>MVVM</b>: a UI toolkit with data binding (WPF, .NET MAUI, Android Jetpack, Angular, Vue, Unreal's UMG view models).</li>
+        <li><b>MVP</b>: a toolkit without binding, or when you want every screen update to be an explicit, testable call.</li>
+        <li><b>One-way data flow</b>: front ends where many widgets depend on shared state (React with a store).</li>
+      </ul></div>
+    <div class="card"><h4 id="not-for">🚫 Not for</h4>
+      <ul>
+        <li><b>Domain rules in the view model.</b> "M costs $3.50" belongs to the model; the view model formats "$3.50" and decides the button state.</li>
+        <li><b>A tiny screen.</b> A dialog with one field and an OK button does not need a presenter, a view model and a binder.</li>
+        <li><b>Calling Spring controllers "Observer MVC".</b> Server MVC has no subscription; reasoning from the Smalltalk design leads you astray.</li>
+        <li><b>Two-way binding everywhere.</b> When every widget can write to shared state, changes become hard to trace; that is why one-way flow became popular.</li>
+      </ul></div>
+  </div>
+
+  <h2 id="known-uses"><span class="step">② Why</span>Where it is used</h2>
+  <div class="book-vs"><b>The book; today</b> The book describes only Smalltalk-80 MVC (pp. 14–16). Today the name covers server MVC, MVVM and component trees (drift D-K1). Spring MVC and Microsoft's MVVM guide checked 2026-12-14; the other cards say when they were not re-checked.</div>
+  <div class="then-now">
+    <div class="card"><h4>Spring MVC <span class="chip c-concrete">Java</span></h4><p>The front controller is one class, <code>DispatcherServlet</code>: each request enters there. It then asks helper objects you can swap: which method handles this URL, which template belongs to this view name, what to do with an exception. <span class="muted small">(Retold from the Spring reference.)</span> An <code>@Controller</code> method can take a <code>Model</code>, add attributes, and return a view name as a <code>String</code>; <code>@RestController</code> returns data instead of a view name.</p></div>
+    <div class="card"><h4>.NET MVVM <span class="chip c-concrete">C#</span></h4><p>Microsoft's guide: the view knows the view model, the view model knows the model, never the reverse. View models implement <code>INotifyPropertyChanged</code> and raise <code>PropertyChanged</code>; actions are <code>ICommand</code> objects (<code>Execute</code>, <code>CanExecute</code>, <code>CanExecuteChanged</code>) bound to buttons.</p></div>
+    <div class="card"><h4>Android, Angular, Vue <span class="chip c-concrete">elsewhere</span></h4><p>Android's Jetpack <code>ViewModel</code> with observable state; Angular templates bound to component fields; Vue's reactive data driving templates. All are view-model style with a binding engine. <span class="muted small">(Not re-checked for this lesson.)</span></p></div>
+    <div class="card"><h4>React and Redux <span class="chip c-concrete">JS</span></h4><p>Components render from state; events dispatch actions; a reducer returns the next state. The view is a function of the state, and data moves in one direction. <span class="muted small">(Not re-checked for this lesson.)</span></p></div>
+    <div class="card"><h4>Unreal UMG <span class="chip c-concrete">C++</span></h4><p>Unreal Engine 5 ships a "UMG Viewmodel" plugin: widgets bind to view model properties that broadcast field changes, the MVVM shape for game UI. <span class="muted small">(Not re-checked for this lesson.)</span></p></div>
+  </div>
+
+  <h2 id="consequences"><span class="step">② Why</span>What you get, and what it costs</h2>
+  <div class="grid">
+    <div class="card comp c-concrete"><h4>✅ Tests without a screen</h4><p>The lab tests a presenter with a fake view and a view model by reading its properties; neither needs a window.</p></div>
+    <div class="card comp c-concrete"><h4>✅ One model, many UIs</h4><p>The run drives the same <code>CoffeeMenu</code> from a server page and three client wirings.</p></div>
+    <div class="card comp c-concrete"><h4>✅ Clear ownership</h4><p>Button state lives in one place (<code>canOrder</code>, or the presenter's <code>refresh</code>), not in five handlers.</p></div>
+    <div class="card comp c-fail"><h4>⚠️ More classes</h4><p>A screen becomes a view, a view model or presenter, and bindings or an interface. For small screens that is ceremony.</p></div>
+    <div class="card comp c-fail"><h4>⚠️ Hidden updates (MVVM)</h4><p>Bindings are Observer: who updates a widget is no longer visible in code, and a bad binding fails quietly.</p></div>
+    <div class="card comp c-fail"><h4>⚠️ Chatty views (MVP)</h4><p>The presenter must call every setter on every change; forget one and the screen shows stale data.</p></div>
+  </div>
+
+  <h3 id="overuse">🚫 Over-use and pitfalls</h3>
+  <ul>
+    <li><b>The fat view model.</b> Formatting, validation, navigation, network calls and business rules in one class: the old screen class, moved.</li>
+    <li><b>The view model that knows its view</b> (a <code>Button</code> field, a cast to the page): it can no longer be tested alone. Microsoft's guide warns against referencing view types from view models.</li>
+    <li><b>Notifying on every set.</b> Bound screens redraw for nothing, and two properties that update each other loop (the lab's break-it).</li>
+    <li><b>Lapsed listeners.</b> A view that binds and never unbinds keeps receiving notifications after it is gone (05-07's lapsed listener).</li>
+    <li><b>Business logic in server controllers.</b> A controller should translate HTTP to model calls and pick a view; the rules belong to services and the model.</li>
+  </ul>
+
+  <!-- ═══════════════════════════════ ③ CHECK IT -->
+  <h2 id="check"><span class="step">③ Check it</span>Eleven questions</h2>
+  <p>Nine to choose, two to think through. No score. Every option explains itself after you choose.</p>
+  <div id="ui-quiz"></div>
+
+  <!-- ═══════════════════════════════ ④ DO IT -->
+  <h2 id="how-to-implement"><span class="step">④ Do it</span>How to implement it: 6 steps</h2>
+  <ol class="howto">
+    <li class="c-concrete"><b>Pull the rules into a model</b>
+      <p>Prices, limits and validation in plain classes with unit tests; no UI types imported.</p></li>
+    <li class="c-state"><b>List the screen's state</b>
+      <p>Everything the screen shows or enables: price text, <code>canOrder</code>, message. That becomes the view model's properties or the presenter's view interface (<a href="#impl-1">issue 1</a>).</p></li>
+    <li class="c-abstract"><b>Choose the sync direction</b>
+      <p>Push through a view interface (MVP), or observable properties and bindings (MVVM), or one state and a render function (<a href="#impl-2">issue 2</a>).</p></li>
+    <li class="c-message"><b>Turn user actions into methods or commands</b>
+      <p><code>chooseSize</code>, <code>addShot</code>, <code>order</code>: the view calls them; they check their own rules (<a href="#impl-4">issue 4</a>).</p></li>
+    <li class="c-plumbing"><b>Wire it in one place</b>
+      <p>Create the model, the view model or presenter, and the bindings at the composition root (<a href="08-01-dependency-injection.html">08-01</a>).</p></li>
+    <li class="c-client"><b>Test without the screen</b>
+      <p>A fake view for the presenter; read properties for the view model; call the controller with a parameter map.</p></li>
+  </ol>
+
+  <h2 id="implementation"><span class="step">④ Do it</span>Six design questions</h2>
+
+  <h3 id="impl-1"><span class="issue-n">1</span>What is presentation logic, and what is domain logic?</h3>
+  <p>A useful test: would a second UI (a web page next to the desktop app) need this code too? "M costs $3.50, at most four shots" is <b>domain</b> logic: it goes into the model, and every UI uses it. "Show the price as <code>$3.50</code>; disable Order until a size is chosen; show <code>-</code> before that" is <b>presentation</b> logic: one screen's decisions, so it goes into the presenter or view model. What is left in the view is layout and widget wiring, which is hard to test and therefore kept small.
+    In our code the shot limit is a model constant (<code>MAX_SHOTS</code>), but the message "at most 4 shots" is chosen by the view model.</p>
+
+  <h3 id="impl-2"><span class="issue-n">2</span>Push or bind: how does the screen hear about a change?</h3>
+  <p>Fowler names the two options <b>Flow Synchronization</b> (the code that changes the state also updates each widget) and <b>Observer Synchronization</b> (widgets observe the state and update themselves). A presenter uses the first: <code>refresh()</code> calls <code>showPrice</code> and <code>setOrderEnabled</code>, every time, which is explicit and easy to debug, but each new widget means another call to remember.
+    A view model uses the second: it sets <code>price</code>; whatever is bound to it updates. Adding a widget means adding a binding, not touching the view model. The cost is Observer's: the flow is invisible in the code (05-07). One-way data flow is a third answer: re-render everything from the new state and let the library find the differences.</p>
+
+  <h3 id="impl-3"><span class="issue-n">3</span>Rules for change notification</h3>
+  <p>Our <code>Observable.set</code> returns early when the new value equals the old one. Microsoft's MVVM guide lists rules of this kind for <code>PropertyChanged</code>; the ones that matter most here: notify whenever a public property really changes, never when it does not (compare first), also for computed properties, and only once the object is consistent (after the whole method, not halfway).</p>
+  <p>Our view model keeps the first rules: <code>recompute()</code> runs after the state change, and equal values make no noise. It is looser on the last one: it announces its two properties <b>one after the other</b>. On the first <code>chooseSize("M")</code>, a <code>price</code> listener that reads <code>canOrder</code> still sees <code>false</code>. Our widgets each read only their own property, so nothing goes wrong here; a stricter view model stores both values first and only then notifies. Java compares with <code>Objects.equals</code>, because two equal strings may be different objects.</p>
+
+  <h3 id="impl-4"><span class="issue-n">4</span>Actions as commands, and who guards them</h3>
+  <p>In MVVM, buttons call commands: objects with "execute" and "can I execute now?" (Command, 05-02; .NET's <code>ICommand</code>). A disabled button is a hint to the user, not a guard: a keyboard shortcut or a test can still call the action. So <code>order()</code> checks <code>canOrder</code> itself, and the lab tests exactly that.</p>
+  <p>In MVP the presenter's <code>onOrderClicked</code> has the same duty: it checks for a size and answers "pick a size first", as the first lines of the run show. In both, the view model or presenter is a <b>mediator</b> (05-05): widgets never talk to each other; the size buttons change the price label only through it.</p>
+
+  <h3 id="impl-5"><span class="issue-n">5</span>Server MVC is a different design with the same name</h3>
+  <p>On a server, the "view" lives for one response. There is no subscription; the controller hands data to a template, the HTML goes out, and every object can be forgotten. The structure that matters is the <b>front controller</b> (one entry point, routing, shared steps such as the middleware pipeline from <a href="08-05-middleware-pipelines.html">08-05</a>) and a controller per route.</p>
+  <p>Keep controllers thin: translate HTTP (parameters, status codes) into calls on services and the model, then pick a view. Our <code>OrderController</code> validates input (an unknown size or a <code>shots=abc</code> gets the <code>error</code> view, not an exception) and formats the price for the template; the price rule itself stays in <code>CoffeeMenu</code>.</p>
+  <p>Text from a request must also be <b>escaped</b> before it lands in HTML, or a path like <code>/&lt;b&gt;x&lt;/b&gt;</code> becomes markup in the 404 page; our <code>render</code> escapes every value, and real template engines usually do so by default. For a JSON API, the "view" is the serializer, and many teams call the whole thing just "controllers and services".</p>
+
+  <h3 id="impl-6"><span class="issue-n">6</span>One-way data flow and immutable state</h3>
+  <p>Two-way bindings let any widget change state, and with many widgets the question "who changed this?" gets hard. One-way data flow answers it with a single path: events become <b>actions</b>, a pure function <code>reduce(state, action)</code> returns a new state object, and <code>render(state)</code> draws the screen. Our version freezes each state (JS <code>Object.freeze</code>, a Java <code>record</code>, a C++ copy), so an old state can be logged, compared or replayed. It is Observer with one subject (the store) and Command for actions; the cost is more ceremony for small changes.</p>
+
+  <h2 id="sample-code"><span class="step">④ Do it</span>Sample code</h2>
+  <h3 id="code-server">Server MVC: front controller, controller, template</h3>
+  <p>The program behind the first block of <a href="#motivation">the run</a>. The front controller looks up a controller by path; the controller parses the query, asks <code>CoffeeMenu</code>, and returns a view name with an ordered model map; <code>render</code> fills the template's <code>{slots}</code>. A Spring version of the controller follows below as a sketch.</p>
+<div class="code-tabs" data-example="08-06/server-mvc">
+<pre data-lang="cpp">// Server-side MVC: a front controller routes each request to a controller; the controller asks the model,
+// fills a model map and names a view; the view (a template) turns that map into text, once per request.
+#include &lt;iostream&gt;
+#include &lt;map&gt;
+#include &lt;memory&gt;
+#include &lt;stdexcept&gt;
+#include &lt;string&gt;
+#include &lt;utility&gt;
+#include &lt;vector&gt;
+
+struct Request {
+    std::string path;
+    std::string query;                                   // "size=M&amp;shots=2"
+};
+using Model = std::vector&lt;std::pair&lt;std::string, std::string&gt;&gt;;   // ordered: printed in insertion order
+struct ModelAndView {
+    std::string viewName;
+    Model model;
+};
+
+// The model: the coffee shop's rules. No HTTP, no HTML.
+class CoffeeMenu {
+public:
+    static constexpr int maxShots = 4;
+    bool knowsSize(const std::string&amp; size) const { return size == "S" || size == "M" || size == "L"; }
+    int priceInCents(const std::string&amp; size, int shots) const {
+        static const std::map&lt;std::string, int&gt; base{{"S", 300}, {"M", 350}, {"L", 400}};
+        const auto found = base.find(size);
+        if (found == base.end()) throw std::invalid_argument("unknown size " + size);
+        return found-&gt;second + 60 * (shots - 1);         // the first shot is included
+    }
+};
+
+std::string dollars(int cents) {
+    return "$" + std::to_string(cents / 100) + "." + (cents % 100 &lt; 10 ? "0" : "") + std::to_string(cents % 100);
+}
+
+Model parseQuery(const std::string&amp; query) {
+    Model pairs;
+    std::size_t start = 0;
+    while (start &lt; query.size()) {
+        std::size_t end = query.find('&amp;', start);
+        if (end == std::string::npos) end = query.size();
+        const std::string pair = query.substr(start, end - start);
+        const std::size_t equals = pair.find('=');
+        if (equals != std::string::npos &amp;&amp; equals &gt; 0) pairs.emplace_back(pair.substr(0, equals), pair.substr(equals + 1));
+        start = end + 1;
+    }
+    return pairs;
+}
+
+std::string lookup(const Model&amp; pairs, const std::string&amp; key, const std::string&amp; fallback) {
+    for (const auto&amp; [name, value] : pairs) if (name == key) return value;
+    return fallback;
+}
+
+// 0 for anything that is not a short whole number, so the range check below refuses it.
+int parseShots(const std::string&amp; text) {
+    const bool digitsOnly = !text.empty() &amp;&amp; text.find_first_not_of("0123456789") == std::string::npos;
+    return digitsOnly &amp;&amp; text.size() &lt;= 3 ? std::stoi(text) : 0;
+}
+
+class Controller {
+public:
+    virtual ~Controller() = default;
+    virtual std::string name() const = 0;
+    virtual ModelAndView handle(const Request&amp; request) const = 0;
+};
+
+// The controller: reads the request, asks the model, picks a view. It never builds HTML.
+class OrderController : public Controller {
+public:
+    explicit OrderController(const CoffeeMenu&amp; menu) : menu_(menu) {}
+    std::string name() const override { return "OrderController"; }
+    ModelAndView handle(const Request&amp; request) const override {
+        const Model query = parseQuery(request.query);
+        const std::string size = lookup(query, "size", "S");
+        const int shots = parseShots(lookup(query, "shots", "1"));
+        if (!menu_.knowsSize(size)) return {"error", {{"message", "unknown size " + size}}};
+        if (shots &lt; 1 || shots &gt; CoffeeMenu::maxShots) {
+            return {"error", {{"message", "1 to " + std::to_string(CoffeeMenu::maxShots) + " shots, please"}}};
+        }
+        return {"order", {{"size", size}, {"shots", std::to_string(shots)}, {"price", dollars(menu_.priceInCents(size, shots))}}};
+    }
+private:
+    const CoffeeMenu&amp; menu_;
+};
+
+// Text from a request must not become markup in the page.
+std::string escapeHtml(const std::string&amp; text) {
+    std::string safe;
+    for (const char c : text) {
+        if (c == '&amp;') safe += "&amp;amp;";
+        else if (c == '&lt;') safe += "&amp;lt;";
+        else if (c == '&gt;') safe += "&amp;gt;";
+        else if (c == '"') safe += "&amp;quot;";
+        else safe += c;
+    }
+    return safe;
+}
+
+// The views: templates with {name} slots, filled from the model map; every value is escaped.
+std::string render(std::string html, const Model&amp; model) {
+    for (const auto&amp; [key, rawValue] : model) {
+        const std::string slot = "{" + key + "}";
+        const std::string value = escapeHtml(rawValue);
+        for (std::size_t at = html.find(slot); at != std::string::npos; at = html.find(slot, at + value.size())) html.replace(at, slot.size(), value);
+    }
+    return html;
+}
+
+const std::map&lt;std::string, std::string&gt; templates{
+    {"order", "&lt;p&gt;{size} coffee, {shots} shots: {price}&lt;/p&gt;"},
+    {"error", "&lt;p class=\"error\"&gt;{message}&lt;/p&gt;"},
+    {"not-found", "&lt;p&gt;404: no page at {path}&lt;/p&gt;"}};
+
+std::string describe(const Model&amp; model) {
+    std::string text = "{";
+    for (const auto&amp; [key, value] : model) text += (text.size() &gt; 1 ? ", " : "") + key + "=" + value;
+    return text + "}";
+}
+
+// The front controller: one entry point for every request (Spring's DispatcherServlet plays this role).
+class FrontController {
+public:
+    explicit FrontController(std::map&lt;std::string, std::unique_ptr&lt;Controller&gt;&gt; routes) : routes_(std::move(routes)) {}
+    std::string dispatch(const Request&amp; request) const {
+        const auto found = routes_.find(request.path);
+        ModelAndView result;
+        if (found == routes_.end()) {
+            std::cout &lt;&lt; "  front controller: no route for " &lt;&lt; request.path &lt;&lt; '\n';
+            result = {"not-found", {{"path", request.path}}};
+        } else {
+            std::cout &lt;&lt; "  front controller: " &lt;&lt; request.path &lt;&lt; " -&gt; " &lt;&lt; found-&gt;second-&gt;name() &lt;&lt; '\n';
+            result = found-&gt;second-&gt;handle(request);
+            std::cout &lt;&lt; "  controller: view \"" &lt;&lt; result.viewName &lt;&lt; "\", model " &lt;&lt; describe(result.model) &lt;&lt; '\n';
+        }
+        return render(templates.at(result.viewName), result.model);
+    }
+private:
+    std::map&lt;std::string, std::unique_ptr&lt;Controller&gt;&gt; routes_;
+};
+
+int main() {
+    const CoffeeMenu menu;
+    std::map&lt;std::string, std::unique_ptr&lt;Controller&gt;&gt; routes;
+    routes.emplace("/order", std::make_unique&lt;OrderController&gt;(menu));
+    const FrontController app(std::move(routes));
+    for (const Request&amp; request : std::vector&lt;Request&gt;{{"/order", "size=M&amp;shots=2"}, {"/order", "size=L&amp;shots=6"}, {"/menu", ""}}) {
+        std::cout &lt;&lt; "GET " &lt;&lt; request.path &lt;&lt; (request.query.empty() ? "" : "?" + request.query) &lt;&lt; '\n';
+        const std::string html = app.dispatch(request);
+        std::cout &lt;&lt; "  view: " &lt;&lt; html &lt;&lt; '\n';
+    }
+}</pre>
+<pre data-lang="java">// Server-side MVC: a front controller routes each request to a controller; the controller asks the model,
+// fills a model map and names a view; the view (a template) turns that map into text, once per request.
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+public final class Main {
+    record Request(String path, String query) {}           // query: "size=M&amp;shots=2"
+    record ModelAndView(String viewName, Map&lt;String, String&gt; model) {}
+
+    // The model: the coffee shop's rules. No HTTP, no HTML.
+    static final class CoffeeMenu {
+        static final int MAX_SHOTS = 4;
+        boolean knowsSize(String size) { return List.of("S", "M", "L").contains(size); }
+        int priceInCents(String size, int shots) {
+            int base = switch (size) { case "S" -&gt; 300; case "M" -&gt; 350; case "L" -&gt; 400; default -&gt; throw new IllegalArgumentException("unknown size " + size); };
+            return base + 60 * (shots - 1);                  // the first shot is included
+        }
+    }
+
+    static String dollars(int cents) {
+        return "$" + cents / 100 + "." + (cents % 100 &lt; 10 ? "0" : "") + cents % 100;
+    }
+
+    interface Controller { ModelAndView handle(Request request); }
+
+    // The controller: reads the request, asks the model, picks a view. It never builds HTML.
+    static final class OrderController implements Controller {
+        private final CoffeeMenu menu;
+        OrderController(CoffeeMenu menu) { this.menu = menu; }
+
+        @Override public ModelAndView handle(Request request) {
+            Map&lt;String, String&gt; query = parseQuery(request.query());
+            String size = query.getOrDefault("size", "S");
+            int shots = parseShots(query.getOrDefault("shots", "1"));
+            Map&lt;String, String&gt; model = new LinkedHashMap&lt;&gt;();
+            if (!menu.knowsSize(size)) {
+                model.put("message", "unknown size " + size);
+                return new ModelAndView("error", model);
+            }
+            if (shots &lt; 1 || shots &gt; CoffeeMenu.MAX_SHOTS) {
+                model.put("message", "1 to " + CoffeeMenu.MAX_SHOTS + " shots, please");
+                return new ModelAndView("error", model);
+            }
+            model.put("size", size);
+            model.put("shots", String.valueOf(shots));
+            model.put("price", dollars(menu.priceInCents(size, shots)));
+            return new ModelAndView("order", model);
+        }
+    }
+
+    // 0 for anything that is not a short whole number, so the range check refuses it.
+    static int parseShots(String text) { return text.matches("[0-9]{1,3}") ? Integer.parseInt(text) : 0; }
+
+    // Text from a request must not become markup in the page.
+    static String escapeHtml(String text) {
+        return text.replace("&amp;", "&amp;amp;").replace("&lt;", "&amp;lt;").replace("&gt;", "&amp;gt;").replace("\"", "&amp;quot;");
+    }
+
+    // The views: templates with {name} slots, filled from the model map; every value is escaped.
+    static String render(String template, Map&lt;String, String&gt; model) {
+        String html = template;
+        for (Map.Entry&lt;String, String&gt; entry : model.entrySet()) html = html.replace("{" + entry.getKey() + "}", escapeHtml(entry.getValue()));
+        return html;
+    }
+
+    static final Map&lt;String, String&gt; TEMPLATES = Map.of(
+        "order", "&lt;p&gt;{size} coffee, {shots} shots: {price}&lt;/p&gt;",
+        "error", "&lt;p class=\"error\"&gt;{message}&lt;/p&gt;",
+        "not-found", "&lt;p&gt;404: no page at {path}&lt;/p&gt;");
+
+    // The front controller: one entry point for every request (Spring's DispatcherServlet plays this role).
+    static final class FrontController {
+        private final Map&lt;String, Controller&gt; routes;
+        FrontController(Map&lt;String, Controller&gt; routes) { this.routes = routes; }
+
+        String dispatch(Request request) {
+            Controller controller = routes.get(request.path());
+            ModelAndView result;
+            if (controller == null) {
+                System.out.println("  front controller: no route for " + request.path());
+                Map&lt;String, String&gt; model = new LinkedHashMap&lt;&gt;();
+                model.put("path", request.path());
+                result = new ModelAndView("not-found", model);
+            } else {
+                System.out.println("  front controller: " + request.path() + " -&gt; " + controller.getClass().getSimpleName());
+                result = controller.handle(request);
+                System.out.println("  controller: view \"" + result.viewName() + "\", model " + describe(result.model()));
+            }
+            return render(TEMPLATES.get(result.viewName()), result.model());
+        }
+    }
+
+    static Map&lt;String, String&gt; parseQuery(String query) {
+        Map&lt;String, String&gt; pairs = new LinkedHashMap&lt;&gt;();
+        for (String pair : query.split("&amp;")) {
+            int equals = pair.indexOf('=');
+            if (equals &gt; 0) pairs.put(pair.substring(0, equals), pair.substring(equals + 1));
+        }
+        return pairs;
+    }
+
+    static String describe(Map&lt;String, String&gt; model) {
+        StringBuilder text = new StringBuilder("{");
+        for (Map.Entry&lt;String, String&gt; entry : model.entrySet()) {
+            if (text.length() &gt; 1) text.append(", ");
+            text.append(entry.getKey()).append('=').append(entry.getValue());
+        }
+        return text.append('}').toString();
+    }
+
+    public static void main(String[] args) {
+        FrontController app = new FrontController(Map.of("/order", new OrderController(new CoffeeMenu())));
+        for (Request request : List.of(new Request("/order", "size=M&amp;shots=2"), new Request("/order", "size=L&amp;shots=6"), new Request("/menu", ""))) {
+            System.out.println("GET " + request.path() + (request.query().isEmpty() ? "" : "?" + request.query()));
+            System.out.println("  view: " + app.dispatch(request));
+        }
+    }
+}</pre>
+<pre data-lang="js">// Server-side MVC: a front controller routes each request to a controller; the controller asks the model,
+// fills a model map and names a view; the view (a template) turns that map into text, once per request.
+
+// The model: the coffee shop's rules. No HTTP, no HTML.
+class CoffeeMenu {
+  static MAX_SHOTS = 4;
+  knowsSize(size) { return ["S", "M", "L"].includes(size); }
+  priceInCents(size, shots) {
+    const base = { S: 300, M: 350, L: 400 }[size];
+    if (base === undefined) throw new Error(`unknown size ${size}`);
+    return base + 60 * (shots - 1);                    // the first shot is included
+  }
+}
+
+const dollars = (cents) =&gt; `$${Math.floor(cents / 100)}.${String(cents % 100).padStart(2, "0")}`;
+
+// The controller: reads the request, asks the model, picks a view. It never builds HTML.
+class OrderController {
+  constructor(menu) { this.menu = menu; }
+
+  handle(request) {
+    const query = parseQuery(request.query);
+    const size = query.get("size") ?? "S";
+    const shots = parseShots(query.get("shots") ?? "1");
+    if (!this.menu.knowsSize(size)) return { viewName: "error", model: new Map([["message", `unknown size ${size}`]]) };
+    if (shots &lt; 1 || shots &gt; CoffeeMenu.MAX_SHOTS) {
+      return { viewName: "error", model: new Map([["message", `1 to ${CoffeeMenu.MAX_SHOTS} shots, please`]]) };
+    }
+    return { viewName: "order", model: new Map([["size", size], ["shots", String(shots)], ["price", dollars(this.menu.priceInCents(size, shots))]]) };
+  }
+}
+
+// 0 for anything that is not a short whole number, so the range check refuses it.
+const parseShots = (text) =&gt; (/^[0-9]{1,3}$/.test(text) ? Number(text) : 0);
+
+// Text from a request must not become markup in the page.
+const escapeHtml = (text) =&gt; text.replaceAll("&amp;", "&amp;amp;").replaceAll("&lt;", "&amp;lt;").replaceAll("&gt;", "&amp;gt;").replaceAll('"', "&amp;quot;");
+
+// The views: templates with {name} slots, filled from the model map; every value is escaped.
+function render(template, model) {
+  let html = template;
+  for (const [key, value] of model) html = html.replaceAll(`{${key}}`, () =&gt; escapeHtml(value));
+  return html;
+}
+
+const TEMPLATES = {
+  order: "&lt;p&gt;{size} coffee, {shots} shots: {price}&lt;/p&gt;",
+  error: '&lt;p class="error"&gt;{message}&lt;/p&gt;',
+  "not-found": "&lt;p&gt;404: no page at {path}&lt;/p&gt;",
+};
+
+// The front controller: one entry point for every request (Spring's DispatcherServlet plays this role).
+class FrontController {
+  constructor(routes) { this.routes = routes; }
+
+  dispatch(request) {
+    const controller = this.routes.get(request.path);
+    let result;
+    if (controller === undefined) {
+      console.log(`  front controller: no route for ${request.path}`);
+      result = { viewName: "not-found", model: new Map([["path", request.path]]) };
+    } else {
+      console.log(`  front controller: ${request.path} -&gt; ${controller.constructor.name}`);
+      result = controller.handle(request);
+      console.log(`  controller: view "${result.viewName}", model ${describe(result.model)}`);
+    }
+    return render(TEMPLATES[result.viewName], result.model);
+  }
+}
+
+function parseQuery(query) {
+  const pairs = new Map();
+  for (const pair of query.split("&amp;")) {
+    const equals = pair.indexOf("=");
+    if (equals &gt; 0) pairs.set(pair.slice(0, equals), pair.slice(equals + 1));
+  }
+  return pairs;
+}
+
+const describe = (model) =&gt; `{${[...model].map(([key, value]) =&gt; `${key}=${value}`).join(", ")}}`;
+
+const app = new FrontController(new Map([["/order", new OrderController(new CoffeeMenu())]]));
+for (const request of [{ path: "/order", query: "size=M&amp;shots=2" }, { path: "/order", query: "size=L&amp;shots=6" }, { path: "/menu", query: "" }]) {
+  console.log(`GET ${request.path}${request.query === "" ? "" : "?" + request.query}`);
+  console.log(`  view: ${app.dispatch(request)}`);
+}</pre>
+</div>
+<pre class="out" data-example="08-06/server-mvc">GET /order?size=M&amp;shots=2
+  front controller: /order -&gt; OrderController
+  controller: view "order", model {size=M, shots=2, price=$4.10}
+  view: &lt;p&gt;M coffee, 2 shots: $4.10&lt;/p&gt;
+GET /order?size=L&amp;shots=6
+  front controller: /order -&gt; OrderController
+  controller: view "error", model {message=1 to 4 shots, please}
+  view: &lt;p class="error"&gt;1 to 4 shots, please&lt;/p&gt;
+GET /menu
+  front controller: no route for /menu
+  view: &lt;p&gt;404: no page at /menu&lt;/p&gt;</pre>
+  <p>The same controller in Spring MVC, as a sketch (our code, written against the Spring reference's annotated controllers; not compiled here, since the course installs no frameworks). The returned string is a view name that a view resolver maps to a template.</p>
+<pre data-sketch>// sketch, not compiled: needs Spring MVC and a template engine
+@Controller
+public class OrderController {
+    private final CoffeeMenu menu;
+    public OrderController(CoffeeMenu menu) { this.menu = menu; }   // constructor injection (08-01)
+
+    @GetMapping("/order")
+    public String order(@RequestParam String size, @RequestParam(defaultValue = "1") int shots, Model model) {
+        if (!menu.knowsSize(size)) {
+            model.addAttribute("message", "unknown size " + size);
+            return "error";                       // view name
+        }
+        if (shots &lt; 1 || shots &gt; CoffeeMenu.MAX_SHOTS) {
+            model.addAttribute("message", "1 to 4 shots, please");
+            return "error";
+        }
+        model.addAttribute("size", size);
+        model.addAttribute("shots", shots);
+        model.addAttribute("price", dollars(menu.priceInCents(size, shots)));
+        return "order";                           // resolved to a template such as order.html
+    }
+}</pre>
+
+  <h3 id="code-client">MVP, MVVM and one-way data flow on one screen</h3>
+  <p>The program behind the second block. <code>OrderPresenter</code> pushes to an <code>OrderView</code> interface; <code>OrderViewModel</code> owns three <code>Observable</code> properties that the "widgets" (print statements) bind to; the one-way section is a <code>State</code> value, <code>reduce</code> and <code>render</code>. All three use the same <code>CoffeeMenu</code>.</p>
+<div class="code-tabs" data-example="08-06/client-ui">
+<pre data-lang="cpp">// One coffee-order screen wired to the same model three ways:
+// MVP: a passive view; the presenter tells every widget what to show.
+// MVVM: the view binds to a view model's observable properties; the view model never sees the view.
+// One-way data flow: state -&gt; render; a user event becomes an action; reduce(state, action) -&gt; the next state.
+#include &lt;functional&gt;
+#include &lt;iostream&gt;
+#include &lt;optional&gt;
+#include &lt;string&gt;
+#include &lt;utility&gt;
+#include &lt;vector&gt;
+
+// The model, shared by all three: the shop's rules.
+class CoffeeMenu {
+public:
+    static constexpr int maxShots = 4;
+    int priceInCents(const std::string&amp; size, int shots) const {
+        const int base = size == "S" ? 300 : size == "M" ? 350 : 400;
+        return base + 60 * (shots - 1);
+    }
+};
+
+std::string dollars(int cents) {
+    return "$" + std::to_string(cents / 100) + "." + (cents % 100 &lt; 10 ? "0" : "") + std::to_string(cents % 100);
+}
+
+// ── MVP ── the view is an interface of setters; the presenter holds the screen's state and logic.
+class OrderView {
+public:
+    virtual ~OrderView() = default;
+    virtual void showPrice(const std::string&amp; text) = 0;
+    virtual void setOrderEnabled(bool enabled) = 0;
+    virtual void showMessage(const std::string&amp; text) = 0;
+};
+
+class ConsoleOrderView : public OrderView {              // a real UI would set widgets here; no logic
+public:
+    void showPrice(const std::string&amp; text) override { std::cout &lt;&lt; "  view.showPrice(" &lt;&lt; text &lt;&lt; ")\n"; }
+    void setOrderEnabled(bool enabled) override { std::cout &lt;&lt; "  view.setOrderEnabled(" &lt;&lt; std::boolalpha &lt;&lt; enabled &lt;&lt; ")\n"; }
+    void showMessage(const std::string&amp; text) override { std::cout &lt;&lt; "  view.showMessage(" &lt;&lt; text &lt;&lt; ")\n"; }
+};
+
+class OrderPresenter {
+public:
+    OrderPresenter(OrderView&amp; view, const CoffeeMenu&amp; menu) : view_(view), menu_(menu) {}
+    void start() { refresh(); }
+    void onSizeChosen(const std::string&amp; chosen) { size_ = chosen; refresh(); }
+    void onShotAdded() {
+        if (shots_ == CoffeeMenu::maxShots) { view_.showMessage("at most " + std::to_string(CoffeeMenu::maxShots) + " shots"); return; }
+        ++shots_;
+        refresh();
+    }
+    void onOrderClicked() {
+        if (!size_) { view_.showMessage("pick a size first"); return; }   // a disabled button is no guard
+        view_.showMessage("ordered: " + *size_ + ", " + std::to_string(shots_) + " shots, " + dollars(menu_.priceInCents(*size_, shots_)));
+    }
+private:
+    void refresh() {                                     // the presenter pushes every change to the view
+        view_.showPrice(size_ ? dollars(menu_.priceInCents(*size_, shots_)) : "-");
+        view_.setOrderEnabled(size_.has_value());
+    }
+    OrderView&amp; view_;
+    const CoffeeMenu&amp; menu_;
+    std::optional&lt;std::string&gt; size_;                    // empty until the user picks one
+    int shots_ = 1;
+};
+
+// ── MVVM ── observable properties; a binder connects them to widgets.
+template &lt;typename T&gt;
+class Observable {
+public:
+    explicit Observable(T initial) : value_(std::move(initial)) {}
+    const T&amp; get() const { return value_; }
+    void set(T next) {
+        if (value_ == next) return;                      // no change, no notification
+        value_ = std::move(next);
+        for (const auto&amp; listener : listeners_) listener(value_);
+    }
+    void bind(std::function&lt;void(const T&amp;)&gt; listener) { listeners_.push_back(std::move(listener)); listeners_.back()(value_); }
+private:
+    T value_;
+    std::vector&lt;std::function&lt;void(const T&amp;)&gt;&gt; listeners_;
+};
+
+class OrderViewModel {                                   // knows the model, not the view
+public:
+    explicit OrderViewModel(const CoffeeMenu&amp; menu) : menu_(menu) {}
+    Observable&lt;std::string&gt; price{"-"};
+    Observable&lt;bool&gt; canOrder{false};
+    Observable&lt;std::string&gt; message{""};
+
+    void chooseSize(const std::string&amp; chosen) { size_ = chosen; recompute(); }
+    void addShot() {
+        if (shots_ == CoffeeMenu::maxShots) { message.set("at most " + std::to_string(CoffeeMenu::maxShots) + " shots"); return; }
+        ++shots_;
+        recompute();
+    }
+    void order() { if (canOrder.get()) message.set("ordered: " + *size_ + ", " + std::to_string(shots_) + " shots, " + price.get()); }
+private:
+    void recompute() {
+        price.set(size_ ? dollars(menu_.priceInCents(*size_, shots_)) : "-");
+        canOrder.set(size_.has_value());
+    }
+    const CoffeeMenu&amp; menu_;
+    std::optional&lt;std::string&gt; size_;
+    int shots_ = 1;
+};
+
+// ── One-way data flow ── one immutable state; render is a function of it; events become actions.
+struct State {
+    std::optional&lt;std::string&gt; size;
+    int shots = 1;
+    std::string message;
+};
+
+State reduce(const State&amp; state, const std::string&amp; action, const CoffeeMenu&amp; menu) {
+    State next = state;                                  // a copy: the old state is never changed
+    if (action.starts_with("size:")) next.size = action.substr(5);
+    else if (action == "shot") {
+        if (state.shots == CoffeeMenu::maxShots) next.message = "at most " + std::to_string(CoffeeMenu::maxShots) + " shots";
+        else ++next.shots;
+    } else if (action == "order" &amp;&amp; state.size) {
+        next.message = "ordered: " + *state.size + ", " + std::to_string(state.shots) + " shots, " + dollars(menu.priceInCents(*state.size, state.shots));
+    }
+    return next;
+}
+
+std::string render(const State&amp; state, const CoffeeMenu&amp; menu) {
+    const std::string price = state.size ? dollars(menu.priceInCents(*state.size, state.shots)) : "-";
+    return "  render: price " + price + " | order " + (state.size ? "enabled" : "disabled") + (state.message.empty() ? "" : " | " + state.message);
+}
+
+int main() {
+    const CoffeeMenu menu;
+
+    std::cout &lt;&lt; "MVP (passive view):\n";
+    ConsoleOrderView view;
+    OrderPresenter presenter(view, menu);
+    presenter.start();
+    std::cout &lt;&lt; " Order is triggered before a size is picked\n";
+    presenter.onOrderClicked();
+    std::cout &lt;&lt; " user picks M\n";
+    presenter.onSizeChosen("M");
+    std::cout &lt;&lt; " user adds a shot\n";
+    presenter.onShotAdded();
+    std::cout &lt;&lt; " user clicks Order\n";
+    presenter.onOrderClicked();
+
+    std::cout &lt;&lt; "MVVM (bindings):\n";
+    OrderViewModel viewModel(menu);
+    viewModel.price.bind([](const std::string&amp; text) { std::cout &lt;&lt; "  [price label] " &lt;&lt; text &lt;&lt; '\n'; });
+    viewModel.canOrder.bind([](const bool&amp; enabled) { std::cout &lt;&lt; "  [order button] " &lt;&lt; (enabled ? "enabled" : "disabled") &lt;&lt; '\n'; });
+    viewModel.message.bind([](const std::string&amp; text) { if (!text.empty()) std::cout &lt;&lt; "  [message] " &lt;&lt; text &lt;&lt; '\n'; });
+    std::cout &lt;&lt; " user picks M\n";
+    viewModel.chooseSize("M");
+    std::cout &lt;&lt; " user picks M again (no change: no notifications)\n";
+    viewModel.chooseSize("M");
+    std::cout &lt;&lt; " user adds a shot\n";
+    viewModel.addShot();
+    std::cout &lt;&lt; " user clicks Order\n";
+    viewModel.order();
+
+    std::cout &lt;&lt; "one-way data flow:\n";
+    State state;
+    std::cout &lt;&lt; render(state, menu) &lt;&lt; '\n';
+    for (const std::string action : {"size:M", "shot", "order"}) {
+        std::cout &lt;&lt; " action " &lt;&lt; action &lt;&lt; '\n';
+        state = reduce(state, action, menu);
+        std::cout &lt;&lt; render(state, menu) &lt;&lt; '\n';
+    }
+}</pre>
+<pre data-lang="java">// One coffee-order screen wired to the same model three ways:
+// MVP: a passive view; the presenter tells every widget what to show.
+// MVVM: the view binds to a view model's observable properties; the view model never sees the view.
+// One-way data flow: state -&gt; render; a user event becomes an action; reduce(state, action) -&gt; the next state.
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Objects;
+import java.util.function.Consumer;
+
+public final class Main {
+    // The model, shared by all three: the shop's rules.
+    static final class CoffeeMenu {
+        static final int MAX_SHOTS = 4;
+        int priceInCents(String size, int shots) {
+            int base = switch (size) { case "S" -&gt; 300; case "M" -&gt; 350; default -&gt; 400; };
+            return base + 60 * (shots - 1);
+        }
+    }
+
+    static String dollars(int cents) {
+        return "$" + cents / 100 + "." + (cents % 100 &lt; 10 ? "0" : "") + cents % 100;
+    }
+
+    // ── MVP ── the view is an interface of setters; the presenter holds the screen's state and logic.
+    interface OrderView {
+        void showPrice(String text);
+        void setOrderEnabled(boolean enabled);
+        void showMessage(String text);
+    }
+
+    static final class ConsoleOrderView implements OrderView {   // a real UI would set widgets here; no logic
+        @Override public void showPrice(String text) { System.out.println("  view.showPrice(" + text + ")"); }
+        @Override public void setOrderEnabled(boolean enabled) { System.out.println("  view.setOrderEnabled(" + enabled + ")"); }
+        @Override public void showMessage(String text) { System.out.println("  view.showMessage(" + text + ")"); }
+    }
+
+    static final class OrderPresenter {
+        private final OrderView view;
+        private final CoffeeMenu menu;
+        private String size;                                     // null until the user picks one
+        private int shots = 1;
+
+        OrderPresenter(OrderView view, CoffeeMenu menu) { this.view = view; this.menu = menu; }
+
+        void start() { refresh(); }
+        void onSizeChosen(String chosen) { size = chosen; refresh(); }
+        void onShotAdded() {
+            if (shots == CoffeeMenu.MAX_SHOTS) { view.showMessage("at most " + CoffeeMenu.MAX_SHOTS + " shots"); return; }
+            shots++;
+            refresh();
+        }
+        void onOrderClicked() {
+            if (size == null) { view.showMessage("pick a size first"); return; }   // a disabled button is no guard
+            view.showMessage("ordered: " + size + ", " + shots + " shots, " + dollars(menu.priceInCents(size, shots)));
+        }
+
+        private void refresh() {                                 // the presenter pushes every change to the view
+            view.showPrice(size == null ? "-" : dollars(menu.priceInCents(size, shots)));
+            view.setOrderEnabled(size != null);
+        }
+    }
+
+    // ── MVVM ── observable properties; a binder connects them to widgets.
+    static final class Observable&lt;T&gt; {
+        private T value;
+        private final List&lt;Consumer&lt;T&gt;&gt; listeners = new ArrayList&lt;&gt;();
+        Observable(T initial) { value = initial; }
+        T get() { return value; }
+        void set(T next) {
+            if (Objects.equals(value, next)) return;             // no change, no notification
+            value = next;
+            for (Consumer&lt;T&gt; listener : listeners) listener.accept(next);
+        }
+        void bind(Consumer&lt;T&gt; listener) { listeners.add(listener); listener.accept(value); }
+    }
+
+    static final class OrderViewModel {                          // knows the model, not the view
+        final Observable&lt;String&gt; price = new Observable&lt;&gt;("-");
+        final Observable&lt;Boolean&gt; canOrder = new Observable&lt;&gt;(false);
+        final Observable&lt;String&gt; message = new Observable&lt;&gt;("");
+        private final CoffeeMenu menu;
+        private String size;
+        private int shots = 1;
+
+        OrderViewModel(CoffeeMenu menu) { this.menu = menu; }
+
+        void chooseSize(String chosen) { size = chosen; recompute(); }
+        void addShot() {
+            if (shots == CoffeeMenu.MAX_SHOTS) { message.set("at most " + CoffeeMenu.MAX_SHOTS + " shots"); return; }
+            shots++;
+            recompute();
+        }
+        void order() { if (canOrder.get()) message.set("ordered: " + size + ", " + shots + " shots, " + price.get()); }
+
+        private void recompute() {
+            price.set(size == null ? "-" : dollars(menu.priceInCents(size, shots)));
+            canOrder.set(size != null);
+        }
+    }
+
+    // ── One-way data flow ── one immutable state; render is a function of it; events become actions.
+    record State(String size, int shots, String message) {}
+
+    static State reduce(State state, String action, CoffeeMenu menu) {
+        if (action.startsWith("size:")) return new State(action.substring(5), state.shots(), state.message());
+        if (action.equals("shot")) return state.shots() == CoffeeMenu.MAX_SHOTS
+            ? new State(state.size(), state.shots(), "at most " + CoffeeMenu.MAX_SHOTS + " shots")
+            : new State(state.size(), state.shots() + 1, state.message());
+        if (action.equals("order") &amp;&amp; state.size() != null)
+            return new State(state.size(), state.shots(), "ordered: " + state.size() + ", " + state.shots() + " shots, " + dollars(menu.priceInCents(state.size(), state.shots())));
+        return state;
+    }
+
+    static String render(State state, CoffeeMenu menu) {
+        String price = state.size() == null ? "-" : dollars(menu.priceInCents(state.size(), state.shots()));
+        return "  render: price " + price + " | order " + (state.size() != null ? "enabled" : "disabled") + (state.message().isEmpty() ? "" : " | " + state.message());
+    }
+
+    public static void main(String[] args) {
+        CoffeeMenu menu = new CoffeeMenu();
+
+        System.out.println("MVP (passive view):");
+        OrderPresenter presenter = new OrderPresenter(new ConsoleOrderView(), menu);
+        presenter.start();
+        System.out.println(" Order is triggered before a size is picked");
+        presenter.onOrderClicked();
+        System.out.println(" user picks M");
+        presenter.onSizeChosen("M");
+        System.out.println(" user adds a shot");
+        presenter.onShotAdded();
+        System.out.println(" user clicks Order");
+        presenter.onOrderClicked();
+
+        System.out.println("MVVM (bindings):");
+        OrderViewModel viewModel = new OrderViewModel(menu);
+        viewModel.price.bind(text -&gt; System.out.println("  [price label] " + text));
+        viewModel.canOrder.bind(enabled -&gt; System.out.println("  [order button] " + (enabled ? "enabled" : "disabled")));
+        viewModel.message.bind(text -&gt; { if (!text.isEmpty()) System.out.println("  [message] " + text); });
+        System.out.println(" user picks M");
+        viewModel.chooseSize("M");
+        System.out.println(" user picks M again (no change: no notifications)");
+        viewModel.chooseSize("M");
+        System.out.println(" user adds a shot");
+        viewModel.addShot();
+        System.out.println(" user clicks Order");
+        viewModel.order();
+
+        System.out.println("one-way data flow:");
+        State state = new State(null, 1, "");
+        System.out.println(render(state, menu));
+        for (String action : List.of("size:M", "shot", "order")) {
+            System.out.println(" action " + action);
+            state = reduce(state, action, menu);
+            System.out.println(render(state, menu));
+        }
+    }
+}</pre>
+<pre data-lang="js">// One coffee-order screen wired to the same model three ways:
+// MVP: a passive view; the presenter tells every widget what to show.
+// MVVM: the view binds to a view model's observable properties; the view model never sees the view.
+// One-way data flow: state -&gt; render; a user event becomes an action; reduce(state, action) -&gt; the next state.
+
+// The model, shared by all three: the shop's rules.
+class CoffeeMenu {
+  static MAX_SHOTS = 4;
+  priceInCents(size, shots) {
+    const base = { S: 300, M: 350 }[size] ?? 400;
+    return base + 60 * (shots - 1);
+  }
+}
+
+const dollars = (cents) =&gt; `$${Math.floor(cents / 100)}.${String(cents % 100).padStart(2, "0")}`;
+
+// ── MVP ── the view is a set of setters; the presenter holds the screen's state and logic.
+class ConsoleOrderView {                                 // a real UI would set widgets here; no logic
+  showPrice(text) { console.log(`  view.showPrice(${text})`); }
+  setOrderEnabled(enabled) { console.log(`  view.setOrderEnabled(${enabled})`); }
+  showMessage(text) { console.log(`  view.showMessage(${text})`); }
+}
+
+class OrderPresenter {
+  #size = null;                                          // null until the user picks one
+  #shots = 1;
+  constructor(view, menu) { this.view = view; this.menu = menu; }
+
+  start() { this.#refresh(); }
+  onSizeChosen(chosen) { this.#size = chosen; this.#refresh(); }
+  onShotAdded() {
+    if (this.#shots === CoffeeMenu.MAX_SHOTS) { this.view.showMessage(`at most ${CoffeeMenu.MAX_SHOTS} shots`); return; }
+    this.#shots++;
+    this.#refresh();
+  }
+  onOrderClicked() {
+    if (this.#size === null) { this.view.showMessage("pick a size first"); return; }   // a disabled button is no guard
+    this.view.showMessage(`ordered: ${this.#size}, ${this.#shots} shots, ${dollars(this.menu.priceInCents(this.#size, this.#shots))}`);
+  }
+
+  #refresh() {                                           // the presenter pushes every change to the view
+    this.view.showPrice(this.#size === null ? "-" : dollars(this.menu.priceInCents(this.#size, this.#shots)));
+    this.view.setOrderEnabled(this.#size !== null);
+  }
+}
+
+// ── MVVM ── observable properties; a binder connects them to widgets.
+class Observable {
+  #value;
+  #listeners = [];
+  constructor(initial) { this.#value = initial; }
+  get() { return this.#value; }
+  set(next) {
+    if (Object.is(this.#value, next)) return;            // no change, no notification
+    this.#value = next;
+    for (const listener of this.#listeners) listener(next);
+  }
+  bind(listener) { this.#listeners.push(listener); listener(this.#value); }
+}
+
+class OrderViewModel {                                   // knows the model, not the view
+  price = new Observable("-");
+  canOrder = new Observable(false);
+  message = new Observable("");
+  #size = null;
+  #shots = 1;
+  constructor(menu) { this.menu = menu; }
+
+  chooseSize(chosen) { this.#size = chosen; this.#recompute(); }
+  addShot() {
+    if (this.#shots === CoffeeMenu.MAX_SHOTS) { this.message.set(`at most ${CoffeeMenu.MAX_SHOTS} shots`); return; }
+    this.#shots++;
+    this.#recompute();
+  }
+  order() { if (this.canOrder.get()) this.message.set(`ordered: ${this.#size}, ${this.#shots} shots, ${this.price.get()}`); }
+
+  #recompute() {
+    this.price.set(this.#size === null ? "-" : dollars(this.menu.priceInCents(this.#size, this.#shots)));
+    this.canOrder.set(this.#size !== null);
+  }
+}
+
+// ── One-way data flow ── one immutable state; render is a function of it; events become actions.
+function reduce(state, action, menu) {
+  if (action.startsWith("size:")) return { ...state, size: action.slice(5) };
+  if (action === "shot") return state.shots === CoffeeMenu.MAX_SHOTS
+    ? { ...state, message: `at most ${CoffeeMenu.MAX_SHOTS} shots` }
+    : { ...state, shots: state.shots + 1 };
+  if (action === "order" &amp;&amp; state.size !== null)
+    return { ...state, message: `ordered: ${state.size}, ${state.shots} shots, ${dollars(menu.priceInCents(state.size, state.shots))}` };
+  return state;
+}
+
+function render(state, menu) {
+  const price = state.size === null ? "-" : dollars(menu.priceInCents(state.size, state.shots));
+  return `  render: price ${price} | order ${state.size !== null ? "enabled" : "disabled"}${state.message === "" ? "" : " | " + state.message}`;
+}
+
+const menu = new CoffeeMenu();
+
+console.log("MVP (passive view):");
+const presenter = new OrderPresenter(new ConsoleOrderView(), menu);
+presenter.start();
+console.log(" Order is triggered before a size is picked");
+presenter.onOrderClicked();
+console.log(" user picks M");
+presenter.onSizeChosen("M");
+console.log(" user adds a shot");
+presenter.onShotAdded();
+console.log(" user clicks Order");
+presenter.onOrderClicked();
+
+console.log("MVVM (bindings):");
+const viewModel = new OrderViewModel(menu);
+viewModel.price.bind((text) =&gt; console.log(`  [price label] ${text}`));
+viewModel.canOrder.bind((enabled) =&gt; console.log(`  [order button] ${enabled ? "enabled" : "disabled"}`));
+viewModel.message.bind((text) =&gt; { if (text !== "") console.log(`  [message] ${text}`); });
+console.log(" user picks M");
+viewModel.chooseSize("M");
+console.log(" user picks M again (no change: no notifications)");
+viewModel.chooseSize("M");
+console.log(" user adds a shot");
+viewModel.addShot();
+console.log(" user clicks Order");
+viewModel.order();
+
+console.log("one-way data flow:");
+let state = Object.freeze({ size: null, shots: 1, message: "" });
+console.log(render(state, menu));
+for (const action of ["size:M", "shot", "order"]) {
+  console.log(` action ${action}`);
+  state = Object.freeze(reduce(state, action, menu));
+  console.log(render(state, menu));
+}</pre>
+</div>
+<pre class="out" data-example="08-06/client-ui">MVP (passive view):
+  view.showPrice(-)
+  view.setOrderEnabled(false)
+ Order is triggered before a size is picked
+  view.showMessage(pick a size first)
+ user picks M
+  view.showPrice($3.50)
+  view.setOrderEnabled(true)
+ user adds a shot
+  view.showPrice($4.10)
+  view.setOrderEnabled(true)
+ user clicks Order
+  view.showMessage(ordered: M, 2 shots, $4.10)
+MVVM (bindings):
+  [price label] -
+  [order button] disabled
+ user picks M
+  [price label] $3.50
+  [order button] enabled
+ user picks M again (no change: no notifications)
+ user adds a shot
+  [price label] $4.10
+ user clicks Order
+  [message] ordered: M, 2 shots, $4.10
+one-way data flow:
+  render: price - | order disabled
+ action size:M
+  render: price $3.50 | order enabled
+ action shot
+  render: price $4.10 | order enabled
+ action order
+  render: price $4.10 | order enabled | ordered: M, 2 shots, $4.10</pre>
+
+  <h2 id="across-languages"><span class="step">④ Do it</span>🔀 Across languages</h2>
+  <div class="table-scroll">
+    <table class="fields plain stack" style="min-width: 720px">
+      <tr><th></th><th>C++20</th><th>Java 21+</th><th>JavaScript</th></tr>
+      <tr><td>Observable property</td><td>a class template holding <code>std::function</code> listeners</td><td>a generic class with <code>Consumer&lt;T&gt;</code> listeners; <code>PropertyChangeSupport</code> in <code>java.beans</code></td><td>a class with listener functions; <code>EventTarget</code>; signals or proxies in front-end libraries</td></tr>
+      <tr><td>"No size yet"</td><td><code>std::optional&lt;std::string&gt;</code></td><td><code>null</code> (or <code>Optional</code>, <a href="08-04-null-object.html">08-04</a>)</td><td><code>null</code></td></tr>
+      <tr><td>Equality before notify</td><td><code>operator==</code></td><td><code>Objects.equals</code> (not <code>==</code>)</td><td><code>Object.is</code></td></tr>
+      <tr><td>Immutable state</td><td>a value type copied by <code>reduce</code></td><td>a <code>record</code></td><td><code>Object.freeze</code> + spread copies</td></tr>
+      <tr><td>Passive view</td><td>abstract class with pure virtual setters</td><td>an interface</td><td>any object with those methods (duck typing)</td></tr>
+      <tr><td>Frameworks</td><td>Qt (signals and properties), Unreal UMG view models <span class="muted small">(not re-checked)</span></td><td>Spring MVC (server), JavaFX properties and bindings</td><td>Express with templates (server), React, Vue, Angular</td></tr>
+    </table>
+  </div>
+
+  <h2 id="refactor"><span class="step">④ Do it</span>Refactor: from a presenter that pushes to a view model that notifies</h2>
+  <div id="push-to-bind-refactor"></div>
+
+  <h2 id="related"><span class="step">④ Do it</span>Related patterns</h2>
+  <div id="related-compare"></div>
+  <div class="grid">
+    <div class="card"><h4>Observer <span class="muted small"><a href="../05-behavioral/05-07-observer.html">05-07</a></span></h4><p>Every binding is an observer of a property. MVVM is Observer between a view model and its widgets; Smalltalk MVC was Observer between the model and its views.</p></div>
+    <div class="card"><h4>Mediator <span class="muted small"><a href="../05-behavioral/05-05-mediator.html">05-05</a></span></h4><p>A presenter or view model sits between widgets: the size buttons never talk to the price label. That is the book's dialog-director idea.</p></div>
+    <div class="card"><h4>Command <span class="muted small"><a href="../05-behavioral/05-02-command.html">05-02</a></span></h4><p>View models expose their actions as command objects (<code>ICommand</code>); one-way data flow sends actions as data. Both make "what the user did" an object.</p></div>
+    <div class="card"><h4>MVC in Smalltalk <span class="muted small"><a href="../01-introduction/01-02-mvc.html">01-02</a></span></h4><p>The ancestor: Observer, Composite and Strategy in one design. Composite survives in every component tree; Strategy survives as replaceable input handling.</p></div>
+    <div class="card"><h4>Middleware <span class="muted small"><a href="08-05-middleware-pipelines.html">08-05</a></span></h4><p>On a server, the front controller's request first passes the middleware pipeline; the controller is the endpoint at its end.</p></div>
+    <div class="card"><h4>Dependency Injection <span class="muted small"><a href="08-01-dependency-injection.html">08-01</a></span></h4><p>Controllers, presenters and view models receive the model and services through their constructors, so tests can pass fakes.</p></div>
+  </div>
+
+  <!-- ═══════════════════════════════ one picture -->
+  <h2 id="one-picture">One picture</h2>
+  <div id="one-picture-figure"></div>
+  <div class="recap">
+    <h2>Recap</h2>
+    <ul>
+      <li><b>One move, many names:</b> keep domain rules in a model and screen decisions in a testable object; the widgets only draw and forward input.</li>
+      <li><b>Server MVC:</b> front controller → controller → view name + model map → template, once per request; no Observer.</li>
+      <li><b>MVP:</b> a passive view and a presenter that pushes every change through setters.</li>
+      <li><b>MVVM:</b> observable properties and commands; the view binds; the view model never knows the view; notify only real changes.</li>
+      <li><b>One-way data flow:</b> render from one state; actions and a reducer make the next state.</li>
+      <li><b>Patterns inside:</b> Observer (bindings), Mediator (presenter, view model), Command (actions).</li>
+    </ul>
+  </div>
+  <div class="callout">
+    <strong>🧪 Lab: <code>labs/08-06_mvc_mvvm/</code></strong>
+    You write it twice, in Java and in JavaScript: an <code>Observable</code> that notifies only on change, the coffee screen's view model (<code>chooseSize</code>, <code>addShot</code>, <code>placeOrder</code> with a fake order service), the MVP presenter's <code>refresh</code> against a fake passive view, and a server-side controller that returns a view name and a model map.
+    Break it → fix it: notify on every set, and watch the "only real changes" test fail.
+    The finished C++ version sits next to yours. Check it with <code>node tools/check-code.mjs labs --only 08-06</code>: ⏳ until done, ✓ when right.
+    <p class="muted small lab-private">The labs and the runnable example projects are part of the private course repo and aren't included on this site. Every example's code is on the page.</p>
+  </div>
+  <div class="callout book">
+    <strong>Sources: beyond the book, built on it</strong>
+    Smalltalk-80 MVC is in <i>Design Patterns</i> (section 1.2, pp. 14–16, lesson 01-02); MVP, MVVM, server MVC and one-way data flow are beyond the book. This lesson retells the sources below in our own words, with our own example and code.
+    Added here: the coffee-order screen in four wirings and its runs, the newspaper / producer / scoreboard analogy, the "would a second UI need it?" test for presentation logic, the quiz and the lab.
+    Credited, not ours: the names Forms and Controls, Separated Presentation, Flow Synchronization and Observer Synchronization, Presentation Model, Passive View and Supervising Controller, and the history of MVP's origins (Fowler, "GUI Architectures"); the view / view model / model knowledge rule, the change-notification rules and <code>ICommand</code> (Microsoft's MVVM guide); the front controller description of <code>DispatcherServlet</code> and controllers returning view names (Spring reference).
+    <p class="small"><b>Sources.</b> Martin Fowler, <a href="https://martinfowler.com/eaaDev/uiArchs.html">"GUI Architectures"</a> (2006; read 2026-12-14) ·
+      Microsoft Learn, <a href="https://learn.microsoft.com/en-us/dotnet/architecture/maui/mvvm">"Model-View-ViewModel"</a> (Enterprise Application Patterns Using .NET MAUI; read 2026-12-14) ·
+      Spring Framework reference, <a href="https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-servlet.html">"DispatcherServlet"</a> and <a href="https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-controller.html">"Annotated Controllers"</a> (read 2026-12-14).
+      Page numbers follow the electronic edition of the book; printed editions number pages differently.</p>
+  </div>
+  <div class="next-prev">
+    <a href="08-05-middleware-pipelines.html"><small>◀ Back</small>08-05 · Middleware pipelines (Chain of Responsibility)</a>
+    <a class="next" href="08-07-circuit-breaker.html"><small>Next ▶</small>08-07 · Circuit Breaker</a>
+  </div>
+</main>
+<script src="../../assets/lab.js"></script>
+<script src="08-06-picture.js"></script>
+<script>
+  GofLab.markCurrentNav();
+  const { $ } = GofLab;
+
+  /* ── ① the problem: one screen class with the rules inside its click handlers (our sketch; no program behind it) ── */
+  GofLab.infographic($("problem-picture"), {
+    id: "problem-picture", title: "The problem: the rules live inside the click handlers", sub: "one class, <code>OrderScreen</code>: widgets, handlers, rules, the server call · our sketch",
+    label: "One screen class holds three widgets and three click handlers; the handlers hold the price rule, the shot limit and the server call, and all three decide whether the Order button is enabled; a test cannot reach the rules without a real screen; a web page gets a copy of them",
+    items: [
+      { id: "sizes", icon: "square", label: "S · M · L", sub: "size buttons", tone: "plumbing", x: 0, y: 0 },
+      { id: "shot", icon: "square", label: "+ shot", sub: "a button", tone: "plumbing", x: 0, y: 1 },
+      { id: "ordclick", icon: "square", label: "Order", sub: "a button", tone: "plumbing", x: 0, y: 2 },
+      { id: "h1", icon: "code", label: "on size", sub: "the price rule", tone: "concrete", x: 1, y: 0 },
+      { id: "h2", icon: "code", label: "on shot", sub: "at most 4 shots", tone: "concrete", x: 1, y: 1 },
+      { id: "h3", icon: "code", label: "on order", sub: "the server call", tone: "concrete", x: 1, y: 2 },
+      { id: "enabled", icon: "alert", label: "Order enabled?", sub: "decided 3 times", tone: "state", x: 2, y: 1 },
+      { id: "test", icon: "check", label: "A test", sub: "needs a real screen", tone: "client", x: 3, y: 0 },
+      { id: "page", icon: "copy", label: "OrderPage", sub: "the rules again", tone: "fail", x: 3, y: 2 },
+    ],
+    frames: [{ id: "screen", label: "OrderScreen", tone: "concrete", items: ["sizes", "shot", "ordclick", "h1", "h2", "h3", "enabled"] }],
+    arrows: [
+      { from: "sizes", to: "h1", n: 1, note: "<b>A click runs a handler.</b> The price rule, the four-shot limit and the server call are written inside the three handlers." },
+      { from: "shot", to: "h2", n: 1 }, { from: "ordclick", to: "h3", n: 1 },
+      { from: "test", to: "h1", n: 2, style: "blocked", compact: { shift: -14 }, note: "<b>A test cannot call the price rule.</b> It runs only when a button of a real screen is clicked." },
+      { from: "h3", to: "page", n: 3, style: "dashed", tone: "fail", label: "copy", compact: { shift: 14 }, note: "<b>A web page needs the same rules.</b> They are inside a desktop class, so they get copied, and the copies drift apart." },
+      { from: "h1", to: "enabled", n: 4, tone: "fail", compact: { bend: "vh" }, note: "<b>Every handler sets the Order button.</b> One of them forgets the case “no size yet”." },
+      { from: "h2", to: "enabled", n: 4, tone: "fail" }, { from: "h3", to: "enabled", n: 4, tone: "fail", compact: { bend: "vh" } },
+    ],
+    steps: [
+      { title: "The rules live in click handlers", text: "Fowler's essay calls this arrangement Forms and Controls: the form holds the widgets and all the logic around them.", highlight: ["sizes", "shot", "ordclick", "h1", "h2", "h3", 1] },
+      { title: "Testing the price rule = clicking a real button", text: "The rule has no door of its own. A test has to build the screen and drive its widgets.", highlight: ["test", "h1", 2] },
+      { title: "A web page needs the same rule: copy it", text: "The second screen repeats the handlers. Two copies of the price rule, changed at different times.", highlight: ["h3", "page", 3] },
+      { title: "The button logic is spread over every handler", text: "“Is Order enabled?” is answered in three places.", highlight: ["h1", "h2", "h3", "enabled", 4] },
+      { title: "The whole problem", text: "Widgets, presentation logic, business rules and the server call in one class: nothing can be tested or reused on its own." },
+    ],
+  });
+
+  /* ── ① the idea: one model, four wirings. Quoted output lines: examples/08-06/server-mvc and client-ui (expected.txt) ── */
+  GofLab.infographic($("solution-picture"), {
+    id: "solution-picture", title: "The idea: one model, four ways to wire the screen to it", sub: "top row: what the user sees · middle row: the object in between · bottom: the model · <code>examples/08-06</code>",
+    label: "Four columns side by side over one model, CoffeeMenu: server MVC, a controller hands a view name and a model map to a template; MVP, a presenter calls the setters of a passive view; MVVM, widgets bind to a view model that never points back; one-way data flow, reduce makes a new state and render shows it",
+    items: [
+      { id: "tpl", icon: "file", label: "Template", sub: "HTML, once per request", tone: "plumbing", x: 0, y: 0 },
+      { id: "ctrl", icon: "branch", label: "Controller", sub: "one per request", tone: "concrete", x: 0, y: 1 },
+      { id: "pview", icon: "window", label: "Passive view", sub: "setters, no logic", tone: "abstract", x: 1, y: 0 },
+      { id: "pres", icon: "chat", label: "Presenter", sub: "pushes every change", tone: "concrete", x: 1, y: 1 },
+      { id: "widgets", icon: "window", label: "Widgets", sub: "bound to properties", tone: "plumbing", x: 2, y: 0 },
+      { id: "vm", icon: "eye", label: "View model", sub: "observable properties", tone: "concrete", x: 2, y: 1 },
+      { id: "render", icon: "picture", label: "render", sub: "the screen from the state", tone: "plumbing", x: 3, y: 0 },
+      { id: "reduce", icon: "gear", label: "reduce", sub: "state + action", tone: "concrete", x: 3, y: 1 },
+      { id: "model", icon: "coin", label: "CoffeeMenu", sub: "prices, at most 4 shots", tone: "concrete", x: 1.5, y: 2 },
+    ],
+    frames: [
+      { id: "f-server", label: "Server MVC", tone: "neutral", items: ["tpl", "ctrl"] },
+      { id: "f-mvp", label: "MVP", tone: "neutral", items: ["pview", "pres"] },
+      { id: "f-mvvm", label: "MVVM", tone: "neutral", items: ["widgets", "vm"] },
+      { id: "f-flow", label: "One-way", tone: "neutral", items: ["render", "reduce"] },
+    ],
+    arrows: [
+      { from: "ctrl", to: "tpl", n: 1, tone: "instance", note: "<b>Server MVC.</b> The controller returns a view name and a model map; a template renders them once. Nobody subscribes." },
+      { from: "pres", to: "pview", n: 2, note: "<b>MVP.</b> The view forwards clicks; the presenter decides and calls the view's setters, every time." },
+      { from: "widgets", to: "vm", n: 3, note: "<b>MVVM.</b> The widgets bind to the view model's properties and call its actions. The view model has no reference to them: a property notifies whoever is bound, and only when its value changed." },
+      { from: "reduce", to: "render", n: 4, tone: "instance", note: "<b>One-way data flow.</b> An action and the old state make a new state; the screen is drawn from it." },
+      { from: "ctrl", to: "model", n: 5, tone: "plumbing", bend: "vh", compact: { bend: "hv" }, note: "<b>The same model in all four.</b> It knows nothing about screens or HTTP." },
+      { from: "pres", to: "model", n: 5, tone: "plumbing" }, { from: "vm", to: "model", n: 5, tone: "plumbing" }, { from: "reduce", to: "model", n: 5, tone: "plumbing", bend: "vh", compact: { bend: "hv" } },
+    ],
+    steps: [
+      { title: "Server MVC: once per request", text: "<code>controller: view \"order\", model {size=M, shots=2, price=$4.10}</code>, then the template prints the page. After the response nothing is connected.", highlight: ["f-server", "model", 1] },
+      { title: "MVP: the presenter pushes", text: "After the added shot: <code>view.showPrice($4.10)</code> and <code>view.setOrderEnabled(true)</code>, although the button was enabled already.", highlight: ["f-mvp", "model", 2] },
+      { title: "MVVM: the view binds", text: "After the added shot the run prints only <code>[price label] $4.10</code>. <code>canOrder</code> did not change, so the button hears nothing.", highlight: ["f-mvvm", "model", 3] },
+      { title: "One-way data flow: state in, screen out", text: "<code>action shot</code>, then <code>render: price $4.10 | order enabled</code>. One path for every change.", highlight: ["f-flow", "model", 4] },
+      { title: "One model, four wirings", text: "Fowler names the shared first move Separated Presentation. What differs is the object in the middle and who tells the screen." },
+    ],
+  });
+
+  /* ── ① analogy: three ways to show election results ── */
+  GofLab.infographic($("analogy-picture"), {
+    id: "analogy-picture", title: "Real-world analogy: a newspaper, a producer, a scoreboard", sub: "three ways to show the same election results",
+    label: "One results office feeds three displays: an editor who prints a newspaper edition when a reader asks; a TV producer who tells the anchor every line; a data feed wired to a scoreboard that changes whenever a number changes",
+    items: [
+      { id: "office", icon: "cabinet", label: "Results office", sub: "the numbers", tone: "concrete", x: 0, y: 1 },
+      { id: "editor", icon: "person", label: "Editor", sub: "picks a layout", tone: "concrete", x: 1, y: 0 },
+      { id: "paper", icon: "magazine", label: "Newspaper", sub: "printed once", tone: "plumbing", x: 2, y: 0 },
+      { id: "producer", icon: "chat", label: "Producer", sub: "says every line", tone: "concrete", x: 1, y: 1 },
+      { id: "anchor", icon: "person", label: "Anchor", sub: "reads it out", tone: "abstract", x: 2, y: 1 },
+      { id: "feed", icon: "list", label: "Data feed", sub: "A 52% · B 48%", tone: "state", x: 1, y: 2 },
+      { id: "board", icon: "window", label: "Scoreboard", sub: "wired to the feed", tone: "plumbing", x: 2, y: 2 },
+    ],
+    arrows: [
+      { from: "editor", to: "paper", n: 1, note: "<b>The newspaper.</b> A reader asks for an edition; the editor gathers the numbers and picks a layout; the press prints it. The page never changes afterwards: server MVC." },
+      { from: "producer", to: "anchor", n: 2, note: "<b>The producer.</b> Says into the anchor's earpiece exactly what to read and when; the anchor adds nothing: MVP with a passive view." },
+      { from: "feed", to: "board", n: 3, style: "dashed", note: "<b>The scoreboard.</b> Whenever a number in the feed changes, the board changes. The feed has no idea which boards are listening: MVVM's bindings." },
+      { from: "office", to: "editor", n: 4, route: "fan", tone: "plumbing", note: "<b>The same results office</b> feeds all three: the model." },
+      { from: "office", to: "producer", n: 4, route: "fan", tone: "plumbing" }, { from: "office", to: "feed", n: 4, route: "fan", tone: "plumbing" },
+    ],
+    steps: [
+      { title: "A newspaper: printed when asked, then fixed", text: "One request, one edition. To see newer numbers, the reader asks again.", highlight: ["office", "editor", "paper", 1] },
+      { title: "A producer: tells the anchor every line", text: "The anchor decides nothing. If the producer forgets a line, it is not read.", highlight: ["office", "producer", "anchor", 2] },
+      { title: "A scoreboard: wired to a feed", text: "No one tells the board anything. A changed number arrives through the wire; an unchanged one causes nothing.", highlight: ["office", "feed", "board", 3] },
+      { title: "The results office is the same in all three", text: "It counts votes and knows nothing about paper, studios or boards.", highlight: ["office", "editor", "producer", "feed", 4] },
+      { title: "The whole picture", text: "One source of numbers; three ways for a display to learn about them." },
+    ],
+  });
+
+  /* ── ① the structure (our diagram): the classes of examples/08-06/client-ui and, in the last row, server-mvc ── */
+  GofLab.classDiagram($("structure-diagram"), {
+    id: "structure", label: "OrderPresenter refers to the OrderView interface and to CoffeeMenu; ConsoleOrderView implements OrderView; OrderViewModel owns three Observable properties and refers to CoffeeMenu; the widgets refer to OrderViewModel and are notified by the Observables; on the server a FrontController refers to OrderController, which refers to CoffeeMenu",
+    classes: [
+      { id: "OrderView", name: "OrderView", stereotype: "interface", kind: "abstract", role: "<b>View (MVP: passive).</b> An interface of setters, so a test can pass a fake.", methods: [{ sig: "showPrice(text)", abstract: true }, { sig: "setOrderEnabled(on)", abstract: true }, { sig: "showMessage(text)", abstract: true }] },
+      { id: "ConsoleOrderView", name: "ConsoleOrderView", role: "<b>A passive view.</b> Sets its widgets (here: prints a line) and holds no logic." },
+      { id: "Widgets", name: "Widgets", stereotype: "the MVVM view", kind: "plumbing", role: "<b>The MVVM view</b> (ours: in the example three listeners that print). A price label, an Order button and a message line, each bound to one property." },
+      { id: "OrderPresenter", name: "OrderPresenter", role: "<b>Presenter.</b> Holds the screen's state; on each user event it updates it and calls the view's setters.", fields: ["size, shots"], methods: ["onSizeChosen(size)", "onShotAdded()", "onOrderClicked()", { sig: "refresh()", note: "calls <code>view.showPrice(…)</code> and <code>view.setOrderEnabled(…)</code> every time, changed or not" }] },
+      { id: "OrderViewModel", name: "OrderViewModel", role: "<b>View model.</b> The screen's state as observable properties, its actions as methods. Knows the model, never the view.", fields: ["price: Observable", "canOrder: Observable", "message: Observable"], methods: ["chooseSize(size)", "addShot()", "order()"] },
+      { id: "Observable", name: "Observable<T>", kind: "plumbing", role: "<b>Binder.</b> A value plus its listeners: <code>bind</code> calls the listener now and after every change (Observer, 05-07).", methods: ["get(): T", { sig: "set(next)", note: "an equal value is ignored: no listener is called" }, "bind(listener)"] },
+      { id: "CoffeeMenu", name: "CoffeeMenu", role: "<b>Model.</b> Business rules and data; no screen, no HTTP. The same in every variant.", fields: [{ sig: "MAX_SHOTS = 4", static: true }], methods: ["priceInCents(size, shots)"] },
+      { id: "OrderController", name: "OrderController", role: "<b>Controller (server).</b> Reads the request's parameters, asks the model, returns a view name and a model map.", methods: ["handle(request)"] },
+      { id: "FrontController", name: "FrontController", kind: "plumbing", role: "<b>Front controller (server).</b> One entry point: picks a controller by path, then renders the template the controller named.", methods: ["dispatch(request)"] },
+    ],
+    relations: [
+      { from: "ConsoleOrderView", to: "OrderView", type: "implements" },
+      { from: "OrderPresenter", to: "OrderView", type: "associates", label: "view", compact: { route: "side", side: "left" } },
+      { from: "OrderPresenter", to: "CoffeeMenu", type: "associates", label: "menu" },
+      { from: "OrderViewModel", to: "Observable", type: "composes", many: "3" },
+      { from: "OrderViewModel", to: "CoffeeMenu", type: "associates", label: "menu" },
+      { from: "Widgets", to: "OrderViewModel", type: "associates", label: "binds to", compact: { side: "left" } },
+      { from: "Observable", to: "Widgets", type: "uses", label: "notifies", compact: { label: "" } },
+      { from: "OrderController", to: "CoffeeMenu", type: "associates", label: "menu", compact: { route: "side", side: "right", label: "" } },
+      { from: "FrontController", to: "OrderController", type: "associates", label: "routes" },
+    ],
+    layout: { rows: [["OrderView", "ConsoleOrderView", "Widgets"], ["OrderPresenter", "OrderViewModel", "Observable"], ["CoffeeMenu", "OrderController", "FrontController"]], grid: true, gapX: 44 },
+    compact: [["ConsoleOrderView"], ["OrderView"], ["OrderPresenter"], ["CoffeeMenu"], ["OrderViewModel"], ["Observable"], ["Widgets"], ["OrderController"], ["FrontController"]],
+    callouts: [{ on: "CoffeeMenu", n: 1 }, { on: "OrderView", n: 2 }, { on: "ConsoleOrderView", n: 2 }, { on: "OrderPresenter", n: 3 }, { on: "OrderViewModel", n: 4 }, { on: "Observable", n: 5 }, { on: "OrderController", n: 6 }, { on: "FrontController", n: 6 }],
+    steps: [
+      { title: "The model", text: "<code>CoffeeMenu</code>: the prices and the four-shot limit. Three arrows point at it; it points at nothing.", highlight: ["CoffeeMenu"] },
+      { title: "MVP: a passive view behind an interface", text: "<code>OrderView</code> is three setters. <code>ConsoleOrderView</code> implements them and decides nothing.", highlight: ["OrderView", "ConsoleOrderView"] },
+      { title: "MVP: the presenter knows the view", text: "It holds a reference to the interface and calls it in <code>refresh()</code>.", highlight: ["OrderPresenter", "OrderView", "CoffeeMenu", "OrderPresenter.refresh"] },
+      { title: "MVVM: the view model knows only the model", text: "Three properties and three actions. Look for an arrow from it to a view: there is none.", highlight: ["OrderViewModel", "CoffeeMenu", "Observable"], relations: [3, 4] },
+      { title: "MVVM: the binding", text: "The widgets bind to the properties. <code>set</code> calls the bound listeners, and only when the value changed.", highlight: ["Widgets", "OrderViewModel", "Observable", "Observable.set", "Observable.bind"] },
+      { title: "Server MVC: another design, the same model", text: "A front controller picks <code>OrderController</code> for the path <code>/order</code>. No view object here: the controller returns a view's name.", highlight: ["FrontController", "OrderController", "CoffeeMenu"] },
+      { title: "Who knows whom", text: "The presenter points at the view; the view model does not; the server controller knows only a name. The model never knows a screen." },
+    ],
+  });
+
+  /* ── ① collaborations: “user adds a shot” in examples/08-06/client-ui, MVP then MVVM ── */
+  GofLab.lanes($("click-lanes"), {
+    id: "click-lanes", title: "MVP: the presenter tells the view", sub: "“user adds a shot” · <code>examples/08-06/client-ui</code>",
+    label: "The user clicks plus shot; the view calls onShotAdded on the presenter; the presenter asks CoffeeMenu for the price, gets 410 cents, and calls showPrice and setOrderEnabled on the view",
+    lanes: [
+      { id: "user", label: "user", kind: "client", icon: "person" },
+      { id: "view", label: "view", sub: ": ConsoleOrderView", kind: "abstract", icon: "window" },
+      { id: "pres", label: "presenter", sub: ": OrderPresenter", kind: "concrete", icon: "chat", short: "pres" },
+      { id: "menu", label: "menu", sub: ": CoffeeMenu", kind: "concrete", icon: "coin" },
+    ],
+    messages: [
+      { from: "user", to: "view", label: "click + shot", text: "The size is M and the order has one shot. The user adds a second one." },
+      { from: "view", to: "pres", label: "onShotAdded()", text: "The passive view decides nothing: it forwards the gesture." },
+      { from: "pres", to: "menu", label: "priceInCents", note: "(M, 2)", text: "The presenter counts <code>shots</code> up to 2 and asks the model for the price." },
+      { from: "menu", to: "pres", kind: "return", label: "410", text: "$3.50 for an M, and $0.60 for the extra shot." },
+      { from: "pres", to: "view", label: "showPrice()", note: "$4.10", text: "The run prints <code>view.showPrice($4.10)</code>." },
+      { from: "pres", to: "view", label: "setOrderEnabled", note: "true, again", text: "<code>view.setOrderEnabled(true)</code>. The button was enabled already; <code>refresh()</code> sends both setters every time." },
+    ],
+    doneTitle: "The whole click, in MVP",
+    done: "Two calls back to the view, ⑤ and ⑥. The presenter must hold a reference to the view to make them.",
+  });
+  GofLab.lanes($("bind-lanes"), {
+    id: "bind-lanes", title: "MVVM: the binding tells the widgets", sub: "the same gesture · <code>examples/08-06/client-ui</code>",
+    label: "The widgets call addShot on the view model; it asks CoffeeMenu for the price, sets its price property, whose listener updates the price label, and sets canOrder to the value it already has, which notifies nobody",
+    lanes: [
+      { id: "widgets", label: "widgets", kind: "plumbing", icon: "window" },
+      { id: "vm", label: "viewModel", sub: ": OrderViewModel", kind: "concrete", icon: "eye", short: "vm" },
+      { id: "menu", label: "menu", sub: ": CoffeeMenu", kind: "concrete", icon: "coin" },
+      { id: "price", label: "price", sub: ": Observable", kind: "data", icon: "bell" },
+      { id: "can", label: "canOrder", sub: ": Observable", kind: "data", icon: "bell", short: "canOrd" },
+    ],
+    messages: [
+      { from: "widgets", to: "vm", label: "addShot()", note: "click + shot", text: "The button's click handler is one line: call the view model's action." },
+      { from: "vm", to: "menu", label: "priceInCents()", note: "M, 2", text: "The same rule, the same model." },
+      { from: "menu", to: "vm", kind: "return", label: "410", text: "$4.10." },
+      { from: "vm", to: "price", label: "set($4.10)", text: "The view model sets its <b>own</b> property. It does not know who listens." },
+      { from: "price", to: "widgets", label: "listener", note: "$4.10", text: "The value changed, so the property calls its listeners: <code>[price label] $4.10</code>." },
+      { from: "vm", to: "can", label: "set(true)", note: "equal: silent", text: "<code>canOrder</code> is <code>true</code> already. An equal value notifies nobody: the run prints no <code>[order button]</code> line here." },
+    ],
+    doneTitle: "The whole click, in MVVM",
+    done: "One arrow reaches the widgets, ⑤, and it starts at a property, not at the view model. After ⑥ nothing happens: that is the point.",
+  });
+
+  /* ── ① collaborations: requests 1 and 3 of examples/08-06/server-mvc ── */
+  GofLab.lanes($("server-lanes"), {
+    id: "server-lanes", title: "Server MVC: one request, one page", sub: "<code>GET /order?size=M&amp;shots=2</code>, then <code>GET /menu</code> · <code>examples/08-06/server-mvc</code>",
+    label: "The browser's request reaches the front controller, which picks OrderController; the controller asks CoffeeMenu and returns the view name order with a model map; the front controller has the template rendered and returns the HTML; a request for an unknown path never reaches a controller and gets the not-found page",
+    lanes: [
+      { id: "browser", label: "browser", kind: "client", icon: "laptop", short: "web" },
+      { id: "front", label: "front", sub: ": FrontController", kind: "plumbing", icon: "branch" },
+      { id: "ctrl", label: "controller", sub: ": OrderController", kind: "concrete", icon: "gear", short: "ctrl" },
+      { id: "menu", label: "menu", sub: ": CoffeeMenu", kind: "concrete", icon: "coin" },
+      { id: "tpl", label: "template", kind: "plumbing", icon: "file", short: "tpl" },
+    ],
+    messages: [
+      { from: "browser", to: "front", label: "GET /order", note: "size=M&shots=2", text: "Every request enters through the one front controller." },
+      { from: "front", to: "ctrl", label: "handle(request)", text: "<code>front controller: /order -&gt; OrderController</code>: the route table picked it." },
+      { from: "ctrl", to: "menu", label: "priceInCents()", note: "M, 2", text: "The controller parses the parameters and asks the model." },
+      { from: "menu", to: "ctrl", kind: "return", label: "410", text: "The price in cents." },
+      { from: "ctrl", to: "front", kind: "return", label: "\"order\"", note: "+ a model map", text: "<code>controller: view \"order\", model {size=M, shots=2, price=$4.10}</code>. A name and data; the controller writes no HTML." },
+      { from: "front", to: "tpl", label: "render()", text: "The template named <code>order</code> is filled with the map." },
+      { from: "tpl", to: "front", kind: "return", label: "HTML", text: "<code>view: &lt;p&gt;M coffee, 2 shots: $4.10&lt;/p&gt;</code>" },
+      { from: "front", to: "browser", kind: "return", label: "the page", text: "The response is sent. Nothing stays subscribed: the next change needs the next request." },
+      { from: "browser", to: "front", label: "GET /menu", text: "The third request of the run: a path with no route." },
+      { from: "front", to: "tpl", label: "render()", note: "not-found", text: "<code>front controller: no route for /menu</code>. No controller runs; the front controller picks the not-found view itself." },
+      { from: "tpl", to: "front", kind: "return", label: "HTML", text: "<code>view: &lt;p&gt;404: no page at /menu&lt;/p&gt;</code>" },
+      { from: "front", to: "browser", kind: "return", label: "the page", text: "The controller's and the model's lanes stayed empty." },
+    ],
+    groups: [{ from: 1, to: 8, kind: "frame", label: "GET /order" }, { from: 9, to: 12, kind: "frame", label: "GET /menu" }],
+    doneTitle: "Both requests",
+    done: "A request goes in, a page comes out, and every object is free again. The second request (six shots, the <code>error</code> view) takes the same path as the first.",
+  });
+
+  /* ── ④ refactor: both panes are examples/08-06/client-ui/java/Main.java, verbatim ── */
+  GofLab.refactor($("push-to-bind-refactor"), {
+    id: "push-to-bind-refactor", lang: "java",
+    before: { title: "Before: <code>OrderPresenter</code> calls the view", code: `
+        void onShotAdded() {
+            if (shots == CoffeeMenu.MAX_SHOTS) { view.showMessage("at most " + CoffeeMenu.MAX_SHOTS + " shots"); return; }
+            shots++;
+            refresh();
+        }
+
+        private void refresh() {                                 // the presenter pushes every change to the view
+            view.showPrice(size == null ? "-" : dollars(menu.priceInCents(size, shots)));
+            view.setOrderEnabled(size != null);
+        }` },
+    after: { title: "After: <code>OrderViewModel</code> sets its own properties", code: `
+        void addShot() {
+            if (shots == CoffeeMenu.MAX_SHOTS) { message.set("at most " + CoffeeMenu.MAX_SHOTS + " shots"); return; }
+            shots++;
+            recompute();
+        }
+
+        private void recompute() {
+            price.set(size == null ? "-" : dollars(menu.priceInCents(size, shots)));
+            canOrder.set(size != null);
+        }` },
+    moved: [
+      { from: 8, to: 8, kind: "message", label: "A setter call becomes a property", text: "<code>view.showPrice(…)</code> needs an <code>OrderView</code>. <code>price.set(…)</code> needs nobody: whoever bound to <code>price</code> hears it." },
+      { from: 9, to: 9, kind: "state", label: "Sent every time → sent on change", text: "The presenter's run prints <code>view.setOrderEnabled(true)</code> after the size and again after the shot. <code>canOrder.set(true)</code> the second time is equal, so it is silent." },
+      { from: 2, to: 2, kind: "creation", label: "The message is a property too", text: "<code>view.showMessage(…)</code> becomes <code>message.set(…)</code>." },
+      { from: [4, 7], to: [4, 7], kind: "client", label: "refresh → recompute", text: "The same place in the code, a different job: not “repaint the view” but “work out my own state”." },
+    ],
+    note: "The word <code>view</code> is gone from the class. After the added shot the MVVM run prints one line, <code>[price label] $4.10</code>; the MVP run prints two.",
+  });
+
+  /* ── ④ related: the variants side by side ── */
+  const mini = (items, arrows) => ({ compact: "same", items, arrows });
+  const box = (id, label, tone, x) => ({ id, label, tone, x, y: 0 });
+  GofLab.compare($("related-compare"), {
+    id: "related-compare", title: "Server MVC · MVP · MVVM · one-way data flow · Smalltalk MVC", cols: 3,
+    cards: [
+      { title: "Server MVC", sub: "a page per request", tone: "concrete", icon: "server",
+        mini: mini([box("a", "controller", "concrete", 0), box("b", "name + map", "instance", 1), box("c", "template", "plumbing", 2)], [{ from: "a", to: "b" }, { from: "b", to: "c" }]),
+        rows: [
+          { label: "Purpose", items: ["HTML (or JSON) for one request"] },
+          { label: "Who knows the view", items: ["The controller knows only a <b>view name</b>"] },
+          { label: "A change reaches the screen", items: ["With the next request"] },
+          { label: "Watch out", items: ["Fat controllers: business rules next to parameter parsing"] },
+        ], link: { href: "#impl-5", label: "Design question 5" } },
+      { title: "MVP", sub: "presenter + passive view", tone: "concrete", icon: "chat",
+        mini: mini([box("a", "view", "abstract", 0), box("b", "presenter", "concrete", 1), box("c", "model", "concrete", 2)], [{ from: "b", to: "a" }, { from: "b", to: "c" }]),
+        rows: [
+          { label: "Purpose", items: ["Screen logic in a class a test can drive"] },
+          { label: "Who knows the view", items: ["<b>The presenter</b>, through an interface"] },
+          { label: "A change reaches the screen", items: ["The presenter calls a setter, every time"] },
+          { label: "Watch out", items: ["A forgotten setter call = a stale screen"] },
+        ], link: { href: "#structure", label: "Structure" } },
+      { title: "MVVM", sub: "view model + bindings", tone: "concrete", icon: "eye",
+        mini: mini([box("a", "widgets", "plumbing", 0), box("b", "view model", "concrete", 1), box("c", "model", "concrete", 2)], [{ from: "a", to: "b" }, { from: "b", to: "c" }]),
+        rows: [
+          { label: "Purpose", items: ["Screen state as observable properties"] },
+          { label: "Who knows the view", items: ["<b>Nobody.</b> The view knows the view model"] },
+          { label: "A change reaches the screen", items: ["A binding, only when the value changed"] },
+          { label: "Watch out", items: ["Updates nobody can see in the code", "A fat view model"] },
+        ], link: { href: "#structure", label: "Structure" } },
+      { title: "One-way data flow", sub: "state → render, action → state", tone: "concrete", icon: "undo",
+        mini: mini([box("a", "action", "message", 0), box("b", "reduce", "concrete", 1), box("c", "render", "plumbing", 2)], [{ from: "a", to: "b" }, { from: "b", to: "c" }]),
+        rows: [
+          { label: "Purpose", items: ["One path for every change"] },
+          { label: "Who knows the view", items: ["Nobody: the screen is computed from the state"] },
+          { label: "A change reaches the screen", items: ["A new state object is rendered"] },
+          { label: "Watch out", items: ["Ceremony for a small form"] },
+        ], link: { href: "#impl-6", label: "Design question 6" } },
+      { title: "Smalltalk-80 MVC", sub: "01-02: the original", tone: "abstract", icon: "tree",
+        mini: mini([box("a", "controller", "concrete", 0), box("b", "model", "concrete", 1), box("c", "view", "abstract", 2)], [{ from: "a", to: "b" }, { from: "c", to: "b" }]),
+        rows: [
+          { label: "Purpose", items: ["Several views of one model, kept in sync"] },
+          { label: "Who knows the view", items: ["Its controller. The model knows only observers"] },
+          { label: "A change reaches the screen", items: ["The model notifies; each view re-reads it"] },
+          { label: "Watch out", items: ["A view and a controller per widget"] },
+        ], link: { href: "../01-introduction/01-02-mvc.html", label: "01-02 MVC" } },
+    ],
+  });
+
+  /* ── one picture ── */
+  GofLab.onePicture($("one-picture-figure"), "08-06");
+
+  /* ── ③ the quiz ── */
+  /* In the data the right option is written first. PLACES[k] = where question k shows it (0 = A, 1 = B, 2 = C). */
+  const PLACES = [1, 2, 0, 2, 1, 0, 1, 2, 0];
+  const placed = (questions) => { let k = 0; return questions.map((q) => { if (!q.options) return q; const [right, ...rest] = q.options; const at = PLACES[k++ % PLACES.length]; rest.splice(at, 0, right); return { ...q, options: rest }; }); };
+  GofLab.quiz($("ui-quiz"), placed([
+    { tag: "what", prompt: "What do server MVC, MVP and MVVM have in common?", options: [
+      { text: "The model holds the rules and knows nothing about the screen; a separate object decides what the screen shows.", correct: true, explain: "They differ in that object (controller, presenter, view model) and in how the screen learns about changes." },
+      { text: "The view subscribes to the model in all three.", explain: "Only MVVM (and Smalltalk MVC) uses subscriptions; server MVC renders once, MVP pushes through setters." },
+      { text: "All three need a data-binding framework.", explain: "MVP and server MVC work without one; that is one reason to choose MVP." }] },
+    { tag: "what", prompt: "In MVVM, which arrow must NOT exist?", options: [
+      { text: "From the view model to the view.", correct: true, explain: "The view model exposes properties; whoever binds to them is unknown to it. That is what makes it testable alone." },
+      { text: "From the view to the view model.", explain: "The view binds to the view model's properties and calls its commands: that arrow is required." },
+      { text: "From the view model to the model.", explain: "The view model uses the model; Microsoft's guide describes exactly this direction." }] },
+    { tag: "why", prompt: "In the run, why does the MVP block print <code>setOrderEnabled(true)</code> after the shot, while the MVVM block prints nothing for the button?", options: [
+      { text: "The presenter pushes every value on every refresh; the observable property notifies only when its value changes.", correct: true, explain: "Push (flow synchronization) vs observe (observer synchronization), in two lines of output." },
+      { text: "The MVVM button is broken.", explain: "It printed \"enabled\" when M was picked; after the shot the value was still true, so nothing was sent." },
+      { text: "MVP uses a different price rule.", explain: "Both use the same <code>CoffeeMenu</code>; the difference is only in how the screen is told." }] },
+    { tag: "why", prompt: "Why does <code>order()</code> check <code>canOrder</code> even though the Order button is disabled without a size?", options: [
+      { text: "A disabled button is a UI hint; a shortcut, a test or another view can still call the action.", correct: true, explain: "The view model guards its own rules (the lab's break-it 2)." },
+      { text: "Because Java requires it.", explain: "Nothing in the language requires it; it is a design rule." },
+      { text: "It doesn't need to; the binding prevents the call.", explain: "Bindings copy values; they do not stop code from calling a method." }] },
+    { tag: "where", prompt: "In Spring MVC, what does a <code>@Controller</code> method that returns <code>\"order\"</code> mean?", options: [
+      { text: "\"order\" is a view name; a view resolver maps it to a template, which renders the model's attributes.", correct: true, explain: "The controller picks a view and fills a <code>Model</code>; it does not build HTML." },
+      { text: "The method returns the text \"order\" to the browser.", explain: "That is what a <code>@RestController</code> (or <code>@ResponseBody</code>) does." },
+      { text: "It redirects to the URL /order.", explain: "A redirect is written as <code>\"redirect:/order\"</code>." }] },
+    { tag: "where", prompt: "Which .NET interface lets a view model tell bound widgets that a property changed?", options: [
+      { text: "<code>INotifyPropertyChanged</code>, by raising <code>PropertyChanged</code>.", correct: true, explain: "Microsoft's MVVM guide: view models implement it so bindings can update." },
+      { text: "<code>ICommand</code>.", explain: "<code>ICommand</code> is for actions (Execute, CanExecute), not for property changes." },
+      { text: "<code>IObserver&lt;T&gt;</code>.", explain: "That interface exists for push-based streams, but XAML bindings listen for <code>PropertyChanged</code>." }] },
+    { tag: "how", prompt: "Your Java <code>Observable&lt;String&gt;.set</code> uses <code>if (value == next) return;</code>. What goes wrong?", options: [
+      { text: "Two equal strings that are different objects count as a change, so listeners are notified for nothing.", correct: true, explain: "Use <code>Objects.equals</code>; the lab's second test sets <code>new String(\"ana\")</code>." },
+      { text: "It never notifies.", explain: "Different values are still different references; it notifies too often, not never." },
+      { text: "It throws on null.", explain: "<code>==</code> never throws; <code>value.equals(next)</code> would on a null value." }] },
+    { tag: "how", prompt: "Where does \"show <code>-</code> as the price until a size is chosen\" belong?", options: [
+      { text: "In the view model or presenter: it is presentation logic of this screen.", correct: true, explain: "A second UI might show \"choose a size\" instead; the model only knows prices." },
+      { text: "In <code>CoffeeMenu</code>.", explain: "The model has no idea how a missing size is displayed." },
+      { text: "In the XAML or HTML template.", explain: "Then you cannot test it without the screen; keep templates dumb." }] },
+    { tag: "notfor", prompt: "Which of these does NOT belong in a view model?", options: [
+      { text: "The rule that a large coffee costs $4.00.", correct: true, explain: "A domain rule: it goes to the model, shared by every UI and the server." },
+      { text: "The text \"$4.00\" for the price label.", explain: "Formatting for this screen: presentation logic, the view model's job." },
+      { text: "Whether the Order button is enabled.", explain: "Screen state: exactly what view models are for." }] },
+    { tag: "scenario", prompt: "A WPF screen freezes for a second whenever the user types in a search box. Profiling shows thousands of <code>PropertyChanged</code> events for <code>Results</code> per keystroke, most with the same list. What do you change?",
+      hint: "Which notification rules are being broken?",
+      reveal: "<p>The view model raises <code>PropertyChanged</code> even when nothing changed, and probably inside a loop. Compare old and new values before notifying; build the new result list completely and assign it once (one notification at the end of the method, not one per item); for a list that changes item by item, use an observable collection so only the change is sent. If typing triggers a search per keystroke, debounce the command. Then add a test that counts notifications for one keystroke.</p>" },
+    { tag: "scenario", prompt: "Your team has an order form in a Spring app (server-rendered) and needs the same form in a mobile app. What do you share, and how do you structure each side?",
+      hint: "Which parts would a second UI need?",
+      reveal: "<p>Share the <b>model and services</b>: price rules, validation, placing an order, behind a JSON API. On the server, keep a thin <code>@Controller</code> (or a <code>@RestController</code> for the mobile app) that translates HTTP into service calls and picks a view or returns data. On mobile, write a view model per screen: observable price, <code>canOrder</code>, message, and commands that call the API through an injected client; test it with a fake client. Do not share view models across platforms unless the language and binding model match; share the rules underneath them.</p>" },
+  ]));
+</script>
+</body>
+</html>

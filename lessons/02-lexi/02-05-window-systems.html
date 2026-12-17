@@ -1,0 +1,1097 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>02-05 Lexi 5: supporting multiple window systems · GoF Lab</title>
+  <link rel="stylesheet" href="../../assets/style.css">
+  <style>
+    /* page-local: the step badge in a section title, the memory hook, the term list, the page's own pictures (.lx-…) */
+    h2 .step { display: inline-block; margin-right: 8px; padding: 1px 9px; border-radius: 99px; font: 700 12px var(--mono); letter-spacing: .06em;
+      text-transform: uppercase; vertical-align: 3px; color: var(--accent); border: 1px solid var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
+    .hook { margin: 18px 0; padding: 16px 20px; border: 1px solid var(--abstract); border-radius: var(--radius); text-align: center;
+      background: color-mix(in srgb, var(--abstract) 8%, var(--bg-raised)); }
+    .hook b { display: block; font-size: 1.25rem; line-height: 1.35; }
+    .hook span { color: var(--text-dim); font-size: 14.5px; }
+    .fields.plain td:first-child { font-family: var(--sans); font-size: 14px; font-weight: 600; }
+    /* the page's own pictures: terminal screens (.lx-term), the class-count grid (.lx-count) */
+    .lx-fig { margin: 14px 0; padding: 14px 16px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg-sunken); }
+    .lx-two { display: grid; gap: 14px 22px; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); align-items: start; }
+    .lx-panel { margin: 0; min-width: 0; }
+    .lx-panel figcaption, .lx-cap { margin: 0 0 8px; font: 600 12px var(--mono); letter-spacing: .04em; color: var(--text-dim); }
+    .lx-term { margin: 0; padding: 10px 12px; font: 13px/1.45 var(--mono); white-space: pre; overflow-x: auto; max-width: 100%; color: var(--text);
+      background: var(--bg); border: 1px solid var(--line); border-radius: 8px; }
+    .lx-term .hi { border-radius: 3px; background: color-mix(in srgb, var(--accent) 22%, transparent); }
+    .lx-term .dim { color: var(--text-dim); }
+    .lx-count { display: grid; grid-template-columns: auto repeat(4, minmax(0, 1fr)); gap: 5px; align-items: center; font: 600 11.5px var(--mono); }
+    .lx-count .h { color: var(--text-dim); text-align: center; } .lx-count .r { color: var(--text-dim); padding-right: 4px; }
+    .lx-count .c { height: 24px; line-height: 22px; text-align: center; border-radius: 5px; box-sizing: border-box;
+      border: 1px solid color-mix(in srgb, var(--fail) 60%, transparent); background: color-mix(in srgb, var(--fail) 13%, transparent); }
+    .lx-sides { display: grid; gap: 4px; font: 600 11.5px var(--mono); }
+    .lx-sides .row { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; }
+    .lx-sides .lead { min-width: 6.4em; }
+    .lx-sides .link { padding-left: 2.2em; color: var(--message); }
+    .lx-total { margin: 8px 0 0; font: 700 13px var(--mono); }
+    @media (max-width: 480px) { .lx-fig { padding: 12px 10px; } }
+    dl.terms { display: grid; grid-template-columns: minmax(0, 12em) minmax(0, 1fr); gap: 6px 14px; }
+    dl.terms dt { font-weight: 700; } dl.terms dd { margin: 0; color: var(--text-dim); }
+    @media (max-width: 560px) { dl.terms { grid-template-columns: minmax(0, 1fr); } dl.terms dd { margin-bottom: 6px; } }
+  </style>
+  <link rel="manifest" href="../../manifest.webmanifest">
+  <meta name="theme-color" content="#0f1419">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="GoF Lab">
+  <link rel="icon" type="image/svg+xml" href="../../assets/pwa/icon.svg">
+  <link rel="apple-touch-icon" href="../../assets/pwa/apple-touch-icon.png">
+  <link rel="stylesheet" href="../../assets/pwa/pwa.css">
+  <script defer src="../../assets/pwa/pwa.js"></script>
+</head>
+<body>
+<nav class="topbar">
+  <a class="brand" href="../../index.html">GoF Lab</a>
+  <a href="../../index.html#roadmap">Course map</a>
+  <a href="../glossary.html">Glossary</a>
+  <a href="../../index.html#m02">02 Lexi case study</a>
+  <a href="02-05-window-systems.html">02-05 Window systems</a>
+</nav>
+
+<main>
+  <span class="lesson-tag">Module 02 · Lesson 05 · ~55 min</span>
+  <h1>Lexi 5: supporting multiple window systems — Window and WindowImp</h1>
+  <p class="lede">Lexi should run on several window systems, and none of them was written by us. Glyphs draw on a <b>Window</b>; how a window really reaches the screen differs per system.
+    The fix: split windows into two class hierarchies. <b>Window</b> is what applications want; <b>WindowImp</b> is what a window system offers. Every Window forwards to its WindowImp: the <b>Bridge</b> pattern.</p>
+
+  <div class="grid lesson-head">
+    <div class="card"><h4>Goals</h4><ul>
+      <li>Explain why Abstract Factory alone cannot hide incompatible window systems we didn't write</li>
+      <li>Choose how much a portable Window should offer: intersection, union, or in between</li>
+      <li>Explain why per-system Window versions or subclasses multiply classes (kinds × systems)</li>
+      <li>Draw Window and WindowImp as two hierarchies joined by one reference, and trace one draw request across it</li>
+      <li>Write a WindowImp for a new system without touching any Window class (the Bridge pattern)</li>
+    </ul></div>
+    <div class="card"><h4>Needs</h4><ul>
+      <li><a href="02-04-look-and-feel.html">02-04</a> GUIFactory (Abstract Factory)</li>
+      <li><a href="02-01-document-structure.html">02-01</a> glyphs draw on a Window</li>
+      <li><a href="../00-oo-foundations/00-04-composition-and-delegation.html">00-04</a> delegation</li>
+    </ul></div>
+    <div class="card"><h4>New words</h4><ul>
+      <li><a href="../glossary.html#window-system">window system</a>: the platform layer that manages windows on one screen and routes input to them</li>
+      <li><a href="../glossary.html#intersection-vs-union-of-functionality">intersection vs union of functionality</a>: offer only what every system has, or everything any system has</li>
+      <li><a href="../glossary.html#window-and-windowimp">Window and WindowImp</a>: what a window does (for the program) vs how one system does it</li>
+      <li><a href="../glossary.html#bridge">Bridge</a>: two class hierarchies, abstraction and implementation, that vary independently</li>
+    </ul></div>
+  </div>
+
+  <div class="colorkey">
+    <span class="chip c-client">client code: glyphs, the editor</span>
+    <span class="chip c-abstract">abstract type: Window, WindowImp, WindowSystemFactory</span>
+    <span class="chip c-concrete">concrete class: ApplicationWindow, BufferWindowImp…</span>
+    <span class="chip c-message">a forwarded call (the bridge)</span>
+    <span class="chip c-creation">creation (a factory call)</span>
+    <span class="chip c-instance">a live object</span>
+    <span class="chip c-fail">what breaks (only in problem steps)</span>
+  </div>
+  <p class="muted small">Replaces the book's pages 64–71 (section 2.6 "Supporting Multiple Window Systems"). Code is in C++, Java and JavaScript; mini-Lexi itself is C++20.</p>
+
+  <!-- ═══════════════════════════════ ① SEE IT -->
+  <h2 id="problem"><span class="step">① See it</span>The design problem: one editor, many window systems</h2>
+  <p>Look and feel is only one portability issue. Another is the <b>window system</b> Lexi runs under (p. 64): the platform software that creates the illusion of several overlapping windows on one bitmapped display,
+    manages the screen space each window gets, and routes keyboard and mouse input to the right window. Several important window systems exist, they are largely incompatible, and Lexi should run on as many as possible,
+    for the same reasons it supports several look-and-feel standards.</p>
+  <div class="book-vs"><b>The book; today</b> Drift item D-K3. The book names the Macintosh, Presentation Manager (OS/2), Windows and X. Today: Win32/WinUI on Windows, Cocoa on macOS, Wayland and X11 on Linux.
+    mini-Lexi's two "window systems" are an in-memory <b>buffer</b> (what tests read) and a real <b>terminal</b> driven with ANSI escape sequences.</div>
+  <dl class="terms">
+    <dt>window system</dt><dd>The platform layer that owns the screen: it creates windows, decides which part of the screen each one gets, draws on request, and sends input events to the window they belong to.</dd>
+    <dt>implementation dependency</dt><dd>Code that only works with one platform's interface: calls to X's <code>XDrawRectangle</code>, to Presentation Manager's <code>Gpi…</code> functions, to ANSI escape codes.</dd>
+    <dt>abstraction / implementor</dt><dd>The two sides of a Bridge: the interface clients use (<code>Window</code>) and the interface that hides the platform (<code>WindowImp</code>).</dd>
+  </dl>
+  <div id="problem-picture"></div>
+
+  <h2 id="not-abstract-factory"><span class="step">① See it</span>Why not another Abstract Factory?</h2>
+  <p>At first glance this looks like lesson 02-04 again (p. 65). But Abstract Factory needs <b>abstract product classes</b> (a <code>ScrollBar</code> base that <code>MotifScrollBar</code> and <code>MacScrollBar</code> derive from).
+    For widgets we wrote both the abstract and the concrete classes ourselves. Suppose instead each look came from a vendor's <b>existing</b> class hierarchy: those hierarchies are highly unlikely to be compatible, so there is no common abstract product, and the pattern doesn't apply.
+    Window systems are exactly that case: different, incompatible programming interfaces, written by others. And unlike widgets, we can't afford to write our own window system.</p>
+  <p>The saving grace (p. 65): window systems do generally the same thing, so their interfaces aren't radically different. What Lexi needs is <b>one consistent set of window abstractions</b>, a common interface under which any of those implementations can be fitted.</p>
+
+  <h2 id="window-class"><span class="step">① See it</span>The Window class: what windows do everywhere</h2>
+  <p>The <code>Window</code> class from lesson 02-01 was never tied to a window system. It captures what windows tend to do on every system (p. 65):</p>
+  <ul>
+    <li>draw basic geometric shapes;</li>
+    <li>iconify and de-iconify themselves (shrink to an icon and back);</li>
+    <li>resize themselves;</li>
+    <li>(re)draw their contents on demand: when de-iconified, or when a covered part of the window is exposed again.</li>
+  </ul>
+  <p>How much should <code>Window</code> offer? Two extreme philosophies (p. 66):</p>
+  <div class="grid">
+    <div class="card"><h4>Intersection of functionality</h4><p>Only what <b>every</b> window system has. The interface is only as powerful as the least capable system: no advanced feature even if most systems support it.</p></div>
+    <div class="card"><h4>Union of functionality</h4><p>Everything <b>any</b> system has. The interface becomes huge and incoherent, and changes (with Lexi) every time a vendor revises its system.</p></div>
+    <div class="card"><h4>The book's choice: in between</h4><p>A convenient interface with the most popular windowing features, plus what Lexi itself needs: graphics operations that let <b>glyphs draw themselves</b>.</p></div>
+  </div>
+  <div class="table-scroll">
+    <table class="fields plain stack">
+      <tr><th>Responsibility</th><th>Book (Table 2.3, a sample)</th><th>mini-Lexi's <code>Window</code></th></tr>
+      <tr><td>window management</td><td><code>Redraw()</code>, <code>Raise()</code>, <code>Lower()</code>, <code>Iconify()</code>, <code>Deiconify()</code>, …</td><td><code>size()</code>, <code>show(out)</code> (make the drawing visible), <code>kind()</code>; a terminal has no overlapping windows to raise or iconify</td></tr>
+      <tr><td>graphics</td><td><code>DrawLine(…)</code>, <code>DrawRect(…)</code>, <code>DrawPolygon(…)</code>, <code>DrawText(…)</code>, …</td><td><code>drawCell</code>, <code>drawText</code>, <code>drawRect</code>, and the clip (<code>ClipScope</code>)</td></tr>
+    </table>
+  </div>
+  <p><code>Window</code> is abstract. Its subclasses are the <b>kinds of window</b> users deal with (p. 66): a main application window, an icon and a warning dialog all count as windows, each behaving a little differently,
+    so there are <code>ApplicationWindow</code>, <code>IconWindow</code> (which can <code>Iconify</code>) and <code>DialogWindow</code> (which keeps a reference to its <b>owner</b>, the window it belongs to: a dialog lowers itself by lowering its owner, p. 67).
+    The base class keeps a reference to the <b>glyph</b> it shows, and <code>Redraw</code> asks that glyph to draw itself on the window: the link back to lesson 02-01. The result is a uniform windowing abstraction that doesn't depend on any vendor.</p>
+  <div id="window-hierarchy"></div>
+
+  <h2 id="alternatives"><span class="step">① See it</span>Where does the platform code go? Two designs the book rejects</h2>
+  <p>If we don't write our own window system, the window abstraction must at some point be implemented with what the target system provides (p. 67). Where does that code live?</p>
+  <div class="table-scroll">
+    <table class="fields plain stack">
+      <tr><th>Design</th><th>Why not</th></tr>
+      <tr><td>One <b>version</b> of <code>Window</code> and its subclasses per platform: several classes all named <code>Window</code>, one chosen when building Lexi</td><td>Maintenance headaches: many same-named classes, each on another system. And the window system is fixed at <b>compile time</b>: one executable per platform.</td></tr>
+      <tr><td>Platform <b>subclasses</b> of every window class: <code>XApplicationWindow</code>, <code>PMApplicationWindow</code>, <code>XIconWindow</code>, …</td><td>Another subclass explosion, like the one embellishments almost caused (lesson 02-03): kinds × systems classes. Also fixed at compile time.</td></tr>
+    </table>
+  </div>
+  <div id="explosion-compare"></div>
+
+  <h2 id="solution"><span class="step">① See it</span>The solution: encapsulate the window system in an object</h2>
+  <p>Do what formatting and embellishment did: <b>encapsulate the concept that varies</b> (p. 67). What varies here is the window system implementation. Put a window system's functionality in an object,
+    and implement <code>Window</code> and its subclasses in terms of that object's interface. If the interface serves every window system we care about, <code>Window</code> never changes to support a new one,
+    and a window can be configured with the system it should use simply by being given the right object, <b>even at run time</b>.</p>
+  <p>That object's class is <b>WindowImp</b> (p. 68): the abstract class whose objects hold whatever code depends on the window system, with one subclass per system. Each window holds a WindowImp.
+    Hiding the implementations there keeps the Window hierarchy <b>small and stable</b> and free of window-system dependencies, while the implementation hierarchy is <b>easy to extend</b> with new systems.</p>
+  <div id="bridge-diagram"></div>
+  <ol class="cd-roles" data-for="bridge-diagram">
+    <li><b>Abstraction</b> = <code>Window</code>: the interface glyphs and the editor use. It holds the imp and forwards to it.</li>
+    <li><b>RefinedAbstraction</b> = <code>ApplicationWindow</code>, <code>DialogWindow</code>: kinds of window. The book also has <code>IconWindow</code>.</li>
+    <li><b>Implementor</b> = <code>WindowImp</code>: the interface that hides a window system. Its operations are primitives: <code>device…</code>.</li>
+    <li><b>ConcreteImplementor</b> = <code>BufferWindowImp</code>, <code>TerminalWindowImp</code>: one per system. The book: <code>XWindowImp</code>, <code>PMWindowImp</code>, <code>MacWindowImp</code>.</li>
+    <li><b>The bridge</b> = <code>imp_</code>: one owned reference, set once when the window is constructed.</li>
+  </ol>
+
+  <h3 id="windowimp-subclasses">WindowImp subclasses: one request, two very different devices</h3>
+  <p>WindowImp subclasses convert requests into window-system-specific operations (p. 68). Lesson 02-01's <code>Rectangle::Draw</code> calls <code>w-&gt;DrawRect(x0, y0, x1, y1)</code>; the default <code>DrawRect</code> just
+    forwards to the abstract <code>DeviceRect</code> of the window's <code>_imp</code> (p. 69). What happens next depends on the WindowImp:</p>
+  <div class="grid">
+    <div class="card"><h4>XWindowImp (X)</h4><p>X has a rectangle call that wants a corner, a width and a height. <code>(x0, y0)</code> may be any of the four corners, so <code>DeviceRect</code> takes the minimum x and y, then the width and height as absolute differences, and calls <code>XDrawRectangle</code>.</p></div>
+    <div class="card"><h4>PMWindowImp (Presentation Manager)</h4><p>PM has <b>no</b> rectangle call. It has a general interface for multi-segment shapes (a <b>path</b>): <code>DeviceRect</code> computes the four corners, builds a path through them (<code>GpiBeginPath</code>, <code>GpiSetCurrentPosition</code>, <code>GpiPolyLine</code>, <code>GpiEndPath</code>) and strokes its outline.</p></div>
+    <div class="card"><h4>mini-Lexi</h4><p><code>BufferWindowImp</code> is the X-like one: its grid has a rectangle primitive (top-left corner, width, height). <code>TerminalWindowImp</code> is the PM-like one: a terminal has no rectangle, so it writes the outline as runs of cells, each run after a cursor move.</p></div>
+  </div>
+  <div class="book-vs"><b>The book; here</b> Book slip S5 (p. 69): the text says <code>XDrawRectangle</code> wants the rectangle's "lower left corner". X's y axis grows <b>down</b>, so <code>min(y0, y1)</code>, which the code computes, is the <b>upper</b>-left corner, the one X wants. The code is right; the sentence is not. mini-Lexi's y also grows down.</div>
+  <div class="book-vs"><b>The book; here</b> Book slip S6 (p. 69): <code>PPOINTL point[4];</code> declares four <b>pointers</b> (<code>PPOINTL</code> is OS/2's "pointer to <code>POINTL</code>"), then assigns <code>.x</code> and <code>.y</code> through them. It should be <code>POINTL point[4];</code>. The book-style tab below has the fix.</div>
+  <p>PM's version is very different from X's, and that doesn't matter (p. 70): WindowImp hides the variations behind a potentially large but <b>stable</b> interface. Window subclass writers think about windows, not window systems,
+    and new window systems are added without disturbing the Window classes.</p>
+  <div id="drawrect-lanes"></div>
+  <div class="lx-fig">
+    <div class="lx-two">
+      <figure class="lx-panel">
+        <figcaption>What the buffer holds after <code>deviceRect(0, 1, 13, 5)</code>: cells in a grid</figcaption>
+<pre class="lx-term" role="img" aria-label="The buffer window system: the frame is stored as characters in grid rows 1 to 5">File v  Edit v  Look v
+<span class="hi">+------------+</span>
+<span class="hi">|</span>Two         <span class="hi">|</span>
+<span class="hi">|</span>hierarchies,<span class="hi">|</span>
+<span class="hi">|</span>one bridge. <span class="hi">|</span>
+<span class="hi">+------------+</span>
+[Save] [Quit]</pre>
+      </figure>
+      <figure class="lx-panel">
+        <figcaption>What the terminal is sent for the same request: cursor moves and runs</figcaption>
+<pre class="lx-term" role="img" aria-label="The terminal window system: the same frame as a top run, two cells per side row, and a bottom run, each after a cursor move"><span class="dim">␛[2;1H</span><span class="hi">+------------+</span>
+<span class="dim">␛[3;1H</span><span class="hi">|</span>
+<span class="dim">␛[3;14H</span><span class="hi">|</span>
+<span class="dim">␛[4;1H</span><span class="hi">|</span>
+<span class="dim">␛[4;14H</span><span class="hi">|</span>
+<span class="dim">␛[5;1H</span><span class="hi">|</span>
+<span class="dim">␛[5;14H</span><span class="hi">|</span>
+<span class="dim">␛[6;1H</span><span class="hi">+------------+</span></pre>
+      </figure>
+    </div>
+    <p class="muted small" style="margin: 10px 0 0">Both are from the stage-5 demo below (<code>render</code> on the buffer, then after <code>window terminal</code>). Highlighted: the frame's cells. <code>␛[ROW;COLUMNH</code> is 1-based, so grid row 1 is terminal row 2.</p>
+  </div>
+
+  <h3 id="configuring">Configuring windows with WindowImps</h3>
+  <p>When does <code>_imp</code> get set, and who knows which window system is in use (p. 70)? A window needs a WindowImp before it can do anything. The book uses an <b>Abstract Factory</b> (lesson 02-04):
+    <code>WindowSystemFactory</code> has one "Create…" operation per window-system resource (<code>CreateWindowImp</code>, <code>CreateColorImp</code>, <code>CreateFontImp</code>), with a concrete factory per system
+    (<code>PMWindowSystemFactory</code>, <code>XWindowSystemFactory</code>). The <code>Window</code> base constructor asks it: <code>_imp = windowSystemFactory-&gt;CreateWindowImp();</code> (p. 71).
+    <code>windowSystemFactory</code> is a well-known instance, like <code>guiFactory</code>, and is initialized the same way.</p>
+  <div class="book-vs"><b>The book; here</b> The book's <code>Window()</code> reads a global <code>windowSystemFactory</code>. mini-Lexi's <code>Window</code> constructor <b>takes</b> the factory as a parameter (dependency injection, lesson <a href="../08-backend/08-01-dependency-injection.html">08-01</a>), so a test can pass a fake window system, and the editor's <code>window NAME</code> command picks the factory for every window opened after it.
+    The imp is a <code>std::unique_ptr&lt;WindowImp&gt;</code> (drift D-C1). A terminal cell has no separate color or font resources here, so mini-Lexi's factory has only <code>createWindowImp</code>.</div>
+
+  <h3 id="bridge">The pattern: Bridge</h3>
+  <p>WindowImp's interface is driven by other constraints than Window's (p. 71). Application programmers never use WindowImp directly, so its interface needn't match their view of the world:</p>
+  <div class="pair">
+    <div class="card comp c-abstract"><h4>Window's interface</h4><p>Caters to the <b>application programmer</b>: what a window does for the program, on every system.</p></div>
+    <div class="card comp c-concrete"><h4>WindowImp's interface</h4><p>Caters to <b>window systems</b>: it can reflect what they actually provide, "warts and all", and lean toward intersection or union, whichever suits the target systems.</p></div>
+  </div>
+  <p>Separating them lets each be implemented and specialized independently, and objects from both cooperate so that Lexi runs unmodified on several systems.</p>
+  <p>That relationship is the <b>Bridge</b> pattern. It keeps two <b>separate class hierarchies</b> cooperating while each one <b>changes on its own schedule</b>. Here one hierarchy models what a window <i>is</i> to the program, and the other holds the ways a window can be <i>realized</i> on a system;
+    the window kinds can be fixed and extended with no change to system-specific code, and the system code can change with no change to the window kinds. Full lesson: <a href="../04-structural/04-02-bridge.html">04-02</a> Bridge.</p>
+
+  <div class="hook" id="hook">
+    <b>Two hierarchies, one reference: Window says <i>what</i>, WindowImp says <i>how, on this system</i>.</b>
+    <span>New kind of window? Subclass Window. New window system? Subclass WindowImp. Neither touches the other.</span>
+  </div>
+
+  <!-- ═══════════════════════════════ ② WHY -->
+  <h2 id="why"><span class="step">② Why</span>Why this design, where you meet it, what it is not for</h2>
+  <div class="grid">
+    <div class="card"><h4>Why it exists</h4><p>Two things vary independently: the <b>kind</b> of window and the <b>system</b> it runs on. Inheritance alone multiplies them; a bridge adds them. And the implementation can be chosen (or swapped) at run time.</p></div>
+    <div class="card"><h4>Where you meet it</h4><p>Database access (JDBC: your code uses <code>Connection</code>, a driver implements it per database); logging facades (SLF4J over Logback or Log4j); graphics backends (one rendering API over Vulkan, Direct3D or Metal). <b>Unreal:</b> renderer code talks to the RHI ("render hardware interface"), with one implementation per graphics API. (Drift D-K7: today's examples are not checked against their docs in this pass.)</p></div>
+    <div class="card"><h4>What it costs</h4><p>One more indirection on every call, and an implementor interface that must be designed with care: too small (intersection) and the abstraction can't do much; too big (union) and every implementor drowns.</p></div>
+  </div>
+  <h3 id="not-for">🚫 Not for</h3>
+  <ul>
+    <li><b>Only one implementation, now and later</b>: a bridge is a seam nobody uses. Write the class directly.</li>
+    <li><b>Only one dimension varies</b>: if there is one kind of window and many systems, plain polymorphism (an interface with several implementations) is enough; Bridge is about <b>two</b> hierarchies.</li>
+    <li><b>Adapting one existing interface to another</b> after the fact: that's Adapter (<a href="../04-structural/04-01-adapter.html">04-01</a>). Bridge is designed up front so both sides can vary.</li>
+    <li><b>Choosing families of products</b>: Abstract Factory (02-04) makes objects; a Bridge connects an abstraction to its implementation. Here they work together: the factory makes the WindowImp.</li>
+  </ul>
+
+  <!-- ═══════════════════════════════ ③ CHECK IT -->
+  <h2 id="check"><span class="step">③ Check it</span>Ten questions</h2>
+  <p>Eight to choose, two to think through. No score. Every option explains itself after you choose.</p>
+  <div id="bridge-quiz"></div>
+
+  <!-- ═══════════════════════════════ ④ DO IT -->
+  <h2 id="code"><span class="step">④ Do it</span>Two hierarchies in three languages</h2>
+  <p>Two kinds of window × two window systems, from two plus two classes. The dialog asks for a rectangle with its corners in the "wrong" order; each device sorts them out its own way.
+    The Java and JavaScript versions are <b>reference</b> versions of mini-Lexi's two hierarchies.</p>
+  <div class="code-tabs" data-example="02-05/window-bridge">
+<pre data-lang="cpp">// Bridge: two hierarchies. Window (what applications want) forwards to WindowImp (what a window system offers).
+// 2 kinds of window x 2 window systems = 4 combinations from 2 + 2 classes.
+// (mini-Lexi's src/window.hpp and src/window_imp.hpp are the full version.)
+#include &lt;algorithm&gt;
+#include &lt;cstdlib&gt;
+#include &lt;iostream&gt;
+#include &lt;memory&gt;
+#include &lt;string&gt;
+#include &lt;utility&gt;
+#include &lt;vector&gt;
+
+// ── implementor: device operations, in the window system's terms
+class WindowImp {
+public:
+    virtual ~WindowImp() = default;
+    virtual void deviceRect(int x0, int y0, int x1, int y1) = 0;    // any two opposite corners, inclusive
+    virtual void deviceText(int x, int y, const std::string&amp; text) = 0;
+    virtual std::string show() const = 0;
+};
+
+// A device that paints a grid of characters.
+class GridWindowImp : public WindowImp {
+public:
+    GridWindowImp(int width, int height) : rows_(static_cast&lt;std::size_t&gt;(height), std::string(static_cast&lt;std::size_t&gt;(width), ' ')) {}
+    void deviceRect(int x0, int y0, int x1, int y1) override {
+        const int left = std::min(x0, x1), right = std::max(x0, x1), top = std::min(y0, y1), bottom = std::max(y0, y1);
+        for (int x = left; x &lt;= right; ++x) put(x, top, '-'), put(x, bottom, '-');
+        for (int y = top; y &lt;= bottom; ++y) put(left, y, '|'), put(right, y, '|');
+        for (const int x : {left, right}) put(x, top, '+'), put(x, bottom, '+');
+    }
+    void deviceText(int x, int y, const std::string&amp; text) override {
+        for (std::size_t i = 0; i &lt; text.size(); ++i) put(x + static_cast&lt;int&gt;(i), y, text[i]);
+    }
+    std::string show() const override {
+        std::string screen;
+        for (const std::string&amp; row : rows_) {
+            std::string line = "  " + row;
+            line.erase(line.find_last_not_of(' ') + 1);       // no trailing spaces
+            screen += line + "\n";
+        }
+        return screen;
+    }
+
+private:
+    void put(int x, int y, char c) { rows_.at(static_cast&lt;std::size_t&gt;(y)).at(static_cast&lt;std::size_t&gt;(x)) = c; }
+    std::vector&lt;std::string&gt; rows_;
+};
+
+// A device like X: it records calls to its API, which wants a rectangle's top-left corner, width and height.
+class XLogWindowImp : public WindowImp {
+public:
+    void deviceRect(int x0, int y0, int x1, int y1) override {
+        log_ += "  XDrawRectangle(x=" + std::to_string(std::min(x0, x1)) + ", y=" + std::to_string(std::min(y0, y1)) +
+                ", w=" + std::to_string(std::abs(x1 - x0) + 1) + ", h=" + std::to_string(std::abs(y1 - y0) + 1) + ")\n";
+    }
+    void deviceText(int x, int y, const std::string&amp; text) override {
+        log_ += "  XDrawString(x=" + std::to_string(x) + ", y=" + std::to_string(y) + ", \"" + text + "\")\n";
+    }
+    std::string show() const override { return log_; }
+
+private:
+    std::string log_;
+};
+
+// ── abstraction: what an application programmer wants from a window
+class Window {
+public:
+    explicit Window(std::unique_ptr&lt;WindowImp&gt; imp) : imp_(std::move(imp)) {}
+    virtual ~Window() = default;
+    void drawRect(int x0, int y0, int x1, int y1) { imp_-&gt;deviceRect(x0, y0, x1, y1); }   // forwards
+    void drawText(int x, int y, const std::string&amp; text) { imp_-&gt;deviceText(x, y, text); }
+    std::string show() const { return imp_-&gt;show(); }
+    virtual void drawContents(const std::string&amp; text) = 0;
+    virtual std::string kind() const = 0;
+
+private:
+    std::unique_ptr&lt;WindowImp&gt; imp_;    // the bridge
+};
+
+// ── refined abstractions: written once, against Window, for every window system
+class ApplicationWindow : public Window {
+public:
+    using Window::Window;
+    void drawContents(const std::string&amp; text) override { drawText(0, 0, text); }
+    std::string kind() const override { return "application window"; }
+};
+
+class DialogWindow : public Window {
+public:
+    using Window::Window;
+    void drawContents(const std::string&amp; text) override {
+        drawRect(7, 2, 0, 0);            // any two opposite corners: the device sorts them out
+        drawText(1, 1, text);
+    }
+    std::string kind() const override { return "dialog window"; }
+};
+
+std::unique_ptr&lt;WindowImp&gt; makeImp(const std::string&amp; system) {
+    if (system == "grid") return std::make_unique&lt;GridWindowImp&gt;(8, 3);
+    return std::make_unique&lt;XLogWindowImp&gt;();
+}
+
+std::unique_ptr&lt;Window&gt; makeWindow(const std::string&amp; kind, std::unique_ptr&lt;WindowImp&gt; imp) {
+    if (kind == "dialog") return std::make_unique&lt;DialogWindow&gt;(std::move(imp));
+    return std::make_unique&lt;ApplicationWindow&gt;(std::move(imp));
+}
+
+int main() {
+    for (const std::string system : {"grid", "x"}) {
+        for (const std::string kind : {"application", "dialog"}) {
+            std::unique_ptr&lt;Window&gt; window = makeWindow(kind, makeImp(system));
+            window-&gt;drawContents("Lexi");
+            std::cout &lt;&lt; window-&gt;kind() &lt;&lt; " on " &lt;&lt; system &lt;&lt; ":\n" &lt;&lt; window-&gt;show();
+        }
+    }
+}</pre>
+<pre data-lang="java">// Bridge (reference version in Java): Window forwards to a WindowImp; both hierarchies grow independently.
+import java.util.ArrayList;
+import java.util.List;
+
+public class Main {
+    // ── implementor
+    interface WindowImp {
+        void deviceRect(int x0, int y0, int x1, int y1);    // any two opposite corners, inclusive
+        void deviceText(int x, int y, String text);
+        String show();
+    }
+
+    static final class GridWindowImp implements WindowImp {
+        private final List&lt;char[]&gt; rows = new ArrayList&lt;&gt;();
+        GridWindowImp(int width, int height) {
+            for (int y = 0; y &lt; height; y++) rows.add(" ".repeat(width).toCharArray());
+        }
+        @Override public void deviceRect(int x0, int y0, int x1, int y1) {
+            int left = Math.min(x0, x1), right = Math.max(x0, x1), top = Math.min(y0, y1), bottom = Math.max(y0, y1);
+            for (int x = left; x &lt;= right; x++) { put(x, top, '-'); put(x, bottom, '-'); }
+            for (int y = top; y &lt;= bottom; y++) { put(left, y, '|'); put(right, y, '|'); }
+            for (int x : new int[] {left, right}) { put(x, top, '+'); put(x, bottom, '+'); }
+        }
+        @Override public void deviceText(int x, int y, String text) {
+            for (int i = 0; i &lt; text.length(); i++) put(x + i, y, text.charAt(i));
+        }
+        @Override public String show() {
+            StringBuilder screen = new StringBuilder();
+            for (char[] row : rows) screen.append(("  " + new String(row)).stripTrailing()).append('\n');
+            return screen.toString();
+        }
+        private void put(int x, int y, char c) { rows.get(y)[x] = c; }
+    }
+
+    static final class XLogWindowImp implements WindowImp {
+        private final StringBuilder log = new StringBuilder();
+        @Override public void deviceRect(int x0, int y0, int x1, int y1) {
+            log.append("  XDrawRectangle(x=%d, y=%d, w=%d, h=%d)%n".formatted(
+                    Math.min(x0, x1), Math.min(y0, y1), Math.abs(x1 - x0) + 1, Math.abs(y1 - y0) + 1));
+        }
+        @Override public void deviceText(int x, int y, String text) {
+            log.append("  XDrawString(x=%d, y=%d, \"%s\")%n".formatted(x, y, text));
+        }
+        @Override public String show() { return log.toString(); }
+    }
+
+    // ── abstraction
+    abstract static class Window {
+        private final WindowImp imp;    // the bridge
+        Window(WindowImp imp) { this.imp = imp; }
+        void drawRect(int x0, int y0, int x1, int y1) { imp.deviceRect(x0, y0, x1, y1); }
+        void drawText(int x, int y, String text) { imp.deviceText(x, y, text); }
+        String show() { return imp.show(); }
+        abstract void drawContents(String text);
+        abstract String kind();
+    }
+
+    // ── refined abstractions
+    static final class ApplicationWindow extends Window {
+        ApplicationWindow(WindowImp imp) { super(imp); }
+        @Override void drawContents(String text) { drawText(0, 0, text); }
+        @Override String kind() { return "application window"; }
+    }
+
+    static final class DialogWindow extends Window {
+        DialogWindow(WindowImp imp) { super(imp); }
+        @Override void drawContents(String text) {
+            drawRect(7, 2, 0, 0);
+            drawText(1, 1, text);
+        }
+        @Override String kind() { return "dialog window"; }
+    }
+
+    static WindowImp makeImp(String system) {
+        return system.equals("grid") ? new GridWindowImp(8, 3) : new XLogWindowImp();
+    }
+
+    static Window makeWindow(String kind, WindowImp imp) {
+        return kind.equals("dialog") ? new DialogWindow(imp) : new ApplicationWindow(imp);
+    }
+
+    public static void main(String[] args) {
+        for (String system : List.of("grid", "x")) {
+            for (String kind : List.of("application", "dialog")) {
+                Window window = makeWindow(kind, makeImp(system));
+                window.drawContents("Lexi");
+                System.out.print(window.kind() + " on " + system + ":\n" + window.show());
+            }
+        }
+    }
+}</pre>
+<pre data-lang="js">// Bridge (reference version in JavaScript): Window forwards to a WindowImp; both hierarchies grow independently.
+
+// ── implementors (any object with deviceRect, deviceText, show)
+class GridWindowImp {
+  #rows;
+  constructor(width, height) { this.#rows = Array.from({ length: height }, () =&gt; Array(width).fill(" ")); }
+  deviceRect(x0, y0, x1, y1) {
+    const [left, right, top, bottom] = [Math.min(x0, x1), Math.max(x0, x1), Math.min(y0, y1), Math.max(y0, y1)];
+    for (let x = left; x &lt;= right; x++) { this.#put(x, top, "-"); this.#put(x, bottom, "-"); }
+    for (let y = top; y &lt;= bottom; y++) { this.#put(left, y, "|"); this.#put(right, y, "|"); }
+    for (const x of [left, right]) { this.#put(x, top, "+"); this.#put(x, bottom, "+"); }
+  }
+  deviceText(x, y, text) { [...text].forEach((c, i) =&gt; this.#put(x + i, y, c)); }
+  show() { return this.#rows.map((row) =&gt; ("  " + row.join("")).trimEnd() + "\n").join(""); }
+  #put(x, y, c) { this.#rows[y][x] = c; }
+}
+
+class XLogWindowImp {
+  #log = "";
+  deviceRect(x0, y0, x1, y1) {
+    this.#log += `  XDrawRectangle(x=${Math.min(x0, x1)}, y=${Math.min(y0, y1)}, w=${Math.abs(x1 - x0) + 1}, h=${Math.abs(y1 - y0) + 1})\n`;
+  }
+  deviceText(x, y, text) { this.#log += `  XDrawString(x=${x}, y=${y}, "${text}")\n`; }
+  show() { return this.#log; }
+}
+
+// ── abstraction
+class Window {
+  #imp;    // the bridge
+  constructor(imp) { this.#imp = imp; }
+  drawRect(x0, y0, x1, y1) { this.#imp.deviceRect(x0, y0, x1, y1); }
+  drawText(x, y, text) { this.#imp.deviceText(x, y, text); }
+  show() { return this.#imp.show(); }
+}
+
+// ── refined abstractions
+class ApplicationWindow extends Window {
+  drawContents(text) { this.drawText(0, 0, text); }
+  kind() { return "application window"; }
+}
+
+class DialogWindow extends Window {
+  drawContents(text) {
+    this.drawRect(7, 2, 0, 0);
+    this.drawText(1, 1, text);
+  }
+  kind() { return "dialog window"; }
+}
+
+const makeImp = (system) =&gt; (system === "grid" ? new GridWindowImp(8, 3) : new XLogWindowImp());
+const makeWindow = (kind, imp) =&gt; (kind === "dialog" ? new DialogWindow(imp) : new ApplicationWindow(imp));
+
+for (const system of ["grid", "x"]) {
+  for (const kind of ["application", "dialog"]) {
+    const window = makeWindow(kind, makeImp(system));
+    window.drawContents("Lexi");
+    process.stdout.write(`${window.kind()} on ${system}:\n${window.show()}`);
+  }
+}</pre>
+<pre data-lang="book-cpp" data-label="C++98, as in the book (p. 66–71) · sketch, not compiled">// "C++98, as in the book": our own code, in the book's style and with its names (pp. 66-71).
+// Not compiled by the course checker: X11 and Presentation Manager headers are not part of the course.
+// Two book slips are corrected and marked (drift.md S5, S6).
+class Window {                                    // the abstraction (Table 2.3, a sample)
+public:
+    Window();
+    virtual void Redraw();                        // window management
+    virtual void Raise();
+    virtual void Lower();
+    virtual void Iconify();
+    virtual void Deiconify();
+    virtual void DrawLine(Coord, Coord, Coord, Coord);   // graphics
+    virtual void DrawRect(Coord x0, Coord y0, Coord x1, Coord y1);
+    virtual void DrawPolygon(const Point[], int n);
+    virtual void DrawText(const char*, Coord x, Coord y);
+protected:
+    WindowImp* _imp;                              // the bridge
+};
+
+class WindowImp {                                 // the implementor: window-system operations
+public:
+    // no virtual destructor, as in the book (same for WindowSystemFactory below); mini-Lexi has one:
+    // deleting a subclass object through a base pointer without it is undefined behavior
+    virtual void DeviceRect(Coord, Coord, Coord, Coord) = 0;
+    virtual void DeviceText(const char*, Coord, Coord) = 0;
+    // ... one operation per facility the window systems offer
+};
+
+void Window::DrawRect (Coord x0, Coord y0, Coord x1, Coord y1) {
+    _imp-&gt;DeviceRect(x0, y0, x1, y1);             // forward
+}
+
+void XWindowImp::DeviceRect (Coord x0, Coord y0, Coord x1, Coord y1) {
+    int x = round(min(x0, x1));                   // (x0, y0) may be any corner: normalize
+    int y = round(min(y0, y1));                   // slip S5: the book says "lower left"; X's y grows DOWN,
+    int w = round(abs(x0 - x1));                  // so min(y) is the UPPER-left corner XDrawRectangle wants
+    int h = round(abs(y0 - y1));
+    XDrawRectangle(_dpy, _winid, _gc, x, y, w, h);
+}
+
+void PMWindowImp::DeviceRect (Coord x0, Coord y0, Coord x1, Coord y1) {
+    Coord left = min(x0, x1), right = max(x0, x1);
+    Coord bottom = min(y0, y1), top = max(y0, y1);   // PM's y grows UP
+    POINTL point[4];                              // slip S6: the book writes PPOINTL (a pointer type)
+    point[0].x = left;  point[0].y = top;
+    point[1].x = right; point[1].y = top;
+    point[2].x = right; point[2].y = bottom;
+    point[3].x = left;  point[3].y = bottom;
+    if (GpiBeginPath(_hps, 1L) == false ||        // PM has no rectangle call: build a path
+        GpiSetCurrentPosition(_hps, &amp;point[3]) == false ||
+        GpiPolyLine(_hps, 4L, point) == GPI_ERROR ||
+        GpiEndPath(_hps) == false) {
+        // report error
+    } else {
+        GpiStrokePath(_hps, 1L, 0L);
+    }
+}
+
+class WindowSystemFactory {                      // Abstract Factory for the implementation objects
+public:
+    virtual WindowImp* CreateWindowImp() = 0;
+    virtual ColorImp* CreateColorImp() = 0;
+    virtual FontImp* CreateFontImp() = 0;
+};
+class XWindowSystemFactory : public WindowSystemFactory {
+    // private, as in the book: still callable through a WindowSystemFactory* (access is checked on the static type)
+    virtual WindowImp* CreateWindowImp() { return new XWindowImp; }
+    // ...
+};
+
+extern WindowSystemFactory* windowSystemFactory;  // a well-known instance, like guiFactory
+
+Window::Window () {
+    _imp = windowSystemFactory-&gt;CreateWindowImp();
+}</pre>
+  </div>
+  <pre class="out" data-example="02-05/window-bridge">application window on grid:
+  Lexi
+
+
+dialog window on grid:
+  +------+
+  |Lexi  |
+  +------+
+application window on x:
+  XDrawString(x=0, y=0, "Lexi")
+dialog window on x:
+  XDrawRectangle(x=0, y=0, w=8, h=3)
+  XDrawString(x=1, y=1, "Lexi")</pre>
+
+  <h2 id="mini-lexi"><span class="step">④ Do it</span>mini-Lexi, stage 5</h2>
+  <p>Stage 5 adds <code>window_imp.hpp</code> (<code>WindowImp</code>, <code>BufferWindowImp</code>, <code>TerminalWindowImp</code>, <code>WindowSystemFactory</code>) and splits <code>window.hpp</code>: stage 4's <code>TextWindow</code> kept its own grid; now that grid is the <code>BufferWindowImp</code>,
+    and <code>Window</code> forwards every drawing request to its imp. <code>render</code> opens an <code>ApplicationWindow</code>, <code>menu</code> a <code>DialogWindow</code>. New command: <code>window buffer|terminal</code>. No glyph, widget or embellishment changed.</p>
+  <div class="code-tabs" data-example="02-05/mini-lexi-stage-5">
+<pre data-lang="cpp">// excerpt: src/window.hpp — the abstraction forwards
+    // The outline of `frame` (book: DrawRect, which calls _imp-&gt;DeviceRect(x0, y0, x1, y1)).
+    void drawRect(const Rect&amp; frame, const FrameStyle&amp; style = FrameStyle::ascii()) {
+        if (frame.isEmpty()) return;
+        imp_-&gt;deviceRect(frame.left(), frame.top(), frame.right() - 1, frame.bottom() - 1, style);
+    }
+
+protected:
+    // Book p. 71: Window::Window() { _imp = windowSystemFactory-&gt;CreateWindowImp(); } with a well-known global.
+    // Here the factory is passed in, so a test (or the `window` command) decides which window system is used.
+    Window(const WindowSystemFactory&amp; windowSystem, Point size) : imp_(windowSystem.createWindowImp()), size_(size) {
+        if (!imp_) throw std::logic_error("the window system made no WindowImp");
+        imp_-&gt;deviceOpen(size_);
+        setClip({{0, 0}, size_});
+    }
+
+// excerpt: src/window_imp.hpp — two implementors of the same request
+    void deviceRect(int x0, int y0, int x1, int y1, const FrameStyle&amp; style) override {
+        const Point topLeft{std::min(x0, x1), std::min(y0, y1)};    // y grows DOWN: the top is the smaller y
+        const int width = std::abs(x0 - x1) + 1;
+        const int height = std::abs(y0 - y1) + 1;
+        strokeRectangle(topLeft, width, height, style);
+    }
+
+    // A cell right after the previous one needs no cursor move: the terminal's cursor is already there.
+    void deviceCell(Point at, std::string_view cell) override {
+        if (!visible(at)) return;
+        if (at != cursor_) output_ += moveTo(at);
+        output_ += cell;
+        cursor_ = {at.x + 1, at.y};
+    }
+
+class WindowSystemFactory {
+public:
+    virtual ~WindowSystemFactory() = default;
+    virtual std::string name() const = 0;
+    virtual std::unique_ptr&lt;WindowImp&gt; createWindowImp() const = 0;
+};
+
+class BufferWindowSystemFactory final : public WindowSystemFactory {
+public:
+    std::string name() const override { return "buffer"; }
+    std::unique_ptr&lt;WindowImp&gt; createWindowImp() const override { return std::make_unique&lt;BufferWindowImp&gt;(); }
+};</pre>
+  </div>
+  <p>A demo run. A terminal's escape character (byte <code>0x1b</code>) is invisible, so the transcript shows it as <code>␛</code> and starts a new line before each one; a real terminal gets the bytes as they are.</p>
+  <pre class="out" data-example="02-05/mini-lexi-stage-5">&gt; insert Two hierarchies, one bridge.
+&gt; set-width 12
+&gt; embellish border
+&gt; render
+File v  Edit v  Look v
++------------+
+|Two         |
+|hierarchies,|
+|one bridge. |
++------------+
+[Save] [Quit]
+&gt; window terminal
+&gt; render
+␛[2J
+␛[1;1HFile
+␛[1;6Hv  Edit
+␛[1;14Hv  Look
+␛[1;22Hv
+␛[3;2HTwo 
+␛[4;2Hhierarchies,
+␛[5;2Hone bridge.
+␛[2;1H+------------+
+␛[3;1H|
+␛[3;14H|
+␛[4;1H|
+␛[4;14H|
+␛[5;1H|
+␛[5;14H|
+␛[6;1H+------------+
+␛[7;1H[Save] [Quit]
+␛[8;1H
+&gt; window x11
+error: unknown window system 'x11' (try: buffer, terminal)
+&gt; window
+window system: terminal
+&gt; window buffer
+&gt; look unicode
+&gt; render
+File ▾  Edit ▾  Look ▾
+┌────────────┐
+│Two         │
+│hierarchies,│
+│one bridge. │
+└────────────┘
+┤Save├ ┤Quit├
+across the bridge: deviceRect(0, 1, 13, 5)
+across the bridge: 60 deviceCell calls</pre>
+  <p class="muted small">Same screen, two devices: <code>␛[2J</code> clears the terminal, <code>␛[ROW;COLUMNH</code> moves the cursor (1-based). Cells drawn one after another need no move (<code>File</code>, <code>hierarchies,</code>); cells nobody drew are never sent, but a space <i>character</i> is a glyph and is sent like any other (the space after <code>Two</code>).
+    The last two lines draw the same screen once more on a window system that only writes down what it is asked: one <code>deviceRect(0, 1, 13, 5)</code> for the border (the numbers in the scene above) and one <code>deviceCell</code> per drawn character.
+    The frame comes after the text because the Border draws its component first. <code>window x11</code> is refused and changes nothing.</p>
+
+  <h2 id="across-languages"><span class="step">④ Do it</span>🔀 Across languages</h2>
+  <div class="table-scroll">
+    <table class="fields plain stack" style="min-width: 760px">
+      <tr><th>Idea</th><th>C++20</th><th>Java 21+</th><th>JavaScript</th></tr>
+      <tr><td>Implementor</td><td>abstract class with pure virtual <code>device…</code> operations</td><td>an interface</td><td>any object with the device methods</td></tr>
+      <tr><td>The bridge (abstraction → implementor)</td><td><code>std::unique_ptr&lt;WindowImp&gt;</code> member, set in the constructor</td><td>a <code>private final WindowImp</code> field</td><td>a <code>#imp</code> private field</td></tr>
+      <tr><td>Refined abstraction</td><td>subclass of <code>Window</code></td><td>subclass of an abstract class</td><td><code>class … extends Window</code></td></tr>
+      <tr><td>Choosing the implementor</td><td>a factory passed in, or a registry by name</td><td>constructor injection; <code>ServiceLoader</code> for plugins</td><td>pass the imp object in</td></tr>
+      <tr><td>Hiding the implementation's headers</td><td>"pimpl": <code>std::unique_ptr&lt;Impl&gt;</code> with the destructor in the .cpp (drift D-C8, lesson <a href="../04-structural/04-02-bridge.html">04-02</a>)</td><td>package-private classes</td><td>module-private (not exported)</td></tr>
+    </table>
+  </div>
+
+  <h2 id="refactor"><span class="step">④ Do it</span>Refactor: platform subclasses → a bridge</h2>
+  <div id="bridge-refactor"></div>
+
+  <!-- ═══════════════════════════════ one picture -->
+  <h2 id="one-picture">One picture</h2>
+  <div id="one-picture-figure"></div>
+
+  <div class="recap">
+    <h2>Recap</h2>
+    <ul>
+      <li>Lexi must run on several <b>window systems</b>: incompatible interfaces, written by others, that we can't replace.</li>
+      <li>Abstract Factory needs common abstract products; vendors' hierarchies don't have them. Window systems do similar things, so a <b>uniform windowing abstraction</b> can slide over any of them.</li>
+      <li><b>Window</b> offers what windows do everywhere (Table 2.3: window management + graphics), between the intersection and the union of features, plus glyph drawing. Its subclasses are kinds of window.</li>
+      <li>Per-platform versions or subclasses fix the system at compile time and multiply classes (kinds × systems).</li>
+      <li>Encapsulate what varies: <b>WindowImp</b> hides window-system code; each Window forwards to its imp (<code>DrawRect</code> → <code>DeviceRect</code>). X and PM implement the same request very differently (slips S5, S6 corrected).</li>
+      <li>A <b>WindowSystemFactory</b> (Abstract Factory) makes the imp when a window is constructed.</li>
+      <li>Window caters to programmers, WindowImp to window systems: separate hierarchies that work together while each evolves on its own, and the system can be chosen even at run time (<code>window terminal</code>). That is <b>Bridge</b> (<a href="../04-structural/04-02-bridge.html">04-02</a>).</li>
+    </ul>
+  </div>
+
+  <div class="callout">
+    <strong>🧪 Lab: <code>labs/02-05_window_systems/</code></strong>
+    mini-Lexi stage 5. You write the buffer's rectangle (normalizing any two corners, the right way up), the one-line forward in <code>Window::drawRect</code>, the terminal's cursor-saving <code>deviceCell</code>, and the terminal window system's factory.
+    Then run <code>./out/mini-lexi --window terminal</code>. Break it → fix it: the book's "lower left" taken literally, an off-by-one across the bridge, and platform code leaking into a glyph.
+    Check it with <code>node tools/check-code.mjs labs --only 02-05</code>.
+    <p class="muted small lab-private">The labs and the runnable example projects are part of the private course repo and aren't included on this site. Every example's code is on the page.</p>
+  </div>
+
+  <div class="callout book">
+    <strong>The book: pages 64–71</strong>
+    Covered: window systems and why Lexi should support many; why Abstract Factory doesn't fit (no common abstract products in vendors' hierarchies); the uniform windowing abstraction; what the Window class encapsulates;
+    intersection vs union of functionality and the middle course; Table 2.3; Window as an abstract class with ApplicationWindow, IconWindow, DialogWindow; the two rejected places for platform code;
+    encapsulating the window system; Window and WindowImp; small, stable Window hierarchy vs extensible implementations; <code>Window::DrawRect</code>, <code>XWindowImp::DeviceRect</code>, <code>PMWindowImp::DeviceRect</code> and why they differ;
+    WindowImp's stable interface; WindowSystemFactory and <code>Window::Window()</code>; WindowImp's interface "warts and all"; Bridge. Book slips S5 and S6 and drift items D-K3, D-K7, D-C1 and D-C8 are labeled.
+    Added here: counting the classes, a terminal as a real second window system, a fake window system in the tests, mini-Lexi stage 5.
+    <p class="small"><b>Sources.</b> Gamma, Helm, Johnson, Vlissides, <i>Design Patterns</i> (1994), pp. 64–71 ·
+      <a href="https://www.x.org/releases/current/doc/libX11/libX11/libX11.html">Xlib — C Language X Interface (XDrawRectangle, coordinate system)</a> ·
+      <a href="https://invisible-island.net/xterm/ctlseqs/ctlseqs.html">XTerm control sequences (CSI H, CSI J)</a> ·
+      <a href="https://en.cppreference.com/w/cpp/memory/unique_ptr">cppreference: std::unique_ptr</a>.</p>
+    <p class="small">Page numbers follow the electronic edition of the book; printed editions number pages differently.</p>
+  </div>
+  <div class="next-prev">
+    <a href="02-04-look-and-feel.html"><small>◀ Back</small>02-04 · Lexi 4: multiple look-and-feel standards</a>
+    <a class="next" href="02-06-user-operations.html"><small>Next ▶</small>02-06 · Lexi 6: user operations, undo and redo</a>
+  </div>
+</main>
+
+<script src="../../assets/lab.js"></script>
+<script src="02-05-picture.js"></script>
+<script>
+  GofLab.markCurrentNav();
+  const { $ } = GofLab;
+
+  /* ── ③ Check it ── */
+  GofLab.quiz($("bridge-quiz"), [
+    { tag: "what", prompt: "In mini-Lexi, which class do glyphs call when they draw?",
+      options: [
+        { text: "<code>Window</code> (the abstraction): <code>drawCell</code>, <code>drawText</code>, <code>drawRect</code>", correct: true, explain: "Glyphs never see a WindowImp; the Window forwards." },
+        { text: "<code>TerminalWindowImp</code>", explain: "That would tie every glyph to one window system." },
+        { text: "<code>WindowSystemFactory</code>", explain: "The factory only makes imps; it draws nothing." },
+        { text: "<code>std::cout</code> directly", explain: "Then there would be nothing to swap." },
+      ] },
+    { tag: "what", prompt: "What does <code>Window::drawRect</code> do in the book (and in mini-Lexi)?",
+      options: [
+        { text: "It forwards the request to its imp: <code>_imp-&gt;DeviceRect(x0, y0, x1, y1)</code>", correct: true, explain: "One line on the abstraction side; the work is on the implementor side (p. 69)." },
+        { text: "It calls <code>XDrawRectangle</code>", explain: "Only <code>XWindowImp</code> knows X." },
+        { text: "It draws four lines with <code>DrawLine</code>", explain: "Possible, but the book delegates to the imp." },
+        { text: "It asks the GUIFactory for a rectangle widget", explain: "Widgets are lesson 02-04; rectangles are drawn, not created." },
+      ] },
+    { tag: "why", prompt: "Why can't Lexi use Abstract Factory for window systems, as it did for looks?",
+      options: [
+        { text: "Window systems come from vendors with incompatible class hierarchies: there are no common abstract products to return", correct: true, explain: "For widgets the book wrote both abstract and concrete classes itself (p. 65)." },
+        { text: "Abstract Factory only works for widgets", explain: "It works for any family of products, if they share abstract types." },
+        { text: "Window systems are too slow for factories", explain: "Speed is not the argument." },
+        { text: "It can: the book uses Abstract Factory instead of Bridge", explain: "It uses both: a factory makes the imp, the bridge connects window and imp." },
+      ] },
+    { tag: "why", prompt: "Why does the book reject subclassing every window kind per platform (<code>XIconWindow</code>, <code>PMIconWindow</code>, …)?",
+      options: [
+        { text: "kinds × systems classes, and the window system is fixed at compile time", correct: true, explain: "Another subclass explosion, plus one executable per platform (p. 67)." },
+        { text: "C++ doesn't allow that many subclasses", explain: "No such limit." },
+        { text: "Because icons can't be subclassed", explain: "They can; the trouble is the multiplication." },
+        { text: "It is fine; the book only prefers Bridge for style", explain: "The book names two concrete drawbacks." },
+      ] },
+    { tag: "how", prompt: "The book's text says X wants a rectangle's <b>lower left</b> corner, but the code takes <code>min(y0, y1)</code>. What's going on?",
+      options: [
+        { text: "On X, y grows downward, so the smallest y is the top: the code is right, the sentence is a slip (S5)", correct: true, explain: "XDrawRectangle takes the upper-left corner, a width and a height." },
+        { text: "The code is wrong; it should take <code>max(y0, y1)</code>", explain: "That would draw below the intended rectangle." },
+        { text: "X's y axis grows upward", explain: "PM's does; X's doesn't." },
+        { text: "It doesn't matter which corner X gets", explain: "It does: X draws from that corner to the right and down." },
+      ] },
+    { tag: "how", prompt: "mini-Lexi: why does <code>TerminalWindowImp::deviceCell</code> remember where the cursor is?",
+      options: [
+        { text: "A cell right after the previous one needs no cursor move, so runs of text cost one move instead of one per cell", correct: true, explain: "That's why the demo shows <code>␛[4;2Hhierarchies,</code> as one run." },
+        { text: "The terminal forgets its cursor after each cell", explain: "A terminal advances its cursor by itself after printing." },
+        { text: "To draw rectangles", explain: "Rectangles use it too, but the reason is any run of cells." },
+        { text: "Because clipping needs it", explain: "Clipping uses the clip rectangle, not the cursor." },
+      ] },
+    { tag: "where", prompt: "Where does a backend developer meet Bridge?",
+      options: [
+        { text: "JDBC: code uses <code>Connection</code> and <code>Statement</code>; a driver per database implements them", correct: true, explain: "The abstraction and the vendor implementations evolve separately." },
+        { text: "A <code>for</code> loop over a list", explain: "That's iteration (lesson 02-07)." },
+        { text: "A singleton configuration object", explain: "That's Singleton (03-05)." },
+        { text: "A REST endpoint's URL", explain: "No two hierarchies there." },
+      ] },
+    { tag: "notfor", prompt: "When is Bridge <b>not</b> worth it?",
+      options: [
+        { text: "When there is only one implementation, now and in the foreseeable future", correct: true, explain: "The extra hierarchy is a seam nobody uses." },
+        { text: "When the implementation must be chosen at run time", explain: "That's one of its strengths." },
+        { text: "When abstractions and implementations both grow", explain: "Exactly its use case." },
+        { text: "When you want to test with a fake device", explain: "A bridge makes that easy (the lab's RecordingImp)." },
+      ] },
+    { tag: "scenario", prompt: "mini-Lexi should also export a screen as an <b>SVG</b> picture. What do you add, and what stays untouched?",
+      hint: "Which hierarchy grows?",
+      reveal: "<p>A <code>SvgWindowImp</code> (each <code>deviceCell</code> becomes a <code>&lt;text&gt;</code> element, <code>deviceRect</code> a <code>&lt;rect&gt;</code>; <code>deviceShow</code> writes the document) and an <code>SvgWindowSystemFactory</code>, registered under a name. Nothing else changes: no glyph, no widget, no <code>Window</code> subclass. Interesting detail: SVG <b>has</b> a rectangle primitive, so <code>deviceRect</code> is one element, like X's and unlike the terminal's.</p>" },
+    { tag: "scenario", prompt: "A teammate wants <code>Window</code> to get a <code>blink(cell)</code> operation that only the terminal supports. Intersection or union? Where does it go?",
+      hint: "Think about the two interfaces' audiences.",
+      reveal: "<p>Adding it to <code>WindowImp</code> means every imp must do something (the buffer could ignore it: an empty default). Adding it to <code>Window</code> exposes it to all glyph writers, who can't know if it works. The book's middle course: put popular features on <code>Window</code>, and let <code>WindowImp</code> lean to intersection or union as suits the target systems. A reasonable answer: a <code>deviceBlink</code> with an empty default on <code>WindowImp</code>, and <code>Window::blink</code> documented as \"may be ignored\". If only one system will ever have it, maybe it doesn't belong in the abstraction at all.</p>" },
+  ]);
+
+  /* visual-pass:start */
+  /* ── ① the problem: one drawing interface above, incompatible window systems below ── */
+  GofLab.infographic($("problem-picture"), {
+    id: "problem-picture", title: "One editor, many window systems", sub: "glyphs need one drawing interface; every window system offers its own",
+    label: "Glyphs call drawRect and drawText on a Window. Below are four window systems, X, Presentation Manager, Windows and Macintosh, each with its own incompatible interface. They cannot be rewritten to share a base class, so it is open where the window-system code goes.",
+    items: [
+      { id: "glyphs", icon: "shapes", label: "Glyphs", sub: "drawRect, drawText", tone: "client", x: 1, y: 0, compact: { x: 0, y: 0 } },
+      { id: "window", icon: "window", label: "Window", sub: "one drawing interface", tone: "abstract", x: 1, y: 1, compact: { x: 0, y: 1 } },
+      { id: "base", icon: "layers", label: "A shared base class", sub: "Abstract Factory needs one", tone: "abstract", x: 3, y: 1, compact: { x: 1, y: 1 } },
+      { id: "x", icon: "server", label: "X", sub: "XDrawRectangle: corner, width, height", tone: "plumbing", x: 0, y: 2.4, compact: { x: 0, y: 2.4 } },
+      { id: "pm", icon: "server", label: "Presentation Manager", sub: "no rectangle call: a path of 4 points", tone: "plumbing", x: 1, y: 2.4, compact: { x: 1, y: 2.4 } },
+      { id: "win", icon: "server", label: "Windows", sub: "its own interface", tone: "plumbing", x: 2, y: 2.4, compact: { x: 0, y: 3.4 } },
+      { id: "mac", icon: "server", label: "Macintosh", sub: "its own interface", tone: "plumbing", x: 3, y: 2.4, compact: { x: 1, y: 3.4 } },
+    ],
+    frames: [{ id: "systems", label: "Window systems", tone: "plumbing", items: ["x", "pm", "win", "mac"] }],
+    arrows: [
+      { from: "glyphs", to: "window", n: 1, label: "draw", note: "<b>Glyphs need one drawing interface</b>: <code>drawRect</code>, <code>drawText</code>. They must not know which system is underneath." },
+      { from: "systems", to: "base", n: 2, style: "blocked", note: "<b>We can't rewrite them to share base classes.</b> Abstract Factory needs a common abstract product; vendors' hierarchies have none (p. 65)." },
+      { from: "window", to: "systems", n: 3, label: "?", style: "dashed", note: "<b>So where does the X code go?</b> Something must turn a <code>Window</code> request into one system's calls." },
+    ],
+    steps: [
+      { title: "Glyphs need one drawing interface", text: "A glyph calls <code>drawRect</code> and <code>drawText</code> on a <b>Window</b>. That is all it should know.", highlight: ["glyphs", "window", 1] },
+      { title: "Each system has its own, incompatible interface", text: "X draws a rectangle from a corner, a width and a height. Presentation Manager has no rectangle call at all: you build a path through four points.", highlight: ["systems"] },
+      { title: "They can't be rewritten to share base classes", text: "Abstract Factory (lesson 02-04) needs an abstract product that every family derives from. These hierarchies are someone else's code.", highlight: ["systems", "base", 2] },
+      { title: "So where does the X code go?", text: "Between <b>Window</b> and the window systems something is missing. The rest of the lesson fills that gap." },
+    ],
+  });
+
+  /* ── ① the window class hierarchy (book p. 67): kinds of window, no window system ── */
+  GofLab.classDiagram($("window-hierarchy"), {
+    id: "window-hierarchy", label: "Glyph uses the abstract class Window, and a Window refers to the glyph it shows; ApplicationWindow, IconWindow and DialogWindow inherit from Window; a dialog window knows its owner, another Window",
+    classes: [
+      { id: "glyph", name: "Glyph", abstract: true, kind: "client", role: "<b>The client.</b> Every glyph draws itself on a <code>Window</code> and knows nothing below it.", methods: ["draw(Window&)"] },
+      { id: "window", name: "Window", abstract: true, role: "<b>The windowing abstraction.</b> What windows do on every system: draw shapes and text, redraw on demand, iconify (book Table 2.3).",
+        fields: ["glyph: Glyph*"],
+        methods: ["drawRect()", "drawText()", { sig: "redraw()", note: "glyph-&gt;draw(this): the window asks its glyph to draw itself on it (p. 67)" }, "iconify()"] },
+      { id: "app", name: "ApplicationWindow", role: "<b>A kind of window.</b> The main window. mini-Lexi's <code>render</code> draws on one." },
+      { id: "icon", name: "IconWindow", stereotype: "book only", kind: "plumbing", role: "<b>A kind of window.</b> The small stand-in for an iconified window. In the book's figure it adds <code>Iconify()</code> and nothing else. Not in mini-Lexi (a terminal has no icons).", methods: ["iconify()"] },
+      { id: "dialog", name: "DialogWindow", role: "<b>A kind of window.</b> A pop-up that belongs to an <b>owner</b> window; it lowers itself by lowering its owner (p. 67). mini-Lexi's <code>menu</code> command opens one.", fields: ["owner: Window*"],
+        methods: [{ sig: "lower()", note: "owner-&gt;lower(): a dialog goes down with the window it belongs to (p. 67)" }] },
+    ],
+    relations: [
+      { from: "glyph", to: "window", type: "uses" },
+      { from: "app", to: "window", type: "inherits" },
+      { from: "icon", to: "window", type: "inherits" },
+      { from: "dialog", to: "window", type: "inherits" },
+      { from: "dialog", to: "window", type: "associates", label: "owner" },
+      { from: "window", to: "glyph", type: "associates", label: "glyph" },
+    ],
+    layout: { rows: [["glyph", "window"], ["app", "icon", "dialog"]] },
+    compact: [["glyph", "window"], ["icon", "dialog"], ["app"]],
+    start: 4,
+    steps: [
+      { title: "What windows do everywhere", text: "<b>Window</b> is abstract. It was never tied to a window system: it only says what a window can do.", highlight: ["window"] },
+      { title: "Subclasses = kinds of window", text: "Application windows, icons and dialogs behave a little differently, so each is a subclass. The variation here is the <b>kind</b>, not the platform.", highlight: ["window", "app", "icon", "dialog"], relations: [1, 2, 3] },
+      { title: "A dialog knows its owner", text: "A <code>DialogWindow</code> knows the window it belongs to, its <b>owner</b>: lowering the dialog lowers the owner (p. 67). mini-Lexi's <code>DialogWindow</code> knows the window it popped up from. A plain pointer: it refers to the owner, it does not own it. <code>IconWindow</code> only adds <code>iconify()</code>.", highlight: ["window", "icon", "dialog", "dialog.owner", "dialog.lower", "icon.iconify"], relations: [4] },
+      { title: "Glyphs and windows know each other", text: "A glyph gets a <code>Window&amp;</code> and calls its drawing operations. The other way, a window refers to the glyph it shows, and <code>redraw()</code> asks that glyph to draw itself on the window: lesson 02-01's \"glyphs draw themselves\", seen from the window's side.", highlight: ["glyph", "window", "window.glyph", "window.redraw"], relations: [0, 5] },
+      { title: "No window system anywhere", text: "Nothing in this picture names X, Presentation Manager or a terminal. That is the point, and the open question: where does that code go?" },
+    ],
+  });
+
+  /* ── ① counting classes: kinds × systems against kinds + systems ── */
+  const countGrid = (rows, cols) => {
+    let n = 0;
+    return `<div class="lx-count" role="img" aria-label="${rows.length} kinds of window times ${cols.length} window systems: ${rows.length * cols.length} classes"><span></span>${cols.map((c) => `<span class="h">${c}</span>`).join("")}`
+      + rows.map((r) => `<span class="r">${r}</span>` + cols.map(() => `<span class="c">${++n}</span>`).join("")).join("") + `</div>`;
+  };
+  const chips = (names, cls) => names.map((name) => `<span class="chip ${cls}">${name}</span>`).join("");
+  const twoSides = (kinds, systems) => `<div class="lx-sides" role="img" aria-label="${kinds.length} kinds of window on one side, ${systems.length} implementations on the other, joined by one imp reference">`
+    + `<div class="row"><span class="chip c-abstract lead">Window</span>${chips(kinds, "c-concrete")}</div><div class="link">│ imp</div>`
+    + `<div class="row"><span class="chip c-abstract lead">WindowImp</span>${chips(systems, "c-concrete")}</div></div>`;
+  GofLab.compare($("explosion-compare"), {
+    id: "explosion-compare", title: "Count the classes", cols: 2, diff: false,
+    cards: [
+      { title: "A subclass per platform", sub: "kinds <b>×</b> systems", tone: "fail", icon: "alert",
+        mini: { html: `${countGrid(["Application", "Icon", "Dialog"], ["Mac", "PM", "Win", "X"])}<p class="lx-total s-fail">3 × 4 = 12 classes</p>` },
+        rows: [
+          { label: "The book's case", items: ["3 kinds × 4 systems = <b>12</b> platform classes (<code>XApplicationWindow</code>, <code>PMIconWindow</code>, …)"] },
+          { label: "Add a system (Wayland)", items: ["+3 classes: one per kind of window"] },
+          { label: "Add a kind of window", items: ["+4 classes: one per system"] },
+          { label: "mini-Lexi", items: ["2 kinds × 2 systems = 4 classes"] },
+        ] },
+      { title: "A bridge", sub: "kinds <b>+</b> systems", tone: "concrete", icon: "branch",
+        mini: { html: `${twoSides(["Application", "Icon", "Dialog"], ["Mac", "PM", "Win", "X"])}<p class="lx-total s-concrete">3 + 4 = 7 classes</p>` },
+        rows: [
+          { label: "The book's case", items: ["3 kinds + 4 systems = <b>7</b> concrete classes, joined by one <code>imp</code> reference"] },
+          { label: "Add a system (Wayland)", items: ["+1 class: a WindowImp"] },
+          { label: "Add a kind of window", items: ["+1 class: a Window"] },
+          { label: "mini-Lexi", items: ["2 kinds + 2 systems = 4 classes: the same today. The bridge pays off as both sides grow."] },
+        ] },
+    ],
+  });
+
+  /* ── ① the two hierarchies and the bridge (book p. 68), with mini-Lexi's names ── */
+  GofLab.classDiagram($("bridge-diagram"), {
+    id: "bridge-diagram", label: "Two class hierarchies. Glyph draws on Window; ApplicationWindow and DialogWindow inherit from Window. BufferWindowImp and TerminalWindowImp inherit from WindowImp. Window owns one WindowImp: the bridge.",
+    classes: [
+      { id: "glyph", name: "Glyph", abstract: true, kind: "client", role: "<b>Client.</b> Draws on a <code>Window</code>. It never sees a WindowImp." },
+      { id: "window", name: "Window", abstract: true, role: "<b>Abstraction.</b> The interface for application programmers. Every drawing operation forwards to <code>imp_</code>.",
+        fields: ["- imp_: unique_ptr<WindowImp>"], methods: ["drawCell(Point, cell)", "drawText(Point, text)", "drawRect(Rect, style)", "show(out)"] },
+      { id: "imp", name: "WindowImp", abstract: true, role: "<b>Implementor.</b> The interface for window systems: device-level primitives, one subclass per system.",
+        methods: [{ sig: "deviceOpen(size)", abstract: true }, { sig: "deviceShow(out)", abstract: true }, { sig: "deviceCell(Point, cell)", abstract: true }, { sig: "deviceRect(x0, y0, x1, y1, …)", abstract: true }, { sig: "deviceClip(Rect)", abstract: true }] },
+      { id: "app", name: "ApplicationWindow", role: "<b>RefinedAbstraction.</b> The main window." },
+      { id: "dialog", name: "DialogWindow", role: "<b>RefinedAbstraction.</b> A pop-up that knows its owner." },
+      { id: "buffer", name: "BufferWindowImp", role: "<b>ConcreteImplementor.</b> An in-memory grid of cells: what the tests read. It has a rectangle primitive, like X." },
+      { id: "terminal", name: "TerminalWindowImp", role: "<b>ConcreteImplementor.</b> A real terminal, driven with ANSI escape sequences. No rectangle primitive, like Presentation Manager." },
+    ],
+    relations: [
+      { from: "glyph", to: "window", type: "uses", label: "draws on" },
+      { from: "window", to: "imp", type: "composes", label: "imp" },
+      { from: "app", to: "window", type: "inherits" },
+      { from: "dialog", to: "window", type: "inherits" },
+      { from: "buffer", to: "imp", type: "inherits" },
+      { from: "terminal", to: "imp", type: "inherits" },
+    ],
+    callouts: [{ on: "window", n: 1 }, { on: "app", n: 2 }, { on: "imp", n: 3 }, { on: "buffer", n: 4 }, { on: "window.imp_", n: 5 }],
+    layout: { rows: [["glyph", "window", "imp"], ["app", "dialog", "buffer", "terminal"]] },
+    compact: [["glyph"], ["window"], ["app", "dialog"], ["imp"], ["buffer"], ["terminal"]],
+    start: 5,
+    steps: [
+      { title: "The abstraction", text: "<b>Window</b>: what glyphs and the editor call. Its interface caters to the application programmer.", highlight: ["glyph", "window"], relations: [0] },
+      { title: "Kinds of window", text: "<code>ApplicationWindow</code> and <code>DialogWindow</code> refine the abstraction. No platform in their names.", highlight: ["window", "app", "dialog"], relations: [2, 3] },
+      { title: "The implementor", text: "<b>WindowImp</b>: device-level primitives. Its interface caters to window systems, \"warts and all\".", highlight: ["imp"] },
+      { title: "One implementor per window system", text: "<code>BufferWindowImp</code> and <code>TerminalWindowImp</code> here; <code>XWindowImp</code>, <code>PMWindowImp</code>, <code>MacWindowImp</code> in the book.", highlight: ["imp", "buffer", "terminal"], relations: [4, 5] },
+      { title: "The bridge", text: "Each window <b>owns</b> one WindowImp (a <code>std::unique_ptr</code>, so a filled diamond). <code>drawRect</code> forwards to <code>imp_-&gt;deviceRect</code>.", highlight: ["window", "imp", "window.imp_"], relations: [1] },
+      { title: "Two hierarchies, one reference", text: "A new kind of window is a subclass on the left. A new window system is a subclass on the right. Neither side changes the other." },
+    ],
+  });
+
+  /* ── ① one request, two devices: the frame of the border in the stage-5 demo (example 02-05/mini-lexi-stage-5) ── */
+  GofLab.lanes($("drawrect-lanes"), {
+    id: "drawrect-lanes", title: "One <code>drawRect</code>, two devices", sub: "the border's frame around the 12-wide document, in the stage-5 demo",
+    label: "A Border asks its window for a rectangle. The window forwards two inclusive corners to its imp. A buffer imp normalizes the corners and fills grid cells. In the other run a terminal imp works out four corners and sends cursor moves and runs of cells.",
+    lanes: [
+      { id: "border", label: "border", sub: ": Border", kind: "client", icon: "square" },
+      { id: "window", label: "window", sub: "the app window", kind: "object", icon: "window" },
+      { id: "buffer", label: "buffer imp", sub: "a grid of cells", kind: "object", icon: "list", short: "buffer" },
+      { id: "terminal", label: "terminal imp", sub: "ANSI escapes", kind: "object", icon: "code", short: "terminal" },
+    ],
+    messages: [
+      { from: "border", to: "window", label: "drawRect(frame)", note: "at (0,1), 14 × 5", text: "The Border asks for its frame: a rectangle at (0, 1), 14 cells wide and 5 high, in the ascii style." },
+      { from: "window", to: "buffer", label: "deviceRect(…)", note: "0, 1, 13, 5", text: "<code>Window::drawRect</code> is one line: <code>imp_-&gt;deviceRect(left, top, right − 1, bottom − 1, style)</code>. Two inclusive corners cross the bridge." },
+      { from: "buffer", to: "buffer", kind: "self", label: "normalize", note: "top-left (0,1), 14, 5", text: "The grid's primitive wants a top-left corner, a width and a height: <code>min</code> of the x's and y's, absolute differences + 1." },
+      { from: "buffer", to: "buffer", kind: "self", label: "strokeRectangle", note: "+------------+", text: "The buffer writes the frame's characters into its cells." },
+      { from: "window", to: "terminal", label: "deviceRect(…)", note: "0, 1, 13, 5", text: "After <code>window terminal</code> the window's imp is a <code>TerminalWindowImp</code>. The request is the same." },
+      { from: "terminal", to: "terminal", kind: "self", label: "four corners", note: "0, 1, 13, 5", text: "A terminal has no rectangle. The imp works out left, right, top and bottom." },
+      { from: "terminal", to: "terminal", kind: "self", label: "moves + runs", note: "␛[2;1H+------------+", text: "A top run, two cells per side row, a bottom run. Each starts with a cursor move: <code>␛[2;1H</code>, <code>␛[3;1H</code>, <code>␛[3;14H</code>, … <code>␛[6;1H</code>." },
+    ],
+    groups: [{ from: 2, to: 4, kind: "alt", label: "window buffer" }, { from: 5, to: 7, kind: "alt", label: "window terminal" }],
+    steps: [
+      { title: "1 · The glyph asks its window", text: "<code>Border::draw</code> calls <code>window.drawRect(frame, style)</code>: a rectangle at (0, 1), 14 × 5.", upto: 1 },
+      { title: "2 · Across the bridge", text: "<code>Window::drawRect</code> forwards to <code>imp_-&gt;deviceRect(0, 1, 13, 5, style)</code>: two inclusive corners (<code>right() − 1</code>, <code>bottom() − 1</code>).", upto: 2 },
+      { title: "3 · The buffer: a grid with a rectangle primitive", text: "Normalize to top-left (0, 1), width 14, height 5, then <code>strokeRectangle</code> fills the cells: <code>+------------+</code> …", upto: 4, highlight: [3, 4] },
+      { title: "4 · The terminal: the same request, another device", text: "Four corners, then runs of cells after cursor moves: <code>␛[2;1H+------------+</code>, the sides, <code>␛[6;1H+------------+</code>.", upto: 7, highlight: [5, 6, 7] },
+      { all: true, title: "The Border's code is identical in both runs", text: "Message ① never changes. Only the object behind <code>imp_</code> differs, and it was chosen when the window was constructed." },
+    ],
+  });
+
+  /* ── ④ refactor: platform subclasses → a bridge ── */
+  GofLab.refactor($("bridge-refactor"), {
+    id: "bridge-refactor", lang: "cpp",
+    before: { title: "Every kind of window, once per system", code: `
+      // before: kinds × systems
+      class BufferApplicationWindow : public ApplicationWindow {
+      public:
+          explicit BufferApplicationWindow(Point size) : grid_(static_cast<std::size_t>(size.y), std::string(static_cast<std::size_t>(size.x), ' ')) {}
+          void drawRect(const Rect& r) override { outlineCells(grid_, r.left(), r.top(), r.right() - 1, r.bottom() - 1); }
+          std::string show() const override { return showGrid(grid_); }
+      private:
+          Grid grid_;
+      };
+      class TerminalApplicationWindow : public ApplicationWindow {
+      public:
+          void drawRect(const Rect& r) override { sent_ += ansiOutline(r.left(), r.top(), r.right() - 1, r.bottom() - 1); }
+          std::string show() const override { return "  " + sent_ + "\\n"; }
+      private:
+          std::string sent_;
+      };
+      class BufferDialogWindow : public DialogWindow {   // the same buffer code again
+      public:
+          BufferDialogWindow(Point size, const ApplicationWindow* owner)
+              : DialogWindow(owner), grid_(static_cast<std::size_t>(size.y), std::string(static_cast<std::size_t>(size.x), ' ')) {}
+          void drawRect(const Rect& r) override { outlineCells(grid_, r.left(), r.top(), r.right() - 1, r.bottom() - 1); }
+          std::string show() const override { return showGrid(grid_); }
+      private:
+          Grid grid_;
+      };
+      class TerminalDialogWindow : public DialogWindow {   // the same terminal code again
+      public:
+          using DialogWindow::DialogWindow;
+          void drawRect(const Rect& r) override { sent_ += ansiOutline(r.left(), r.top(), r.right() - 1, r.bottom() - 1); }
+          std::string show() const override { return "  " + sent_ + "\\n"; }
+      private:
+          std::string sent_;
+      };
+      // the system is fixed when you pick the class to instantiate` },
+    after: { title: "Kinds + systems, joined by one member", code: `
+      // after: kinds + systems, joined by one member
+      class Window {
+      public:
+          virtual ~Window() = default;
+          void drawRect(const Rect& r) {
+              imp_->deviceRect(r.left(), r.top(), r.right() - 1, r.bottom() - 1);
+          }
+          std::string show() const { return imp_->show(); }
+      protected:
+          Window(const WindowSystemFactory& system, Point size)
+              : imp_(system.createWindowImp(size)) {}
+      private:
+          std::unique_ptr<WindowImp> imp_;
+      };
+      class ApplicationWindow : public Window {
+      public:
+          ApplicationWindow(const WindowSystemFactory& system, Point size) : Window(system, size) {}
+      };
+      class DialogWindow : public Window {
+      public:
+          DialogWindow(const WindowSystemFactory& system, Point size, const Window* owner) : Window(system, size), owner_(owner) {}
+          const Window* owner() const { return owner_; }
+      private:
+          const Window* owner_;
+      };
+      class BufferWindowImp : public WindowImp {
+      public:
+          explicit BufferWindowImp(Point size) : grid_(static_cast<std::size_t>(size.y), std::string(static_cast<std::size_t>(size.x), ' ')) {}
+          void deviceRect(int x0, int y0, int x1, int y1) override { outlineCells(grid_, x0, y0, x1, y1); }
+          std::string show() const override { return showGrid(grid_); }
+      private:
+          Grid grid_;
+      };
+      class TerminalWindowImp : public WindowImp {
+      public:
+          void deviceRect(int x0, int y0, int x1, int y1) override { sent_ += ansiOutline(x0, y0, x1, y1); }
+          std::string show() const override { return "  " + sent_ + "\\n"; }
+      private:
+          std::string sent_;
+      };` },
+    moved: [
+      { from: [17, 33], to: null, kind: "message", label: "Every kind of window is subclassed per system", text: "Four classes for two kinds on two systems, and the dialog classes repeat the platform code. These copies go." },
+      { from: [2, 9], to: [26, 33], kind: "creation", label: "The buffer code moves into a WindowImp", text: "The grid and the outline drawing now live in one class, <code>BufferWindowImp</code>, for every kind of window. (In the book: the X code, <code>XWindowImp</code>.)" },
+      { from: [10, 16], to: [34, 40], kind: "creation", label: "…and so does the terminal code", text: "<code>TerminalWindowImp</code> holds the cursor moves and runs, once." },
+      { from: null, to: [15, 25], kind: "instance", label: "One Window class per kind", text: "<code>ApplicationWindow</code> and <code>DialogWindow</code> have no platform in their names or their code. The dialog still knows its owner." },
+      { from: null, to: [5, 7], kind: "message", label: "Window forwards across the bridge", text: "<code>drawRect</code> is written once: it hands two corners to <code>imp_-&gt;deviceRect</code>." },
+      { from: 34, to: [10, 11], kind: "state", label: "A window is configured with an imp", text: "The constructor takes the window system's factory and keeps the imp it makes. The system is chosen at run time, not by the class you instantiate." },
+    ],
+    note: "Kinds + systems classes instead of kinds × systems, and the window system is chosen at run time. Both panes are one program (<code>examples/02-05/bridge-refactor</code>; a cell buffer and an ANSI terminal stand in for X and PM): every window of the after version draws exactly what its before twin drew.",
+  });
+
+  /* ── the lesson in one picture ── */
+  GofLab.onePicture($("one-picture-figure"), "02-05");
+  /* visual-pass:end */
+</script>
+</body>
+</html>

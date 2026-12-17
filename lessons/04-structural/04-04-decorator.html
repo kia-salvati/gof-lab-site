@@ -1,0 +1,2332 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>04-04 Decorator · GoF Lab</title>
+  <link rel="stylesheet" href="../../assets/style.css">
+  <style>
+    /* page-local: the step badge in a section title, the memory hook */
+    h2 .step { display: inline-block; margin-right: 8px; padding: 1px 9px; border-radius: 99px; font: 700 12px var(--mono); letter-spacing: .06em;
+      text-transform: uppercase; vertical-align: 3px; color: var(--accent); border: 1px solid var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
+    .hook { margin: 18px 0; padding: 16px 20px; border: 1px solid var(--abstract); border-radius: var(--radius); text-align: center;
+      background: color-mix(in srgb, var(--abstract) 8%, var(--bg-raised)); }
+    .hook b { display: block; font-size: 1.25rem; line-height: 1.35; }
+    .hook span { color: var(--text-dim); font-size: 14.5px; }
+    .cd-roles ul { margin: 4px 0 2px; padding-left: 1.15em; }
+    .fields.plain td:first-child { font-family: var(--sans); font-size: 14px; font-weight: 600; }
+    .issue-n { display: inline-block; min-width: 1.7em; margin-right: 6px; padding: 0 6px; border-radius: 6px; text-align: center; font: 700 13px/1.6 var(--mono);
+      color: var(--on-color); background: var(--plumbing); vertical-align: 1px; }
+    .then-now { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); }
+    .then-now > .card { margin: 0; }
+    .card h4 .chip { margin-left: 6px; vertical-align: 1px; }
+  </style>
+  <link rel="manifest" href="../../manifest.webmanifest">
+  <meta name="theme-color" content="#0f1419">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="GoF Lab">
+  <link rel="icon" type="image/svg+xml" href="../../assets/pwa/icon.svg">
+  <link rel="apple-touch-icon" href="../../assets/pwa/apple-touch-icon.png">
+  <link rel="stylesheet" href="../../assets/pwa/pwa.css">
+  <script defer src="../../assets/pwa/pwa.js"></script>
+</head>
+<body>
+<nav class="topbar">
+  <a class="brand" href="../../index.html">GoF Lab</a>
+  <a href="../../index.html#roadmap">Course map</a>
+  <a href="../glossary.html">Glossary</a>
+  <a href="../../index.html#m04">04 Structural patterns</a>
+  <a href="04-04-decorator.html">04-04 Decorator</a>
+</nav>
+
+<main>
+  <span class="lesson-tag">Module 04 · Lesson 04 · ~60 min</span>
+  <h1>Decorator: add responsibilities by wrapping, not by subclassing</h1>
+  <p class="lede">A text view needs a border. Sometimes scroll bars. Sometimes both, or a shadow, or two borders. A subclass per combination explodes.
+    <b>Decorator</b> wraps the object in another object with the <b>same interface</b> that forwards each request and adds its own bit before or after.
+    Wrappers nest, so features combine at run time, one small class each.</p>
+
+  <div class="grid lesson-head">
+    <div class="card"><h4>Goals</h4><ul>
+      <li>Draw the Decorator structure from memory and name the four roles</li>
+      <li>Explain why decorators beat subclassing for combinations of features, and what they cost (identity, many small objects)</li>
+      <li>Write a decorator chain in C++, Java and JavaScript, and predict how nesting order changes the result</li>
+      <li>Choose between changing an object's skin (Decorator) and its guts (Strategy)</li>
+      <li>Spot decorators in <code>java.io</code>, servlet wrappers and function wrappers, and tell the pattern from JavaScript's proposed <code>@decorator</code> syntax</li>
+    </ul></div>
+    <div class="card"><h4>Needs</h4><ul>
+      <li><a href="../00-oo-foundations/00-04-composition-and-delegation.html">00-04</a> composition and delegation</li>
+      <li><a href="../02-lexi/02-03-embellishment.html">02-03</a> Lexi's embellishments: transparent enclosure, MonoGlyph, Border and Scroller (this lesson builds on it)</li>
+      <li><a href="04-03-composite.html">04-03</a> Composite (for the comparison)</li>
+      <li><a href="04-01-adapter.html">04-01</a> Adapter (also called Wrapper)</li>
+    </ul></div>
+    <div class="card"><h4>New words</h4><ul>
+      <li><a href="../glossary.html#decorator">decorator</a>: an object with its component's interface that forwards to it and adds a responsibility</li>
+      <li><a href="../glossary.html#concrete-decorator">concrete decorator</a>: a subclass of Decorator that adds one responsibility</li>
+      <li><a href="../glossary.html#subclass-explosion">subclass explosion</a>: one class per combination of independent features, so the count doubles with each feature</li>
+      <li><a href="../glossary.html#object-identity">object identity</a>: being the very same object (same address / <code>==</code> on references), not just an equal or similar one</li>
+      <li><a href="../glossary.html#skin-vs-guts">skin vs guts</a>: changing an object from outside (Decorator) vs from inside (Strategy)</li>
+      <li><a href="../glossary.html#function-wrapper">function wrapper</a>: a function that takes a function and returns one with the same signature plus extra work</li>
+    </ul></div>
+  </div>
+
+  <div class="colorkey">
+    <span class="chip c-client">client code: the caller</span>
+    <span class="chip c-abstract">abstract type / interface: Component, Decorator</span>
+    <span class="chip c-concrete">concrete class: ConcreteComponent, ConcreteDecorator</span>
+    <span class="chip c-message">a call between objects (forwarding)</span>
+    <span class="chip c-instance">a live object</span>
+    <span class="chip c-state">data: state a decorator adds</span>
+    <span class="chip c-creation">creation</span>
+    <span class="chip c-fail">what breaks (only in problem steps)</span>
+  </div>
+  <p class="muted small">Replaces the book's Decorator chapter (pages 196–207): every section of it is here, in the order <b>① See it → ② Why → ③ Check it → ④ Do it</b>.
+    Code is in C++, Java and JavaScript: pick a tab once and every listing on the page follows.
+    You met the idea in the Lexi case study (<a href="../02-lexi/02-03-embellishment.html">02-03</a>: <code>MonoGlyph</code>, <code>Border</code>, <code>Scroller</code>); this lesson is the pattern on its own, and goes further.</p>
+
+  <!-- ═══════════════════════════════ ① SEE IT -->
+  <h2 id="problem"><span class="step">① See it</span>The problem: a border on some views, not on all</h2>
+  <p>A UI toolkit should let you add a <b>property</b> (a border) or a <b>behavior</b> (scrolling) to <b>any</b> component, and to individual objects, not to a whole class.
+    The obvious tool is inheritance: a <code>BorderedTextView</code> subclass. But then the decision is made when the code is written. Every instance of that class has a border, and the client cannot add or remove it later.</p>
+  <div id="problem-picture"></div>
+  <p>The class count doubles with every independent feature. A double border needs yet another class. And none of it can change while the program runs.</p>
+
+  <h2 id="solution"><span class="step">① See it</span>The solution: enclose the component in a wrapper</h2>
+  <p>Put the component <b>inside</b> another object that adds the border. That enclosing object is a <b>decorator</b>.</p>
+  <div id="solution-picture"></div>
+  <div class="grid">
+    <div class="card comp c-abstract"><h4>1. Same interface</h4><p>The decorator conforms to the component's interface, so its presence is <b>transparent</b>: clients cannot tell a decorated component from a plain one.</p></div>
+    <div class="card comp c-message"><h4>2. Forward, plus</h4><p>It <b>forwards</b> each request to the component and may do extra work <b>before or after</b> (draw a border, then let the text draw, or the other way round).</p></div>
+    <div class="card comp c-concrete"><h4>3. Nest</h4><p>A decorator is itself a component, so it can be decorated again: <b>any number</b> of added responsibilities, in any order, at run time.</p></div>
+  </div>
+
+  <h2 id="analogy"><span class="step">① See it</span>Real-world analogy: a picture, a mat, a frame</h2>
+  <p>A print hangs on a wall. Put a mat around it, then a frame around the mat, then glass. Each layer adds something and the result still hangs on the same hook.</p>
+  <div id="analogy-picture"></div>
+  <div class="table-scroll">
+    <table class="fields plain stack">
+      <tr><th>In the picture</th><th>In the code</th><th>Role</th></tr>
+      <tr><td>The wall hook: it takes anything with a hanger</td><td>the window, which calls <code>draw()</code></td><td><b class="s-client">Client</b></td></tr>
+      <tr><td>"Has a hanger": what every layer offers</td><td>the interface <code>VisualComponent</code></td><td><b class="s-abstract">Component</b></td></tr>
+      <tr><td>The print</td><td><code>TextView</code></td><td><b class="s-concrete">ConcreteComponent</b></td></tr>
+      <tr><td>"A layer around something"</td><td>the class <code>Decorator</code>: holds a component, forwards</td><td><b class="s-abstract">Decorator</b></td></tr>
+      <tr><td>Mat, frame, glass</td><td><code>ScrollDecorator</code>, <code>BorderDecorator</code>, <code>DropShadowDecorator</code></td><td><b class="s-concrete">ConcreteDecorator</b></td></tr>
+    </table>
+  </div>
+  <p class="muted small"><b>Where the analogy stops.</b> A frame can only go <i>around</i>. A decorator can also <b>add operations</b> (<code>scrollTo</code>) and work <b>before</b> forwarding (a shadow is painted first, under the component).
+    And in code the framed object is a different object from the print: ask "is this the print?" and the answer is no (<a href="#consequences">consequence 3</a>).</p>
+
+  <h2 id="motivation"><span class="step">① See it</span>Watch it run: a bordered, scrollable text view</h2>
+  <p>The book's Motivation (pp. 196–198): a <code>TextView</code> has no scroll bars by default, since not every use needs them. When one does, a <code>ScrollDecorator</code> adds them; a <code>BorderDecorator</code> adds a thick border.
+    Compose the two with the text view and you have a bordered, scrollable text view. Here it is as objects, and as a <code>draw()</code> call travelling through them.</p>
+  <div id="draw-lanes"></div>
+  <p>The classes behind the exchange (the book's figure, redrawn). Tap a class for its role; the lettered notes show what each <code>draw()</code> does.</p>
+  <div id="visual-diagram"></div>
+  <ul>
+    <li><b>Decorator</b> passes every request on to its component. Its subclasses <b>extend</b> one operation (draw) and inherit the rest.</li>
+    <li>A subclass may also <b>add operations</b>: <code>ScrollDecorator::scrollTo</code>. Other objects can call it, if they know a scroll decorator is there.</li>
+    <li>The key property: a decorator can appear <b>anywhere a VisualComponent can</b>. Clients usually cannot tell decorated from undecorated, so they do not depend on decoration at all.</li>
+  </ul>
+  <div class="book-vs"><b>The book; here</b> In <a href="../02-lexi/02-03-embellishment.html">02-03</a> the same structure is called transparent enclosure: <code>MonoGlyph</code> is the Decorator, <code>Border</code> and <code>Scroller</code> the concrete decorators, and the Composition the component. That lesson draws real ASCII frames in mini-Lexi; this one prints one line per layer, so the <b>order</b> of the work is what you see.</div>
+
+  <h2 id="structure"><span class="step">① See it</span>The structure: four roles</h2>
+  <p>Take the window and the text away and the pattern is left (p. 199). The numbers ①–④ are the four roles in the list below.</p>
+  <div id="structure-diagram"></div>
+
+  <h3 id="participants">Participants</h3>
+  <p class="muted small">In <code>code</code>: who plays the role in the text-view example.</p>
+  <ol class="cd-roles" data-for="structure">
+    <li><b>Component</b> <code>VisualComponent</code>
+      <ul><li>the interface of the objects that can have responsibilities added to them at run time.</li></ul></li>
+    <li><b>ConcreteComponent</b> <code>TextView</code>
+      <ul><li>an object that extra responsibilities can be attached to: the thing being decorated.</li></ul></li>
+    <li><b>Decorator</b> <code>Decorator</code>
+      <ul><li>keeps a reference to a Component object;</li><li>has an interface that conforms to Component's.</li></ul></li>
+    <li><b>ConcreteDecorator</b> <code>BorderDecorator, ScrollDecorator</code>
+      <ul><li>adds responsibilities to the component.</li></ul></li>
+  </ol>
+
+  <h2 id="collaborations"><span class="step">① See it</span>Collaborations: forward, and work before or after</h2>
+  <p>A decorator passes requests on to its component. It may do something of its own <b>before</b> forwarding, <b>after</b> it, or both. Which one changes the result.</p>
+  <div id="before-after-lanes"></div>
+  <div class="grid">
+    <div class="card comp c-message"><h4>After forwarding</h4><p><code>BorderDecorator</code>: the component draws, then the border goes on top. Most decorators work this way.</p></div>
+    <div class="card comp c-creation"><h4>Before forwarding</h4><p><code>DropShadowDecorator</code>: the shadow must be painted <b>underneath</b>, so it draws first, then forwards.</p></div>
+    <div class="card comp c-state"><h4>Instead of forwarding</h4><p>A caching decorator may answer from its cache and <b>not</b> forward at all (the <a href="#across-languages">memoizing wrapper</a> below). Allowed, as long as the client sees the same result.</p></div>
+  </div>
+
+  <div class="hook" id="hook">
+    <b>A decorator is the thing it decorates, plus a little.</b>
+    <span>Same interface, one component inside, forward, add your part before or after. Wrap again for more.</span>
+  </div>
+
+  <!-- ═══════════════════════════════ ② WHY -->
+  <h2 id="intent"><span class="step">② Why</span>Intent, and when to use it</h2>
+  <div class="callout why">
+    <strong>Intent</strong>
+    Give an <b>object</b> more responsibilities <b>at run time</b>. Decorators are a <b>flexible alternative to subclassing</b> when you need to extend what something can do.
+  </div>
+  <div class="grid">
+    <div class="card"><h4>The problem before</h4><p>Features were added by subclassing: one class per feature combination, chosen at compile time, applied to every instance of the class.</p></div>
+    <div class="card"><h4>Why it was built this way</h4><p>Object composition can change while the program runs; inheritance cannot. Keep the interface, wrap the object, and the client never knows.</p></div>
+    <div class="card"><h4>Also known as</h4><p><b>Wrapper</b>, the same nickname as Adapter (<a href="04-01-adapter.html">04-01</a>). The difference: an adapter <b>changes</b> the interface; a decorator <b>keeps</b> it and adds responsibilities.</p></div>
+  </div>
+
+  <h3 id="applicability">Use it when</h3>
+  <div class="pair">
+    <div class="card"><h4>✅ Any of these</h4>
+      <ul>
+        <li>You want to add responsibilities to <b>individual objects</b>, at run time and <b>transparently</b>: without affecting other objects of the same class.</li>
+        <li>The responsibilities should be <b>removable</b> again.</li>
+        <li>Extending by subclassing is <b>impractical</b>: many independent extensions would need a subclass for every combination, or the class is hidden or closed to subclassing (Java <code>final</code>, a sealed library class).</li>
+      </ul></div>
+    <div class="card"><h4 id="not-for">🚫 Not for</h4>
+      <ul>
+        <li><b>Changing the interface.</b> A decorator keeps it. To make one interface fit another, use Adapter (<a href="04-01-adapter.html">04-01</a>).</li>
+        <li><b>Grouping several objects.</b> A decorator has exactly one component. Many children: Composite (<a href="04-03-composite.html">04-03</a>).</li>
+        <li><b>Code that relies on identity or the concrete type</b> of the wrapped object (<code>==</code>, <code>instanceof TextView</code>, <code>dynamic_cast</code>): the wrapper is a different object.</li>
+        <li><b>A heavyweight component.</b> If the component carries lots of data, wrapping it many times is costly: change its guts with Strategy instead (<a href="#impl-4">issue 4</a>).</li>
+        <li><b>One combination that never changes.</b> A single class can be simpler than a chain of wrappers.</li>
+      </ul></div>
+  </div>
+
+  <h2 id="known-uses"><span class="step">② Why</span>Where it is used</h2>
+  <h3 id="uses-then">Then: the book's Known Uses (pp. 205–206)</h3>
+  <div class="then-now">
+    <div class="card"><h4>UI toolkits <span class="chip c-plumbing">UI</span></h4><p>InterViews, ET++ and the ObjectWorks\Smalltalk class library add graphical embellishments to widgets with decorators.</p>
+      <p class="muted small">Book slip (S16, p. 205): it cites "[LVC98]", but the book is from 1994; its bibliography lists the paper as [LVC89].</p></div>
+    <div class="card"><h4>DebuggingGlyph <span class="chip c-plumbing">InterViews</span></h4><p>Before and after passing a layout request on to its component, it prints a trace. Use: finding out why a deep composition lays itself out wrong.</p></div>
+    <div class="card"><h4>PassivityWrapper <span class="chip c-plumbing">ParcPlace Smalltalk</span></h4><p>Turns user interaction with its component on or off.</p></div>
+    <div class="card"><h4>ET++ streams <span class="chip c-plumbing">I/O</span></h4><p>Not a UI at all: the example below. A stream turns objects into bytes or characters; decorators compress the data or reduce it to 7-bit ASCII on the way to a file.</p></div>
+  </div>
+  <h4 id="streams">The stream example, running</h4>
+  <p>The abstract <code>Stream</code> keeps an internal buffer and offers <code>putInt</code> and <code>putString</code>. When the buffer is full it calls the abstract <code>handleBufferFull</code>, which does the real transfer; <code>FileStream</code> overrides it to write to a file.
+    <code>StreamDecorator</code> holds a component stream and forwards to it. Its subclasses override <code>handleBufferFull</code> and do their extra work <b>before</b> calling <code>StreamDecorator::handleBufferFull</code>.</p>
+  <div id="streams-diagram"></div>
+  <div class="code-tabs" data-example="04-04/streams">
+<pre data-lang="cpp">// Decorator beyond user interfaces: the book's stream example (pp. 205-206, from ET++).
+// Stream buffers what you put; when the buffer is full (or on flush) it calls handleBufferFull().
+// Decorators override handleBufferFull to change the bytes, then pass them on to the stream they wrap.
+#include &lt;cstdio&gt;
+#include &lt;iostream&gt;
+#include &lt;memory&gt;
+#include &lt;string&gt;
+#include &lt;utility&gt;
+
+class Stream {
+public:
+    explicit Stream(std::size_t capacity) : capacity_(capacity) {}
+    virtual ~Stream() = default;
+
+    void putInt(int value) { putString(std::to_string(value)); }
+    void putString(const std::string&amp; text) {
+        for (char c : text) {
+            buffer_ += c;
+            if (buffer_.size() == capacity_) flush();
+        }
+    }
+    void flush() {
+        if (buffer_.empty()) return;
+        handleBufferFull(buffer_);
+        buffer_.clear();
+    }
+
+protected:
+    virtual void handleBufferFull(const std::string&amp; bytes) = 0;   // does the actual transfer
+
+private:
+    std::size_t capacity_;
+    std::string buffer_;
+};
+
+// ConcreteComponent: "writes to a file". It prints what the file receives; a byte that is not
+// printable text shows as &lt;XX&gt;, so you can see binary data arrive.
+class FileStream : public Stream {
+public:
+    explicit FileStream(std::string fileName) : Stream(64), fileName_(std::move(fileName)) {}
+
+protected:
+    void handleBufferFull(const std::string&amp; bytes) override {
+        std::cout &lt;&lt; "  " &lt;&lt; fileName_ &lt;&lt; " &lt;- ";
+        for (unsigned char byte : bytes) {
+            if (byte &gt;= 32 &amp;&amp; byte &lt; 127) {
+                std::cout &lt;&lt; byte;
+            } else {
+                char shown[5];
+                std::snprintf(shown, sizeof shown, "&lt;%02X&gt;", byte);
+                std::cout &lt;&lt; shown;
+            }
+        }
+        std::cout &lt;&lt; '\n';
+    }
+
+private:
+    std::string fileName_;
+};
+
+// Decorator: a Stream that holds a Stream and hands it the bytes.
+class StreamDecorator : public Stream {
+public:
+    explicit StreamDecorator(std::unique_ptr&lt;Stream&gt; component) : Stream(64), component_(std::move(component)) {}
+    // No destructor that flushes: while ~StreamDecorator runs, the subclass part (a CompressingStream, say) is already
+    // destroyed, so a flush() there would skip its handleBufferFull. Call flush() before the stream dies (Java, JS: close()).
+
+protected:
+    void handleBufferFull(const std::string&amp; bytes) override {
+        component_-&gt;putString(bytes);
+        component_-&gt;flush();
+    }
+
+private:
+    std::unique_ptr&lt;Stream&gt; component_;
+};
+
+// Run-length encoding: "zzzz" -&gt; one count byte (4) followed by 'z'. The count byte is binary.
+class CompressingStream : public StreamDecorator {
+public:
+    using StreamDecorator::StreamDecorator;
+
+protected:
+    void handleBufferFull(const std::string&amp; bytes) override {
+        std::string packed;
+        for (std::size_t i = 0; i &lt; bytes.size();) {
+            std::size_t run = 1;
+            while (i + run &lt; bytes.size() &amp;&amp; bytes[i + run] == bytes[i] &amp;&amp; run &lt; 127) ++run;
+            packed += static_cast&lt;char&gt;(run);
+            packed += bytes[i];
+            i += run;
+        }
+        StreamDecorator::handleBufferFull(packed);   // the extra work first, then forward
+    }
+};
+
+// 7-bit ASCII for an ASCII-only channel: every byte that is not printable becomes %XX.
+class ASCII7Stream : public StreamDecorator {
+public:
+    using StreamDecorator::StreamDecorator;
+
+protected:
+    void handleBufferFull(const std::string&amp; bytes) override {
+        std::string safe;
+        for (unsigned char byte : bytes) {
+            if (byte &gt;= 32 &amp;&amp; byte &lt; 127 &amp;&amp; byte != '%') {
+                safe += static_cast&lt;char&gt;(byte);
+            } else {
+                char escaped[4];
+                std::snprintf(escaped, sizeof escaped, "%%%02X", byte);
+                safe += escaped;
+            }
+        }
+        StreamDecorator::handleBufferFull(safe);
+    }
+};
+
+void writeSample(Stream&amp; stream) {   // the client knows only Stream
+    stream.putInt(12);
+    stream.putString("zzzzzz!");
+    stream.flush();
+}
+
+int main() {
+    std::cout &lt;&lt; "plain file:\n";
+    FileStream plain("aFileName");
+    writeSample(plain);
+
+    std::cout &lt;&lt; "compressed, then 7-bit ASCII:\n";
+    {
+        CompressingStream stream(std::make_unique&lt;ASCII7Stream&gt;(std::make_unique&lt;FileStream&gt;("aFileName")));
+        writeSample(stream);
+    }
+
+    std::cout &lt;&lt; "the other order: 7-bit ASCII, then compressed (binary reaches the file):\n";
+    {
+        ASCII7Stream stream(std::make_unique&lt;CompressingStream&gt;(std::make_unique&lt;FileStream&gt;("aFileName")));
+        writeSample(stream);
+    }
+}</pre>
+<pre data-lang="java">// Decorator beyond user interfaces: the book's stream example (pp. 205-206, from ET++).
+// Stream buffers what you put; when the buffer is full (or on flush) it calls handleBufferFull().
+// Decorators override handleBufferFull to change the bytes, then pass them on to the stream they wrap.
+import java.io.ByteArrayOutputStream;
+import java.nio.charset.StandardCharsets;
+
+abstract class Stream implements AutoCloseable {
+    private final int capacity;
+    private final ByteArrayOutputStream buffer = new ByteArrayOutputStream();
+
+    protected Stream(int capacity) { this.capacity = capacity; }
+
+    final void putInt(int value) { putString(Integer.toString(value)); }
+
+    final void putString(String text) { putBytes(text.getBytes(StandardCharsets.ISO_8859_1)); }
+
+    final void putBytes(byte[] bytes) {
+        for (byte b : bytes) {
+            buffer.write(b);
+            if (buffer.size() == capacity) flush();
+        }
+    }
+
+    final void flush() {
+        if (buffer.size() == 0) return;
+        handleBufferFull(buffer.toByteArray());
+        buffer.reset();
+    }
+
+    @Override public void close() { flush(); }
+
+    protected abstract void handleBufferFull(byte[] bytes);   // does the actual transfer
+}
+
+// ConcreteComponent: "writes to a file". It prints what the file receives; a byte that is not
+// printable text shows as &lt;XX&gt;, so you can see binary data arrive.
+final class FileStream extends Stream {
+    private final String fileName;
+
+    FileStream(String fileName) {
+        super(64);
+        this.fileName = fileName;
+    }
+
+    @Override protected void handleBufferFull(byte[] bytes) {
+        StringBuilder shown = new StringBuilder("  " + fileName + " &lt;- ");
+        for (byte b : bytes) {
+            int value = b &amp; 0xFF;
+            if (value &gt;= 32 &amp;&amp; value &lt; 127) shown.append((char) value);
+            else shown.append(String.format("&lt;%02X&gt;", value));
+        }
+        System.out.println(shown);
+    }
+}
+
+// Decorator: a Stream that holds a Stream and hands it the bytes.
+abstract class StreamDecorator extends Stream {
+    private final Stream component;
+
+    protected StreamDecorator(Stream component) {
+        super(64);
+        this.component = component;
+    }
+
+    @Override public void close() {
+        flush();
+        component.close();
+    }
+
+    @Override protected void handleBufferFull(byte[] bytes) {
+        component.putBytes(bytes);
+        component.flush();
+    }
+}
+
+// Run-length encoding: "zzzz" -&gt; one count byte (4) followed by 'z'. The count byte is binary.
+final class CompressingStream extends StreamDecorator {
+    CompressingStream(Stream component) { super(component); }
+
+    @Override protected void handleBufferFull(byte[] bytes) {
+        ByteArrayOutputStream packed = new ByteArrayOutputStream();
+        for (int i = 0; i &lt; bytes.length;) {
+            int run = 1;
+            while (i + run &lt; bytes.length &amp;&amp; bytes[i + run] == bytes[i] &amp;&amp; run &lt; 127) run++;
+            packed.write(run);
+            packed.write(bytes[i]);
+            i += run;
+        }
+        super.handleBufferFull(packed.toByteArray());   // the extra work first, then forward
+    }
+}
+
+// 7-bit ASCII for an ASCII-only channel: every byte that is not printable becomes %XX.
+final class ASCII7Stream extends StreamDecorator {
+    ASCII7Stream(Stream component) { super(component); }
+
+    @Override protected void handleBufferFull(byte[] bytes) {
+        StringBuilder safe = new StringBuilder();
+        for (byte b : bytes) {
+            int value = b &amp; 0xFF;
+            if (value &gt;= 32 &amp;&amp; value &lt; 127 &amp;&amp; value != '%') safe.append((char) value);
+            else safe.append(String.format("%%%02X", value));
+        }
+        super.handleBufferFull(safe.toString().getBytes(StandardCharsets.ISO_8859_1));
+    }
+}
+
+public final class Main {
+    private Main() {}
+
+    static void writeSample(Stream stream) {   // the client knows only Stream
+        stream.putInt(12);
+        stream.putString("zzzzzz!");
+        stream.flush();
+    }
+
+    public static void main(String[] args) {
+        System.out.println("plain file:");
+        writeSample(new FileStream("aFileName"));
+
+        System.out.println("compressed, then 7-bit ASCII:");
+        try (Stream stream = new CompressingStream(new ASCII7Stream(new FileStream("aFileName")))) {
+            writeSample(stream);
+        }
+
+        System.out.println("the other order: 7-bit ASCII, then compressed (binary reaches the file):");
+        try (Stream stream = new ASCII7Stream(new CompressingStream(new FileStream("aFileName")))) {
+            writeSample(stream);
+        }
+    }
+}</pre>
+<pre data-lang="js">// Decorator beyond user interfaces: the book's stream example (pp. 205-206, from ET++).
+// Stream buffers what you put; when the buffer is full (or on flush) it calls handleBufferFull().
+// Decorators override handleBufferFull to change the bytes, then pass them on to the stream they wrap.
+// Bytes are plain arrays of numbers 0..255 here.
+const hex = (value) =&gt; value.toString(16).toUpperCase().padStart(2, "0");
+
+class Stream {
+  #capacity;
+  #buffer = [];
+  constructor(capacity) { this.#capacity = capacity; }
+  putInt(value) { this.putString(String(value)); }
+  putString(text) { this.putBytes([...text].map((c) =&gt; c.charCodeAt(0))); }
+  putBytes(bytes) {
+    for (const byte of bytes) {
+      this.#buffer.push(byte);
+      if (this.#buffer.length === this.#capacity) this.flush();
+    }
+  }
+  flush() {
+    if (this.#buffer.length === 0) return;
+    this.handleBufferFull(this.#buffer);
+    this.#buffer = [];
+  }
+  close() { this.flush(); }
+  handleBufferFull() { throw new Error("subclass must implement handleBufferFull()"); } // does the actual transfer
+}
+
+// ConcreteComponent: "writes to a file". It prints what the file receives; a byte that is not
+// printable text shows as &lt;XX&gt;, so you can see binary data arrive.
+class FileStream extends Stream {
+  #fileName;
+  constructor(fileName) {
+    super(64);
+    this.#fileName = fileName;
+  }
+  handleBufferFull(bytes) {
+    const shown = bytes.map((b) =&gt; (b &gt;= 32 &amp;&amp; b &lt; 127 ? String.fromCharCode(b) : `&lt;${hex(b)}&gt;`)).join("");
+    console.log(`  ${this.#fileName} &lt;- ${shown}`);
+  }
+}
+
+// Decorator: a Stream that holds a Stream and hands it the bytes.
+class StreamDecorator extends Stream {
+  #component;
+  constructor(component) {
+    super(64);
+    this.#component = component;
+  }
+  close() {
+    this.flush();
+    this.#component.close();
+  }
+  handleBufferFull(bytes) {
+    this.#component.putBytes(bytes);
+    this.#component.flush();
+  }
+}
+
+// Run-length encoding: "zzzz" -&gt; one count byte (4) followed by 'z'. The count byte is binary.
+class CompressingStream extends StreamDecorator {
+  handleBufferFull(bytes) {
+    const packed = [];
+    for (let i = 0; i &lt; bytes.length;) {
+      let run = 1;
+      while (i + run &lt; bytes.length &amp;&amp; bytes[i + run] === bytes[i] &amp;&amp; run &lt; 127) run++;
+      packed.push(run, bytes[i]);
+      i += run;
+    }
+    super.handleBufferFull(packed); // the extra work first, then forward
+  }
+}
+
+// 7-bit ASCII for an ASCII-only channel: every byte that is not printable becomes %XX.
+class ASCII7Stream extends StreamDecorator {
+  handleBufferFull(bytes) {
+    const safe = bytes.map((b) =&gt; (b &gt;= 32 &amp;&amp; b &lt; 127 &amp;&amp; b !== 37 ? String.fromCharCode(b) : `%${hex(b)}`)).join("");
+    super.handleBufferFull([...safe].map((c) =&gt; c.charCodeAt(0)));
+  }
+}
+
+function writeSample(stream) { // the client uses only the Stream methods
+  stream.putInt(12);
+  stream.putString("zzzzzz!");
+  stream.flush();
+}
+
+console.log("plain file:");
+writeSample(new FileStream("aFileName"));
+
+console.log("compressed, then 7-bit ASCII:");
+const compressedThenAscii = new CompressingStream(new ASCII7Stream(new FileStream("aFileName")));
+writeSample(compressedThenAscii);
+compressedThenAscii.close();
+
+console.log("the other order: 7-bit ASCII, then compressed (binary reaches the file):");
+const asciiThenCompressed = new ASCII7Stream(new CompressingStream(new FileStream("aFileName")));
+writeSample(asciiThenCompressed);
+asciiThenCompressed.close();</pre>
+  </div>
+  <pre class="out" data-example="04-04/streams">plain file:
+  aFileName &lt;- 12zzzzzz!
+compressed, then 7-bit ASCII:
+  aFileName &lt;- %011%012%06z%01!
+the other order: 7-bit ASCII, then compressed (binary reaches the file):
+  aFileName &lt;- &lt;01&gt;1&lt;01&gt;2&lt;06&gt;z&lt;01&gt;!</pre>
+  <div class="book-vs"><b>The book; here</b> The book names run-length encoding and Lempel-Ziv as compression choices; here it is a tiny run-length encoder (count byte + byte), so <code>zzzzzz</code> becomes <code>%06z</code> after the 7-bit stage.
+    The last line is ours: the same two decorators in the other order let binary count bytes (shown as <code>&lt;06&gt;</code>) reach the file. <b>Order is part of the design.</b> The buffer holds 64 bytes, so each run here fits in one transfer.</div>
+
+  <h3 id="uses-today">Today</h3>
+  <div class="book-vs"><b>The book; today</b> Drift item D-K9. The ET++ stream design is how Java's I/O library is built. Items below were checked against official documentation or run on this course's machine, as noted.</div>
+  <div class="then-now">
+    <div class="card"><h4><code>java.io</code> filter streams <span class="chip c-plumbing">Java</span></h4><p><code>FilterInputStream</code> holds another input stream (field <code>in</code>) and by default forwards every method to it: the Decorator class.
+      Its subclasses add one thing each: <code>BufferedInputStream</code>, <code>DataInputStream</code>, <code>PushbackInputStream</code>, <code>java.util.zip.InflaterInputStream</code> (and its subclass <code>GZIPInputStream</code>), <code>CheckedInputStream</code>, <code>DigestInputStream</code>.
+      <code>new DataInputStream(new BufferedInputStream(new FileInputStream(f)))</code> is the book's stream line, in today's Java.</p></div>
+    <div class="card"><h4><code>Collections.unmodifiableList</code> <span class="chip c-plumbing">Java</span></h4><p>Returns a read-only <b>view</b> with the <code>List</code> interface: reads forward to your list (later changes to it show through), writes throw <code>UnsupportedOperationException</code>.
+      It is a different object from your list (<code>view == list</code> is false). One could argue it is a protection proxy (<a href="04-07-proxy.html">04-07</a>); lesson <a href="04-08-structural-discussion.html">04-08</a> shows why the line is thin.</p></div>
+    <div class="card"><h4>Servlet request wrappers <span class="chip c-plumbing">Java web</span></h4><p>Jakarta Servlet's <code>ServletRequestWrapper</code> and <code>HttpServletRequestWrapper</code> forward every call to the wrapped request; you subclass them to change one thing (a header, the body).
+      Their documentation says the class implements the Wrapper or Decorator pattern.</p></div>
+    <div class="card"><h4>Function wrappers <span class="chip c-plumbing">JS · Java · C++</span></h4><p>Logging, retry, caching and timing are often added by a function that wraps a function: <code>withRetry(fetchUser)</code>. Same idea, one operation instead of a class (<a href="#across-languages">across languages</a>).
+      Module 08's retry and circuit-breaker lessons build on it.</p></div>
+    <div class="card"><h4>Middleware that wraps a handler <span class="chip c-plumbing">backend</span></h4><p>An HTTP handler wrapped by a logging handler wrapped by an auth handler: each has the handler interface and calls the next one. When each one <b>may stop</b> the request, it is a Chain of Responsibility (<a href="../05-behavioral/05-01-chain-of-responsibility.html">05-01</a>); when each one always forwards and adds, it is a Decorator.</p></div>
+    <div class="card"><h4>UI toolkits still <span class="chip c-instance">Unreal</span></h4><p>Lesson <a href="../02-lexi/02-03-embellishment.html">02-03</a> names UMG's <code>Border</code> and <code>Size Box</code>: widgets that hold exactly one child and add a frame or a size rule. The decorator shape, in a game UI.</p></div>
+  </div>
+
+  <h2 id="consequences"><span class="step">② Why</span>What you get, and what it costs</h2>
+  <p>At least two key benefits and two liabilities (p. 200):</p>
+  <div class="grid">
+    <div class="card comp c-concrete"><h4>✅ 1. More flexible than static inheritance</h4><p>Attach and detach responsibilities at run time. Mix and match by choosing decorators. Add a property <b>twice</b> (a double border: two <code>BorderDecorator</code>s); getting the same through inheritance means inheriting <code>Border</code> twice, which invites mistakes.
+      Inheritance instead needs a class per combination (<code>BorderedScrollableTextView</code>, <code>BorderedTextView</code>…), and the system gets more complex with each one.</p></div>
+    <div class="card comp c-concrete"><h4>✅ 2. No feature-laden classes high in the hierarchy</h4><p>Pay as you go: start with a simple class and add features in small pieces, instead of one class that tries to support every feature anyone might want.
+      Nobody pays for what they do not use, and new decorators can be written later, for extensions nobody foresaw, without touching the classes they extend. (Extending a complex class tends to drag in details unrelated to what you are adding.)</p></div>
+    <div class="card comp c-fail"><h4>🚫 3. A decorator is not its component</h4><p>It behaves like a transparent enclosure, but it is a <b>different object</b>. Code that relies on <b>object identity</b> breaks: the sample prints
+      <code>is the window's contents the text view? no</code>. Keep a direct reference if you need the original (the book's advice, p. 204).</p></div>
+    <div class="card comp c-fail"><h4>🚫 4. Lots of little objects</h4><p>Designs with decorators end up as many small objects that <b>look alike</b>: they differ only in how they are wired, not in their class or their data.
+      Easy to customize if you understand them; hard to learn and to debug (a stack trace ten wrappers deep).</p></div>
+  </div>
+  <p>The first consequence as a rule with numbers (from the <a href="#refactor">refactor</a>'s output):</p>
+  <div class="formula wrap" id="classes-formula">
+    <span class="eq">classes by subclassing = 2<sup><span class="s-concrete" data-sym="n">n</span></sup> &nbsp;vs&nbsp; classes with decorators = 1 + <span class="s-concrete" data-sym="n">n</span> (+ 1 Decorator)</span>
+  </div>
+  <p class="muted small"><i>n</i> = independent optional features. For 3 features: 8 classes vs 4 (+1). The subclass count also ignores repeats: a double border is not in it at all.</p>
+
+  <h3 id="overuse">🚫 Over-use</h3>
+  <ul>
+    <li><b>Wrapper onions.</b> Six decorators deep for something one class could do. Every layer costs a call and a stack frame, and debugging means peeling.</li>
+    <li><b>Order-dependent chains assembled by hand all over the code.</b> If the order matters (it usually does: compress before encoding), build the chain in <b>one</b> factory function (the lab's <code>makeArchiveStream</code>).</li>
+    <li><b>Decorators that reach for the inner object.</b> Downcasting the component to get at its concrete type defeats transparency. If you need that, the feature belongs in the component or in a Strategy.</li>
+    <li><b>A fat Component interface.</b> Every operation on Component must be forwarded by every decorator. A 40-method interface makes each decorator 40 lines of forwarding (<a href="#impl-3">issue 3</a>).</li>
+  </ul>
+
+  <!-- ═══════════════════════════════ ③ CHECK IT -->
+  <h2 id="check"><span class="step">③ Check it</span>Twelve questions</h2>
+  <p>Ten to choose, two to think through. No score. Every option explains itself after you choose.</p>
+  <div id="decorator-quiz"></div>
+
+  <!-- ═══════════════════════════════ ④ DO IT -->
+  <h2 id="how-to-implement"><span class="step">④ Do it</span>How to implement it: 7 steps</h2>
+  <p>The order to follow when you apply Decorator to your own code. Each step names where this lesson shows it.</p>
+  <ol class="howto">
+    <li class="c-plumbing"><b>Check that the features are optional and independent</b>
+      <p>Border, scroll, shadow; compress, encode, count. If they always come together, one class is simpler (<a href="#not-for">not for</a>).</p></li>
+    <li class="c-abstract"><b>Make sure there is a small Component interface</b>
+      <p>The operations clients call, nothing more. Extract one if the component is a concrete class today. (<a href="#impl-1">issue 1</a>, <a href="#impl-3">issue 3</a>)</p></li>
+    <li class="c-abstract"><b>Write the Decorator base: hold one component, forward everything</b>
+      <p>Skip it if you only ever add one responsibility (<a href="#impl-2">issue 2</a>). In C++ decide ownership: <code>std::unique_ptr</code> when the decorator owns what it wraps. (<a href="#sample-code">code</a>)</p></li>
+    <li class="c-concrete"><b>One ConcreteDecorator per responsibility</b>
+      <p>Override only what it changes; call the base to forward; do the extra work before or after. Add operations (<code>scrollTo</code>) only if a client will keep a direct reference.</p></li>
+    <li class="c-client"><b>Assemble the chain in one place</b>
+      <p>A factory or configuration builds <code>Border(Scroll(view))</code>; the rest of the code holds a Component. Order matters: test it. (<a href="#streams">streams</a>, the lab)</p></li>
+    <li class="c-state"><b>Keep direct references where identity or extra operations matter</b>
+      <p>The client that wants <code>scrollTo</code> or "the original" keeps that pointer itself (<a href="#consequences">consequence 3</a>).</p></li>
+    <li class="c-instance"><b>Test each decorator alone and in pairs</b>
+      <p>Alone against a fake component; then two orders of the same pair. Check that each one forwards (the lab's break-it 1).</p></li>
+  </ol>
+
+  <h2 id="implementation"><span class="step">④ Do it</span>Four implementation questions</h2>
+  <p>The book lists four issues (pp. 200–202).</p>
+  <div class="table-scroll">
+    <table class="fields plain stack">
+      <tr><th>Issue</th><th>The question</th><th>Short answer</th></tr>
+      <tr><td><a href="#impl-1">1 Interface conformance</a></td><td>How does a decorator get the component's interface?</td><td>Inherit a common base (C++); implement the interface (Java); have the methods (JS).</td></tr>
+      <tr><td><a href="#impl-2">2 No abstract Decorator</a></td><td>Do I always need the Decorator base class?</td><td>Not for a single responsibility added to an existing hierarchy.</td></tr>
+      <tr><td><a href="#impl-3">3 Lightweight Component</a></td><td>What may the shared base class hold?</td><td>An interface, not data; otherwise every decorator carries it.</td></tr>
+      <tr><td><a href="#impl-4">4 Skin vs guts</a></td><td>Decorator or Strategy?</td><td>Heavy component, or extensions it should know about: Strategy.</td></tr>
+    </table>
+  </div>
+
+  <h3 id="impl-1"><span class="issue-n">1</span>Interface conformance</h3>
+  <ul>
+    <li><b>Rule:</b> a decorator must offer the <b>same interface</b> as the component it wraps (it must <b>conform</b>), or it cannot stand in for it.</li>
+    <li><b>C++:</b> so every ConcreteDecorator must inherit from a <b>common class</b>: the book says "at least in C++". In the sample, <code>Decorator : public VisualComponent</code>.</li>
+    <li><b>Java:</b> implement the same interface. <b>JavaScript:</b> have the same methods; nothing checks it until a call fails (<a href="#across-languages">across languages</a>).</li>
+  </ul>
+
+  <h3 id="impl-2"><span class="issue-n">2</span>Omitting the abstract Decorator class</h3>
+  <ul>
+    <li>The Decorator base class exists to hold the component and forward. If you only add <b>one</b> responsibility, you do not need it: put the forwarding into that one ConcreteDecorator.</li>
+    <li>That is common when you decorate an <b>existing</b> class hierarchy instead of designing a new one. <code>skin::BorderDecorator</code> in the <a href="#impl-4">next listing</a> is written this way.</li>
+  </ul>
+
+  <h3 id="impl-3"><span class="issue-n">3</span>Keeping Component classes lightweight</h3>
+  <ul>
+    <li>Components and decorators share a base class. Keep it <b>light</b>: an interface, not stored data. Leave data representation to subclasses.</li>
+    <li><b>Why:</b> every decorator inherits whatever the base holds. A heavy base makes each decorator heavy, and you will want many of them. It also makes concrete subclasses pay for features they do not use.</li>
+    <li>Today: make Component a pure interface (C++ abstract class with no data, Java <code>interface</code>).</li>
+  </ul>
+
+  <h3 id="impl-4"><span class="issue-n">4</span>Changing the skin of an object vs changing its guts</h3>
+  <p>Think of a decorator as a <b>skin</b> laid over an object: it changes how the object behaves from outside. The alternative is to change the object's <b>guts</b>: that is the Strategy pattern (<a href="../05-behavioral/05-09-strategy.html">05-09</a>).
+    The component <b>forwards part of its behavior</b> to a separate strategy object; replace or extend the strategy and you change the component.</p>
+  <div id="skin-guts-compare"></div>
+  <div class="grid">
+    <div class="card comp c-abstract"><h4>When Strategy wins</h4><p>When the Component class is <b>heavyweight</b>, so a full decorator is too costly. Example: the component hands border drawing to a separate <code>Border</code> object, a strategy. Allow an open-ended <b>list</b> of strategies and you get the same effect as nesting decorators.</p></div>
+    <div class="card comp c-message"><h4>MacApp and Bedrock</h4><p>Views keep a list of <b>"adorner"</b> objects that add adornments such as borders: if a view has adorners, it lets them draw extras. They must work this way because their View class is heavy: a whole View just for a border would cost too much.
+      They also keep a list of <b>"behavior"</b> objects that see events first and may intercept them, effectively overriding the view: register a behavior to add special keyboard handling.</p></div>
+    <div class="card comp c-concrete"><h4>The trade</h4><p>A decorator changes the component from the outside: the component knows nothing. With strategies, the component <b>references and maintains</b> them, so a new kind of extension may require changing it.
+      But a strategy can have its own, <b>narrow</b> interface (<code>drawAdornment</code>, a width), so it stays light even when the component is heavy.</p></div>
+  </div>
+  <div class="code-tabs" data-example="04-04/skin-vs-guts">
+<pre data-lang="cpp">// Decorator implementation issue 4: change the skin (Decorator) or the guts (Strategy)?
+// The same border, added both ways, and the MacApp-style "behavior" objects that see events first.
+#include &lt;iostream&gt;
+#include &lt;memory&gt;
+#include &lt;string&gt;
+#include &lt;utility&gt;
+#include &lt;vector&gt;
+
+// ---- Skin: decorators. The component never learns it is decorated. ----------------------
+namespace skin {
+
+class VisualComponent {
+public:
+    virtual ~VisualComponent() = default;
+    virtual void draw() const = 0;
+};
+
+class TextView : public VisualComponent {
+public:
+    explicit TextView(std::string text) : text_(std::move(text)) {}
+    void draw() const override { std::cout &lt;&lt; "  text \"" &lt;&lt; text_ &lt;&lt; "\"\n"; }
+
+private:
+    std::string text_;
+};
+
+class BorderDecorator : public VisualComponent {   // issue 2: no abstract Decorator for one responsibility
+public:
+    BorderDecorator(std::unique_ptr&lt;VisualComponent&gt; component, int width) : component_(std::move(component)), width_(width) {}
+    void draw() const override {
+        component_-&gt;draw();
+        std::cout &lt;&lt; "  border, " &lt;&lt; width_ &lt;&lt; " px\n";
+    }
+
+private:
+    std::unique_ptr&lt;VisualComponent&gt; component_;
+    int width_;
+};
+
+}  // namespace skin
+
+// ---- Guts: strategies. The (heavyweight) view keeps a list and calls them itself. ---------
+namespace guts {
+
+class Adorner {   // a narrow interface of its own: it need not look like a view
+public:
+    virtual ~Adorner() = default;
+    virtual void drawAdornment() const = 0;
+};
+
+class BorderAdorner : public Adorner {
+public:
+    explicit BorderAdorner(int width) : width_(width) {}
+    void drawAdornment() const override { std::cout &lt;&lt; "  border, " &lt;&lt; width_ &lt;&lt; " px\n"; }
+
+private:
+    int width_;
+};
+
+class Behavior {   // sees an event before the view does
+public:
+    virtual ~Behavior() = default;
+    virtual bool handleKey(char key) = 0;   // true = handled, stop here
+};
+
+class QuitShortcut : public Behavior {
+public:
+    bool handleKey(char key) override {
+        if (key != 'q') return false;
+        std::cout &lt;&lt; "  the shortcut behavior quits\n";
+        return true;
+    }
+};
+
+class View {
+public:
+    explicit View(std::string text) : text_(std::move(text)) {}
+    void addAdorner(std::unique_ptr&lt;Adorner&gt; adorner) { adorners_.push_back(std::move(adorner)); }
+    void addBehavior(std::unique_ptr&lt;Behavior&gt; behavior) { behaviors_.push_back(std::move(behavior)); }
+
+    void draw() const {
+        std::cout &lt;&lt; "  text \"" &lt;&lt; text_ &lt;&lt; "\"\n";
+        for (const auto&amp; adorner : adorners_) adorner-&gt;drawAdornment();
+    }
+    void handleKey(char key) {
+        for (const auto&amp; behavior : behaviors_) {
+            if (behavior-&gt;handleKey(key)) return;
+        }
+        std::cout &lt;&lt; "  the view types '" &lt;&lt; key &lt;&lt; "'\n";
+    }
+    std::size_t extensionCount() const { return adorners_.size() + behaviors_.size(); }
+
+private:
+    std::string text_;
+    std::vector&lt;std::unique_ptr&lt;Adorner&gt;&gt; adorners_;     // the view KNOWS its extensions
+    std::vector&lt;std::unique_ptr&lt;Behavior&gt;&gt; behaviors_;
+};
+
+}  // namespace guts
+
+int main() {
+    std::cout &lt;&lt; "skin (decorator; the view knows nothing):\n";
+    const skin::BorderDecorator bordered(std::make_unique&lt;skin::TextView&gt;("Hello"), 1);
+    bordered.draw();
+
+    std::cout &lt;&lt; "guts (strategies; the view holds them):\n";
+    guts::View view("Hello");
+    view.addAdorner(std::make_unique&lt;guts::BorderAdorner&gt;(1));
+    view.addBehavior(std::make_unique&lt;guts::QuitShortcut&gt;());
+    view.draw();
+    std::cout &lt;&lt; "  extensions the view keeps: " &lt;&lt; view.extensionCount() &lt;&lt; '\n';
+
+    std::cout &lt;&lt; "keys:\n";
+    view.handleKey('q');
+    view.handleKey('x');
+}</pre>
+<pre data-lang="java">// Decorator implementation issue 4: change the skin (Decorator) or the guts (Strategy)?
+// The same border, added both ways, and the MacApp-style "behavior" objects that see events first.
+import java.util.ArrayList;
+import java.util.List;
+
+// ---- Skin: decorators. The component never learns it is decorated. ----------------------
+interface VisualComponent {
+    void draw();
+}
+
+record TextView(String text) implements VisualComponent {
+    @Override public void draw() { System.out.println("  text \"" + text + "\""); }
+}
+
+record BorderDecorator(VisualComponent component, int width) implements VisualComponent {   // issue 2: no abstract Decorator
+    @Override public void draw() {
+        component.draw();
+        System.out.println("  border, " + width + " px");
+    }
+}
+
+// ---- Guts: strategies. The (heavyweight) view keeps a list and calls them itself. ---------
+interface Adorner {          // a narrow interface of its own: it need not look like a view
+    void drawAdornment();
+}
+
+record BorderAdorner(int width) implements Adorner {
+    @Override public void drawAdornment() { System.out.println("  border, " + width + " px"); }
+}
+
+interface Behavior {         // sees an event before the view does
+    boolean handleKey(char key);   // true = handled, stop here
+}
+
+final class QuitShortcut implements Behavior {
+    @Override public boolean handleKey(char key) {
+        if (key != 'q') return false;
+        System.out.println("  the shortcut behavior quits");
+        return true;
+    }
+}
+
+final class View {
+    private final String text;
+    private final List&lt;Adorner&gt; adorners = new ArrayList&lt;&gt;();     // the view KNOWS its extensions
+    private final List&lt;Behavior&gt; behaviors = new ArrayList&lt;&gt;();
+
+    View(String text) { this.text = text; }
+
+    void addAdorner(Adorner adorner) { adorners.add(adorner); }
+    void addBehavior(Behavior behavior) { behaviors.add(behavior); }
+
+    void draw() {
+        System.out.println("  text \"" + text + "\"");
+        for (Adorner adorner : adorners) adorner.drawAdornment();
+    }
+
+    void handleKey(char key) {
+        for (Behavior behavior : behaviors) {
+            if (behavior.handleKey(key)) return;
+        }
+        System.out.println("  the view types '" + key + "'");
+    }
+
+    int extensionCount() { return adorners.size() + behaviors.size(); }
+}
+
+public final class Main {
+    private Main() {}
+
+    public static void main(String[] args) {
+        System.out.println("skin (decorator; the view knows nothing):");
+        new BorderDecorator(new TextView("Hello"), 1).draw();
+
+        System.out.println("guts (strategies; the view holds them):");
+        View view = new View("Hello");
+        view.addAdorner(new BorderAdorner(1));
+        view.addBehavior(new QuitShortcut());
+        view.draw();
+        System.out.println("  extensions the view keeps: " + view.extensionCount());
+
+        System.out.println("keys:");
+        view.handleKey('q');
+        view.handleKey('x');
+    }
+}</pre>
+<pre data-lang="js">// Decorator implementation issue 4: change the skin (Decorator) or the guts (Strategy)?
+// The same border, added both ways, and the MacApp-style "behavior" objects that see events first.
+
+// ---- Skin: decorators. The component never learns it is decorated. ----------------------
+class TextView {
+  #text;
+  constructor(text) { this.#text = text; }
+  draw() { console.log(`  text "${this.#text}"`); }
+}
+
+class BorderDecorator { // issue 2: no abstract Decorator for one responsibility
+  #component;
+  #width;
+  constructor(component, width) {
+    this.#component = component;
+    this.#width = width;
+  }
+  draw() {
+    this.#component.draw();
+    console.log(`  border, ${this.#width} px`);
+  }
+}
+
+// ---- Guts: strategies. The (heavyweight) view keeps a list and calls them itself. ---------
+// An adorner has a narrow interface of its own (drawAdornment): it need not look like a view.
+const borderAdorner = (width) =&gt; ({ drawAdornment: () =&gt; console.log(`  border, ${width} px`) });
+
+// A behavior sees an event before the view does: handleKey returns true when handled.
+const quitShortcut = {
+  handleKey(key) {
+    if (key !== "q") return false;
+    console.log("  the shortcut behavior quits");
+    return true;
+  },
+};
+
+class View {
+  #text;
+  #adorners = []; // the view KNOWS its extensions
+  #behaviors = [];
+  constructor(text) { this.#text = text; }
+  addAdorner(adorner) { this.#adorners.push(adorner); }
+  addBehavior(behavior) { this.#behaviors.push(behavior); }
+  draw() {
+    console.log(`  text "${this.#text}"`);
+    for (const adorner of this.#adorners) adorner.drawAdornment();
+  }
+  handleKey(key) {
+    for (const behavior of this.#behaviors) {
+      if (behavior.handleKey(key)) return;
+    }
+    console.log(`  the view types '${key}'`);
+  }
+  extensionCount() { return this.#adorners.length + this.#behaviors.length; }
+}
+
+console.log("skin (decorator; the view knows nothing):");
+new BorderDecorator(new TextView("Hello"), 1).draw();
+
+console.log("guts (strategies; the view holds them):");
+const view = new View("Hello");
+view.addAdorner(borderAdorner(1));
+view.addBehavior(quitShortcut);
+view.draw();
+console.log(`  extensions the view keeps: ${view.extensionCount()}`);
+
+console.log("keys:");
+view.handleKey("q");
+view.handleKey("x");</pre>
+  </div>
+  <pre class="out" data-example="04-04/skin-vs-guts">skin (decorator; the view knows nothing):
+  text "Hello"
+  border, 1 px
+guts (strategies; the view holds them):
+  text "Hello"
+  border, 1 px
+  extensions the view keeps: 2
+keys:
+  the shortcut behavior quits
+  the view types 'x'</pre>
+  <p class="muted small">Both halves draw the same two lines. The difference is in the last three: the strategy view <b>knows</b> it has 2 extensions, and its behavior object saw the <code>q</code> key before the view did.</p>
+
+  <h2 id="sample-code"><span class="step">④ Do it</span>Sample code: decorating a VisualComponent</h2>
+  <p>The book's sample (pp. 202–204) in full. Every class and call it names, and what each one does:</p>
+  <div class="table-scroll">
+    <table class="fields plain stack">
+      <tr><th>The book's code</th><th>What it does</th></tr>
+      <tr><td><code>VisualComponent</code>: <code>Draw()</code>, <code>Resize()</code></td><td>the Component; the book leaves the rest of the interface as <code>// ...</code></td></tr>
+      <tr><td><code>Decorator(VisualComponent*)</code> with <code>_component</code></td><td>stores the component in the constructor; <code>Draw</code> and <code>Resize</code> just pass the request to <code>_component</code></td></tr>
+      <tr><td><code>BorderDecorator(VisualComponent*, int borderWidth)</code></td><td>overrides <code>Draw</code>: <code>Decorator::Draw()</code>, then a private <code>DrawBorder(_width)</code>. Inherits <code>Resize</code> unchanged</td></tr>
+      <tr><td><code>ScrollDecorator</code>, <code>DropShadowDecorator</code></td><td>"similar implementations" that add scrolling and a drop shadow</td></tr>
+      <tr><td><code>Window::SetContents(VisualComponent*)</code></td><td>the client's container; it only sees a <code>VisualComponent</code></td></tr>
+      <tr><td><code>window-&gt;SetContents(new BorderDecorator(new ScrollDecorator(textView), 1))</code></td><td>the composition: decorate first, then hand the outer object to the window</td></tr>
+      <tr><td>"you can still keep track of the text view"</td><td>for operations outside the Component interface, and for identity, keep a direct reference</td></tr>
+    </table>
+  </div>
+  <div class="code-tabs" data-example="04-04/visual-component">
+<pre data-lang="book-cpp" data-label="C++98, as in the book (pp. 202–204)">// "C++98, as in the book": OUR code, written in the style of the book's Sample Code (pp. 202-204)
+// with the book's class names. Builds with:  g++ -std=c++98 -Wall -Wextra main.cpp
+// Draw() prints a line instead of painting pixels.
+#include &lt;iostream&gt;
+using namespace std;
+
+// ---- Component ----------------------------------------------------------------
+class VisualComponent {
+public:
+    VisualComponent() {}
+    virtual ~VisualComponent() {}
+    virtual void Draw() = 0;
+    virtual void Resize() = 0;
+    // ...
+};
+
+// ---- ConcreteComponent ------------------------------------------------------------
+class TextView : public VisualComponent {
+public:
+    virtual void Draw() { cout &lt;&lt; "TextView::Draw" &lt;&lt; endl; }
+    virtual void Resize() { cout &lt;&lt; "TextView::Resize" &lt;&lt; endl; }
+};
+
+// ---- Decorator: forwards every request to _component --------------------------------
+class Decorator : public VisualComponent {
+public:
+    Decorator(VisualComponent*);
+    virtual ~Decorator();
+    virtual void Draw();
+    virtual void Resize();
+    // ...
+private:
+    VisualComponent* _component;
+};
+
+Decorator::Decorator (VisualComponent* component) : _component(component) {}
+Decorator::~Decorator () { delete _component; }   // ours: the book leaves ownership open
+
+void Decorator::Draw () {
+    _component-&gt;Draw();
+}
+
+void Decorator::Resize () {
+    _component-&gt;Resize();
+}
+
+// ---- ConcreteDecorators -----------------------------------------------------------
+class BorderDecorator : public Decorator {
+public:
+    BorderDecorator(VisualComponent*, int borderWidth);
+    virtual void Draw();
+private:
+    void DrawBorder(int);
+private:
+    int _width;
+};
+
+BorderDecorator::BorderDecorator (VisualComponent* component, int borderWidth)
+    : Decorator(component), _width(borderWidth) {}
+
+void BorderDecorator::Draw () {
+    Decorator::Draw();
+    DrawBorder(_width);
+}
+
+void BorderDecorator::DrawBorder (int width) {
+    cout &lt;&lt; "BorderDecorator::DrawBorder(" &lt;&lt; width &lt;&lt; ")" &lt;&lt; endl;
+}
+
+class ScrollDecorator : public Decorator {        // "a similar implementation" (p. 204)
+public:
+    ScrollDecorator(VisualComponent* component) : Decorator(component) {}
+    virtual void Draw() { Decorator::Draw(); cout &lt;&lt; "ScrollDecorator: scroll bars" &lt;&lt; endl; }
+};
+
+// ---- The window that shows a VisualComponent ----------------------------------------
+class Window {
+public:
+    Window() : _contents(0) {}
+    ~Window() { delete _contents; }
+    void SetContents(VisualComponent* contents);
+    void Draw() { _contents-&gt;Draw(); }
+private:
+    VisualComponent* _contents;
+};
+
+void Window::SetContents (VisualComponent* contents) {
+    delete _contents;
+    _contents = contents;
+}
+
+int main () {
+    Window* window = new Window;
+    TextView* textView = new TextView;
+
+    window-&gt;SetContents(textView);
+    window-&gt;Draw();
+    cout &lt;&lt; "--" &lt;&lt; endl;
+
+    window-&gt;SetContents(                          // deletes the plain textView: the window owned it
+        new BorderDecorator(
+            new ScrollDecorator(new TextView), 1
+        )
+    );
+    window-&gt;Draw();
+
+    delete window;
+    return 0;
+}</pre>
+<pre data-lang="cpp">// Decorator, the book's Sample Code (pp. 202-204) in C++20: a text view in a window, with a border and
+// scrolling attached at run time. "Drawing" prints one line per layer, so the order of the work is visible.
+#include &lt;iostream&gt;
+#include &lt;memory&gt;
+#include &lt;string&gt;
+#include &lt;utility&gt;
+
+// Component: what every visual object can do.
+class VisualComponent {
+public:
+    virtual ~VisualComponent() = default;
+    virtual void draw(int depth) const = 0;
+    virtual void resize(int width, int height) = 0;
+};
+
+std::string indent(int depth) { return std::string(2 * depth, ' '); }
+
+// ConcreteComponent: the object being decorated.
+class TextView : public VisualComponent {
+public:
+    explicit TextView(std::string text) : text_(std::move(text)) {}
+    void draw(int depth) const override { std::cout &lt;&lt; indent(depth) &lt;&lt; "text \"" &lt;&lt; text_ &lt;&lt; "\" (" &lt;&lt; width_ &lt;&lt; "x" &lt;&lt; height_ &lt;&lt; ")\n"; }
+    void resize(int width, int height) override { width_ = width; height_ = height; }
+
+private:
+    std::string text_;
+    int width_ = 0;
+    int height_ = 0;
+};
+
+// Decorator: IS a VisualComponent and HAS one. By default it forwards every request.
+class Decorator : public VisualComponent {
+public:
+    explicit Decorator(std::unique_ptr&lt;VisualComponent&gt; component) : component_(std::move(component)) {}
+    void draw(int depth) const override { component_-&gt;draw(depth); }
+    void resize(int width, int height) override { component_-&gt;resize(width, height); }
+
+private:
+    std::unique_ptr&lt;VisualComponent&gt; component_;
+};
+
+// ConcreteDecorators: each overrides what it adds to, and inherits the rest of the forwarding.
+class BorderDecorator : public Decorator {
+public:
+    BorderDecorator(std::unique_ptr&lt;VisualComponent&gt; component, int borderWidth)
+        : Decorator(std::move(component)), width_(borderWidth) {}
+    void draw(int depth) const override {
+        Decorator::draw(depth + 1);   // first the component ...
+        drawBorder(depth);            // ... then the border around it
+    }
+
+private:
+    void drawBorder(int depth) const { std::cout &lt;&lt; indent(depth) &lt;&lt; "border, " &lt;&lt; width_ &lt;&lt; " px\n"; }
+    int width_;
+};
+
+class ScrollDecorator : public Decorator {
+public:
+    explicit ScrollDecorator(std::unique_ptr&lt;VisualComponent&gt; component) : Decorator(std::move(component)) {}
+    void draw(int depth) const override {
+        Decorator::draw(depth + 1);
+        std::cout &lt;&lt; indent(depth) &lt;&lt; "scroll bar at line " &lt;&lt; scrollPosition_ &lt;&lt; '\n';
+    }
+    void scrollTo(int line) { scrollPosition_ = line; }   // an operation the Component interface does not have
+
+private:
+    int scrollPosition_ = 0;
+};
+
+class DropShadowDecorator : public Decorator {
+public:
+    explicit DropShadowDecorator(std::unique_ptr&lt;VisualComponent&gt; component) : Decorator(std::move(component)) {}
+    void draw(int depth) const override {
+        std::cout &lt;&lt; indent(depth) &lt;&lt; "shadow\n";   // work BEFORE forwarding: the shadow is painted underneath
+        Decorator::draw(depth + 1);
+    }
+};
+
+// The client's container. It knows only VisualComponent.
+class Window {
+public:
+    void setContents(std::unique_ptr&lt;VisualComponent&gt; contents) {
+        contents_ = std::move(contents);
+        contents_-&gt;resize(40, 10);
+    }
+    void draw() const { contents_-&gt;draw(1); }
+    const VisualComponent* contents() const { return contents_.get(); }
+
+private:
+    std::unique_ptr&lt;VisualComponent&gt; contents_;
+};
+
+int main() {
+    Window window;
+
+    std::cout &lt;&lt; "plain:\n";
+    window.setContents(std::make_unique&lt;TextView&gt;("Hello"));
+    window.draw();
+
+    // The same kind of view, decorated before it goes into the window.
+    auto textView = std::make_unique&lt;TextView&gt;("Hello");
+    const TextView* text = textView.get();    // a plain, non-owning pointer, kept for the identity check
+    auto scrolling = std::make_unique&lt;ScrollDecorator&gt;(std::move(textView));
+    ScrollDecorator* scroll = scrolling.get();   // the client keeps this to call scrollTo()
+    window.setContents(std::make_unique&lt;BorderDecorator&gt;(std::move(scrolling), 1));
+    std::cout &lt;&lt; "bordered and scrollable:\n";
+    window.draw();
+
+    scroll-&gt;scrollTo(3);                      // only possible because the client kept the ScrollDecorator
+    std::cout &lt;&lt; "after scrollTo(3):\n";
+    window.draw();
+
+    std::cout &lt;&lt; "is the window's contents the text view? " &lt;&lt; (window.contents() == text ? "yes" : "no") &lt;&lt; '\n';
+
+    std::cout &lt;&lt; "double border with a shadow:\n";
+    window.setContents(std::make_unique&lt;DropShadowDecorator&gt;(
+        std::make_unique&lt;BorderDecorator&gt;(std::make_unique&lt;BorderDecorator&gt;(std::make_unique&lt;TextView&gt;("Hi"), 1), 2)));
+    window.draw();
+}</pre>
+<pre data-lang="java">// Decorator, the book's Sample Code (pp. 202-204) in Java: a text view in a window, with a border and
+// scrolling attached at run time. "Drawing" prints one line per layer, so the order of the work is visible.
+
+// Component: what every visual object can do.
+interface VisualComponent {
+    void draw(int depth);
+    void resize(int width, int height);
+
+    static String indent(int depth) { return "  ".repeat(depth); }
+}
+
+// ConcreteComponent: the object being decorated.
+final class TextView implements VisualComponent {
+    private final String text;
+    private int width;
+    private int height;
+
+    TextView(String text) { this.text = text; }
+
+    @Override public void draw(int depth) {
+        System.out.println(VisualComponent.indent(depth) + "text \"" + text + "\" (" + width + "x" + height + ")");
+    }
+    @Override public void resize(int width, int height) {
+        this.width = width;
+        this.height = height;
+    }
+}
+
+// Decorator: IS a VisualComponent and HAS one. By default it forwards every request.
+abstract class Decorator implements VisualComponent {
+    private final VisualComponent component;
+
+    protected Decorator(VisualComponent component) { this.component = component; }
+
+    @Override public void draw(int depth) { component.draw(depth); }
+    @Override public void resize(int width, int height) { component.resize(width, height); }
+}
+
+// ConcreteDecorators: each overrides what it adds to, and inherits the rest of the forwarding.
+final class BorderDecorator extends Decorator {
+    private final int width;
+
+    BorderDecorator(VisualComponent component, int borderWidth) {
+        super(component);
+        this.width = borderWidth;
+    }
+
+    @Override public void draw(int depth) {
+        super.draw(depth + 1);   // first the component ...
+        drawBorder(depth);       // ... then the border around it
+    }
+
+    private void drawBorder(int depth) { System.out.println(VisualComponent.indent(depth) + "border, " + width + " px"); }
+}
+
+final class ScrollDecorator extends Decorator {
+    private int scrollPosition;
+
+    ScrollDecorator(VisualComponent component) { super(component); }
+
+    @Override public void draw(int depth) {
+        super.draw(depth + 1);
+        System.out.println(VisualComponent.indent(depth) + "scroll bar at line " + scrollPosition);
+    }
+
+    void scrollTo(int line) { scrollPosition = line; }   // an operation the Component interface does not have
+}
+
+final class DropShadowDecorator extends Decorator {
+    DropShadowDecorator(VisualComponent component) { super(component); }
+
+    @Override public void draw(int depth) {
+        System.out.println(VisualComponent.indent(depth) + "shadow");   // work BEFORE forwarding: painted underneath
+        super.draw(depth + 1);
+    }
+}
+
+// The client's container. It knows only VisualComponent.
+final class Window {
+    private VisualComponent contents;
+
+    void setContents(VisualComponent contents) {
+        this.contents = contents;
+        contents.resize(40, 10);
+    }
+    void draw() { contents.draw(1); }
+    VisualComponent contents() { return contents; }
+}
+
+public final class Main {
+    private Main() {}
+
+    public static void main(String[] args) {
+        Window window = new Window();
+
+        System.out.println("plain:");
+        window.setContents(new TextView("Hello"));
+        window.draw();
+
+        // The same kind of view, decorated before it goes into the window.
+        TextView text = new TextView("Hello");
+        ScrollDecorator scroll = new ScrollDecorator(text);   // the client keeps this to call scrollTo()
+        window.setContents(new BorderDecorator(scroll, 1));
+        System.out.println("bordered and scrollable:");
+        window.draw();
+
+        scroll.scrollTo(3);                                    // only possible because the client kept the ScrollDecorator
+        System.out.println("after scrollTo(3):");
+        window.draw();
+
+        System.out.println("is the window's contents the text view? " + (window.contents() == text ? "yes" : "no"));
+
+        System.out.println("double border with a shadow:");
+        window.setContents(new DropShadowDecorator(new BorderDecorator(new BorderDecorator(new TextView("Hi"), 1), 2)));
+        window.draw();
+    }
+}</pre>
+<pre data-lang="js">// Decorator, the book's Sample Code (pp. 202-204) in JavaScript: a text view in a window, with a border and
+// scrolling attached at run time. "Drawing" prints one line per layer, so the order of the work is visible.
+// A "VisualComponent" is any object with draw(depth) and resize(width, height).
+const indent = (depth) =&gt; "  ".repeat(depth);
+
+// ConcreteComponent: the object being decorated.
+class TextView {
+  #text;
+  #width = 0;
+  #height = 0;
+  constructor(text) { this.#text = text; }
+  draw(depth) { console.log(`${indent(depth)}text "${this.#text}" (${this.#width}x${this.#height})`); }
+  resize(width, height) {
+    this.#width = width;
+    this.#height = height;
+  }
+}
+
+// Decorator: has the VisualComponent methods AND holds a component. By default it forwards every request.
+class Decorator {
+  #component;
+  constructor(component) { this.#component = component; }
+  draw(depth) { this.#component.draw(depth); }
+  resize(width, height) { this.#component.resize(width, height); }
+}
+
+// ConcreteDecorators: each overrides what it adds to, and inherits the rest of the forwarding.
+class BorderDecorator extends Decorator {
+  #width;
+  constructor(component, borderWidth) {
+    super(component);
+    this.#width = borderWidth;
+  }
+  draw(depth) {
+    super.draw(depth + 1); // first the component ...
+    this.#drawBorder(depth); // ... then the border around it
+  }
+  #drawBorder(depth) { console.log(`${indent(depth)}border, ${this.#width} px`); }
+}
+
+class ScrollDecorator extends Decorator {
+  #scrollPosition = 0;
+  draw(depth) {
+    super.draw(depth + 1);
+    console.log(`${indent(depth)}scroll bar at line ${this.#scrollPosition}`);
+  }
+  scrollTo(line) { this.#scrollPosition = line; } // an operation the Component interface does not have
+}
+
+class DropShadowDecorator extends Decorator {
+  draw(depth) {
+    console.log(`${indent(depth)}shadow`); // work BEFORE forwarding: painted underneath
+    super.draw(depth + 1);
+  }
+}
+
+// The client's container. It uses only draw() and resize().
+class Window {
+  #contents = null;
+  setContents(contents) {
+    this.#contents = contents;
+    contents.resize(40, 10);
+  }
+  draw() { this.#contents.draw(1); }
+  contents() { return this.#contents; }
+}
+
+const window = new Window();
+
+console.log("plain:");
+window.setContents(new TextView("Hello"));
+window.draw();
+
+// The same kind of view, decorated before it goes into the window.
+const text = new TextView("Hello");
+const scroll = new ScrollDecorator(text); // the client keeps this to call scrollTo()
+window.setContents(new BorderDecorator(scroll, 1));
+console.log("bordered and scrollable:");
+window.draw();
+
+scroll.scrollTo(3); // only possible because the client kept the ScrollDecorator
+console.log("after scrollTo(3):");
+window.draw();
+
+console.log(`is the window's contents the text view? ${window.contents() === text ? "yes" : "no"}`);
+
+console.log("double border with a shadow:");
+window.setContents(new DropShadowDecorator(new BorderDecorator(new BorderDecorator(new TextView("Hi"), 1), 2)));
+window.draw();</pre>
+  </div>
+  <pre class="out" data-example="04-04/visual-component">plain:
+  text "Hello" (40x10)
+bordered and scrollable:
+      text "Hello" (40x10)
+    scroll bar at line 0
+  border, 1 px
+after scrollTo(3):
+      text "Hello" (40x10)
+    scroll bar at line 3
+  border, 1 px
+is the window's contents the text view? no
+double border with a shadow:
+  shadow
+        text "Hi" (40x10)
+      border, 1 px
+    border, 2 px</pre>
+  <p class="muted small" id="book-output"><b>Which tab prints what.</b> The output above is the modern tabs' (C++20, Java, JavaScript): 16 lines.
+    The "C++98, as in the book" tab prints 5: <code>TextView::Draw</code>, <code>--</code>, then <code>TextView::Draw</code>, <code>ScrollDecorator: scroll bars</code>, <code>BorderDecorator::DrawBorder(1)</code>.</p>
+  <div class="book-vs"><b>The book; here</b> The book's code never deletes anything: who owns a decorated component is left open. The "C++98" tab makes <code>Decorator</code> delete its component and <code>Window</code> delete its contents (our choice, labeled).
+    Because that window owns its contents, the tab decorates a <b>fresh</b> <code>new TextView</code>: reusing <code>textView</code>, which the window already deleted when it was replaced, would be a double delete. The book decorates the same <code>textView</code> (p. 205), which is why its client may go on using that text view directly; the modern tab keeps that ability with a non-owning pointer.
+    The modern C++ tab says it with types: each decorator holds a <code>std::unique_ptr&lt;VisualComponent&gt;</code>, and the client keeps <b>non-owning</b> raw pointers to the text view and the scroll decorator (drift D-C1).
+    <code>resize(40, 10)</code> passes through two decorators untouched: that is the inherited forwarding.</div>
+
+  <h2 id="across-languages"><span class="step">④ Do it</span>🔀 Across languages</h2>
+  <p>The class structure is the same in all three. Two things differ: <b>who owns</b> the wrapped object, and what the word <b>"decorator"</b> means in each language's syntax.</p>
+  <div class="table-scroll">
+    <table class="fields plain stack" style="min-width: 760px">
+      <tr><th>Question</th><th>C++20</th><th>Java 21+</th><th>JavaScript</th></tr>
+      <tr><td>Component</td><td>abstract class, no data (<a href="#impl-3">issue 3</a>)</td><td><code>interface</code></td><td>nothing declared: any object with the methods</td></tr>
+      <tr><td>Who owns the component?</td><td>the decorator: <code>std::unique_ptr</code>; destroying the outer one destroys the chain</td><td>the garbage collector</td><td>the garbage collector</td></tr>
+      <tr><td>Keep the original for identity / extra operations</td><td>a non-owning raw pointer or reference, taken <b>before</b> <code>std::move</code></td><td>just keep the reference</td><td>just keep the reference</td></tr>
+      <tr><td>Forwarding boilerplate</td><td>write each forwarding function</td><td>write each one (no built-in delegation)</td><td>write each one, or forward generically with a <code>Proxy</code> object (lesson <a href="04-07-proxy.html">04-07</a>)</td></tr>
+      <tr><td>Wrapping a single function</td><td>a lambda in a <code>std::function</code> with the same signature</td><td>a lambda of the same functional interface (<code>IntUnaryOperator</code>)</td><td>a higher-order function</td></tr>
+      <tr><td>Language "decorator" syntax</td><td>none</td><td>none. Annotations (<code>@Transactional</code>) only mark code; a framework then wraps it, often with a generated proxy</td><td><code>@decorator</code> on classes and members: a TC39 <b>proposal</b>, not standard JavaScript (see below)</td></tr>
+    </table>
+  </div>
+  <p>Decorating <b>one function</b> instead of an object: the wrapper has the same signature as the function it wraps, works before and after, and can be wrapped again. Not the book's class structure, but the same idea, and the everyday form in all three languages.</p>
+  <div class="code-tabs" data-example="04-04/function-wrappers">
+<pre data-lang="cpp">// The decorator idea applied to a single function: a wrapper with the same signature that works
+// before and after the call. Not the book's class structure: there is no Component class hierarchy here.
+#include &lt;functional&gt;
+#include &lt;iostream&gt;
+#include &lt;map&gt;
+#include &lt;memory&gt;
+#include &lt;string&gt;
+#include &lt;utility&gt;
+
+using IntFunction = std::function&lt;int(int)&gt;;
+
+IntFunction logged(std::string name, IntFunction function) {
+    return [name = std::move(name), function = std::move(function)](int x) {
+        std::cout &lt;&lt; "call " &lt;&lt; name &lt;&lt; "(" &lt;&lt; x &lt;&lt; ")\n";   // before
+        const int result = function(x);
+        std::cout &lt;&lt; "  = " &lt;&lt; result &lt;&lt; '\n';               // after
+        return result;
+    };
+}
+
+IntFunction memoized(IntFunction function) {
+    auto cache = std::make_shared&lt;std::map&lt;int, int&gt;&gt;();
+    return [cache, function = std::move(function)](int x) {
+        if (const auto hit = cache-&gt;find(x); hit != cache-&gt;end()) {
+            std::cout &lt;&lt; "  from the cache\n";               // instead of the call
+            return hit-&gt;second;
+        }
+        return (*cache)[x] = function(x);
+    };
+}
+
+int main() {
+    const IntFunction square = [](int x) {
+        std::cout &lt;&lt; "  computing " &lt;&lt; x &lt;&lt; " * " &lt;&lt; x &lt;&lt; '\n';
+        return x * x;
+    };
+    const IntFunction wrapped = logged("square", memoized(square));   // the same type as square: wrap again at will
+    wrapped(4);
+    wrapped(4);
+    wrapped(5);
+}</pre>
+<pre data-lang="java">// The decorator idea applied to a single function: a wrapper with the same signature that works
+// before and after the call. Not the book's class structure: there is no Component class hierarchy here.
+import java.util.HashMap;
+import java.util.Map;
+import java.util.function.IntUnaryOperator;
+
+public final class Main {
+    private Main() {}
+
+    static IntUnaryOperator logged(String name, IntUnaryOperator function) {
+        return x -&gt; {
+            System.out.println("call " + name + "(" + x + ")");   // before
+            int result = function.applyAsInt(x);
+            System.out.println("  = " + result);                  // after
+            return result;
+        };
+    }
+
+    static IntUnaryOperator memoized(IntUnaryOperator function) {
+        Map&lt;Integer, Integer&gt; cache = new HashMap&lt;&gt;();
+        return x -&gt; {
+            Integer hit = cache.get(x);
+            if (hit != null) {
+                System.out.println("  from the cache");           // instead of the call
+                return hit;
+            }
+            int result = function.applyAsInt(x);
+            cache.put(x, result);
+            return result;
+        };
+    }
+
+    public static void main(String[] args) {
+        IntUnaryOperator square = x -&gt; {
+            System.out.println("  computing " + x + " * " + x);
+            return x * x;
+        };
+        IntUnaryOperator wrapped = logged("square", memoized(square));   // the same type as square: wrap again at will
+        wrapped.applyAsInt(4);
+        wrapped.applyAsInt(4);
+        wrapped.applyAsInt(5);
+    }
+}</pre>
+<pre data-lang="js">// The decorator idea applied to a single function: a wrapper with the same signature that works
+// before and after the call. Not the book's class structure: there is no Component class hierarchy here.
+// (This is plain JavaScript. The proposed @decorator syntax is a different, newer thing: see the lesson.)
+
+function logged(name, fn) {
+  return (x) =&gt; {
+    console.log(`call ${name}(${x})`); // before
+    const result = fn(x);
+    console.log(`  = ${result}`); // after
+    return result;
+  };
+}
+
+function memoized(fn) {
+  const cache = new Map();
+  return (x) =&gt; {
+    if (cache.has(x)) {
+      console.log("  from the cache"); // instead of the call
+      return cache.get(x);
+    }
+    const result = fn(x);
+    cache.set(x, result);
+    return result;
+  };
+}
+
+const square = (x) =&gt; {
+  console.log(`  computing ${x} * ${x}`);
+  return x * x;
+};
+const wrapped = logged("square", memoized(square)); // a function again: wrap again at will
+wrapped(4);
+wrapped(4);
+wrapped(5);</pre>
+  </div>
+  <pre class="out" data-example="04-04/function-wrappers">call square(4)
+  computing 4 * 4
+  = 16
+call square(4)
+  from the cache
+  = 16
+call square(5)
+  computing 5 * 5
+  = 25</pre>
+  <div class="book-vs"><b>The book; today</b> Drift item D-K9: <b>JavaScript's <code>@decorator</code> syntax.</b> The TC39 decorators proposal lets you write <code>@logged</code> above a class or method; the decorator is a function that receives the
+    class element and may return a replacement. Its status, checked on 2026-12-13: the proposal's README and the TC39 proposals list both put it at <b>Stage 2.7</b> (it had reached Stage 3 in March 2022; the README's FAQ still says stage 3).
+    So it is <b>not standard JavaScript</b> yet, and Node 22 does not run it without a compiler. TypeScript 5.0 supports the standard-track syntax by default and keeps its older version behind <code>--experimentalDecorators</code>.
+    It is a <b>language feature</b> for wrapping or annotating class members at definition time; this lesson's pattern wraps <b>objects</b> at run time. Related idea, different thing.</div>
+  <div class="book-vs"><b>Contrast, not this course's languages</b> Python's <code>@decorator</code> above a <code>def</code> is shorthand for <code>f = decorator(f)</code>: exactly the function wrapper above, applied when the function is defined. The name comes from the same idea; the GoF pattern is about objects.</div>
+  <div class="callout">
+    <strong>Heading to Unreal C++?</strong>
+    Engine UIs and gameplay code use the "one child, same interface, adds something" shape (UMG's border and size-box widgets, <a href="../02-lexi/02-03-embellishment.html">02-03</a>). <span class="chip c-instance">Unreal</span>
+    The heavy-component warning (<a href="#impl-4">issue 4</a>) matters there: actors and components are heavyweight objects, so engines more often attach behavior as a list of components (Strategy-like guts) than by wrapping. <span class="muted small">Module 07 (component / ECS) goes there.</span>
+  </div>
+
+  <h2 id="refactor"><span class="step">④ Do it</span>Refactor: one subclass per combination → one decorator per feature</h2>
+  <p>The smell that asks for Decorator: class names that list features (<code>BorderedScrollableTextView</code>), and a class count that doubles with each new feature.</p>
+  <div class="code-tabs" data-example="04-04/subclass-refactor">
+<pre data-lang="cpp">// Refactor: one subclass per combination of features -&gt; one decorator per feature.
+#include &lt;iostream&gt;
+#include &lt;memory&gt;
+#include &lt;string&gt;
+#include &lt;utility&gt;
+
+// BEFORE: every combination is a class, fixed at compile time.
+namespace before {
+
+class TextView {
+public:
+    virtual ~TextView() = default;
+    virtual std::string draw() const { return "text"; }
+};
+
+class BorderedTextView : public TextView {
+public:
+    std::string draw() const override { return TextView::draw() + " + border"; }
+};
+
+class ScrollableTextView : public TextView {
+public:
+    std::string draw() const override { return TextView::draw() + " + scroll bar"; }
+};
+
+class BorderedScrollableTextView : public ScrollableTextView {
+public:
+    std::string draw() const override { return ScrollableTextView::draw() + " + border"; }
+};
+
+// ... and ShadowedTextView, ShadowedBorderedTextView, ... : one class per subset of the features.
+
+}  // namespace before
+
+// AFTER: one interface, one class per feature, combined at run time.
+namespace after {
+
+class VisualComponent {
+public:
+    virtual ~VisualComponent() = default;
+    virtual std::string draw() const = 0;
+};
+
+class TextView : public VisualComponent {
+public:
+    std::string draw() const override { return "text"; }
+};
+
+class Decorator : public VisualComponent {
+public:
+    explicit Decorator(std::unique_ptr&lt;VisualComponent&gt; component) : component_(std::move(component)) {}
+    std::string draw() const override { return component_-&gt;draw(); }
+
+private:
+    std::unique_ptr&lt;VisualComponent&gt; component_;
+};
+
+class BorderDecorator : public Decorator {
+public:
+    using Decorator::Decorator;
+    std::string draw() const override { return Decorator::draw() + " + border"; }
+};
+
+class ScrollDecorator : public Decorator {
+public:
+    using Decorator::Decorator;
+    std::string draw() const override { return Decorator::draw() + " + scroll bar"; }
+};
+
+}  // namespace after
+
+int main() {
+    const before::BorderedScrollableTextView fixed;
+    std::cout &lt;&lt; "before: " &lt;&lt; fixed.draw() &lt;&lt; '\n';
+
+    using namespace after;
+    const auto composed = std::make_unique&lt;BorderDecorator&gt;(std::make_unique&lt;ScrollDecorator&gt;(std::make_unique&lt;TextView&gt;()));
+    std::cout &lt;&lt; "after:  " &lt;&lt; composed-&gt;draw() &lt;&lt; '\n';
+
+    const auto doubleBorder = std::make_unique&lt;BorderDecorator&gt;(std::make_unique&lt;BorderDecorator&gt;(std::make_unique&lt;TextView&gt;()));
+    std::cout &lt;&lt; "after, a double border, no new class: " &lt;&lt; doubleBorder-&gt;draw() &lt;&lt; '\n';
+
+    for (int features = 2; features &lt;= 4; ++features) {
+        std::cout &lt;&lt; features &lt;&lt; " optional features: " &lt;&lt; (1 &lt;&lt; features) &lt;&lt; " classes before, "
+                  &lt;&lt; 1 + features &lt;&lt; " after (+1 abstract Decorator)\n";
+    }
+}</pre>
+<pre data-lang="java">// Refactor: one subclass per combination of features -&gt; one decorator per feature.
+
+// BEFORE: every combination is a class, fixed at compile time.
+class PlainTextView {
+    String draw() { return "text"; }
+}
+
+class BorderedTextView extends PlainTextView {
+    @Override String draw() { return super.draw() + " + border"; }
+}
+
+class ScrollableTextView extends PlainTextView {
+    @Override String draw() { return super.draw() + " + scroll bar"; }
+}
+
+class BorderedScrollableTextView extends ScrollableTextView {
+    @Override String draw() { return super.draw() + " + border"; }
+}
+
+// ... and ShadowedTextView, ShadowedBorderedTextView, ... : one class per subset of the features.
+
+// AFTER: one interface, one class per feature, combined at run time.
+interface VisualComponent {
+    String draw();
+}
+
+final class TextView implements VisualComponent {
+    @Override public String draw() { return "text"; }
+}
+
+abstract class Decorator implements VisualComponent {
+    private final VisualComponent component;
+
+    protected Decorator(VisualComponent component) { this.component = component; }
+
+    @Override public String draw() { return component.draw(); }
+}
+
+final class BorderDecorator extends Decorator {
+    BorderDecorator(VisualComponent component) { super(component); }
+    @Override public String draw() { return super.draw() + " + border"; }
+}
+
+final class ScrollDecorator extends Decorator {
+    ScrollDecorator(VisualComponent component) { super(component); }
+    @Override public String draw() { return super.draw() + " + scroll bar"; }
+}
+
+public final class Main {
+    private Main() {}
+
+    public static void main(String[] args) {
+        System.out.println("before: " + new BorderedScrollableTextView().draw());
+
+        VisualComponent composed = new BorderDecorator(new ScrollDecorator(new TextView()));
+        System.out.println("after:  " + composed.draw());
+
+        VisualComponent doubleBorder = new BorderDecorator(new BorderDecorator(new TextView()));
+        System.out.println("after, a double border, no new class: " + doubleBorder.draw());
+
+        for (int features = 2; features &lt;= 4; features++) {
+            System.out.println(features + " optional features: " + (1 &lt;&lt; features) + " classes before, "
+                + (1 + features) + " after (+1 abstract Decorator)");
+        }
+    }
+}</pre>
+<pre data-lang="js">// Refactor: one subclass per combination of features -&gt; one decorator per feature.
+
+// BEFORE: every combination is a class, fixed when the code is written.
+class PlainTextView {
+  draw() { return "text"; }
+}
+
+class BorderedTextView extends PlainTextView {
+  draw() { return `${super.draw()} + border`; }
+}
+
+class ScrollableTextView extends PlainTextView {
+  draw() { return `${super.draw()} + scroll bar`; }
+}
+
+class BorderedScrollableTextView extends ScrollableTextView {
+  draw() { return `${super.draw()} + border`; }
+}
+
+// ... and ShadowedTextView, ShadowedBorderedTextView, ... : one class per subset of the features.
+
+// AFTER: one interface (draw), one class per feature, combined at run time.
+class TextView {
+  draw() { return "text"; }
+}
+
+class Decorator {
+  #component;
+  constructor(component) { this.#component = component; }
+  draw() { return this.#component.draw(); }
+}
+
+class BorderDecorator extends Decorator {
+  draw() { return `${super.draw()} + border`; }
+}
+
+class ScrollDecorator extends Decorator {
+  draw() { return `${super.draw()} + scroll bar`; }
+}
+
+console.log(`before: ${new BorderedScrollableTextView().draw()}`);
+
+const composed = new BorderDecorator(new ScrollDecorator(new TextView()));
+console.log(`after:  ${composed.draw()}`);
+
+const doubleBorder = new BorderDecorator(new BorderDecorator(new TextView()));
+console.log(`after, a double border, no new class: ${doubleBorder.draw()}`);
+
+for (let features = 2; features &lt;= 4; features++) {
+  console.log(`${features} optional features: ${2 ** features} classes before, ${1 + features} after (+1 abstract Decorator)`);
+}</pre>
+  </div>
+  <p>The move, step by step (C++; the other two change in the same way):</p>
+  <div id="subclass-refactor-steps"></div>
+  <pre class="out" data-example="04-04/subclass-refactor">before: text + scroll bar + border
+after:  text + scroll bar + border
+after, a double border, no new class: text + border + border
+2 optional features: 4 classes before, 3 after (+1 abstract Decorator)
+3 optional features: 8 classes before, 4 after (+1 abstract Decorator)
+4 optional features: 16 classes before, 5 after (+1 abstract Decorator)</pre>
+  <p class="muted small">Lines 1–2: same behavior. Line 3: a double border with no new class. The last three lines are the <a href="#classes-formula">formula</a> computed.</p>
+
+  <h2 id="related"><span class="step">④ Do it</span>Related patterns</h2>
+  <p>Decorator shares its shape with three other patterns: one object in front of another, forwarding. Press <b>≠ Highlight the differences</b>.</p>
+  <div id="related-compare"></div>
+  <h3 id="related-book">How the book connects them (pp. 206–207)</h3>
+  <div class="grid">
+    <div class="card"><h4>Adapter <span class="muted small"><a href="04-01-adapter.html">04-01</a></span></h4><p>A decorator changes only an object's <b>responsibilities</b>, not its interface; an adapter gives an object a <b>completely new</b> interface.</p></div>
+    <div class="card"><h4>Composite <span class="muted small"><a href="04-03-composite.html">04-03</a></span></h4><p>You can see a decorator as a <b>degenerate composite with one component</b>. But a decorator adds responsibilities; it is not meant for aggregating objects.</p></div>
+    <div class="card"><h4>Strategy <span class="muted small"><a href="../05-behavioral/05-09-strategy.html">05-09</a></span></h4><p>With a decorator you change the <b>skin</b> of an object; with a strategy, its <b>guts</b>: two alternative ways of changing an object (<a href="#impl-4">issue 4</a>).</p></div>
+    <div class="card"><h4>Also met in this lesson</h4><p>Proxy (<a href="04-07-proxy.html">04-07</a>) has the same shape with another purpose: control access, not add responsibilities. Chain of Responsibility (<a href="../05-behavioral/05-01-chain-of-responsibility.html">05-01</a>) is the "may stop the request" cousin of a wrapper stack.
+      Lesson <a href="04-08-structural-discussion.html">04-08</a> compares Composite, Decorator and Proxy as the book does.</p></div>
+  </div>
+
+  <!-- ═══════════════════════════════ one picture -->
+  <h2 id="one-picture">One picture</h2>
+  <p>The whole lesson on one page. Screenshot it or print it. The numbers follow the lesson's order and match the list under the picture.</p>
+  <div id="one-picture-figure"></div>
+
+  <div class="recap">
+    <h2>Recap</h2>
+    <ul>
+      <li><b>Decorator</b> adds responsibilities to one object at run time by wrapping it in an object with the same interface. Also known as <b>Wrapper</b>.</li>
+      <li><b>Four roles:</b> Component (the interface), ConcreteComponent (the plain object), Decorator (is a Component, holds one, forwards), ConcreteDecorator (adds state or behavior).</li>
+      <li><b>Collaboration:</b> forward the request; do extra work before or after. Nest wrappers for more; the same one twice is fine. Order matters.</li>
+      <li><b>You get:</b> run-time mix and match instead of 2<sup>n</sup> subclasses; simple classes, features paid as used. <b>You pay:</b> the wrapper is not the original (identity), and many small look-alike objects.</li>
+      <li><b>Issues:</b> conform to the interface (a common base in C++) · skip the abstract Decorator for a single responsibility · keep Component light · heavy component → Strategy (skin vs guts).</li>
+      <li><b>Known uses:</b> UI embellishments; ET++ streams → <code>java.io</code> filter streams. JavaScript's <code>@decorator</code> is a Stage 2.7 proposal and a different thing.</li>
+      <li><b>Not for:</b> changing the interface (Adapter), grouping objects (Composite), identity-sensitive code, heavy components.</li>
+    </ul>
+  </div>
+
+  <div class="callout">
+    <strong>🧪 Lab: <code>labs/04-04_decorator/</code></strong>
+    You write the book's stream decorators in C++20: the forwarding base, run-length compression, 7-bit ASCII and a counting stream with its own <code>count()</code>, then assemble an archive stream in the right order.
+    Break it → fix it: a decorator that forgets to forward swallows the data; the wrong nesting order changes the bytes.
+    Finished Java and JavaScript versions sit next to yours. Check it with <code>node tools/check-code.mjs labs --only 04-04</code>: ⏳ until done, ✓ when right.
+    <p class="muted small lab-private">The labs and the runnable example projects are part of the private course repo and aren't included on this site. Every example's code is on the page.</p>
+  </div>
+
+  <div class="callout book">
+    <strong>The book: Decorator (pages 196–207)</strong>
+    This lesson covers every section: Intent, Also Known As, Motivation (with its object and class diagrams), Applicability, Structure, Participants, Collaborations, the four Consequences, the four Implementation issues
+    (with the MacApp/Bedrock adorners and behaviors and the two skin/guts figures), Sample Code, Known Uses (UI embellishments, DebuggingGlyph, PassivityWrapper, the ET++ streams) and Related Patterns.
+    Lexi's use of it (pp. 55–60) is lesson <a href="../02-lexi/02-03-embellishment.html">02-03</a>. Labeled: book slip S16 (p. 205), drift items D-K9 and D-C1.
+    Added here, beyond the book: the problem → solution pictures, the frame analogy, running stream code in both orders, the skin/guts comparison as code, today's known uses, function wrappers, the JS decorators proposal and its status, the refactor, the over-use list.
+    <p class="small"><b>Sources.</b> Gamma, Helm, Johnson, Vlissides, <i>Design Patterns</i> (1994), pp. 196–207 and 55–60 ·
+      <a href="https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/io/FilterInputStream.html">Java SE 21: FilterInputStream</a> ·
+      <a href="https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/Collections.html#unmodifiableList(java.util.List)">Java SE 21: Collections.unmodifiableList</a> ·
+      <a href="https://tomcat.apache.org/tomcat-10.1-doc/servletapi/jakarta/servlet/ServletRequestWrapper.html">Jakarta Servlet API (Tomcat 10.1): ServletRequestWrapper</a> ·
+      <a href="https://github.com/tc39/proposal-decorators">tc39/proposal-decorators</a> · <a href="https://github.com/tc39/proposals">tc39/proposals</a> (both read 2026-12-13) ·
+      <a href="https://www.typescriptlang.org/docs/handbook/release-notes/typescript-5-0.html">TypeScript 5.0 release notes: decorators</a> ·
+      <a href="https://en.cppreference.com/w/cpp/memory/unique_ptr">cppreference: std::unique_ptr</a>.
+      The <code>unmodifiableList</code> and filter-stream class relations were also run on JDK 25.</p>
+    <p class="small">Page numbers follow the electronic edition of the book; printed editions number pages differently.</p>
+  </div>
+  <div class="next-prev">
+    <a href="04-03-composite.html"><small>◀ Back</small>04-03 · Composite</a>
+    <a class="next" href="04-05-facade.html"><small>Next ▶</small>04-05 · Façade</a>
+  </div>
+</main>
+
+<script src="../../assets/lab.js"></script>
+<script src="04-04-picture.js"></script>
+<script>
+  GofLab.markCurrentNav();
+  const { $ } = GofLab;
+
+  /* visual-pass:start */
+  const mini = (items, arrows) => ({ compact: "same", items, arrows });
+
+  /* ── ① the problem: a subclass per combination (counts: examples/04-04/subclass-refactor) ── */
+  GofLab.infographic($("problem-picture"), {
+    id: "problem-picture", dense: true, title: "The problem: one subclass per combination of features", sub: "border, scrolling, shadow: every subset is a class, chosen when the code is compiled",
+    label: "TextView with a subclass for every combination of border, scrolling and shadow: eight classes; a running view cannot drop its border, a double border needs another class, and ListView needs the whole tree again",
+    items: [   /* the tree keeps its grid on a phone; the three wishes move under it */
+      { id: "tv", icon: "text", label: "TextView", tone: "concrete", x: 1, y: 0 },
+      { id: "s", label: "Scrollable", sub: "TextView", tone: "concrete", x: 0, y: 1 },
+      { id: "b", label: "Bordered", sub: "TextView", tone: "concrete", x: 1, y: 1 },
+      { id: "sh", label: "Shadowed", sub: "TextView", tone: "concrete", x: 2, y: 1 },
+      { id: "bs", label: "Bordered Scrollable", sub: "TextView", tone: "fail", x: 0, y: 2 },
+      { id: "bsh", label: "Bordered Shadowed", sub: "TextView", tone: "fail", x: 1, y: 2 },
+      { id: "ssh", label: "Scrollable Shadowed", sub: "TextView", tone: "fail", x: 2, y: 2 },
+      { id: "all", label: "Bordered Scrollable Shadowed", sub: "TextView", tone: "fail", x: 0, y: 3.1 },
+      { id: "run", icon: "window", label: "A running view", sub: "border off, please", tone: "client", x: 3.4, y: 0.6, compact: { x: 0, y: 4.75 } },
+      { id: "dbl", icon: "copy", label: "A double border", sub: "inherit it twice?", tone: "client", x: 3.4, y: 1.7, compact: { x: 1, y: 4.75 } },
+      { id: "lv", icon: "list", label: "ListView", sub: "8 more classes", tone: "fail", x: 3.4, y: 2.8, compact: { x: 2, y: 4.75 } },
+    ].map((item) => (item.compact ? item : { ...item, compact: { x: item.x, y: item.y } })),
+    frames: [{ id: "tree", label: "3 features: 8 classes", tone: "plumbing", items: ["tv", "s", "b", "sh", "bs", "bsh", "ssh", "all"] }],
+    arrows: [
+      { from: "tv", to: "b", n: 1, tone: "plumbing", note: "<b>One feature: a subclass.</b> <code>BorderedTextView</code> draws the text, then a border." },
+      { from: "tv", to: "s", n: 2, tone: "plumbing", bend: "hv", note: "<b>Two features: four classes.</b> Plain, bordered, scrollable, and <code>BorderedScrollableTextView</code> for both." },
+      { id: "s-bs", from: "s", to: "bs", tone: "plumbing" },
+      { from: "tv", to: "sh", n: 3, tone: "plumbing", bend: "hv", note: "<b>Three features: eight.</b> The count doubles with every independent feature: 2 × 2 × 2. Four features: 16." },
+      { id: "b-bsh", from: "b", to: "bsh", tone: "plumbing" },
+      { id: "sh-ssh", from: "sh", to: "ssh", tone: "plumbing" },
+      { id: "bs-all", from: "bs", to: "all", tone: "plumbing" },
+      { from: "run", to: "tree", n: 4, style: "blocked", note: "<b>Fixed when compiled.</b> A view that was created bordered stays bordered: the class decides, for every instance, for good." },
+      { from: "dbl", to: "tree", n: 5, style: "blocked", note: "<b>A double border?</b> You cannot inherit the border twice. It takes yet another class." },
+      { from: "lv", to: "tree", n: 6, style: "dashed", tone: "fail", note: "<b>And for ListView too.</b> Every other kind of view needs the whole tree again." },
+    ],
+    steps: [
+      { title: "One feature: a subclass", text: "A border on a text view: <code>BorderedTextView</code>. So far, so simple.", highlight: ["tv", "b", 1], hide: ["s", "sh", "bs", "bsh", "ssh", "all", "run", "dbl", "lv"] },
+      { title: "Two features: four classes", text: "Add scrolling. Now there is a plain view, a bordered one, a scrollable one, and one with both.", highlight: ["tv", "s", "b", "bs", 1, 2, "s-bs"], hide: ["sh", "bsh", "ssh", "all", "run", "dbl", "lv"] },
+      { title: "Three features: eight", text: "Add a shadow. Every earlier class gets a shadowed twin: <b>2 × 2 × 2 = 8</b> classes for three optional features.", highlight: ["tree"], hide: ["run", "dbl", "lv"] },
+      { title: "Fixed when compiled", text: "The user wants the border off for <b>one</b> view while the program runs. Not possible: the object's class has the border, and an object cannot change its class.", highlight: ["run", "tree", 4], hide: ["dbl", "lv"] },
+      { title: "A double border?", text: "A class cannot inherit the same feature twice. Each new wish is a new class.", highlight: ["dbl", "tree", 5], hide: ["lv"] },
+      { title: "And for ListView too", text: "The eight classes decorate <code>TextView</code> only. A <code>ListView</code> with the same options is eight more.", highlight: ["lv", "tree", 6] },
+      { title: "The whole problem", text: "Inheritance is decided per class and at compile time. Features are wanted per object and at run time." },
+    ],
+  });
+
+  /* ── ① the solution: rings (output lines: examples/04-04/visual-component, "bordered and scrollable") ── */
+  GofLab.infographic($("solution-picture"), {
+    id: "solution-picture", compactGapY: 14, title: "The solution: wrap the component", sub: "every orange outline is a VisualComponent: a wrapper is one, and holds one",
+    label: "A window holds a border decorator, which holds a scroll decorator, which holds a text view; draw goes inward, and each layer adds its part on the way out",
+    items: [
+      { id: "window", icon: "window", label: "Window", sub: "calls draw()", tone: "client", x: 0, y: 0, compact: { x: 0, y: 0 } },
+      { id: "border", icon: "square", label: "aBorder", sub: "BorderDecorator", tone: "instance", x: 1.25, y: 0, compact: { x: 1, y: 0 } },
+      { id: "scroll", icon: "list", label: "aScroll", sub: "ScrollDecorator", tone: "instance", x: 2.5, y: 0, compact: { x: 1, y: 1.3 } },
+      { id: "tv", icon: "text", label: "aTextView", sub: "TextView", tone: "instance", x: 3.75, y: 0, compact: { x: 1, y: 2.6 } },
+      { id: "out", label: "what draw() prints", tone: "plumbing", x: 1.6, y: 1.2, span: 2, compact: { x: 0, y: 4, span: 2 },
+        screen: ["      text \"Hello\" (40x10)", "    scroll bar at line 0", "  border, 1 px"] },
+    ],
+    frames: [
+      { id: "ring3", tone: "abstract", items: ["tv"] },
+      { id: "ring2", tone: "abstract", items: ["scroll", "ring3"] },
+      { id: "ring1", label: "VisualComponent", tone: "abstract", items: ["border", "ring2", "ring3"] },
+    ],
+    arrows: [
+      { from: "window", to: "border", n: 1, note: "<b><code>draw()</code> goes in.</b> The window calls the outermost object. To the window it is just a <code>VisualComponent</code>." },
+      { from: "border", to: "scroll", n: 2, note: "The border decorator <b>forwards first</b>: its component draws before the border does." },
+      { from: "scroll", to: "tv", n: 3, note: "The scroll decorator forwards too. The text view is the only one that does not forward: it draws the text. Then the scroll bar and the border are added <b>on the way out</b>." },
+    ],
+    steps: [
+      { title: "Same interface", text: "Every orange outline is a <code>VisualComponent</code>: the text view, the text view in a scroll decorator, and that in a border decorator. The window cannot tell which it holds.", highlight: ["ring1", "ring2", "ring3"], screen: { out: 0 } },
+      { title: "draw() goes in", text: "Window → border decorator → scroll decorator → text view: each wrapper passes the request to the component it holds.", highlight: ["window", "border", "scroll", "tv", 1, 2, 3], screen: { out: 0 } },
+      { title: "Work on the way out", text: "The text is drawn first, then the scroll bar, then the border: the innermost line is printed first. These are the sample code's lines.", highlight: ["out", "border", "scroll", "tv"] },
+      { title: "Add or remove a ring at run time", text: "Take the scroll decorator out and the border decorator holds the text view directly. No class changes; only which object holds which.", highlight: ["window", "border", "tv"], hide: ["scroll", "out"] },
+      { title: "The same ring twice", text: "A border decorator around a border decorator is a double border (the sample code builds one). No new class.", highlight: ["border", "ring1"], hide: ["out"] },
+      { title: "The whole solution", text: "One interface, one object inside each wrapper, forward and add. Three layers here; any number in any order." },
+    ],
+  });
+
+  /* ── ① analogy ── */
+  GofLab.infographic($("analogy-picture"), {
+    id: "analogy-picture", title: "Real-world analogy: a print, a mat, a frame, glass", sub: "every layer has the same hanger on its back",
+    label: "A print inside a mat inside a wooden frame behind glass, hanging on a wall hook; each layer adds something and still hangs on the hook",
+    items: [
+      { id: "hook", icon: "home", label: "Wall hook", sub: "takes anything with a hanger", tone: "client", x: 0, y: 0, compact: { x: 0.5, y: 0 } },
+      { id: "print", icon: "picture", label: "The print", sub: "has a hanger", tone: "concrete", x: 1.9, y: 0, compact: { x: 0.5, y: 2.1 } },
+    ],
+    frames: [
+      { id: "mat", label: "Mat: adds a margin", tone: "instance", items: ["print"] },
+      { id: "frame", label: "Frame: adds a border", tone: "instance", items: ["mat"] },
+      { id: "glass", label: "Glass: adds protection", tone: "instance", items: ["frame", "mat"] },
+    ],
+    arrows: [
+      { from: "hook", to: "glass", n: 1, label: "hangs", note: "<b>The hanger</b> is the shared interface. The hook holds the outermost layer and cannot tell how many layers are inside." },
+    ],
+    steps: [
+      { title: "The print alone", text: "It has a hanger. It can go on the hook as it is: the plain component.", highlight: ["hook", "print"], hide: ["mat", "frame", "glass"] },
+      { title: "Add a mat", text: "The mat goes around the print and adds a margin. It has the same hanger.", highlight: ["print", "mat"], hide: ["frame", "glass"] },
+      { title: "Add a frame", text: "The frame goes around the mat. It does not care what is inside, as long as it fits.", highlight: ["mat", "frame"], hide: ["glass"] },
+      { title: "Add glass", text: "A third layer. The hook still holds one thing with one hanger.", highlight: ["hook", "glass", 1] },
+      { title: "Take the glass off", text: "Nothing else changes: the frame, the mat and the print are as they were.", highlight: ["hook", "frame"], hide: ["glass"] },
+      { title: "Two mats? Fine", text: "A mat goes around anything with a hanger, another mat included.", highlight: ["mat"] },
+      { title: "The whole analogy", text: "Layers of the same shape around one core. Each adds its part; the wall sees one picture." },
+    ],
+  });
+
+  /* ── ① the Motivation in time (lines: examples/04-04/visual-component) ── */
+  GofLab.lanes($("draw-lanes"), {
+    id: "draw-lanes", title: "Watch it run: draw() on a bordered, scrollable text view",
+    label: "The window calls draw on the border decorator; it forwards to the scroll decorator, which forwards to the text view; then the scroll bar and the border are drawn; later the client scrolls through a reference it kept",
+    lanes: [
+      { id: "window", label: "Window", sub: "client code", kind: "client", icon: "window" },
+      { id: "border", label: "aBorder", sub: ": BorderDecorator", kind: "object", icon: "square", short: "border" },
+      { id: "scroll", label: "aScroll", sub: ": ScrollDecorator", kind: "object", icon: "list", short: "scroll" },
+      { id: "tv", label: "aTextView", sub: ": TextView", kind: "object", icon: "text", short: "text" },
+    ],
+    messages: [
+      { from: "window", to: "border", label: "draw()", text: "The window draws its contents. It holds a <code>VisualComponent</code> and does not know it is a decorator." },
+      { from: "border", to: "scroll", label: "draw()", note: "forward first", text: "<code>BorderDecorator::draw</code> starts with <code>Decorator::draw</code>: pass the request to the component." },
+      { from: "scroll", to: "tv", label: "draw()", text: "The scroll decorator forwards in the same way." },
+      { from: "tv", to: "scroll", kind: "return", label: "text \"Hello\"", note: "(40x10), printed", text: "The text view is the core: it prints <b>text \"Hello\" (40x10)</b> and returns." },
+      { from: "scroll", to: "scroll", kind: "self", label: "scroll bar", note: "at line 0", text: "<b>After forwarding</b>, the scroll decorator adds its part: <b>scroll bar at line 0</b>." },
+      { from: "border", to: "border", kind: "self", label: "border", note: "1 px", text: "Last, the outermost layer: <b>border, 1 px</b>, around everything inside." },
+      { from: "window", to: "scroll", label: "scrollTo(3)", note: "a kept reference", text: "<code>scrollTo</code> is not in the <code>VisualComponent</code> interface. The client can call it only because it <b>kept a direct reference</b> to the scroll decorator." },
+      { from: "window", to: "border", label: "draw()", note: "scroll bar at line 3", text: "Draw again: the same three lines, now with <b>scroll bar at line 3</b>." },
+    ],
+    doneTitle: "The whole exchange",
+    done: "<code>draw()</code> travels in (① ② ③); the work is done on the way out (④ ⑤ ⑥). ⑦ shows the price of an added operation: somebody must know the decorator is there.",
+  });
+
+  /* ── ① the Motivation's classes (our redraw of the book's figure, p. 197) ── */
+  GofLab.classDiagram($("visual-diagram"), {
+    id: "visual", label: "VisualComponent with TextView and Decorator; Decorator holds one VisualComponent; ScrollDecorator, BorderDecorator and DropShadowDecorator extend Decorator",
+    classes: [
+      { id: "window", name: "Window", kind: "client", role: "<b>Client.</b> Holds its contents as a <code>VisualComponent</code> and calls <code>draw()</code>." },
+      { id: "vc", name: "VisualComponent", abstract: true, role: "<b>Component.</b> Everything a window can show: it can draw itself and be resized.",
+        methods: [{ sig: "draw()", abstract: true }, { sig: "resize()", abstract: true }] },
+      { id: "tv", name: "TextView", role: "<b>ConcreteComponent.</b> Shows text. No border, no scroll bar: not every use needs them.", methods: ["draw()", "resize()"] },
+      { id: "decorator", name: "Decorator", abstract: true, role: "<b>Decorator.</b> A <code>VisualComponent</code> that holds one <code>VisualComponent</code> and passes every request on to it.",
+        methods: [{ sig: "draw()", note: "<code>component-&gt;draw()</code>" }, "resize()"] },
+      { id: "scroll", name: "ScrollDecorator", role: "<b>ConcreteDecorator.</b> Adds a scroll bar, and an operation of its own: <code>scrollTo()</code>.", fields: ["scrollPosition"], methods: ["draw()", "scrollTo()"] },
+      { id: "border", name: "BorderDecorator", role: "<b>ConcreteDecorator.</b> Adds a border of a given width.", fields: ["borderWidth"],
+        methods: [{ sig: "draw()", note: "<code>Decorator::draw()</code>, then <code>drawBorder()</code>" }, "drawBorder()"] },
+      { id: "shadow", name: "DropShadowDecorator", role: "<b>ConcreteDecorator.</b> Paints a shadow <b>under</b> the component, so it works before it forwards.",
+        methods: [{ sig: "draw()", note: "the shadow first, then <code>Decorator::draw()</code>" }] },
+    ],
+    relations: [
+      { from: "window", to: "vc", type: "associates", label: "contents" },
+      { from: "tv", to: "vc", type: "inherits" },
+      { from: "decorator", to: "vc", type: "inherits" },
+      { from: "decorator", to: "vc", type: "composes", label: "component" },
+      { from: "scroll", to: "decorator", type: "inherits" },
+      { from: "border", to: "decorator", type: "inherits" },
+      { from: "shadow", to: "decorator", type: "inherits" },
+    ],
+    layout: { rows: [["window", "vc"], ["tv", "decorator"], ["scroll", "border", "shadow"]], gapX: 36 },
+    compact: [["window", "vc"], ["tv", "decorator"], ["scroll", "border"], ["shadow"]],
+    steps: [
+      { title: "The window and its contents", text: "<code>Window</code> knows one type, <code>VisualComponent</code>. A plain <code>TextView</code> is one.", highlight: ["window", "vc", "tv"], relations: [0, 1] },
+      { title: "Decorator: is one, has one", text: "<code>Decorator</code> <b>inherits</b> <code>VisualComponent</code> and <b>holds</b> one. Here it owns it (a <code>std::unique_ptr</code>): the filled diamond.", highlight: ["vc", "decorator"], relations: [2, 3] },
+      { title: "It forwards", text: "<code>Decorator::draw()</code> is one line (note ⓐ). Subclasses extend that one operation and inherit the rest of the forwarding.", highlight: ["decorator", "vc", "decorator.draw", "decorator.resize"], relations: [3] },
+      { title: "One class per responsibility", text: "Border and scroll bar are drawn <b>after</b> forwarding, the shadow <b>before</b>. <code>scrollTo()</code> is an operation <code>VisualComponent</code> does not have.",
+        highlight: ["decorator", "scroll", "border", "shadow", "border.draw", "shadow.draw", "scroll.scrollTo"], relations: [4, 5, 6] },
+      { title: "The whole Motivation", text: "A decorator can stand anywhere a <code>VisualComponent</code> can. The book's figure shows the scroll and border decorators; the shadow is from its sample code." },
+    ],
+  });
+
+  /* ── ① Structure (our redraw of the book's figure, p. 199), in steps ── */
+  GofLab.classDiagram($("structure-diagram"), {
+    id: "structure", label: "Decorator: Component, ConcreteComponent, Decorator, ConcreteDecoratorA and ConcreteDecoratorB",
+    classes: [
+      { id: "component", name: "Component", abstract: true, role: "<b>Component</b> (VisualComponent). The interface of objects that can get responsibilities added at run time.", methods: [{ sig: "operation()", abstract: true }] },
+      { id: "concrete", name: "ConcreteComponent", role: "<b>ConcreteComponent</b> (TextView). The object being decorated.", methods: ["operation()"] },
+      { id: "decorator", name: "Decorator", abstract: true, role: "<b>Decorator.</b> Keeps a reference to a Component and has an interface that conforms to Component's.",
+        methods: [{ sig: "operation()", note: "<code>component-&gt;operation()</code>" }] },
+      { id: "decoratorA", name: "ConcreteDecoratorA", role: "<b>ConcreteDecorator</b> (ScrollDecorator). Adds a responsibility; this one by adding <b>state</b>.", fields: ["addedState"], methods: ["operation()"] },
+      { id: "decoratorB", name: "ConcreteDecoratorB", role: "<b>ConcreteDecorator</b> (BorderDecorator). Adds a responsibility; this one by adding <b>behavior</b> around the forwarded call.",
+        methods: [{ sig: "operation()", note: "<code>Decorator::operation()</code>, then <code>addedBehavior()</code>" }, "addedBehavior()"] },
+    ],
+    relations: [
+      { from: "concrete", to: "component", type: "inherits" },
+      { from: "decorator", to: "component", type: "inherits" },
+      { from: "decorator", to: "component", type: "composes", label: "component" },
+      { from: "decoratorA", to: "decorator", type: "inherits" },
+      { from: "decoratorB", to: "decorator", type: "inherits" },
+    ],
+    callouts: [{ on: "component", n: 1 }, { on: "concrete", n: 2 }, { on: "decorator", n: 3 }, { on: "decoratorA", n: 4 }, { on: "decoratorB", n: 4 }],
+    layout: { rows: [["component"], ["concrete", "decorator"], ["decoratorA", "decoratorB"]], gapX: 44 },
+    compact: [["component"], ["concrete", "decorator"], ["decoratorA"], ["decoratorB"]],
+    steps: [
+      { title: "The interface", text: "<b>Component</b> declares what clients call. Everything below conforms to it.", highlight: ["component"], relations: [] },
+      { title: "The plain object", text: "<b>ConcreteComponent</b> does the basic work. It knows nothing about decorators.", highlight: ["component", "concrete"], relations: [0] },
+      { title: "Is-a and has-a, on one class", text: "<b>Decorator</b> inherits Component <b>and</b> holds a Component. This loop is what makes nesting possible: the thing it holds may be another decorator. Here the decorator owns what it wraps (filled diamond); in a garbage-collected language a plain reference does.",
+        highlight: ["component", "decorator", "decorator.operation"], relations: [1, 2] },
+      { title: "Two kinds of addition", text: "<b>ConcreteDecoratorA</b> adds <b>state</b>. <b>ConcreteDecoratorB</b> adds <b>behavior</b>: it forwards, then does its own part.", highlight: ["decorator", "decoratorA", "decoratorB", "decoratorA.addedState", "decoratorB.operation", "decoratorB.addedBehavior"], relations: [3, 4] },
+      { title: "The whole pattern", text: "One interface, one core object, and wrappers that are that interface and hold that interface." },
+    ],
+  });
+
+  /* ── ① Collaborations: before and after (lines: examples/04-04/visual-component, "double border with a shadow") ── */
+  GofLab.lanes($("before-after-lanes"), {
+    id: "before-after-lanes", title: "Collaborations: a shadow before, two borders after",
+    label: "The window calls draw on a drop shadow decorator, which prints its shadow before forwarding; two border decorators forward first and print their borders afterwards",
+    lanes: [
+      { id: "window", label: "Window", sub: "client code", kind: "client", icon: "window" },
+      { id: "shadow", label: "aDropShadow", sub: "decorator", kind: "object", short: "shadow" },
+      { id: "b2", label: "aBorder(2)", sub: "decorator", kind: "object", short: "b(2)" },
+      { id: "b1", label: "aBorder(1)", sub: "decorator", kind: "object", short: "b(1)" },
+      { id: "tv", label: "aTextView", sub: "\"Hi\"", kind: "object", short: "text" },
+    ],
+    messages: [
+      { from: "window", to: "shadow", label: "draw()", text: "The window draws its contents: a shadow decorator around two border decorators around a text view." },
+      { from: "shadow", to: "shadow", kind: "self", label: "shadow", note: "before", tone: "creation", text: "<b>Before forwarding.</b> The shadow must lie underneath, so <code>DropShadowDecorator</code> prints <b>shadow</b> first." },
+      { from: "shadow", to: "b2", label: "draw()", text: "Then it forwards to its component: the 2 px border decorator." },
+      { from: "b2", to: "b1", label: "draw()", text: "A border decorator forwards <b>first</b>. Its component is another border decorator: the same class, twice." },
+      { from: "b1", to: "tv", label: "draw()", note: "\"Hi\"", text: "The inner border decorator forwards too. The text view prints <b>text \"Hi\" (40x10)</b>." },
+      { from: "b1", to: "b1", kind: "self", label: "border, 1 px", note: "after", text: "<b>After forwarding.</b> The inner border goes on top of the text: <b>border, 1 px</b>." },
+      { from: "b2", to: "b2", kind: "self", label: "border, 2 px", note: "after", text: "And the outer border around that: <b>border, 2 px</b>." },
+    ],
+    doneTitle: "The whole exchange",
+    done: "Printed order: shadow ②, text ⑤, border 1 px ⑥, border 2 px ⑦: the last block of the sample output. Move the shadow decorator inside and the order changes.",
+  });
+
+  /* ── ② the book's stream example (our redraw of its figure, p. 206; output: examples/04-04/streams) ── */
+  GofLab.classDiagram($("streams-diagram"), {
+    id: "streams", label: "Stream with MemoryStream, FileStream and StreamDecorator; StreamDecorator holds one Stream; CompressingStream and ASCII7Stream extend StreamDecorator",
+    classes: [
+      { id: "stream", name: "Stream", abstract: true, role: "<b>Component.</b> Buffers what it is given and calls <code>handleBufferFull()</code> to move the bytes on.",
+        fields: ["buffer"], methods: ["putInt()", "putString()", "flush()", { sig: "handleBufferFull()", abstract: true }] },
+      { id: "mem", name: "MemoryStream", external: true, role: "<b>ConcreteComponent</b> in the book's figure. Not in this lesson's example." },
+      { id: "file", name: "FileStream", role: "<b>ConcreteComponent.</b> The real transfer: writes the bytes to its file.", methods: [{ sig: "handleBufferFull()", note: "write the bytes to the file" }] },
+      { id: "decorator", name: "StreamDecorator", kind: "abstract", role: "<b>Decorator.</b> A stream that holds a stream and passes the bytes on to it.", methods: [{ sig: "handleBufferFull()", note: "<code>component-&gt;putString(bytes)</code>" }] },
+      { id: "compressing", name: "CompressingStream", role: "<b>ConcreteDecorator.</b> Compresses the bytes, then lets <code>StreamDecorator</code> pass them on.",
+        methods: [{ sig: "handleBufferFull()", note: "run-length encode, then <code>StreamDecorator::handleBufferFull()</code>" }] },
+      { id: "ascii7", name: "ASCII7Stream", role: "<b>ConcreteDecorator.</b> Makes the bytes 7-bit ASCII, then passes them on.",
+        methods: [{ sig: "handleBufferFull()", note: "write each non-printable byte as <code>%XX</code>, then forward" }] },
+    ],
+    relations: [
+      { from: "mem", to: "stream", type: "inherits" },
+      { from: "file", to: "stream", type: "inherits" },
+      { from: "decorator", to: "stream", type: "inherits" },
+      { from: "decorator", to: "stream", type: "composes", label: "component" },
+      { from: "compressing", to: "decorator", type: "inherits" },
+      { from: "ascii7", to: "decorator", type: "inherits" },
+    ],
+    layout: { rows: [["stream"], ["mem", "file", "decorator"], [null, "compressing", "ascii7"]], gapX: 36 },
+    compact: { rows: [["stream"], ["mem", "file"], ["decorator"], ["compressing", "ascii7"]], gapX: 14 },
+    steps: [
+      { title: "A stream and its buffer", text: "<code>Stream</code> collects what <code>putInt</code> and <code>putString</code> give it. When the buffer is full, the abstract <code>handleBufferFull()</code> does the real transfer.", highlight: ["stream"], relations: [] },
+      { title: "The plain streams", text: "<code>FileStream</code> writes to a file. Alone it prints: <b>aFileName &lt;- 12zzzzzz!</b>", highlight: ["stream", "mem", "file"], relations: [0, 1] },
+      { title: "A stream that holds a stream", text: "<code>StreamDecorator</code> forwards the bytes to its component: the same is-a + has-a loop as in the Structure.", highlight: ["stream", "decorator"], relations: [2, 3] },
+      { title: "Two decorators change the bytes first", text: "Both override <code>handleBufferFull()</code>, do their work, then call <code>StreamDecorator</code>'s version.", highlight: ["decorator", "compressing", "ascii7"], relations: [4, 5] },
+      { title: "One chain of objects", text: "aCompressingStream → anASCII7Stream → aFileStream(\"aFileName\"): compressed, then made 7-bit. The file gets <b>%011%012%06z%01!</b>" },
+    ],
+  });
+
+  /* ── ④ issue 4: skin or guts (output: examples/04-04/skin-vs-guts) ── */
+  GofLab.compare($("skin-guts-compare"), {
+    id: "skin-guts-compare", title: "Change the skin, or change the guts",
+    cards: [
+      { title: "Decorator: the skin", sub: "wrapped from outside", tone: "instance", icon: "gift", picked: "This lesson",
+        mini: mini([{ id: "b", label: "Border Decorator", tone: "instance", x: 0, y: 0 }, { id: "s", label: "Scroll Decorator", tone: "instance", x: 1, y: 0 }, { id: "c", label: "Component", sub: "knows nothing", tone: "concrete", x: 2, y: 0 }],
+          [{ from: "b", to: "s" }, { from: "s", to: "c" }]),
+        rows: [
+          { label: "Purpose", items: ["Change a component from the <b>outside</b>"] },
+          { label: "The component", items: ["Knows <b>nothing</b> about its decorators: no arrow leaves it"] },
+          { label: "The extension's interface", items: ["The <b>full</b> Component interface: every decorator must offer all of it"] },
+          { label: "Use when", items: ["The component is light", "Extensions should be invisible to it"] },
+          { label: "Watch out", items: ["A heavy Component class makes every decorator heavy"] },
+          { label: "The example prints", items: ["<code>text \"Hello\"</code>, then <code>border, 1 px</code>"] },
+        ], link: { href: "#structure", label: "Structure" } },
+      { title: "Strategy: the guts", sub: "changed from inside", tone: "creation", icon: "branch",
+        mini: mini([{ id: "c", label: "Component", sub: "keeps a list", tone: "concrete", x: 0, y: 0.5 }, { id: "b", label: "Border strategy", tone: "creation", x: 1.3, y: 0 }, { id: "s", label: "Scroll strategy", tone: "creation", x: 1.3, y: 1 }],
+          [{ from: "c", to: "b" }, { from: "c", to: "s" }]),
+        rows: [
+          { label: "Purpose", items: ["Change a component from the <b>inside</b>"] },
+          { label: "The component", items: ["<b>Holds</b> its extensions and calls them: it must know they exist"] },
+          { label: "The extension's interface", items: ["Its <b>own narrow</b> one (draw a border, report a width): it need not look like a component"] },
+          { label: "Use when", items: ["The component is heavyweight (MacApp and Bedrock views)"] },
+          { label: "Watch out", items: ["New kinds of extension may need changes to the component"] },
+          { label: "The example prints", items: ["<code>text \"Hello\"</code>, then <code>border, 1 px</code>", "<code>extensions the view keeps: 2</code>"] },
+        ], link: { href: "../05-behavioral/05-09-strategy.html", label: "05-09 Strategy" } },
+    ],
+  });
+
+  /* ── ④ refactor: a class per combination → a decorator per feature (the code is examples/04-04/subclass-refactor/cpp/main.cpp) ── */
+  GofLab.refactor($("subclass-refactor-steps"), {
+    id: "subclass", lang: "cpp",
+    before: { title: "A class per combination", code: `
+      class BorderedTextView : public TextView {
+      public:
+          std::string draw() const override { return TextView::draw() + " + border"; }
+      };
+
+      class ScrollableTextView : public TextView {
+      public:
+          std::string draw() const override { return TextView::draw() + " + scroll bar"; }
+      };
+
+      class BorderedScrollableTextView : public ScrollableTextView {
+      public:
+          std::string draw() const override { return ScrollableTextView::draw() + " + border"; }
+      };` },
+    after: { title: "A class per feature", code: `
+      class VisualComponent {
+      public:
+          virtual ~VisualComponent() = default;
+          virtual std::string draw() const = 0;
+      };
+
+      class TextView : public VisualComponent {
+      public:
+          std::string draw() const override { return "text"; }
+      };
+
+      class Decorator : public VisualComponent {
+      public:
+          explicit Decorator(std::unique_ptr<VisualComponent> component) : component_(std::move(component)) {}
+          std::string draw() const override { return component_->draw(); }
+
+      private:
+          std::unique_ptr<VisualComponent> component_;
+      };
+
+      class BorderDecorator : public Decorator {
+      public:
+          using Decorator::Decorator;
+          std::string draw() const override { return Decorator::draw() + " + border"; }
+      };
+
+      class ScrollDecorator : public Decorator {
+      public:
+          using Decorator::Decorator;
+          std::string draw() const override { return Decorator::draw() + " + scroll bar"; }
+      };` },
+    moved: [
+      { from: null, to: [1, 5], label: "One interface", text: "<code>VisualComponent</code> is what clients will hold. The text view and every wrapper conform to it.", kind: "abstract" },
+      { from: null, to: [7, 10], label: "The text view is a component", text: "<code>TextView</code> implements the interface. It will never hear about borders or scroll bars.", kind: "concrete" },
+      { from: null, to: [12, 19], label: "One wrapper that forwards", text: "<code>Decorator</code> is a component and owns a component. Its <code>draw()</code> passes the call on. Written once.", kind: "message" },
+      { from: [1, 4], to: [21, 25], label: "The border: one class", text: "<code>\" + border\"</code> stood in two classes. Now it stands once, after <code>Decorator::draw()</code>, and works on any component.", kind: "instance" },
+      { from: [6, 9], to: [27, 31], label: "Scrolling: one class", text: "The same move for the scroll bar.", kind: "state" },
+      { from: [11, 14], to: null, label: "The combination class is gone", text: "Bordered and scrollable is no longer a class. It is an expression, written where the object is built: a <code>BorderDecorator</code> around a <code>ScrollDecorator</code> around a <code>TextView</code>.", kind: "creation" },
+    ],
+    note: "Both versions print <b>text + scroll bar + border</b>. A double border is <b>text + border + border</b>, with no new class. For 3 optional features: 8 classes before, 4 after (+1 abstract Decorator).",
+  });
+
+  /* ── ④ Related patterns ── */
+  GofLab.compare($("related-compare"), {
+    id: "related-compare", title: "Decorator · Adapter · Composite · Strategy", cols: 4,
+    cards: [
+      { title: "Decorator", sub: "this lesson", tone: "instance", icon: "gift",
+        mini: mini([{ id: "c", label: "Component", tone: "abstract", x: 0, y: 0 }, { id: "d", label: "Decorator", tone: "instance", x: 0, y: 1 }, { id: "x", label: "Component", tone: "concrete", x: 1, y: 1 }], [{ from: "d", to: "x" }]),
+        rows: [
+          { label: "Purpose", items: ["Add responsibilities to an object"] },
+          { label: "Holds", items: ["Exactly <b>one</b> component, which may be another decorator"] },
+          { label: "The interface", items: ["<b>The same</b> as the object it holds"] },
+          { label: "Watch out", items: ["Identity: the wrapper is not the component"] },
+        ], link: { href: "#structure", label: "Structure" } },
+      { title: "Adapter", sub: "04-01", tone: "message", icon: "plug",
+        mini: mini([{ id: "t", label: "Target", tone: "abstract", x: 0, y: 0 }, { id: "a", label: "Adapter", tone: "message", x: 0, y: 1 }, { id: "e", label: "Adaptee", tone: "plumbing", x: 1, y: 1 }], [{ from: "a", to: "e" }]),
+        rows: [
+          { label: "Purpose", items: ["Make an existing class fit the interface a client expects"] },
+          { label: "Holds", items: ["<b>One</b> adaptee"] },
+          { label: "The interface", items: ["<b>A different one</b>: that is its whole job"] },
+          { label: "Watch out", items: ["Pure adapters cannot nest: the interface changed"] },
+        ], link: { href: "04-01-adapter.html", label: "04-01 Adapter" } },
+      { title: "Composite", sub: "04-03", tone: "concrete", icon: "tree",
+        mini: mini([{ id: "c", label: "Composite", tone: "concrete", x: 0.5, y: 0 }, { id: "a", label: "child", tone: "concrete", x: 0, y: 1 }, { id: "b", label: "child", tone: "concrete", x: 1, y: 1 }], [{ from: "c", to: "a" }, { from: "c", to: "b" }]),
+        rows: [
+          { label: "Purpose", items: ["Treat a group of objects as one object"] },
+          { label: "Holds", items: ["<b>Many</b> children. A decorator is like a composite with one child, made for adding, not for grouping"] },
+          { label: "The interface", items: ["<b>The same</b> as its children"] },
+          { label: "Watch out", items: ["A very general design: hard to restrict what may go inside"] },
+        ], link: { href: "04-03-composite.html", label: "04-03 Composite" } },
+      { title: "Strategy", sub: "05-09", tone: "creation", icon: "branch",
+        mini: mini([{ id: "x", label: "Component", tone: "concrete", x: 0, y: 0.5 }, { id: "s", label: "Strategy", tone: "abstract", x: 1, y: 0 }, { id: "c", label: "Strategy", tone: "creation", x: 1, y: 1 }], [{ from: "x", to: "c" }]),
+        rows: [
+          { label: "Purpose", items: ["Change an object's guts: one step of its work"] },
+          { label: "Holds", items: ["Nothing: the <b>component holds it</b>"] },
+          { label: "The interface", items: ["<b>Its own</b> narrow one"] },
+          { label: "Watch out", items: ["The component must know its strategies exist"] },
+        ], link: { href: "../05-behavioral/05-09-strategy.html", label: "05-09 Strategy" } },
+    ],
+  });
+
+  /* ── one picture ── */
+  GofLab.onePicture($("one-picture-figure"), "04-04");
+  /* visual-pass:end */
+
+  /* ── ③ the quiz ── */
+  /* In the data the right option is written first. PLACES[k] = where question k shows it (0 = A, 1 = B, 2 = C). */
+  const PLACES = [1, 0, 2, 1, 2, 0, 2, 1, 0, 1];
+  const placed = (questions) => { let k = 0; return questions.map((q) => { if (!q.options) return q; const [right, ...rest] = q.options; const at = PLACES[k++ % PLACES.length]; rest.splice(at, 0, right); return { ...q, options: rest }; }); };
+  GofLab.quiz($("decorator-quiz"), placed([
+    { tag: "what", prompt: "Which sentence describes the <b>Decorator</b> class?", options: [
+      { text: "It is a Component, and it holds exactly one Component that it forwards to.", correct: true, explain: "Is-a (so it can stand in) plus has-a (so it can wrap): the loop that allows nesting." },
+      { text: "It is a Component that holds many Components.", explain: "That is a Composite. A decorator wraps one." },
+      { text: "It converts the Component's interface into another one.", explain: "That is an Adapter. A decorator keeps the interface." }] },
+    { tag: "what", prompt: "<code>BorderDecorator::draw</code> calls <code>Decorator::draw()</code> and then <code>drawBorder()</code>. What does <code>Decorator::draw()</code> do?", options: [
+      { text: "Forwards the request to the wrapped component.", correct: true, explain: "The base class's whole job: pass requests on. Subclasses add before or after." },
+      { text: "Draws a default border.", explain: "The base class adds nothing; the border is BorderDecorator's own work." },
+      { text: "Calls <code>BorderDecorator::draw</code> again, virtually.", explain: "A qualified call like <code>Decorator::draw()</code> is not dispatched: it runs exactly that version (lesson 02-03)." }] },
+    { tag: "why", prompt: "Why use decorators instead of a <code>BorderedScrollableTextView</code> subclass?", options: [
+      { text: "Features combine at run time, per object, with one class per feature instead of one per combination.", correct: true, explain: "Consequence 1: 3 features need 8 classes by subclassing, 4 (+1) with decorators, and a double border needs none." },
+      { text: "Decorators run faster than virtual calls.", explain: "They add a call per layer. Flexibility is the reason, not speed." },
+      { text: "Subclasses cannot override <code>draw()</code>.", explain: "They can. The problem is the number of classes and that the choice is fixed." }] },
+    { tag: "why", prompt: "Why should the Component base class hold no data?", options: [
+      { text: "Every decorator inherits it, so data there makes every decorator heavy.", correct: true, explain: "Issue 3: you want many cheap decorators. Data belongs in the concrete component." },
+      { text: "C++ forbids data members in abstract classes.", explain: "It allows them. It is a design choice." },
+      { text: "So that decorators can be copied.", explain: "Copying is not the concern; weight and unused features are." }] },
+    { tag: "where", prompt: "Which of these is a Decorator?", options: [
+      { text: "<code>new BufferedInputStream(new FileInputStream(f))</code>", correct: true, explain: "Same <code>InputStream</code> interface, plus a buffer, forwarding to the file stream. <code>FilterInputStream</code> is the Decorator class." },
+      { text: "<code>Arrays.asList(array)</code>", explain: "That gives an array a <i>different</i> interface (List): an Adapter (04-01)." },
+      { text: "<code>new InputStreamReader(in)</code>", explain: "Bytes in, a <code>Reader</code> out: the interface changes, so it is an Adapter." }] },
+    { tag: "where", prompt: "In the sample code, how does the client scroll the decorated text view?", options: [
+      { text: "It kept a direct pointer to the <code>ScrollDecorator</code> and calls <code>scrollTo</code> on it.", correct: true, explain: "<code>scrollTo</code> is not in the Component interface. The book's advice: keep a direct reference for such operations." },
+      { text: "It calls <code>window.contents().scrollTo(3)</code>.", explain: "The window's contents is a <code>VisualComponent</code>: it has no <code>scrollTo</code>, and the outer object is the border anyway." },
+      { text: "It casts the text view to a ScrollDecorator.", explain: "The text view is not a decorator; the cast would fail." }] },
+    { tag: "how", prompt: "<code>Compressing(ASCII7(File))</code> vs <code>ASCII7(Compressing(File))</code>, writing <code>12zzzzzz!</code>. What reaches the file?", options: [
+      { text: "Different bytes: the first gives 7-bit text <code>%011%012%06z%01!</code>, the second lets binary count bytes through.", correct: true, explain: "The outer decorator works first. Order is part of the design: the streams example's last two lines." },
+      { text: "The same bytes; decorators commute.", explain: "Only if their work is independent. Here one changes what the other sees." },
+      { text: "The second fails to compile.", explain: "Both are Streams, so any nesting compiles. That is why order bugs are silent." }] },
+    { tag: "how", prompt: "A drop-shadow decorator must paint the shadow <b>under</b> the component. Where does its work go?", options: [
+      { text: "Before forwarding: paint the shadow, then call the component.", correct: true, explain: "Collaborations: a decorator may work before and/or after forwarding. Painting order decides." },
+      { text: "After forwarding, like a border.", explain: "Then the shadow would be painted over the component." },
+      { text: "In the component's own <code>draw()</code>.", explain: "Then the component would know about shadows: that is changing the guts, not the skin." }] },
+    { tag: "notfor", prompt: "When is Decorator the <b>wrong</b> choice?", options: [
+      { text: "The code checks <code>contents == textView</code> to find the original object.", correct: true, explain: "Consequence 3: a decorated component is a different object. Identity checks break." },
+      { text: "A stream needs optional compression and encryption in any combination.", explain: "Independent, optional, combinable: Decorator's home ground." },
+      { text: "You want to add logging to some calls of a service without touching it.", explain: "A logging wrapper with the service's interface: a decorator." }] },
+    { tag: "notfor", prompt: "Your <code>View</code> class is huge (layout state, caches, children). You need borders on some views. What does the book suggest?", options: [
+      { text: "Give the view a list of small border strategies (adorners) instead of wrapping it.", correct: true, explain: "Issue 4: when the component is heavyweight, change its guts (Strategy). MacApp and Bedrock do exactly this." },
+      { text: "Wrap each view in a full BorderDecorator view.", explain: "Each decorator would need the whole heavy View interface: too costly." },
+      { text: "Subclass every view kind with a Bordered version.", explain: "The subclass explosion the pattern exists to avoid." }] },
+    { tag: "scenario", prompt: "Your HTTP client needs, per call site, any mix of: retry, a timeout, caching of GET responses, and metrics. Today there are <code>RetryingClient</code>, <code>CachingRetryingClient</code> and <code>MeteredCachingClient</code>. Sketch the redesign and one order you must think about.",
+      hint: "One interface, one class per feature. Then: should a cache hit count as a retry? Should the timeout cover all retries or each attempt?",
+      reveal: "<p>One <code>HttpClient</code> interface; one decorator per feature (<code>Retrying</code>, <code>Timeout</code>, <code>Caching</code>, <code>Metered</code>) that forwards and adds; a factory builds the chain per use.</p><p>Order: <code>Caching(Metered(Retrying(Timeout(real))))</code> means a cache hit records no metrics and is never retried, and each attempt has its own timeout. <code>Timeout(Retrying(…))</code> instead puts one deadline over all attempts. Both can be right; write the order down in the factory and test it.</p>" },
+    { tag: "scenario", prompt: "A teammate writes <code>class LoggingList&lt;E&gt; extends ArrayList&lt;E&gt;</code> that overrides <code>add</code> to log. A reviewer says \"make it a decorator\". Why, and what is the catch?",
+      hint: "What can a subclass of ArrayList wrap? And how many methods does List have?",
+      reveal: "<p>The subclass only logs <code>ArrayList</code>s it creates itself; a decorator <code>LoggingList&lt;E&gt; implements List&lt;E&gt;</code> wraps <b>any</b> existing list (a <code>LinkedList</code>, an unmodifiable view) and can be removed again.</p><p>The catch: <code>List</code> has dozens of methods and every one must be forwarded (issue 3: a fat interface makes decorators expensive). Java's <code>AbstractList</code> or a generated forwarding class helps. And code that relied on <code>list == original</code> now sees a different object.</p>" },
+  ]));
+</script>
+</body>
+</html>

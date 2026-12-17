@@ -1,0 +1,1429 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>00-01 Objects, interfaces and dispatch · GoF Lab</title>
+  <link rel="stylesheet" href="../../assets/style.css">
+  <style>
+    /* page-local: the step badge in a section title, the memory hook, the term list */
+    h2 .step { display: inline-block; margin-right: 8px; padding: 1px 9px; border-radius: 99px; font: 700 12px var(--mono); letter-spacing: .06em;
+      text-transform: uppercase; vertical-align: 3px; color: var(--accent); border: 1px solid var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
+    .hook { margin: 18px 0; padding: 16px 20px; border: 1px solid var(--abstract); border-radius: var(--radius); text-align: center;
+      background: color-mix(in srgb, var(--abstract) 8%, var(--bg-raised)); }
+    .hook b { display: block; font-size: 1.25rem; line-height: 1.35; }
+    .hook span { color: var(--text-dim); font-size: 14.5px; }
+    .fields.plain td:first-child { font-family: var(--sans); font-size: 14px; font-weight: 600; }
+    dl.terms { display: grid; grid-template-columns: minmax(0, 12em) minmax(0, 1fr); gap: 6px 14px; }
+    dl.terms dt { font-weight: 700; } dl.terms dd { margin: 0; color: var(--text-dim); }
+    @media (max-width: 560px) { dl.terms { grid-template-columns: minmax(0, 1fr); } dl.terms dd { margin-bottom: 6px; } }
+  </style>
+  <link rel="manifest" href="../../manifest.webmanifest">
+  <meta name="theme-color" content="#0f1419">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="GoF Lab">
+  <link rel="icon" type="image/svg+xml" href="../../assets/pwa/icon.svg">
+  <link rel="apple-touch-icon" href="../../assets/pwa/apple-touch-icon.png">
+  <link rel="stylesheet" href="../../assets/pwa/pwa.css">
+  <script defer src="../../assets/pwa/pwa.js"></script>
+</head>
+<body>
+<nav class="topbar">
+  <a class="brand" href="../../index.html">GoF Lab</a>
+  <a href="../../index.html#roadmap">Course map</a>
+  <a href="../glossary.html">Glossary</a>
+  <a href="../../index.html#m00">00 OO foundations</a>
+  <a href="00-01-objects-interfaces-dispatch.html">00-01 Objects and dispatch</a>
+</nav>
+
+<main>
+  <span class="lesson-tag">Module 00 · Lesson 01 · ~50 min</span>
+  <h1>Objects, requests, interfaces, and who decides which code runs</h1>
+  <p class="lede">The book takes four words for granted: <b>object</b>, <b>request</b>, <b>interface</b>, <b>polymorphism</b>. Every pattern is built from them.
+    This lesson pins them down and shows the machinery underneath: a C++ <code>virtual</code> call, a Java method call and a JavaScript method lookup
+    all answer one question, <b>"which code runs for this request?"</b>, in three different ways.</p>
+
+  <div class="grid lesson-head">
+    <div class="card"><h4>Goals</h4><ul>
+      <li>Explain what an object, a request, an interface and a type are, and how they relate</li>
+      <li>Trace which code runs for one request in C++ (vtable), Java and JavaScript (prototype chain)</li>
+      <li>Replace a "what kind are you?" switch with one request that each class answers</li>
+      <li>Predict what a virtual call does inside a C++ constructor, and how Java and JavaScript differ</li>
+      <li>Spot where polymorphism does not pay: plain data, a closed set of cases, a hot inner loop</li>
+    </ul></div>
+    <div class="card"><h4>Needs</h4><ul>
+      <li>Nothing earlier: this is the first lesson. Some everyday OO (classes, methods) in Java, JavaScript or C++ helps.</li>
+    </ul></div>
+    <div class="card"><h4>New words</h4><ul>
+      <li><a href="../glossary.html#object">object</a>: data plus the operations that work on it</li>
+      <li><a href="../glossary.html#request">request</a>: what one object sends another to make it run an operation (a message)</li>
+      <li><a href="../glossary.html#encapsulation">encapsulation</a>: data reachable only through the object's operations</li>
+      <li><a href="../glossary.html#signature">signature</a>: an operation's name, parameters and return value</li>
+      <li><a href="../glossary.html#interface">interface</a>: all the signatures of an object</li>
+      <li><a href="../glossary.html#type">type</a>: a name for one interface (a subtype's interface contains its supertype's)</li>
+      <li><a href="../glossary.html#dynamic-binding">dynamic binding</a>: the receiver picks the code at run time</li>
+      <li><a href="../glossary.html#polymorphism">polymorphism</a>: swapping one object for another with the same interface</li>
+      <li><a href="../glossary.html#constructor">constructor</a> and <a href="../glossary.html#destructor">destructor</a>: the operations that start and end an object's life</li>
+    </ul></div>
+  </div>
+
+  <div class="colorkey">
+    <span class="chip c-client">client code: the caller</span>
+    <span class="chip c-abstract">type / interface: Shape</span>
+    <span class="chip c-concrete">concrete class: Rect, Square, Triangle</span>
+    <span class="chip c-message">a request between objects</span>
+    <span class="chip c-instance">a live object (the receiver)</span>
+    <span class="chip c-state">data inside an object</span>
+    <span class="chip c-plumbing">language machinery: vtable, prototype</span>
+    <span class="chip c-fail">what breaks (only in problem steps)</span>
+  </div>
+  <p class="muted small">Replaces the book's pages 24–26 ("Finding Appropriate Objects" to "Specifying Object Interfaces") and the matching glossary terms (Appendix A).
+    The order is <b>① See it → ② Why → ③ Check it → ④ Do it</b>. Code is in C++, Java and JavaScript: pick a tab once and every listing follows.</p>
+
+  <!-- ═══════════════════════════════ ① SEE IT -->
+  <h2 id="problem"><span class="step">① See it</span>The problem: code that asks "what are you?"</h2>
+  <p>Before objects, data and code lived apart. A shape was a record with a <code>kind</code> field, and every function that used shapes looked at that field first:
+    "if it is a rectangle, multiply width by height; if it is a square …". The function that <b>uses</b> the data has to know every kind of data.</p>
+  <div id="problem-picture"></div>
+  <p>The cost is not the <code>switch</code> itself. It is that the knowledge "how does a square compute its area?" sits in <b>every</b> function that handles shapes, not in the square.</p>
+
+  <h2 id="idea"><span class="step">① See it</span>The idea: send a request, let the receiver choose</h2>
+  <p>Put the data and the code that works on it <b>in one place</b>: the object. The client no longer computes the area. It <b>asks</b> the object for it, and the object answers with its own code.</p>
+  <div id="idea-picture"></div>
+  <div class="grid">
+    <div class="card comp c-state"><h4>1. Data + code together</h4><p>An <b>object</b> packs its data and the operations on that data. The square knows how a square computes its area.</p></div>
+    <div class="card comp c-message"><h4>2. Ask, don't inspect</h4><p>The client sends a <b>request</b> ("area, please"). It never looks inside and never asks "what kind are you?".</p></div>
+    <div class="card comp c-abstract"><h4>3. The receiver decides</h4><p>Which code runs depends on <b>the request and the receiver</b>, at run time. That is dynamic binding, and it is what every pattern relies on.</p></div>
+  </div>
+
+  <h2 id="analogy"><span class="step">① See it</span>Real-world analogy: a hotel front desk</h2>
+  <p>You call the front desk: "a wake-up call at seven, please". You do not know who takes the call, how they write it down, or which phone rings in the morning.
+    You know only which <b>requests</b> the desk accepts.</p>
+  <div id="analogy-picture"></div>
+  <div class="table-scroll">
+    <table class="fields plain stack">
+      <tr><th>In the picture</th><th>In the code</th><th>The book's word</th></tr>
+      <tr><td>The guest who calls</td><td>the code that calls <code>shape.area()</code></td><td><b class="s-client">client</b></td></tr>
+      <tr><td>"Wake-up call at seven"</td><td><code>area()</code>, <code>deposit(100)</code></td><td><b class="s-message">request</b> (or message)</td></tr>
+      <tr><td>The hotel that takes the call</td><td>the object the call is made on</td><td><b class="s-instance">receiver</b></td></tr>
+      <tr><td>What the clerk actually does</td><td>the method body that runs</td><td><b class="s-concrete">operation</b> (method)</td></tr>
+      <tr><td>The list of things you may ask</td><td>the set of method signatures</td><td><b class="s-abstract">interface</b></td></tr>
+      <tr><td>"Hotel front desk" as a kind of service</td><td><code>Shape</code>, <code>Window</code></td><td><b class="s-abstract">type</b></td></tr>
+      <tr><td>You never see the clerk's notebook</td><td>private fields</td><td>encapsulation</td></tr>
+      <tr><td>No towels after you checked out</td><td>no <code>deposit()</code> after <code>close()</code></td><td>protocol</td></tr>
+    </table>
+  </div>
+  <p class="muted small"><b>Where the analogy stops.</b> A clerk can use judgment and bend a rule. An object does exactly what its code says, and a request outside its interface does not reach it at all:
+    in C++ and Java it does not compile; in JavaScript it fails when it runs (<code>TypeError: … is not a function</code>).</p>
+
+  <h2 id="objects"><span class="step">① See it</span>An object: data, operations, requests</h2>
+  <dl class="terms">
+    <dt>object</dt><dd>A run-time entity that bundles some <b>data</b> together with the <b>procedures</b> that work on it. It exists while the program runs; a class is only its description (lesson 00-02).</dd>
+    <dt>operation</dt><dd>One of those procedures. C++ calls it a <b>member function</b>, Java and Smalltalk a <b>method</b>. The only way to read or change the object's data.</dd>
+    <dt>request</dt><dd>What makes an object perform an operation. The common synonym is <b>message</b>: "send the account a <code>deposit</code> message".
+      In code it is a method call: <code>account.deposit(100)</code>.</dd>
+    <dt>receiver</dt><dd>The target object of a request: <code>account</code> in <code>account.deposit(100)</code>. Inside the operation it is <code>this</code> (C++, Java, JS) or <code>self</code> (Smalltalk).</dd>
+    <dt>client</dt><dd>Whoever sends the request. Another object, or plain code.</dd>
+    <dt>encapsulation</dt><dd>The result of the two rules on the book's p. 24: <b>requests are the only way</b> to make an object run an operation, and
+      <b>operations are the only way</b> to change its data. So the data and how it is stored (the <b>representation</b>) are invisible from outside.</dd>
+  </dl>
+  <div id="object-anatomy"></div>
+  <p>Here is that object in code. The client sends six requests. The object refuses three of them, and the client cannot reach <code>balance</code> any other way.</p>
+  <div class="code-tabs" data-example="00-01/requests">
+<pre data-lang="cpp">// Objects and requests: the only way to reach an object's data is to send it a request.
+#include &lt;functional&gt;
+#include &lt;iostream&gt;
+#include &lt;stdexcept&gt;
+#include &lt;string&gt;
+
+// An object = data + the operations that may touch it.
+class Account {
+public:
+    void deposit(int amount) {
+        requireOpen();
+        requirePositive(amount);
+        balance_ += amount;
+    }
+
+    void withdraw(int amount) {
+        requireOpen();
+        requirePositive(amount);
+        if (amount &gt; balance_) throw std::invalid_argument("not enough money");
+        balance_ -= amount;
+    }
+
+    void close() {
+        requireOpen();
+        open_ = false;
+    }
+
+    int balance() const { return balance_; }
+
+private:
+    // The protocol: no deposit or withdraw after close().
+    void requireOpen() const {
+        if (!open_) throw std::logic_error("account is closed");
+    }
+    static void requirePositive(int amount) {
+        if (amount &lt;= 0) throw std::invalid_argument("amount must be positive");
+    }
+
+    int balance_ = 0;    // instance variables: invisible from outside
+    bool open_ = true;
+};
+
+// The client: it sends a request and reports what the receiver did.
+void send(const Account&amp; receiver, const std::string&amp; request, const std::function&lt;void()&gt;&amp; perform) {
+    std::cout &lt;&lt; "request " &lt;&lt; request &lt;&lt; " -&gt; ";
+    try {
+        perform();
+        std::cout &lt;&lt; "ok";
+    } catch (const std::exception&amp; refusal) {
+        std::cout &lt;&lt; "refused: " &lt;&lt; refusal.what();
+    }
+    std::cout &lt;&lt; ", balance " &lt;&lt; receiver.balance() &lt;&lt; '\n';
+}
+
+int main() {
+    Account account;   // the receiver of every request below
+    send(account, "deposit(100)", [&amp;] { account.deposit(100); });
+    send(account, "withdraw(30)", [&amp;] { account.withdraw(30); });
+    send(account, "withdraw(500)", [&amp;] { account.withdraw(500); });
+    send(account, "deposit(-5)", [&amp;] { account.deposit(-5); });
+    send(account, "close()", [&amp;] { account.close(); });
+    send(account, "deposit(10)", [&amp;] { account.deposit(10); });
+    // account.balance_ = 1000000;   // does not compile: balance_ is private
+}</pre>
+<pre data-lang="java">// Objects and requests: the only way to reach an object's data is to send it a request.
+
+// An object = data + the operations that may touch it.
+final class Account {
+    private int balance = 0;       // instance variables: invisible from outside
+    private boolean open = true;
+
+    void deposit(int amount) {
+        requireOpen();
+        requirePositive(amount);
+        balance += amount;
+    }
+
+    void withdraw(int amount) {
+        requireOpen();
+        requirePositive(amount);
+        if (amount &gt; balance) throw new IllegalArgumentException("not enough money");
+        balance -= amount;
+    }
+
+    void close() {
+        requireOpen();
+        open = false;
+    }
+
+    int balance() { return balance; }
+
+    // The protocol: no deposit or withdraw after close().
+    private void requireOpen() {
+        if (!open) throw new IllegalStateException("account is closed");
+    }
+
+    private static void requirePositive(int amount) {
+        if (amount &lt;= 0) throw new IllegalArgumentException("amount must be positive");
+    }
+}
+
+public final class Main {
+    private Main() {}
+
+    // The client: it sends a request and reports what the receiver did.
+    static void send(Account receiver, String request, Runnable perform) {
+        String result;
+        try {
+            perform.run();
+            result = "ok";
+        } catch (RuntimeException refusal) {
+            result = "refused: " + refusal.getMessage();
+        }
+        System.out.println("request " + request + " -&gt; " + result + ", balance " + receiver.balance());
+    }
+
+    public static void main(String[] args) {
+        Account account = new Account();   // the receiver of every request below
+        send(account, "deposit(100)", () -&gt; account.deposit(100));
+        send(account, "withdraw(30)", () -&gt; account.withdraw(30));
+        send(account, "withdraw(500)", () -&gt; account.withdraw(500));
+        send(account, "deposit(-5)", () -&gt; account.deposit(-5));
+        send(account, "close()", account::close);
+        send(account, "deposit(10)", () -&gt; account.deposit(10));
+        // account.balance = 1000000;   // does not compile: balance has private access
+    }
+}</pre>
+<pre data-lang="js">// Objects and requests: the only way to reach an object's data is to send it a request.
+
+// An object = data + the operations that may touch it.
+class Account {
+  #balance = 0;   // #private fields: invisible from outside (ES2022)
+  #open = true;
+
+  deposit(amount) {
+    this.#requireOpen();
+    Account.#requirePositive(amount);
+    this.#balance += amount;
+  }
+
+  withdraw(amount) {
+    this.#requireOpen();
+    Account.#requirePositive(amount);
+    if (amount &gt; this.#balance) throw new RangeError("not enough money");
+    this.#balance -= amount;
+  }
+
+  close() {
+    this.#requireOpen();
+    this.#open = false;
+  }
+
+  balance() { return this.#balance; }
+
+  // The protocol: no deposit or withdraw after close().
+  #requireOpen() {
+    if (!this.#open) throw new Error("account is closed");
+  }
+
+  static #requirePositive(amount) {
+    if (amount &lt;= 0) throw new RangeError("amount must be positive");
+  }
+}
+
+// The client: it sends a request and reports what the receiver did.
+function send(receiver, request, perform) {
+  let result;
+  try {
+    perform();
+    result = "ok";
+  } catch (refusal) {
+    result = `refused: ${refusal.message}`;
+  }
+  console.log(`request ${request} -&gt; ${result}, balance ${receiver.balance()}`);
+}
+
+const account = new Account();   // the receiver of every request below
+send(account, "deposit(100)", () =&gt; account.deposit(100));
+send(account, "withdraw(30)", () =&gt; account.withdraw(30));
+send(account, "withdraw(500)", () =&gt; account.withdraw(500));
+send(account, "deposit(-5)", () =&gt; account.deposit(-5));
+send(account, "close()", () =&gt; account.close());
+send(account, "deposit(10)", () =&gt; account.deposit(10));
+// account.#balance = 1000000;   // SyntaxError: #balance is private to Account</pre>
+  </div>
+  <pre class="out" data-example="00-01/requests">request deposit(100) -&gt; ok, balance 100
+request withdraw(30) -&gt; ok, balance 70
+request withdraw(500) -&gt; refused: not enough money, balance 70
+request deposit(-5) -&gt; refused: amount must be positive, balance 70
+request close() -&gt; ok, balance 70
+request deposit(10) -&gt; refused: account is closed, balance 70</pre>
+  <div class="grid">
+    <div class="card"><h4>Encapsulation in each language</h4><p>C++ <code>private:</code> and Java <code>private</code> are checked by the <b>compiler</b>.
+      JavaScript <code>#private</code> fields (ES2022) are enforced by the <b>language</b>: <code>account.#balance</code> outside the class is a <code>SyntaxError</code>.
+      Before <code>#</code>, JS privacy was a naming convention (<code>_balance</code>) or a closure.</p></div>
+    <div class="card"><h4>Protocol</h4><p>The interface says <b>which</b> requests you may send. A <b>protocol</b> adds the <b>allowed orders</b>: here, nothing after <code>close()</code>.
+      No mainstream type system checks the order; the object checks it at run time (<code>requireOpen()</code>). Iterators (<code>hasNext()</code> before <code>next()</code>) and streams (<code>open</code> before <code>read</code>) all have one.</p></div>
+  </div>
+
+  <h2 id="interfaces"><span class="step">① See it</span>Signature, interface, type</h2>
+  <p>The book builds the word "interface" from the bottom up (p. 25). Each step is one line in code.</p>
+  <dl class="terms">
+    <dt>signature</dt><dd>An operation's <b>name</b>, its <b>parameters</b> and its <b>return value</b>: <code>int area() const</code>, <code>void deposit(int amount)</code>. (Java and C++ overloading use name + parameter types only; the return type does not tell two overloads apart.)</dd>
+    <dt>interface</dt><dd>The <b>set of all signatures</b> an object's operations define = the complete set of requests you may send it. Any request that matches one of them may be sent.</dd>
+    <dt>type</dt><dd>A <b>name</b> for a particular interface. An object "has type <code>Window</code>" when it accepts every request of the interface called <code>Window</code>.</dd>
+    <dt>subtype / supertype</dt><dd>Type B is a <b>subtype</b> of A when B's interface <b>contains</b> A's. A is then B's <b>supertype</b> (the parent type). We say the subtype <b>inherits the interface</b> of its supertype.</dd>
+  </dl>
+  <div class="formula sm wrap" id="types-formula">
+    <span><span class="s-concrete" data-sym="sub">B</span> is a subtype of <span class="s-abstract" data-sym="super">A</span>
+      &nbsp;⇔&nbsp; <span class="s-concrete" data-sym="sub">B</span>'s <span class="s-message" data-sym="sigs">signatures</span> ⊇ <span class="s-abstract" data-sym="super">A</span>'s <span class="s-message" data-sym="sigs">signatures</span></span>
+  </div>
+  <div class="grid">
+    <div class="card comp c-abstract"><h4>An object has many types</h4><p>A button can be a <code>Shape</code> (it has an area) and a <code>Drawable</code> (it draws). Different parts of its interface carry different type names.
+      Two objects of the same type need to share only that part.</p></div>
+    <div class="card comp c-concrete"><h4>Different objects share a type</h4><p>A rectangle and a button have nothing in common inside. Both still accept <code>area()</code>, so both have type <code>Shape</code>.</p></div>
+    <div class="card comp c-client"><h4>Known only by the interface</h4><p>Everything you learn about an object, and everything you ask it to do, goes through its interface (p. 25).
+      The interface says <b>nothing</b> about the implementation: two objects with identical interfaces can work completely differently.</p></div>
+  </div>
+  <div class="book-vs"><b>The book; here</b> The book uses "type" and "interface" in the abstract sense: a set of requests. In Java, <code>interface</code> is also a keyword: one way (not the only way)
+    to name a type. In C++ the usual way is an abstract class (lesson 00-03). In JavaScript a type is never written down: an object has a type if it answers the requests.</div>
+
+  <h2 id="dispatch"><span class="step">① See it</span>Dynamic binding: the receiver picks the code</h2>
+  <p>When a request reaches an object, the operation that runs depends on <b>both</b> the request and the receiver. The book calls the run-time association of a request with one of the receiver's operations
+    <b>dynamic binding</b> (p. 26). Issuing a request does not commit you to an implementation until the program runs.</p>
+  <div id="dispatch-lanes"></div>
+  <div class="code-tabs" data-example="00-01/dispatch">
+<pre data-lang="cpp">// Dynamic binding: one request, three receivers, three different operations.
+#include &lt;iostream&gt;
+#include &lt;memory&gt;
+#include &lt;string&gt;
+#include &lt;vector&gt;
+
+// The type "Shape": every request a shape accepts. Pure virtual = no implementation here.
+class Shape {
+public:
+    virtual ~Shape() = default;
+    virtual std::string name() const = 0;
+    virtual int area() const = 0;
+};
+
+class Rect : public Shape {
+public:
+    Rect(int width, int height) : width_(width), height_(height) {}
+    std::string name() const override { return "rectangle " + std::to_string(width_) + "x" + std::to_string(height_); }
+    int area() const override { return width_ * height_; }
+
+private:
+    int width_, height_;
+};
+
+class Square : public Shape {
+public:
+    explicit Square(int side) : side_(side) {}
+    std::string name() const override { return "square " + std::to_string(side_); }
+    int area() const override { return side_ * side_; }
+
+private:
+    int side_;
+};
+
+class Triangle : public Shape {
+public:
+    Triangle(int base, int height) : base_(base), height_(height) {}
+    std::string name() const override { return "triangle " + std::to_string(base_) + "/" + std::to_string(height_); }
+    int area() const override { return base_ * height_ / 2; }
+
+private:
+    int base_, height_;
+};
+
+// The client knows only the type. No "if it is a square ..." anywhere.
+// Two requests per shape: name() and area(). It returns the area, so the caller need not ask again.
+int describe(const Shape&amp; shape) {
+    const int area = shape.area();
+    std::cout &lt;&lt; "  " &lt;&lt; shape.name() &lt;&lt; ": area " &lt;&lt; area &lt;&lt; '\n';
+    return area;
+}
+
+int main() {
+    std::vector&lt;std::unique_ptr&lt;Shape&gt;&gt; shapes;
+    shapes.push_back(std::make_unique&lt;Rect&gt;(3, 4));
+    shapes.push_back(std::make_unique&lt;Square&gt;(5));
+    shapes.push_back(std::make_unique&lt;Triangle&gt;(6, 4));
+
+    std::cout &lt;&lt; "one request, three receivers:\n";
+    int total = 0;
+    for (const auto&amp; shape : shapes) {
+        total += describe(*shape);  // the same line every time; which area() runs is decided by the receiver
+    }
+    std::cout &lt;&lt; "total area: " &lt;&lt; total &lt;&lt; '\n';
+}</pre>
+<pre data-lang="java">// Dynamic binding: one request, three receivers, three different operations.
+import java.util.List;
+
+// The type "Shape": every request a shape accepts. An interface = no implementation here.
+interface Shape {
+    String name();
+    int area();
+}
+
+record Rect(int width, int height) implements Shape {
+    @Override public String name() { return "rectangle " + width + "x" + height; }
+    @Override public int area() { return width * height; }
+}
+
+record Square(int side) implements Shape {
+    @Override public String name() { return "square " + side; }
+    @Override public int area() { return side * side; }
+}
+
+record Triangle(int base, int height) implements Shape {
+    @Override public String name() { return "triangle " + base + "/" + height; }
+    @Override public int area() { return base * height / 2; }
+}
+
+public final class Main {
+    private Main() {}
+
+    // The client knows only the type. No "if it is a square ..." anywhere.
+    // Two requests per shape: name() and area(). It returns the area, so the caller need not ask again.
+    static int describe(Shape shape) {
+        int area = shape.area();
+        System.out.println("  " + shape.name() + ": area " + area);
+        return area;
+    }
+
+    public static void main(String[] args) {
+        List&lt;Shape&gt; shapes = List.of(new Rect(3, 4), new Square(5), new Triangle(6, 4));
+
+        System.out.println("one request, three receivers:");
+        int total = 0;
+        for (Shape shape : shapes) {
+            total += describe(shape);  // the same line every time; which area() runs is decided by the receiver
+        }
+        System.out.println("total area: " + total);
+    }
+}</pre>
+<pre data-lang="js">// Dynamic binding: one request, three receivers, three different operations.
+// The type "Shape" is not written down anywhere: any object with name() and area() is one (duck typing).
+
+class Rect {
+  constructor(width, height) { this.width = width; this.height = height; }
+  name() { return `rectangle ${this.width}x${this.height}`; }
+  area() { return this.width * this.height; }
+}
+
+class Square {
+  constructor(side) { this.side = side; }
+  name() { return `square ${this.side}`; }
+  area() { return this.side * this.side; }
+}
+
+class Triangle {
+  constructor(base, height) { this.base = base; this.height = height; }
+  name() { return `triangle ${this.base}/${this.height}`; }
+  area() { return Math.trunc(this.base * this.height / 2); }   // whole numbers, like the C++ and Java ints
+}
+
+// The client knows only the requests. No "if it is a square ..." anywhere.
+// Two requests per shape: name() and area(). It returns the area, so the caller need not ask again.
+function describe(shape) {
+  const area = shape.area();
+  console.log(`  ${shape.name()}: area ${area}`);
+  return area;
+}
+
+const shapes = [new Rect(3, 4), new Square(5), new Triangle(6, 4)];
+
+console.log("one request, three receivers:");
+let total = 0;
+for (const shape of shapes) {
+  total += describe(shape);  // the same line every time; which area() runs is looked up on the receiver
+}
+console.log(`total area: ${total}`);</pre>
+  </div>
+  <pre class="out" data-example="00-01/dispatch">one request, three receivers:
+  rectangle 3x4: area 12
+  square 5: area 25
+  triangle 6/4: area 12
+total area: 49</pre>
+  <p>Read the loop: <code>describe(*shape)</code> is one line of code; it sends two requests, <code>name()</code> and <code>area()</code>, and runs three different <code>area()</code> functions. Add a <code>Circle</code> class and the loop runs four, unchanged.</p>
+
+  <h3 id="polymorphism">Polymorphism</h3>
+  <p>Because the binding happens at run time, you can <b>substitute</b> one object for another with the same interface, and the client cannot tell. The book calls this substitutability
+    <b>polymorphism</b> ("many shapes") and names three things it buys (p. 26):</p>
+  <div class="grid">
+    <div class="card comp c-client"><h4>Simpler clients</h4><p>A client assumes only "it supports this interface". <code>describe()</code> has no type checks.</p></div>
+    <div class="card comp c-message"><h4>Decoupled objects</h4><p>The client depends on the type <code>Shape</code>, not on <code>Rect</code> or <code>Square</code>. They can change or be added without touching it.</p></div>
+    <div class="card comp c-instance"><h4>Relationships that vary at run time</h4><p>Which object the client talks to can change while the program runs: swap the shape, and the same call does something else.
+      Much of this book (Strategy, State, Decorator…) is that move, made on purpose.</p></div>
+  </div>
+
+  <h3 id="machinery">How each language finds the code</h3>
+  <p>All three languages do dynamic binding. They differ in <b>which</b> calls are dynamic, and in how the lookup is done.</p>
+  <h4 id="vtable">C++: the hidden pointer and the table</h4>
+  <div class="formula sm wrap" id="vtable-formula">
+    <span><code><span class="s-instance" data-sym="shape">shape</span>-&gt;<span class="s-message" data-sym="slot">area</span>()</code> &nbsp;=&nbsp;
+      <code>(*<span class="s-instance" data-sym="shape">shape</span>-&gt;<span class="s-plumbing" data-sym="vptr">vptr</span>[<span class="s-message" data-sym="slot">slot of area</span>])(<span class="s-instance" data-sym="shape">shape</span>)</code></span>
+  </div>
+  <h4 id="prototype-chain">JavaScript: walk the prototype chain</h4>
+  <div class="formula sm wrap" id="prototype-formula">
+    <span><code><span class="s-instance" data-sym="own">circle</span>.<span class="s-message" data-sym="name">area</span>()</code> &nbsp;=&nbsp; the first <code><span class="s-message" data-sym="name">area</span></code> on:
+      <span class="s-instance" data-sym="own">circle</span> → <span class="s-concrete" data-sym="cp">Circle.prototype</span> → <span class="s-abstract" data-sym="sp">Shape.prototype</span> → <span class="s-plumbing" data-sym="op">Object.prototype</span></span>
+  </div>
+  <p class="muted small">Wherever the method is found, <code>this</code> inside it is still <code>circle</code>. Handing a request up to a prototype while <code>this</code> keeps meaning the original object
+    is what Lieberman (1986) called <b>delegation</b>; lesson 00-04 shows the same idea done by hand in C++ and Java.</p>
+  <div class="table-scroll">
+    <table class="fields plain stack">
+      <tr><th>Language</th><th>Dynamic (receiver decides)</th><th>Static (decided where the call is written)</th><th>How it is found</th></tr>
+      <tr><td>C++</td><td>only <code>virtual</code> member functions, called through a pointer or reference</td><td>everything else: non-virtual members, <code>static</code> members, free functions, a virtual call on an object by value,
+          a <b>qualified</b> call (<code>shape.Shape::area()</code>, <code>Shape::area()</code> inside a member), and a virtual call made <b>inside a constructor or destructor</b> (it runs the version of the class being built or torn down: <a href="#constructor-dispatch">below</a>)</td>
+        <td>the object's hidden <code>vptr</code> → its class's vtable → slot (what compilers do; the standard only fixes the behavior)</td></tr>
+      <tr><td>Java</td><td>every instance method, by default</td><td><code>private</code> and <code>static</code> methods, constructors, <code>super.m()</code> calls; <code>final</code> methods cannot be overridden, so there is only one choice</td>
+        <td>the JVM picks the method from the receiver's class at run time (<code>invokevirtual</code> / <code>invokeinterface</code>); the JIT often inlines it</td></tr>
+      <tr><td>JavaScript</td><td>every method call: the name is looked up on the receiver when the call runs</td><td><code>#private</code> methods: they belong to the class that wrote them</td>
+        <td>own properties first, then up the <code>[[Prototype]]</code> chain; engines speed it up with caches</td></tr>
+    </table>
+  </div>
+  <p>The difference shows when a base class calls one of its own operations. Below, <code>report()</code> in <code>Shape</code> makes two calls on <code>this</code>.
+    <code>area()</code> is dynamic, so the circle's version runs. <code>label()</code> is static (C++ non-virtual, Java <code>private</code>, JS <code>#private</code>), so <code>Shape</code>'s version runs,
+    even though <code>Circle</code> has a method of the same name.</p>
+  <div class="code-tabs" data-example="00-01/binding">
+<pre data-lang="cpp">// Static vs dynamic binding. In C++ only virtual functions are bound at run time.
+#include &lt;iostream&gt;
+#include &lt;string&gt;
+
+class Shape {
+public:
+    virtual ~Shape() = default;
+    virtual std::string area() const { return "Shape.area"; }   // virtual: the receiver's class decides
+    std::string label() const { return "Shape.label"; }         // not virtual: bound where the call is written
+
+    void report() const {
+        std::cout &lt;&lt; "  area()  -&gt; " &lt;&lt; area() &lt;&lt; "   (dynamic: the receiver's class decides)\n";
+        std::cout &lt;&lt; "  label() -&gt; " &lt;&lt; label() &lt;&lt; "  (static: decided where the call is written)\n";
+    }
+};
+
+class Circle : public Shape {
+public:
+    std::string area() const override { return "Circle.area"; }   // overrides
+    std::string label() const { return "Circle.label"; }           // only HIDES Shape::label
+};
+
+int main() {
+    const Circle circle;
+    std::cout &lt;&lt; "circle.report(), the calls inside Shape:\n";
+    circle.report();
+    std::cout &lt;&lt; "circle.label() called on a Circle -&gt; " &lt;&lt; circle.label() &lt;&lt; '\n';
+}</pre>
+<pre data-lang="java">// Static vs dynamic binding. In Java every instance method is bound at run time,
+// except private ones (and static ones, which belong to the class).
+class Shape {
+    String area() { return "Shape.area"; }                 // overridable: the receiver's class decides
+    private String label() { return "Shape.label"; }       // private: bound where the call is written
+
+    final void report() {
+        System.out.println("  area()  -&gt; " + area() + "   (dynamic: the receiver's class decides)");
+        System.out.println("  label() -&gt; " + label() + "  (static: decided where the call is written)");
+    }
+}
+
+final class Circle extends Shape {
+    @Override String area() { return "Circle.area"; }     // overrides
+    String label() { return "Circle.label"; }              // a NEW method: Shape's label is private, nothing to override
+}
+
+public final class Main {
+    private Main() {}
+
+    public static void main(String[] args) {
+        Circle circle = new Circle();
+        System.out.println("circle.report(), the calls inside Shape:");
+        circle.report();
+        System.out.println("circle.label() called on a Circle -&gt; " + circle.label());
+    }
+}</pre>
+<pre data-lang="js">// Static vs dynamic binding. In JavaScript every method call looks the name up on the receiver
+// when it runs, except #private methods: those belong to the class that wrote them.
+class Shape {
+  area() { return "Shape.area"; }      // looked up on the receiver: the receiver's class decides
+  #label() { return "Shape.label"; }   // #private: bound where the call is written
+
+  report() {
+    console.log(`  area()  -&gt; ${this.area()}   (dynamic: the receiver's class decides)`);
+    console.log(`  label() -&gt; ${this.#label()}  (static: decided where the call is written)`);
+  }
+}
+
+class Circle extends Shape {
+  area() { return "Circle.area"; }     // overrides: found first on the receiver's prototype chain
+  label() { return "Circle.label"; }   // a different method: Shape's #label is not inherited
+}
+
+const circle = new Circle();
+console.log("circle.report(), the calls inside Shape:");
+circle.report();
+console.log(`circle.label() called on a Circle -&gt; ${circle.label()}`);</pre>
+  </div>
+  <pre class="out" data-example="00-01/binding">circle.report(), the calls inside Shape:
+  area()  -&gt; Circle.area   (dynamic: the receiver's class decides)
+  label() -&gt; Shape.label  (static: decided where the call is written)
+circle.label() called on a Circle -&gt; Circle.label</pre>
+  <div class="book-vs"><b>The book; today</b> The glossary (p. 399): "In C++, only virtual functions are dynamically bound." Still true in C++23.
+    In Java the default is the opposite: a method is dynamic unless it is <code>private</code>, <code>static</code> or <code>final</code>. JavaScript has no static binding for ordinary methods at all;
+    <code>#private</code> methods (ES2022) are the exception. A Java or JS programmer moving to C++ must <b>ask for</b> dynamic binding with <code>virtual</code>; forgetting it compiles fine and runs the wrong code.</div>
+
+  <h4 id="constructor-dispatch">The trap: a virtual call inside a constructor</h4>
+  <p>A base-class constructor runs <b>before</b> the subclass's. So what does a call to an overridden operation do there? The three languages disagree, and this is the
+    dispatch surprise a Java or JavaScript programmer meets first in C++ (and in every Unreal constructor).</p>
+  <ul>
+    <li><b>C++:</b> while <code>Shape()</code> runs, the object <b>is</b> a <code>Shape</code>; the <code>Circle</code> part does not exist yet. The call runs <code>Shape::describe</code>.
+      The same holds in a destructor: in <code>~Shape()</code> the <code>Circle</code> part is already gone. (A <b>pure</b> virtual called this way is undefined behavior.)</li>
+    <li><b>Java and JavaScript:</b> the object is a <code>Circle</code> from the start, so the call runs <code>Circle.describe</code>, on a <b>half-built</b> object:
+      <code>radius</code> is still <code>0</code> in Java and <code>undefined</code> in JS. Nothing warns you.</li>
+  </ul>
+  <div class="code-tabs" data-example="00-01/constructor-dispatch">
+<pre data-lang="cpp">// A virtual call inside a constructor or destructor: C++ binds it to the class being built, not to the receiver's class.
+#include &lt;iostream&gt;
+#include &lt;string&gt;
+
+class Shape {
+public:
+    Shape() { std::cout &lt;&lt; "  Shape() calls describe() -&gt; " &lt;&lt; describe() &lt;&lt; '\n'; }            // the Circle part does not exist yet
+    virtual ~Shape() { std::cout &lt;&lt; "  ~Shape() calls describe() -&gt; " &lt;&lt; describe() &lt;&lt; '\n'; }  // the Circle part is already gone
+    virtual std::string describe() const { return "Shape.describe"; }
+    void report() const { std::cout &lt;&lt; "  report() calls describe() -&gt; " &lt;&lt; describe() &lt;&lt; '\n'; }
+};
+
+class Circle : public Shape {
+public:
+    explicit Circle(int radius) : radius_(radius) { std::cout &lt;&lt; "  Circle() sets radius " &lt;&lt; radius_ &lt;&lt; '\n'; }
+    std::string describe() const override { return "Circle.describe, radius " + std::to_string(radius_); }
+
+private:
+    int radius_;
+};
+
+int main() {
+    std::cout &lt;&lt; "build a Circle(2):\n";
+    {
+        const Circle circle(2);
+        std::cout &lt;&lt; "use it:\n";
+        circle.report();                               // a finished Circle: dynamic binding as usual
+        std::cout &lt;&lt; "destroy it:\n";
+    }
+}</pre>
+<pre data-lang="java">// A call to an overridable method inside a constructor: Java dispatches it to the subclass,
+// whose constructor has not run yet. The compiler accepts it without a word.
+class Shape {
+    Shape() { System.out.println("  Shape() calls describe() -&gt; " + describe()); }
+
+    String describe() { return "Shape.describe"; }
+
+    final void report() { System.out.println("  report() calls describe() -&gt; " + describe()); }
+}
+
+final class Circle extends Shape {
+    private final int radius;
+
+    Circle(int radius) {
+        super();                                       // runs Shape(), which calls OUR describe(): radius is still 0
+        this.radius = radius;
+        System.out.println("  Circle() sets radius " + radius);
+    }
+
+    @Override String describe() { return "Circle.describe, radius " + radius; }
+}
+
+public final class Main {
+    private Main() {}
+
+    public static void main(String[] args) {
+        System.out.println("build a Circle(2):");
+        Circle circle = new Circle(2);
+        System.out.println("use it:");
+        circle.report();                               // a finished Circle: dynamic binding as usual
+    }
+}</pre>
+<pre data-lang="js">// A method call inside a constructor: JavaScript looks it up on the receiver, a Circle,
+// before Circle's constructor has set anything.
+class Shape {
+  constructor() { console.log(`  Shape() calls describe() -&gt; ${this.describe()}`); }
+
+  describe() { return "Shape.describe"; }
+
+  report() { console.log(`  report() calls describe() -&gt; ${this.describe()}`); }
+}
+
+class Circle extends Shape {
+  constructor(radius) {
+    super();                 // runs Shape's constructor, which calls OUR describe(): this.radius is not set yet
+    this.radius = radius;
+    console.log(`  Circle() sets radius ${this.radius}`);
+  }
+
+  describe() { return `Circle.describe, radius ${this.radius}`; }
+}
+
+console.log("build a Circle(2):");
+const circle = new Circle(2);
+console.log("use it:");
+circle.report();             // a finished Circle: dynamic binding as usual</pre>
+  </div>
+  <p class="muted small">This is the one example in the course whose output differs by language, because the difference is the lesson. C++:</p>
+  <pre class="out" data-example="00-01/constructor-dispatch/cpp">build a Circle(2):
+  Shape() calls describe() -&gt; Shape.describe
+  Circle() sets radius 2
+use it:
+  report() calls describe() -&gt; Circle.describe, radius 2
+destroy it:
+  ~Shape() calls describe() -&gt; Shape.describe</pre>
+  <p class="muted small">Java:</p>
+  <pre class="out" data-example="00-01/constructor-dispatch/java">build a Circle(2):
+  Shape() calls describe() -&gt; Circle.describe, radius 0
+  Circle() sets radius 2
+use it:
+  report() calls describe() -&gt; Circle.describe, radius 2</pre>
+  <p class="muted small">JavaScript:</p>
+  <pre class="out" data-example="00-01/constructor-dispatch/js">build a Circle(2):
+  Shape() calls describe() -&gt; Circle.describe, radius undefined
+  Circle() sets radius 2
+use it:
+  report() calls describe() -&gt; Circle.describe, radius 2</pre>
+  <div class="callout"><strong>The rule in all three:</strong> don't call overridable operations from a constructor or a destructor. In C++ you silently get the base version;
+    in Java and JS you silently get a subclass method that reads fields not set yet. If a subclass must take part in setup, finish construction first, then call an
+    <code>init()</code>-style operation, or pass what the base needs as a constructor argument.
+    <span class="chip c-instance">Unreal</span> <span class="muted small">An actor's constructor runs for the class default object too, so gameplay setup that calls virtuals belongs in <code>BeginPlay()</code> or <code>PostInitializeComponents()</code>, not in the constructor.</span></div>
+
+  <h3 id="lifecycle">Birth and death: constructors and destructors</h3>
+  <p>Two operations are not requests a client sends: the language calls them.</p>
+  <dl class="terms">
+    <dt>constructor</dt><dd>Runs automatically when an object is created and puts it in a valid state. C++ <code>Rect(int, int)</code>, Java <code>Rect(int, int)</code>, JS <code>constructor(width, height)</code>.</dd>
+    <dt>destructor</dt><dd>C++ only: runs automatically when an object's life ends: at the end of its scope, or when its owner (<code>std::unique_ptr</code>, a container) lets it go.
+      Releasing what the object holds in its destructor is called <b>RAII</b> ("resource acquisition is initialization").</dd>
+  </dl>
+  <div class="code-tabs" data-example="00-01/lifecycle">
+<pre data-lang="cpp">// Constructors and destructors: C++ runs the destructor at a known point, the end of the scope.
+#include &lt;iostream&gt;
+#include &lt;stdexcept&gt;
+#include &lt;string&gt;
+#include &lt;utility&gt;
+
+class LogFile {
+public:
+    explicit LogFile(std::string name) : name_(std::move(name)) { std::cout &lt;&lt; "open " &lt;&lt; name_ &lt;&lt; '\n'; }   // constructor
+    ~LogFile() { std::cout &lt;&lt; "close " &lt;&lt; name_ &lt;&lt; '\n'; }                                                  // destructor
+    LogFile(const LogFile&amp;) = delete;              // one object = one open file: no copies
+    LogFile&amp; operator=(const LogFile&amp;) = delete;
+
+    void write(const std::string&amp; line) const { std::cout &lt;&lt; "  " &lt;&lt; name_ &lt;&lt; ": " &lt;&lt; line &lt;&lt; '\n'; }
+
+private:
+    std::string name_;
+};
+
+int main() {
+    {
+        const LogFile log("app.log");
+        log.write("started");
+        {
+            const LogFile audit("audit.log");
+            audit.write("login");
+        }                                   // audit's destructor runs here
+        log.write("stopping");
+    }                                       // log's destructor runs here
+    try {
+        const LogFile scratch("scratch.log");
+        scratch.write("about to fail");
+        throw std::runtime_error("disk full");
+    } catch (const std::exception&amp; error) {   // scratch was closed before we got here
+        std::cout &lt;&lt; "caught: " &lt;&lt; error.what() &lt;&lt; '\n';
+    }
+    std::cout &lt;&lt; "done\n";
+}</pre>
+<pre data-lang="java">// Constructors, and no destructors: Java closes resources with try-with-resources.
+final class LogFile implements AutoCloseable {
+    private final String name;
+
+    LogFile(String name) {                                   // constructor
+        this.name = name;
+        System.out.println("open " + name);
+    }
+
+    @Override public void close() { System.out.println("close " + name); }   // called by try-with-resources
+
+    void write(String line) { System.out.println("  " + name + ": " + line); }
+}
+
+public final class Main {
+    private Main() {}
+
+    public static void main(String[] args) {
+        try (LogFile log = new LogFile("app.log")) {
+            log.write("started");
+            try (LogFile audit = new LogFile("audit.log")) {
+                audit.write("login");
+            }                                   // audit.close() runs here
+            log.write("stopping");
+        }                                       // log.close() runs here
+        try (LogFile scratch = new LogFile("scratch.log")) {
+            scratch.write("about to fail");
+            throw new IllegalStateException("disk full");
+        } catch (IllegalStateException error) {   // scratch was closed before we got here
+            System.out.println("caught: " + error.getMessage());
+        }
+        System.out.println("done");
+    }
+}</pre>
+<pre data-lang="js">// Constructors, and no destructors: JavaScript closes resources with try/finally.
+class LogFile {
+  #name;
+
+  constructor(name) {                 // constructor
+    this.#name = name;
+    console.log(`open ${name}`);
+  }
+
+  close() { console.log(`close ${this.#name}`); }   // nobody calls this for you
+
+  write(line) { console.log(`  ${this.#name}: ${line}`); }
+}
+
+const log = new LogFile("app.log");
+try {
+  log.write("started");
+  const audit = new LogFile("audit.log");
+  try {
+    audit.write("login");
+  } finally {
+    audit.close();
+  }
+  log.write("stopping");
+} finally {
+  log.close();
+}
+try {
+  const scratch = new LogFile("scratch.log");
+  try {
+    scratch.write("about to fail");
+    throw new Error("disk full");
+  } finally {
+    scratch.close();
+  }
+} catch (error) {                     // scratch was closed before we got here
+  console.log(`caught: ${error.message}`);
+}
+console.log("done");</pre>
+  </div>
+  <pre class="out" data-example="00-01/lifecycle">open app.log
+  app.log: started
+open audit.log
+  audit.log: login
+close audit.log
+  app.log: stopping
+close app.log
+open scratch.log
+  scratch.log: about to fail
+close scratch.log
+caught: disk full
+done</pre>
+  <div class="book-vs"><b>The book; today</b> The glossary defines both words only for C++ (pp. 398–399). Today: C++ destructors are the backbone of ownership
+    (<code>std::unique_ptr</code>, C++11; drift item D-C1). Java has constructors but no destructors: <code>Object.finalize()</code> has been deprecated since Java 9 and marked for removal since Java 18 (JEP 421),
+    and the replacement is <code>AutoCloseable</code> + try-with-resources, or <code>Cleaner</code>. JavaScript has constructors and nothing that runs at a known time when an object dies:
+    <code>FinalizationRegistry</code> callbacks may run late or never, so cleanup is <code>try</code>/<code>finally</code>.</div>
+  <p class="muted small">Why this matters for patterns: a base class used through pointers needs a <code>virtual</code> destructor in C++: without one, deleting a <code>Rect</code> through a <code>Shape*</code>
+    is <b>undefined behavior</b>. In practice usually only <code>~Shape</code> runs and the <code>Rect</code> part leaks, or the heap is corrupted. The lab makes that happen on purpose.</p>
+
+  <div class="hook" id="hook">
+    <b>Don't ask the object what it is. Ask it to do the thing.</b>
+    <span>A request names <i>what</i>; the receiver picks <i>how</i>. In C++ only if the function is <code>virtual</code>.</span>
+  </div>
+
+  <!-- ═══════════════════════════════ ② WHY -->
+  <h2 id="why"><span class="step">② Why</span>Why it exists, where you meet it, what it is not for</h2>
+  <div class="grid">
+    <div class="card"><h4>Why it was built</h4><p>To keep each piece of knowledge in <b>one</b> place. Without objects, "how a square works" is spread over every function with a <code>switch</code>.
+      With them, it is in <code>Square</code>, and new kinds plug in without edits elsewhere.</p></div>
+    <div class="card"><h4>Why the book cares</h4><p>The hard part of OO design, says the book (p. 24), is deciding which objects to have. Patterns name objects you would not find by underlining nouns:
+      an algorithm as an object (Strategy, <a href="../05-behavioral/05-09-strategy.html">05-09</a>), a state as an object (State, <a href="../05-behavioral/05-08-state.html">05-08</a>). All of them work only because the client sends requests through an interface.</p></div>
+    <div class="card"><h4>Where you already use it</h4><p>Java: every <code>List</code>, <code>Runnable</code>, <code>Comparator</code>, JDBC <code>Connection</code>. JS: every callback, every object with <code>then()</code> (a "thenable"),
+      every Express middleware. Unreal: <code>virtual void Tick(float DeltaTime)</code> and <code>BeginPlay()</code>, which your actor overrides and the engine calls.</p></div>
+  </div>
+  <h3 id="not-for">🚫 Not for</h3>
+  <ul>
+    <li><b>Plain data.</b> A point, a money amount, a row from a query: nothing varies by receiver. A C++ <code>struct</code>, a Java <code>record</code> or a JS object literal is enough; virtual functions there add a pointer per object and nothing else.</li>
+    <li><b>A closed set of cases</b> that will not grow, where you add <b>operations</b> more often than <b>kinds</b>. Then a <code>switch</code> over a sealed set (Java <code>sealed</code> + pattern <code>switch</code>, C++ <code>std::variant</code> + <code>std::visit</code>) keeps each operation in one place, and the compiler checks every case. Visitor (<a href="../05-behavioral/05-11-visitor.html">05-11</a>) is the book's answer to the same trade-off.</li>
+    <li><b>The innermost hot loop</b> of a game or an engine. A virtual call costs an indirect jump and usually blocks inlining. One per object per frame is fine; one per pixel is not (Module 07 shows data-oriented alternatives).</li>
+    <li><b>Hiding everything.</b> Encapsulation is for the representation, not for information the client needs. An object with a getter for every field is a record with extra steps.</li>
+  </ul>
+
+  <!-- ═══════════════════════════════ ③ CHECK IT -->
+  <h2 id="check"><span class="step">③ Check it</span>Ten questions</h2>
+  <p>Eight to choose, two to think through. No score. Every option explains itself after you choose.</p>
+  <div id="foundations-quiz"></div>
+
+  <!-- ═══════════════════════════════ ④ DO IT -->
+  <h2 id="across-languages"><span class="step">④ Do it</span>🔀 Across languages</h2>
+  <p>The same ideas, written three ways. This is the table to keep open while Java and JavaScript habits meet C++.</p>
+  <div class="table-scroll">
+    <table class="fields plain stack" style="min-width: 760px">
+      <tr><th>Idea</th><th>C++20</th><th>Java 21+</th><th>JavaScript</th></tr>
+      <tr><td>Operation</td><td>member function</td><td>method</td><td>method (a function stored on the prototype)</td></tr>
+      <tr><td>Name a type</td><td>an abstract class (pure <code>virtual</code> functions)</td><td><code>interface</code>, or an abstract class</td><td>not written down: any object with the right methods (duck typing)</td></tr>
+      <tr><td>Hide the data</td><td><code>private:</code> (compile time)</td><td><code>private</code> (compile time; reflection can open it unless modules forbid it)</td><td><code>#field</code> (enforced by the language); <code>_field</code> is only a convention</td></tr>
+      <tr><td>Dynamic binding</td><td>only <code>virtual</code>, only through a pointer or reference</td><td>every instance method except <code>private</code> / <code>static</code></td><td>every method except <code>#private</code></td></tr>
+      <tr><td>Virtual call inside a constructor or destructor</td><td>runs the version of the class being built (the base's, from a base constructor)</td><td>runs the subclass's override, on a half-built object</td><td>runs the subclass's override, on a half-built object</td></tr>
+      <tr><td>Call one class's version by name</td><td>qualified call <code>Shape::area()</code>: always static</td><td><code>super.area()</code>, only from the direct subclass</td><td><code>super.area()</code>, or <code>Shape.prototype.area.call(obj)</code></td></tr>
+      <tr><td>Mark an override</td><td><code>override</code> (compiler checks the signature)</td><td><code>@Override</code> (compiler checks)</td><td>nothing: a same-named method shadows silently</td></tr>
+      <tr><td>Request not in the interface</td><td>compile error</td><td>compile error</td><td><code>TypeError</code> when the line runs</td></tr>
+      <tr><td>Constructor</td><td><code>Rect(int w, int h)</code>; member initializer list</td><td><code>Rect(int w, int h)</code>; records generate one</td><td><code>constructor(w, h)</code>; <code>super()</code> first in a subclass</td></tr>
+      <tr><td>End of life</td><td>destructor, at a known point; make it <code>virtual</code> in a base class</td><td>none; <code>close()</code> + try-with-resources</td><td>none; <code>close()</code> + <code>try</code>/<code>finally</code></td></tr>
+      <tr><td>Object variable holds</td><td>the object itself (a value), unless you write <code>*</code>, <code>&amp;</code> or a smart pointer</td><td>a reference to the object</td><td>a reference to the object</td></tr>
+    </table>
+  </div>
+  <div class="callout">
+    <strong>The C++ trap for Java and JS programmers: slicing.</strong>
+    In C++ <code>Shape s = rect;</code> (if <code>Shape</code> were not abstract) <b>copies</b> only the <code>Shape</code> part of the rectangle into a new <code>Shape</code> object. Its calls are then <code>Shape</code>'s.
+    Polymorphism needs a pointer or a reference: <code>const Shape&amp; s = rect;</code> or <code>std::unique_ptr&lt;Shape&gt;</code>. In Java and JS every object variable is already a reference.
+    <span class="chip c-instance">Unreal</span> <span class="muted small">Unreal goes further: every <code>UObject</code> is created with <code>NewObject</code> and lives on the garbage-collected heap
+      (it cannot live on the stack or be copied by value), so you only ever hold pointers (<code>TObjectPtr</code>). Slicing cannot happen there; it is a plain-C++ trap.</span>
+  </div>
+
+  <h2 id="refactor"><span class="step">④ Do it</span>Refactor: a kind tag → requests</h2>
+  <p>The smell: a <code>kind</code> field and a <code>switch</code> over it in more than one function. The fix moves each case into the class it describes.</p>
+  <div id="kind-tag-refactor"></div>
+  <p class="muted small">When <b>not</b> to make this move: see <a href="#not-for">Not for</a>. If the kinds are fixed and the operations keep growing, keep the <code>switch</code>, make it exhaustive, and let the compiler check it.</p>
+
+  <!-- ═══════════════════════════════ one picture -->
+  <h2 id="one-picture">One picture</h2>
+  <p>The whole lesson on one page. Screenshot it or print it.</p>
+  <div id="one-picture-figure"></div>
+
+  <div class="recap">
+    <h2>Recap</h2>
+    <ul>
+      <li><b>Object</b> = data + the operations on it. A <b>request</b> (message) makes the <b>receiver</b> run an operation. Requests are the only way in: that is <b>encapsulation</b>.</li>
+      <li><b>Signature</b> = name, parameters, return value. <b>Interface</b> = all of an object's signatures. <b>Type</b> = a name for an interface. A <b>subtype</b>'s interface contains its <b>supertype</b>'s.</li>
+      <li>An object can have <b>many types</b>; very different objects can share <b>one</b>. Objects are known only through their interfaces.</li>
+      <li><b>Protocol</b> = an interface plus the allowed order of requests (no <code>deposit</code> after <code>close</code>).</li>
+      <li><b>Dynamic binding</b>: the request + the receiver pick the code, at run time. <b>Polymorphism</b>: you can substitute any object of the right interface; clients get simpler and decoupled.</li>
+      <li><b>C++</b>: dynamic only for <code>virtual</code>, through pointers/references (vtable). <b>Java</b>: dynamic by default, except <code>private</code>/<code>static</code>. <b>JS</b>: always looked up on the receiver, except <code>#private</code>.
+        Inside a constructor or destructor C++ runs the version of the class being built; Java and JS run the subclass's, on a half-built object.</li>
+      <li><b>Constructors</b> in all three. <b>Destructors</b> only in C++ (RAII; <code>virtual</code> in a base class). Java and JS close resources by hand.</li>
+    </ul>
+  </div>
+
+  <div class="callout">
+    <strong>🧪 Lab: <code>labs/00-01_dispatch/</code></strong>
+    You write a <code>Shape</code> type and three classes in C++20, a <code>describe()</code> written once in the base class, and two client functions with no type checks.
+    Then you break the virtual destructor on purpose and watch the sanitizer report a wrong-size delete: break it → fix it. Finished Java and JavaScript versions sit next to yours
+    (the JS one also accepts a plain object literal: duck typing). Check it with <code>node tools/check-code.mjs labs --only 00-01</code>: ⏳ until done, ✓ when right.
+    <p class="muted small lab-private">The labs and the runnable example projects are part of the private course repo and aren't included on this site. Every example's code is on the page.</p>
+  </div>
+
+  <div class="callout book">
+    <strong>The book: pages 24–26 and Appendix A</strong>
+    Covered: objects, operations, requests and encapsulation (p. 24); signature, interface, type, subtype and supertype, "known only through interfaces", dynamic binding and polymorphism (pp. 25–26);
+    and the glossary terms constructor, destructor, dynamic binding, encapsulation, interface, object, operation, polymorphism, protocol, receiver, request, signature, subtype, supertype, type (pp. 397–403).
+    The rest of p. 24–26 (finding objects, granularity, how patterns shape interfaces) is lesson 01-04.
+    Added here, beyond the book: what happens under a call in C++ (vtables), Java and JavaScript (prototype chain); static vs dynamic binding in all three; qualified calls and virtual calls inside constructors/destructors (C++ vs Java/JS); slicing; destructors vs try-with-resources vs <code>finally</code>; when not to use virtual dispatch.
+    <p class="small"><b>Sources.</b> Gamma, Helm, Johnson, Vlissides, <i>Design Patterns</i> (1994), pp. 24–26, 397–403 ·
+      <a href="https://en.cppreference.com/w/cpp/language/virtual">cppreference: virtual function specifier</a> ·
+      <a href="https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Object.html#finalize()">Java 25 API: Object.finalize() (deprecated since 9, for removal)</a> ·
+      <a href="https://openjdk.org/jeps/421">JEP 421: deprecate finalization for removal (Java 18)</a> ·
+      <a href="https://en.cppreference.com/w/cpp/language/destructor">cppreference: destructors (virtual destructors)</a> ·
+      <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Classes/Private_properties">MDN: private properties</a> ·
+      <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Inheritance_and_the_prototype_chain">MDN: inheritance and the prototype chain</a> ·
+      <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/FinalizationRegistry">MDN: FinalizationRegistry</a>.</p>
+    <p class="small">Page numbers follow the electronic edition of the book; printed editions number pages differently.</p>
+  </div>
+  <div class="next-prev">
+    <a href="../../index.html#roadmap"><small>◀ Back</small>Course map</a>
+    <a class="next" href="00-02-classes-and-class-diagrams.html"><small>Next ▶</small>00-02 · Classes and class diagrams</a>
+  </div>
+</main>
+
+<script src="../../assets/lab.js"></script>
+<script src="00-01-picture.js"></script>
+<script>
+  GofLab.markCurrentNav();
+  const { $ } = GofLab;
+
+  /* ── ③ Check it ── */
+  GofLab.quiz($("foundations-quiz"), [
+    { tag: "what", prompt: "In the book's words, what is an object's <b>interface</b>?",
+      options: [
+        { text: "The set of all signatures defined by the object's operations", correct: true, explain: "Right: every request you may send it. A type is a name for such a set." },
+        { text: "The Java <code>interface</code> its class implements", explain: "That is one way to <i>name</i> a type in Java. The book's interface exists in every language, with or without a keyword." },
+        { text: "The object's private data and how it is stored", explain: "That is the representation, the part the interface hides." },
+        { text: "The class the object was created from", explain: "The class is the implementation (lesson 00-02). Objects of different classes can share an interface." },
+      ] },
+    { tag: "what", prompt: "Which pair is a <b>subtype</b> and its <b>supertype</b>?",
+      options: [
+        { text: "<code>Widget</code> {name, area, draw, click} and <code>Shape</code> {name, area}", correct: true, explain: "Widget's interface contains Shape's, so Widget is a subtype of Shape." },
+        { text: "<code>Shape</code> {name, area} and <code>Widget</code> {name, area, draw, click}", explain: "Backwards: the subtype has the bigger interface. It accepts everything the supertype does, and more." },
+        { text: "<code>Drawable</code> <span data-literal>{draw}</span> and <code>Shape</code> <span data-literal>{name, area}</span>", explain: "Neither contains the other. A class may have both types, but the types are unrelated." },
+        { text: "Any two classes where one inherits code from the other", explain: "Inheriting code is class inheritance. Subtyping is about interfaces (lesson 00-03 separates the two)." },
+      ] },
+    { tag: "how", prompt: "C++: <code>Shape</code> has <code>int area() const</code> <b>without</b> <code>virtual</code>; <code>Rect</code> defines its own <code>area()</code>. What does <code>const Shape&amp; s = rect; s.area();</code> run?",
+      options: [
+        { text: "<code>Shape::area</code>: a non-virtual call is bound from the declared type", correct: true, explain: "Static binding. Only virtual functions are looked up through the vtable." },
+        { text: "<code>Rect::area</code>: the object is a Rect", explain: "That is what Java would do. In C++ you must ask for it with <code>virtual</code>." },
+        { text: "A compile error: <code>area</code> is ambiguous", explain: "It compiles. <code>Rect::area</code> just hides <code>Shape::area</code>; no warning in standard flags." },
+        { text: "Undefined behavior", explain: "No UB here, just the wrong function. (The UB case is deleting through a base pointer without a virtual destructor.)" },
+      ] },
+    { tag: "how", prompt: "In Java, which of these calls is <b>not</b> dynamically bound?",
+      options: [
+        { text: "A call to a <code>private</code> method from inside its own class", correct: true, explain: "Private methods are not inherited, so there is nothing to override: the call is fixed where it is written." },
+        { text: "<code>list.add(x)</code> on a <code>List</code> variable", explain: "Interface call: the receiver's class decides (ArrayList, LinkedList…)." },
+        { text: "<code>shape.area()</code> where <code>area</code> is a public method", explain: "Every public instance method is virtual in Java by default." },
+        { text: "<code>toString()</code> inside string concatenation", explain: "<code>toString()</code> is an ordinary instance method: dynamic." },
+      ] },
+    { tag: "how", prompt: "JavaScript: <code>circle.area()</code>. Where does the engine look for <code>area</code> first?",
+      options: [
+        { text: "On the object itself, then along its prototype chain; the first match runs", correct: true, explain: "Own properties first, then <code>Circle.prototype</code>, then <code>Shape.prototype</code>…" },
+        { text: "In a vtable chosen at compile time", explain: "There is no compile-time choice in JS. Engines use caches to speed the lookup up, but the meaning is the chain." },
+        { text: "Only on <code>Circle.prototype</code>", explain: "An own property on the object would win, and inherited methods are found further up." },
+        { text: "In the class the variable was declared with", explain: "JS variables have no declared class." },
+      ] },
+    { tag: "why", prompt: "Why does the book say encapsulation follows from two rules about requests and operations?",
+      options: [
+        { text: "If requests are the only way to run operations and operations the only way to change data, nobody outside can touch the representation", correct: true, explain: "Right: the data and how it is stored become invisible from outside, so they can change freely." },
+        { text: "Because private fields make programs faster", explain: "Speed is not the point; hiding is." },
+        { text: "Because every object must have getters and setters", explain: "A getter for every field mostly undoes encapsulation." },
+        { text: "Because requests are checked by the compiler", explain: "In Smalltalk and JS they are not, and encapsulation still holds by those two rules." },
+      ] },
+    { tag: "where", prompt: "Which of these is a <b>protocol</b> in the book's sense, not just an interface?",
+      options: [
+        { text: "An iterator: call <code>hasNext()</code> and get <code>true</code> before each <code>next()</code>", correct: true, explain: "A protocol adds the allowed order of requests to the interface." },
+        { text: "<code>Comparator.compare(a, b)</code>", explain: "One request, any order, any time: an interface only." },
+        { text: "A class with many methods", explain: "Size has nothing to do with it." },
+        { text: "An HTTP endpoint's URL", explain: "A URL names something; the protocol is about allowed sequences of requests." },
+      ] },
+    { tag: "notfor", prompt: "Where is a class hierarchy with virtual <code>area()</code> the <b>wrong</b> tool?",
+      options: [
+        { text: "Three fixed kinds of shape, and a new operation added every week", correct: true, explain: "Every new operation means editing every class. A sealed set + exhaustive <code>switch</code> (or Visitor, 05-11) keeps each operation in one place." },
+        { text: "A plugin system where new shape kinds arrive from other teams", explain: "That is exactly what dynamic binding is for: new kinds, no client edits." },
+        { text: "A UI toolkit where widgets draw themselves", explain: "The classic good case." },
+        { text: "Game actors that override <code>Tick()</code>", explain: "That is how Unreal works: one virtual call per actor per frame is fine." },
+      ] },
+    { tag: "scenario", prompt: "A teammate coming from Java writes <code>class Base { public: ~Base() {} virtual void run(); };</code> and stores <code>std::unique_ptr&lt;Base&gt;</code> that point at <code>Derived</code> objects with a <code>std::string</code> member. Tests pass. What do you say?",
+      hint: "Which destructor runs when the unique_ptr deletes?",
+      reveal: "<p><code>~Base</code> is not virtual, so <code>delete</code> through a <code>Base*</code> is bound statically: only <code>~Base</code> runs, <code>Derived</code>'s string is never destroyed, and the behavior is <span data-literal>undefined</span> (ASan reports <code>new-delete-type-mismatch</code> when the sizes differ). Make it <code>virtual ~Base() = default;</code>. Java has no destructors, so this habit is new.</p>" },
+    { tag: "scenario", prompt: "Your service has <code>if (payment.type == CARD) … else if (payment.type == PAYPAL) …</code> in five places, and a new payment kind arrives every quarter. Sketch the change, in this lesson's words.",
+      hint: "Who should know how a PayPal payment is charged?",
+      reveal: "<p>Define a type <code>Payment</code> with the requests the five places need (<code>charge()</code>, <code>refund()</code>, …). Each kind becomes a class that implements them. The five places send requests and stop asking for the type; a new kind is a new class. That is dynamic binding doing the dispatch the <code>if</code> chains did by hand. If the kinds were fixed and the operations grew instead, keep a sealed type with an exhaustive <code>switch</code>.</p>" },
+  ]);
+
+  /* ── ① the problem, the idea, the analogy, the anatomy of one object: flat pictures ── */
+  GofLab.infographic($("problem-picture"), {
+    id: "problem-picture", title: "The problem: every function asks \"what are you?\"", sub: "data in records, the knowledge in the functions",
+    label: "Three shape records with a kind tag; two functions each switch on the tag; a new circle record has no case in either",
+    items: [
+      { id: "area", icon: "code", label: "area(shape)", sub: "switch (kind)", tone: "client", x: 0, y: 1, compact: { x: 0, y: 1.3 } },
+      { id: "rect", icon: "square", label: "rect", sub: "kind + w 3, h 4", tone: "state", x: 1.5, y: 0, compact: { x: 0, y: 2.7 } },
+      { id: "square", icon: "square", label: "square", sub: "kind + side 5", tone: "state", x: 1.5, y: 1, compact: { x: 1, y: 2.7 } },
+      { id: "tri", icon: "shapes", label: "triangle", sub: "kind + b 6, h 4", tone: "state", x: 1.5, y: 2, compact: { x: 2, y: 2.7 } },
+      { id: "circle", icon: "circle", label: "circle", sub: "kind + r 2", tone: "creation", x: 1.5, y: 3.3, compact: { x: 1, y: 0 } },
+      { id: "name", icon: "code", label: "name(shape)", sub: "the same switch", tone: "client", x: 3, y: 1, compact: { x: 2, y: 1.3 } },
+    ],
+    frames: [{ id: "records", label: "Records", tone: "state", items: ["rect", "square", "tri"] }],
+    arrows: [
+      { from: "area", to: "records", n: 1, tone: "client", note: "<code>area()</code> reads the <b>kind tag</b> of each record first, then picks a case: <code>w*h</code>, <code>side*side</code>, <code>b*h/2</code>." },
+      { from: "name", to: "records", n: 2, tone: "client", note: "<code>name()</code> has <b>the same switch</b>. So has every other function that handles shapes." },
+      { from: "area", to: "circle", n: 3, label: "no case", style: "blocked", bend: "vh", compact: { label: "" }, note: "<b>A new kind arrives.</b> Neither switch has a case for <code>circle</code>: every function like these two must be found and edited." },
+      { from: "name", to: "circle", n: 3, label: "no case", style: "blocked", bend: "vh", compact: { label: "" } },
+    ],
+    badges: [{ on: "area", mark: "no" }, { on: "name", mark: "no" }, { on: "circle", mark: "warn" }],
+    steps: [
+      { title: "Data has a kind tag", text: "A shape is a <b>record</b>: plain data plus a <code>kind</code> field that says what the numbers mean.", highlight: ["records"] },
+      { title: "Every function switches on it", text: "<code>area()</code> and <code>name()</code> each look at <code>kind</code> first. The knowledge \"how a square computes its area\" sits in the functions, not in the square.", highlight: ["area", "name", "records", 1, 2] },
+      { title: "A new kind: circle", text: "Next month someone adds <code>circle</code>: one more record, one more value of <code>kind</code>.", highlight: ["circle"] },
+      { title: "Every switch must change", text: "No case for <code>circle</code>, in <b>either</b> function. Nothing tells you which functions to edit; miss one and it returns 0 or fails at run time.", highlight: ["area", "name", "circle", 3] },
+      { title: "The whole problem", text: "<b>kinds × functions</b> cases, kept in step by hand. The function that <b>uses</b> the data has to know every kind of data." },
+    ],
+  });
+  GofLab.infographic($("idea-picture"), {
+    id: "idea-picture", title: "The idea: one request, the receiver picks the code", sub: "data and code live together, in the object", compact: "same",
+    label: "One client sends the request area to a rectangle, a square and a triangle; each answers with its own code: 12, 25, 12; a new circle class needs no change in the client",
+    items: [
+      { id: "client", icon: "code", label: "describe(shape)", sub: "client: asks, never inspects", tone: "client", x: 0, y: 1.5 },
+      { id: "rect", icon: "square", label: "aRect", sub: "3 × 4 · w*h → 12", tone: "instance", x: 1.6, y: 0 },
+      { id: "square", icon: "square", label: "aSquare", sub: "5 · side*side → 25", tone: "instance", x: 1.6, y: 1 },
+      { id: "tri", icon: "shapes", label: "aTriangle", sub: "6 / 4 · b*h/2 → 12", tone: "instance", x: 1.6, y: 2 },
+      { id: "circle", icon: "circle", label: "aCircle", sub: "a new class, later", tone: "creation", x: 1.6, y: 3 },
+    ],
+    frames: [{ id: "shapes", label: "type Shape", tone: "abstract", items: ["rect", "square", "tri", "circle"] }],
+    arrows: [
+      { from: "client", to: "rect", route: "fan", n: 1, note: "<code>area()</code> to <b>aRect</b>: its own code runs, <code>w*h</code>, and returns <b>12</b>." },
+      { from: "client", to: "square", route: "fan", n: 2, note: "The <b>same request</b> to aSquare: <code>side*side</code> returns <b>25</b>." },
+      { from: "client", to: "tri", route: "fan", n: 3, note: "And to aTriangle: <code>b*h/2</code> returns <b>12</b>. Total area: 12 + 25 + 12 = <b>49</b>." },
+      { from: "client", to: "circle", route: "fan", n: 4, style: "dashed", tone: "creation", note: "A new class answers the same request. The client's code <b>does not change</b>." },
+    ],
+    badges: [{ on: "client", mark: "ok" }, { on: "circle", mark: "ok" }],
+    steps: [
+      { title: "One request", text: "The client sends <code>area()</code> to aRect. The rectangle's own operation runs and returns <b>12</b>.", highlight: ["client", "rect", 1] },
+      { title: "Same request, other receiver", text: "The same line of client code, now with aSquare as the receiver: <b>25</b>.", highlight: ["client", "square", 2] },
+      { title: "Same again", text: "aTriangle answers <b>12</b>. Three receivers, three different pieces of code, one request. Total: <b>49</b>.", highlight: ["client", "tri", 3] },
+      { title: "A new class needs no change in the client", text: "<code>Circle</code> brings its own <code>area()</code>. <code>describe()</code> is untouched: the knowledge lives in the class.", highlight: ["client", "shapes", 1, 2, 3, 4] },
+    ],
+  });
+  GofLab.infographic($("analogy-picture"), {
+    id: "analogy-picture", title: "Real-world analogy: a hotel front desk", sub: "you know the requests, not who handles them",
+    label: "A guest phones the front desk with a request; two hotels handle the same request in different ways behind the desk; after checkout a request is refused",
+    items: [
+      { id: "guest", icon: "phone", label: "Guest", sub: "\"wake-up call at 7\"", tone: "client", x: 0, y: 0, compact: { x: 0, y: 0 } },
+      { id: "desk", icon: "bell", label: "Front desk", sub: "wake-up call(time) · towels(count) · checkout()", tone: "abstract", x: 1.4, y: 0.55, compact: { x: 1, y: 1.3 } },
+      { id: "a", icon: "list", label: "Hotel A", sub: "a clerk writes it in a book", tone: "concrete", x: 2.9, y: 0, compact: { x: 0.5, y: 2.8 } },
+      { id: "b", icon: "chip", label: "Hotel B", sub: "a computer schedules a robot call", tone: "concrete", x: 2.9, y: 1.1, compact: { x: 1.5, y: 2.8 } },
+      { id: "late", icon: "phone", label: "Same guest", sub: "after checkout(): \"towels(2)\"", tone: "client", x: 0, y: 1.1, compact: { x: 2, y: 0 } },
+    ],
+    frames: [{ id: "behind", label: "Behind the desk", tone: "plumbing", items: ["a", "b"] }],
+    arrows: [
+      { from: "guest", to: "desk", n: 1, style: "fat", bend: "hv", compact: { bend: "vh" }, note: "<b>The request.</b> The guest may ask only what the desk lists: that list is the <b>interface</b>." },
+      { from: "desk", to: "behind", n: 2, note: "<b>Same request, different handling.</b> Hotel A uses a notebook, Hotel B a computer. The guest cannot tell and need not care: <b>polymorphism</b> behind <b>encapsulation</b>." },
+      { from: "late", to: "desk", n: 3, style: "blocked", bend: "hv", compact: { bend: "vh" }, note: "<b>The order matters.</b> <code>checkout()</code>, then <code>towels(2)</code>: refused, you have left. The allowed order of requests is the <b>protocol</b>." },
+    ],
+    steps: [
+      { title: "The panel: what you may ask", text: "The desk accepts three requests. That list is all a guest knows about the hotel: its <b>interface</b>.", highlight: ["desk"] },
+      { title: "The request goes in", text: "\"A wake-up call at seven, please.\" The guest (the <b>client</b>) sends a <b>request</b>; the hotel is the <b>receiver</b>.", highlight: ["guest", "desk", 1] },
+      { title: "Two hotels, same panel", text: "Each hotel handles the request its own way, out of sight. Swap the hotel and the guest's call stays the same.", highlight: ["desk", "behind", 2] },
+      { title: "The order rule", text: "After <code>checkout()</code> the desk refuses <code>towels(2)</code>. Which requests are allowed <b>when</b> is the protocol.", highlight: ["late", "desk", 3] },
+      { title: "The whole picture", text: "Client, request, receiver, interface, hidden implementation, protocol: the table below maps each to code." },
+    ],
+  });
+  GofLab.infographic($("object-anatomy"), {
+    id: "object-anatomy", dense: true, title: "One object: data behind a wall, operations as the doors", sub: "the account after deposit(100) and withdraw(30)",
+    label: "An account object: its data balance and open inside, four operations as the only way in, a client sending requests, and a direct write to the data that does not compile",
+    items: [
+      { id: "client", icon: "code", label: "Client", sub: "sends requests", tone: "client", x: 0, y: 1.5, compact: { x: 0.5, y: 0 } },
+      { id: "deposit", label: "deposit()", tone: "concrete", x: 1.4, y: 0, compact: { x: 0, y: 1.5 } },
+      { id: "withdraw", label: "withdraw()", tone: "concrete", x: 1.4, y: 1, compact: { x: 1, y: 1.5 } },
+      { id: "close", label: "close()", tone: "concrete", x: 1.4, y: 2, compact: { x: 0, y: 2.5 } },
+      { id: "balance", label: "balance()", tone: "concrete", x: 1.4, y: 3, compact: { x: 1, y: 2.5 } },
+      { id: "bal", icon: "coin", label: "balance_", sub: "= 70", tone: "state", x: 2.8, y: 1, compact: { x: 0, y: 4.1 } },
+      { id: "open", icon: "lock", label: "open_", sub: "= true", tone: "state", x: 2.8, y: 2, compact: { x: 1, y: 4.1 } },
+      { id: "other", icon: "code", label: "Any other code", sub: "account.balance_ = 1000000", tone: "client", x: 4.2, y: 1.5, compact: { x: 0.5, y: 5.6 } },
+    ],
+    frames: [
+      { id: "ops", label: "Operations", tone: "concrete", items: ["deposit", "withdraw", "close", "balance"] },
+      { id: "data", label: "Data", tone: "state", items: ["bal", "open"] },
+      { id: "account", label: "account : Account", tone: "instance", items: ["ops", "data"] },
+    ],
+    arrows: [
+      { from: "client", to: "ops", n: 1, style: "fat", note: "<b>Requests are the only way in.</b> The client can send exactly these four; each runs one operation." },
+      { from: "ops", to: "data", n: 2, tone: "state", note: "<b>Operations are the only code that touches the data.</b> <code>deposit(100)</code> made the balance 100, <code>withdraw(30)</code> made it <b>70</b>; <code>close()</code> will set <code>open_</code> to false." },
+      { from: "other", to: "data", n: 3, style: "blocked", label: "private", compact: { label: "" }, note: "<b>No way around the wall.</b> Writing <code>balance_</code> from outside does not compile in C++ and Java (it is <code>private</code>); in JavaScript <code>#balance</code> is a syntax error outside the class." },
+    ],
+    steps: [
+      { title: "Data inside", text: "The object's data: <code>balance_</code> and <code>open_</code>. Nobody outside can see how it is stored.", highlight: ["data"] },
+      { title: "Operations on the wall", text: "Four operations are the object's <b>interface</b>: the only doors.", highlight: ["ops"] },
+      { title: "A request comes in through a door", text: "<code>deposit(100)</code> → balance 100. <code>withdraw(30)</code> → balance <b>70</b>. The operation checks the request first, then changes the data.", highlight: ["client", "ops", "data", 1, 2] },
+      { title: "No way around the wall", text: "A direct write to <code>balance_</code> is refused by the compiler. That is <b>encapsulation</b>: the rules in <code>withdraw()</code> cannot be skipped.", highlight: ["other", "data", 3] },
+      { title: "The whole object", text: "Data + the operations on it, in one package. Requests in, answers out, the representation hidden." },
+    ],
+  });
+
+  /* ── ① signature → interface → type: poke at the sets ── */
+  {
+    const TYPES = { Shape: ["name()", "area()"], Drawable: ["draw()"], Widget: ["name()", "area()", "draw()", "click()"] };
+    const OBJECTS = { aRect: ["name()", "area()"], aButton: ["name()", "area()", "draw()", "click()"], aSprite: ["draw()"] };
+    const contains = (big, small) => small.every((sig) => big.includes(sig));
+    const typesOf = (object) => Object.keys(TYPES).filter((type) => contains(OBJECTS[object], TYPES[type]));
+    /* a question = which types and objects it lights, and the verdict */
+    const ASK = {
+      none: { types: [], objects: [], tone: "plain", html: "Pick a question below. A type is lit when the question is about it." },
+      "widget-shape": { types: ["Widget", "Shape"], objects: [], sigs: TYPES.Shape, html: "<b>Yes.</b> Widget's set contains <code>name()</code> and <code>area()</code>: all of Shape. Widget is a <b>subtype</b> of Shape." },
+      "drawable-shape": { types: ["Drawable", "Shape"], objects: [], sigs: [], tone: "bad", html: "<b>No.</b> Drawable has <code>draw()</code> only: neither <code>name()</code> nor <code>area()</code>. The two types are unrelated." },
+      button: { types: typesOf("aButton"), objects: ["aButton"], sigs: OBJECTS.aButton, html: "<b>Three:</b> Widget, Shape and Drawable. One object, three types: it accepts every request of each." },
+      shared: { types: ["Shape"], objects: ["aRect", "aButton"], sigs: TYPES.Shape, html: "<b>Yes: Shape.</b> Different classes, nothing in common inside, and both accept <code>name()</code> and <code>area()</code>." },
+    };
+    const sig = (text, on) => (on ? `<b class="s-message">${text}</b>` : text);
+    GofLab.explain($("types-formula"), {
+      open: true, button: "👁 See the sets", figureTitle: "Interfaces as sets of signatures",
+      says: "A type is a name for a set of signatures. B is a subtype of A when B's set contains all of A's, so a B accepts every request an A accepts.",
+      parts: [
+        { key: "sub", means: "the subtype: the bigger interface (Widget)", fig: "Widget" },
+        { key: "super", means: "the supertype: the smaller interface (Shape, Drawable)", fig: "Shape Drawable" },
+        { key: "sigs", means: "name + parameters + return value of one operation", fig: "Shape Drawable Widget" },
+      ],
+      figure: { kind: "html", label: "Three interfaces as sets of signatures and three objects with the types they have", data: () => ({ ask: "none" }),
+        stages: ["sets", "widget", "objects", "verdict"],
+        render: (S, shown, h) => {
+          const q = ASK[S.ask] || ASK.none, lit = (list, name) => (q[list].length ? (q[list].includes(name) ? "in" : "out") : "");
+          const set = (name, at) => h.card({ fig: name, at, kind: "abstract", state: shown < at ? "off" : lit("types", name), title: `type ${name}`,
+            lines: TYPES[name].map((s) => sig(s, (q.sigs || []).includes(s) && q.types.includes(name))), note: name === "Widget" ? "contains all of Shape and all of Drawable" : `${TYPES[name].length} signature${TYPES[name].length > 1 ? "s" : ""}` });
+          const object = (name) => h.card({ fig: name, at: 3, kind: "instance", state: shown < 3 ? "off" : lit("objects", name), title: name,
+            lines: OBJECTS[name].map((s) => sig(s, q.objects.includes(name) && (q.sigs || []).includes(s))), note: `has type: ${typesOf(name).join(", ")}` });
+          return h.title("Types: each names a set of signatures") + h.cards([set("Shape", 1), set("Drawable", 1), set("Widget", 2)])
+            + h.title("Objects: the requests each accepts") + h.cards(["aRect", "aButton", "aSprite"].map(object))
+            + (shown >= 4 ? h.out({ fig: "verdict", at: 4, tone: q.tone || "", html: q.html }) : "");
+        } },
+      steps: [
+        { title: "A type names a set", html: "<code>Shape</code> = {<code>name()</code>, <code>area()</code>}. <code>Drawable</code> = {<code>draw()</code>}. Nothing here says how any of it is implemented.", stage: "sets" },
+        { title: "A set inside a set", html: "<code>Widget</code>'s four signatures include all of Shape's and all of Drawable's. So Widget is a <b>subtype</b> of both, and they are its <b>supertypes</b>.", stage: "widget" },
+        { title: "Objects have types", html: "An object has a type when it accepts <b>every</b> request of that set. aButton has three types; aRect and aSprite one each.", stage: "objects" },
+        { title: "Ask it", html: "Use the buttons under the picture: each question lights the sets it is about and answers below them.", stage: "verdict" },
+      ],
+      whatIfReset: "Clear the question",
+      whatIf: [
+        { label: "Is Widget a subtype of Shape?", set: { ask: "widget-shape" }, html: "Yes: every signature of Shape is in Widget (lit in both cards).", step: 3 },
+        { label: "Is Drawable a subtype of Shape?", set: { ask: "drawable-shape" }, html: "No: the two sets share nothing. Neither contains the other.", step: 3 },
+        { label: "Which types does aButton have?", set: { ask: "button" }, html: "Widget, Shape and Drawable: all three sets are inside what aButton accepts.", step: 3 },
+        { label: "Do aRect and aButton share a type?", set: { ask: "shared" }, html: "Yes, Shape: both accept <code>name()</code> and <code>area()</code>. That is all a client of Shape needs.", step: 3 },
+      ],
+      why: ["The client needs only the set it uses. Any object whose interface contains that set will do: this is what makes objects substitutable."],
+    }).go(3, false);
+  }
+
+  /* ── ① dynamic binding as lanes: example 00-01/dispatch ── */
+  GofLab.lanes($("dispatch-lanes"), {
+    id: "dispatch-lanes", title: "One line of client code, three receivers", sub: "<code>describe(*shape)</code> runs three times; the receiver decides which <code>area()</code> executes",
+    label: "main sends name and area to a rectangle, a square and a triangle in turn; the answers are 12, 25 and 12; the total is 49",
+    lanes: [
+      { id: "main", label: "main", sub: "client code", kind: "client", icon: "code" },
+      { id: "rect", label: "aRect", sub: ": Rect", kind: "object", icon: "square" },
+      { id: "square", label: "aSquare", sub: ": Square", kind: "object", icon: "square", short: "aSquare" },
+      { id: "tri", label: "aTriangle", sub: ": Triangle", kind: "object", icon: "shapes", short: "aTri" },
+    ],
+    messages: [
+      { from: "main", to: "rect", label: "name()" }, { from: "rect", to: "main", kind: "return", label: "rectangle 3x4" },
+      { from: "main", to: "rect", label: "area()" }, { from: "rect", to: "main", kind: "return", label: "12" },
+      { from: "main", to: "square", label: "name()" }, { from: "square", to: "main", kind: "return", label: "square 5" },
+      { from: "main", to: "square", label: "area()" }, { from: "square", to: "main", kind: "return", label: "25" },
+      { from: "main", to: "tri", label: "name()" }, { from: "tri", to: "main", kind: "return", label: "triangle 6/4" },
+      { from: "main", to: "tri", label: "area()" }, { from: "tri", to: "main", kind: "return", label: "12" },
+      { from: "main", to: "main", kind: "self", label: "total area 49", note: "12 + 25 + 12" },
+    ],
+    groups: [{ from: 1, to: 12, kind: "loop", label: "for each shape" }],
+    steps: [
+      { title: "name() to the rectangle", text: "The loop's first receiver is aRect. <code>Rect::name</code> runs and answers <code>rectangle 3x4</code>.", upto: 2, highlight: [1, 2] },
+      { title: "area() to the rectangle", text: "<code>Rect::area</code> runs: 3 × 4 = <b>12</b>.", upto: 4, highlight: [3, 4] },
+      { title: "The same request, another receiver", text: "The same line <code>describe(*shape)</code> runs again. Now the receiver is aSquare, so <code>Square::name</code> answers.", upto: 6, highlight: [5, 6] },
+      { title: "area() to the square", text: "<code>Square::area</code>: 5 × 5 = <b>25</b>. The client's code did not change; the receiver did.", upto: 8, highlight: [7, 8] },
+      { title: "And the triangle", text: "Third receiver, third <code>name()</code>.", upto: 10, highlight: [9, 10] },
+      { title: "area() to the triangle", text: "<code>Triangle::area</code>: 6 × 4 / 2 = <b>12</b>.", upto: 12, highlight: [11, 12] },
+      { title: "The total", text: "12 + 25 + 12 = <b>49</b>, the last line of the output below.", upto: 13 },
+      { all: true, title: "The whole exchange", text: "Two requests, three receivers, six different operations. The same line <code>describe(*shape)</code> ran every time; <b>the receiver decided</b> which code executed." },
+    ],
+  });
+
+  /* ── ① the machinery: a C++ virtual call, a JavaScript lookup ── */
+  {
+    const CLASSES = { rect: { object: "aRect", cls: "Rect", fields: ["width_ = 3", "height_ = 4"], area: 12 }, square: { object: "aSquare", cls: "Square", fields: ["side_ = 5"], area: 25 } };
+    GofLab.explain($("vtable-formula"), {
+      open: true, button: "👁 See the call", figureTitle: "shape->area(), step by step",
+      says: "A virtual call is three small steps: read the object's hidden pointer, read one slot of the table it points at, call the function found there with the object as <code>this</code>.",
+      parts: [
+        { key: "shape", means: "a <code>Shape*</code>: the receiver. The compiler does not know its class", fig: "objects" },
+        { key: "vptr", means: "a hidden pointer in every object of a class with virtual functions; it points at that class's vtable", fig: "vptr tables" },
+        { key: "slot", means: "the place of <code>area</code> in every Shape vtable: the same number in Rect's and Square's table", fig: "slot tables" },
+      ],
+      figure: { kind: "html", label: "Two objects, each with a hidden pointer to the vtable of its class; a call follows the pointer and picks a slot", data: () => ({ target: "rect", virt: 1, call: "area" }),
+        stages: ["objects", "vptr", "slot", "call"],
+        render: (S, shown, h) => {
+          const me = CLASSES[S.target] || CLASSES.rect, dynamic = S.virt === 1 && S.call === "area";
+          const object = (key) => { const c = CLASSES[key], mine = c === me;
+            return h.card({ fig: "objects", at: 1, kind: "instance", state: mine ? "in" : "out", title: `${c.object} : ${c.cls}`, lines: ["vptr", ...c.fields], note: mine ? "shape points here" : "another Shape" }); };
+          const table = (key) => { const c = CLASSES[key], mine = c === me && dynamic && shown >= 2;
+            const slot = (text, on) => (on ? `<b class="s-concrete">${text} ◀</b>` : text);
+            return h.card({ fig: "tables", at: 2, kind: "plumbing", state: shown < 2 ? "off" : mine ? "in" : "out", title: `vtable of ${c.cls}`,
+              lines: [slot(`0: ~${c.cls}`), slot(`1: ${c.cls}::name`), slot(`2: ${c.cls}::area`, mine && shown >= 3)], note: mine ? `${c.object}'s vptr points here` : dynamic ? "not used by this call" : "not used: no lookup" }); };
+          const runs = dynamic ? `${me.cls}::area` : S.call === "label" ? "Shape::label" : "Shape::area";
+          const rows = dynamic
+            ? h.row({ fig: "vptr", at: 2, n: 1, label: "load <code>shape-&gt;vptr</code>", value: `<code>→ vtable of ${me.cls}</code>`, state: shown < 2 ? "off" : "skip", kind: "plumbing", min: "11em" })
+              + h.row({ fig: "slot", at: 3, n: 2, label: "load slot 2 (<code>area</code>)", value: `<code>→ ${me.cls}::area</code>`, state: shown < 3 ? "off" : "skip", kind: "message", min: "11em" })
+              + h.row({ fig: "call", at: 4, n: 3, label: "call it, <code>this = shape</code>", value: `<code>${me.area}</code>`, state: shown < 4 ? "off" : "win", kind: "concrete", min: "11em" })
+            : h.row({ fig: "vptr", at: 2, n: 1, label: "load <code>shape-&gt;vptr</code>", value: "<code>skipped</code>", state: shown < 2 ? "off" : "skip", kind: "plumbing", min: "11em" })
+              + h.row({ fig: "slot", at: 3, n: 2, label: "load a slot", value: "<code>skipped</code>", state: shown < 3 ? "off" : "skip", kind: "message", min: "11em" })
+              + h.row({ fig: "call", at: 4, n: 3, label: `call <code>${runs}</code> directly`, value: "<code>chosen by the compiler</code>", state: shown < 4 ? "off" : S.call === "label" ? "win" : "bad", kind: "client", min: "11em" });
+          const out = !dynamic && S.call === "area"
+            ? h.out({ fig: "call", at: 4, tone: "bad", html: `Runs <code>Shape::area</code>, not <code>${me.cls}::area</code>`, note: `without virtual the declared type Shape* decides: ${me.object} gets the wrong function` })
+            : S.call === "label"
+              ? h.out({ fig: "call", at: 4, tone: "plain", html: "Runs <code>Shape::label</code>", note: "a non-virtual call: decided where it is written, from the static type. No table, whatever shape points at" })
+              : h.out({ fig: "call", at: 4, html: `Runs <code>${me.cls}::area</code> → <b>${me.area}</b>`, note: `picked at run time, from the object: ${me.object}` });
+          return `<div class="ex-h-cmd">${h.esc(S.call === "label" ? "shape->label();   // Shape* shape; label() is not virtual" : S.virt === 1 ? "shape->area();   // Shape* shape; area() is virtual" : "shape->area();   // Shape* shape; area() is NOT virtual")}</div>`
+            + h.title("Objects in memory") + h.cards([object("rect"), object("square")])
+            + h.title("One table per class, made by the compiler") + h.cards([table("rect"), table("square")])
+            + h.title("What the call does") + rows + (shown >= 4 ? out : "");
+        },
+        values: (S) => { const me = CLASSES[S.target] || CLASSES.rect; return { object: me.object, cls: me.cls, result: me.area }; } },
+      steps: [
+        { title: "Two objects", html: "Each object of a class with virtual functions starts with a hidden <code>vptr</code>, then its own fields. <code>shape</code> points at <b>{object}</b>.", stage: "objects" },
+        { title: "① Follow the vptr", html: "The call reads <code>shape-&gt;vptr</code>. It leads to the vtable of the object's <b>own class</b>, whatever type the pointer was declared with.", stage: "vptr" },
+        { title: "② Pick the slot", html: "<code>area</code> is slot 2 in <b>every</b> Shape vtable. The compiler knows the slot number; it does not know which table.", stage: "slot" },
+        { title: "③ Call it", html: "The function in the slot is called with <code>this = shape</code>. For {object} that is <code>{cls}::area</code>.", stage: "call" },
+      ],
+      whatIfReset: "Back to shape → aRect",
+      whatIf: [
+        { label: "shape points at aSquare", set: { target: "square" }, html: "The same call, the same three steps: now the vptr leads to Square's table and slot 2 holds <code>Square::area</code> → <b>25</b>.", step: 3 },
+        { label: "area() is not virtual", set: { virt: 0 }, html: "No vptr is read. The compiler binds the call to <code>Shape::area</code> from the declared type: the wrong function for {object}. It compiles without a warning.", step: 3 },
+        { label: "Call shape->label() (non-virtual)", set: { call: "label" }, html: "A direct call to <code>Shape::label</code>, decided by the compiler from the static type. This is what example <code>00-01/binding</code> prints as \"static\".", step: 3 },
+      ],
+      why: ["One pointer per object and one table per class: a virtual call costs two extra memory reads, and adding a class adds a table without touching any caller.",
+        "Vtables are how compilers implement virtual calls. The C++ standard fixes only the behavior, not the mechanism."],
+    }).go(3, false);
+
+    GofLab.explain($("prototype-formula"), {
+      open: true, button: "👁 See the lookup", figureTitle: "Where the engine looks, in order",
+      says: "A method call looks the name up on the object itself, then on its prototype, then on that one's prototype. The first match runs; nothing behind it is looked at.",
+      parts: [
+        { key: "name", means: "the property name the call asks for" },
+        { key: "own", symbol: "circle", means: "the object's own properties: looked at first" },
+        { key: "cp", symbol: "link 1", means: "<code>Circle.prototype</code>, <code>circle</code>'s <code>[[Prototype]]</code>: where <code>class Circle</code> put its methods" },
+        { key: "sp", symbol: "link 2", means: "<code>Shape.prototype</code>: the methods of <code>class Shape</code>" },
+        { key: "op", symbol: "link 3", means: "<code>Object.prototype</code>: the end of every ordinary chain; nothing comes after it" },
+      ],
+      figure: { kind: "chain", label: "The prototype chain of a circle object, searched from the object upward", min: "10.5em",
+        data: () => ({ priv: "", own: "", cp: "area, label", sp: "area, label, report", call: "circle.area()" }),
+        command: (d) => d.call, after: "not looked at",
+        rows: [
+          { key: "priv", label: "a <code>#private</code> name?", kind: "plumbing", value: (d) => d.priv, none: "no: an ordinary name" },
+          { key: "own", label: "<code>circle</code> itself", kind: "instance", value: (d) => (d.own.includes("area") ? d.own : ""), none: (d) => d.own || "no own area" },
+          { key: "cp", label: "<code>Circle.prototype</code>", kind: "concrete", value: (d) => (d.cp.includes("area") ? d.cp : ""), none: (d) => (d.cp ? `${d.cp}: no area` : "no area") },
+          { key: "sp", label: "<code>Shape.prototype</code>", kind: "abstract", value: (d) => (d.sp.includes("area") ? d.sp : ""), none: (d) => (d.sp ? `${d.sp}: no area` : "no area") },
+          { key: "op", label: "<code>Object.prototype</code>", kind: "plumbing", value: () => "", none: "toString, …: no area. End of the chain" },
+        ],
+        result: { key: "runs", label: "Code that runs", none: "TypeError: circle.area is not a function", noneWhy: "the chain ended without a match",
+          value: (d, row) => ({ priv: "Shape's #label", own: "circle.area (own property)", cp: "Circle.prototype.area", sp: "Shape.prototype.area" })[row.key],
+          why: (d, row) => ({ priv: "bound to the class that wrote it: no chain walk", own: "found on the object itself", cp: "first match; Shape.prototype.area is shadowed", sp: "inherited: found two links up" })[row.key],
+          tone: (d, row) => (!row ? "bad" : row.key === "priv" ? "plain" : "") },
+        note: "Searched from top to bottom. The first place that has the name wins; the rest is not looked at." },
+      steps: [
+        { title: "Is the name #private?", html: "<code>area</code> is an ordinary name, so the engine searches for it when the call runs.", stage: "priv" },
+        { title: "The object itself", html: "Own properties first. <code>circle</code> holds only its own data: no <code>area</code> there.", stage: "own" },
+        { title: "Its prototype", html: "<code>Circle.prototype</code> has <code>area</code>: found. The search stops here.", stage: "cp" },
+        { title: "The rest of the chain", html: "<code>Shape.prototype</code> has an <code>area</code> too, but it is <b>shadowed</b>. Result: <b>{runs}</b>.", stage: "all" },
+      ],
+      whatIfReset: "Back to circle.area()",
+      whatIf: [
+        { label: "delete Circle.prototype.area", set: { cp: "label" }, html: "The lookup goes one link further: <b>{runs}</b>. Overriding is nothing more than \"found earlier on the chain\".", step: 3 },
+        { label: "circle.area = () => 0", set: { own: "area" }, html: "An own property is found first: <b>{runs}</b>. One object now behaves differently from every other Circle.", step: 3 },
+        { label: "this.#label() inside Shape", set: { priv: "#label belongs to class Shape", call: "this.#label()   // written inside class Shape" }, html: "No search at all: a <code>#private</code> method is not on any prototype. <code>Shape</code>'s code always gets <b>{runs}</b>, also when <code>this</code> is a Circle with its own <code>#label</code>.", step: 3 },
+        { label: "No area anywhere", set: { cp: "label", sp: "label, report" }, html: "The chain ends without a match: <b>{runs}</b>. JavaScript finds out only when the call runs.", step: 3 },
+      ],
+      why: ["Classes in JavaScript are objects linked to objects: <code>class</code> syntax fills in prototypes. A lookup is a walk, which is why a method can be replaced or added while the program runs.",
+        "Engines cache the result of the walk (inline caches), so a hot call costs about as much as a vtable call. The meaning stays the chain."],
+    }).go(3, false);
+  }
+
+  /* ── ④ the refactor: a kind tag → requests ── */
+  GofLab.refactor($("kind-tag-refactor"), {
+    id: "kind-tag", lang: "cpp",
+    before: { title: "Data with a kind tag; every function switches on it", code: `
+      // before: data with a kind tag; every function switches on it
+      enum class Kind { Rect, Square, Triangle };
+      struct ShapeData { Kind kind; int a; int b; };
+
+      int area(const ShapeData& s) {
+          switch (s.kind) {
+              case Kind::Rect:     return s.a * s.b;
+              case Kind::Square:   return s.a * s.a;
+              case Kind::Triangle: return s.a * s.b / 2;
+          }
+          return 0;
+      }
+      // name(), draw(), save() ... each has the same switch` },
+    after: { title: "Each class answers the request itself", code: `
+      // after: each class answers the request itself
+      class Shape {
+      public:
+          virtual ~Shape() = default;
+          virtual int area() const = 0;
+      };
+      class Rect : public Shape {
+      public:
+          Rect(int w, int h) : w_(w), h_(h) {}
+          int area() const override { return w_ * h_; }
+      private:
+          int w_, h_;
+      };
+      // Square, Triangle the same way; a client just calls shape.area()
+
+      // next month: a new kind is a new class. Nothing above changes
+      class Circle : public Shape {
+      public:
+          explicit Circle(int r) : r_(r) {}
+          int area() const override { return r_ * r_ * 355 / 113; }
+      private:
+          int r_;
+      };` },
+    moved: [
+      { from: 7, to: 10, label: "Each case moves into its class", text: "The <code>Rect</code> case, <code>s.a * s.b</code>, becomes <code>Rect::area()</code>. The rectangle now knows how a rectangle computes its area." },
+      { from: [8, 9], to: 14, label: "Square and Triangle the same way", text: "One case, one class. Each body is the line that stood behind its <code>case</code>." },
+      { from: [5, 6], to: 5, label: "The switch disappears from area()", text: "The function and its <code>switch</code> shrink to one declaration. The language now does the dispatch (a vtable lookup); a client just calls <code>shape.area()</code>." },
+      { from: 13, to: null, label: "name() loses its switch the same way", text: "Every function that switched on <code>kind</code> becomes one more virtual operation on <code>Shape</code>. The copies of the switch are gone." },
+      { from: null, to: [16, 23], kind: "creation", label: "A new kind = a new class, no edits", text: "<code>Circle</code> is added on the right only. (355/113 stands in for π, to stay in whole numbers.) Forget its <code>area()</code> and <code>Circle</code> stays abstract: the first line that <b>creates</b> a <code>Circle</code> does not compile. The error moved from run time to compile time." },
+    ],
+    note: "Before: every new kind meant editing every function. After: a new kind is one new class, and no existing line changes. (The price: a new <b>operation</b> now means editing every class. See Not for.) Both panes are cut from one program that compiles and prints the same areas before and after, in all three languages: example <code>00-01/kind-tag</code>.",
+  });
+
+  /* ── one picture ── */
+  GofLab.onePicture($("one-picture-figure"), "00-01");
+</script>
+</body>
+</html>

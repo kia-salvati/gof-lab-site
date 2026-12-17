@@ -1,0 +1,1444 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>08-08 Retry with exponential backoff and jitter · GoF Lab</title>
+  <link rel="stylesheet" href="../../assets/style.css">
+  <style>
+    /* page-local: the step badge in a section title, the memory hook, issue numbers, then/now cards */
+    h2 .step { display: inline-block; margin-right: 8px; padding: 1px 9px; border-radius: 99px; font: 700 12px var(--mono); letter-spacing: .06em;
+      text-transform: uppercase; vertical-align: 3px; color: var(--accent); border: 1px solid var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
+    .hook { margin: 18px 0; padding: 16px 20px; border: 1px solid var(--abstract); border-radius: var(--radius); text-align: center;
+      background: color-mix(in srgb, var(--abstract) 8%, var(--bg-raised)); }
+    .hook b { display: block; font-size: 1.25rem; line-height: 1.35; }
+    .hook span { color: var(--text-dim); font-size: 14.5px; }
+    .cd-roles ul { margin: 4px 0 2px; padding-left: 1.15em; }
+    .fields.plain td:first-child { font-family: var(--sans); font-size: 14px; font-weight: 600; }
+    .issue-n { display: inline-block; min-width: 1.7em; margin-right: 6px; padding: 0 6px; border-radius: 6px; text-align: center; font: 700 13px/1.6 var(--mono);
+      color: var(--on-color); background: var(--plumbing); vertical-align: 1px; }
+    .then-now { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); }
+    .then-now > .card { margin: 0; }
+    .card h4 .chip { margin-left: 6px; vertical-align: 1px; }
+    pre[data-sketch] { white-space: pre; overflow-x: auto; }
+    /* the two explainers of the run: wait bars (.bo) and the herd's time axis (.hd) */
+    .bo, .hd { display: grid; gap: 5px; margin: 6px 0; text-align: left; }
+    .bo-row, .hd-count { display: grid; grid-template-columns: 52px minmax(0, 1fr) 70px; gap: 8px; align-items: center; font: 12.5px var(--mono); }
+    .hd-count { grid-template-columns: minmax(96px, 0.8fr) minmax(0, 1fr) 62px; font-family: var(--sans); margin-top: 5px; }
+    .bo-head { font: 700 11.5px var(--sans); letter-spacing: .03em; color: var(--text-dim); }
+    .bo-row.is-off { opacity: .35; }
+    .bo-track { position: relative; display: block; height: 16px; border-radius: 4px; background: color-mix(in srgb, var(--plumbing) 16%, transparent); }
+    .bo-track i { position: absolute; top: 0; bottom: 0; }
+    .bo-range { border-radius: 4px; background: color-mix(in srgb, var(--state) 30%, transparent); }
+    .bo-bar { left: 0; top: 3px !important; bottom: 3px !important; min-width: 2px; border-radius: 3px; background: var(--c, var(--concrete)); }
+    .bo-exp { width: 0; border-left: 2px dashed var(--text-dim); }
+    .bo-num { text-align: right; white-space: nowrap; }
+    .hd-row { display: grid; grid-template-columns: 62px minmax(0, 1fr); gap: 8px; align-items: end; font: 12.5px var(--sans); }
+    .hd-track { position: relative; display: block; height: 40px; border-bottom: 1px solid var(--line); }
+    .hd-track.tall { height: 58px; }
+    .hd-tick { position: absolute; bottom: 0; width: 5px; height: 16px; margin-left: -2.5px; border-radius: 3px 3px 0 0; background: var(--c); }
+    .hd-tick.tall { height: 34px; width: 7px; margin-left: -3.5px; }
+    .hd-tick b { position: absolute; bottom: 100%; left: 50%; transform: translateX(-50%); padding-bottom: 2px; font: 700 11.5px var(--mono); font-style: normal; white-space: nowrap; color: var(--text); }
+    .hd-band { position: absolute; left: 0; bottom: 0; height: 12px; border-radius: 3px 3px 0 0; background: repeating-linear-gradient(90deg, color-mix(in srgb, var(--state) 55%, transparent) 0 3px, transparent 3px 7px); }
+    .hd-note { position: absolute; left: 0; right: 0; bottom: 16px; font: 12px var(--sans); font-style: normal; color: var(--text-dim); }
+    .hd-axis { position: relative; display: block; height: 16px; font: 11.5px var(--mono); color: var(--text-dim); }
+    .hd-axis span { position: absolute; top: 0; white-space: nowrap; }
+  </style>
+  <link rel="manifest" href="../../manifest.webmanifest">
+  <meta name="theme-color" content="#0f1419">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="GoF Lab">
+  <link rel="icon" type="image/svg+xml" href="../../assets/pwa/icon.svg">
+  <link rel="apple-touch-icon" href="../../assets/pwa/apple-touch-icon.png">
+  <link rel="stylesheet" href="../../assets/pwa/pwa.css">
+  <script defer src="../../assets/pwa/pwa.js"></script>
+</head>
+<body>
+<nav class="topbar">
+  <a class="brand" href="../../index.html">GoF Lab</a>
+  <a href="../../index.html#roadmap">Course map</a>
+  <a href="../glossary.html">Glossary</a>
+  <a href="../../index.html#m08">08 Backend</a>
+  <a href="08-08-retry-backoff.html">08-08 Retry with backoff</a>
+</nav>
+
+<main>
+  <span class="lesson-tag">Module 08 · Lesson 08 · ~55 min</span>
+  <h1>Retry with exponential backoff and jitter: try again, but politely</h1>
+  <p class="lede">Networks drop packets, servers restart, a database fails over: many errors last a second and then vanish. Trying again turns those into successes. Trying again <i>badly</i> turns a small outage into a big one: every client retries at once, as fast as it can, at every layer, and sends the same payment twice.
+    This lesson builds retries that help: only for errors that may go away, a limited number of times, with waits that grow (<b>exponential backoff</b>) and are randomized (<b>jitter</b>), inside a <b>retry budget</b>, and only for requests that are safe to repeat (<b>idempotency keys</b>). The retry itself is a Decorator around the call; the wait rule is a Strategy.</p>
+
+  <div class="grid lesson-head">
+    <div class="card"><h4>Goals</h4><ul>
+      <li>Explain why retries need backoff, jitter and a limit, with numbers from a run</li>
+      <li>Write capped exponential backoff and full jitter, testable with injected randomness</li>
+      <li>Write a retrying decorator that retries only transient errors and respects a retry budget</li>
+      <li>Make a write endpoint safe to retry with idempotency keys</li>
+      <li>Choose where retries go in a call chain, and how they combine with a circuit breaker</li>
+    </ul></div>
+    <div class="card"><h4>Needs</h4><ul>
+      <li><a href="../04-structural/04-04-decorator.html">04-04</a> Decorator (function wrappers such as <code>withRetry</code>)</li>
+      <li><a href="../05-behavioral/05-09-strategy.html">05-09</a> Strategy (the backoff rules as strategies)</li>
+      <li><a href="08-07-circuit-breaker.html">08-07</a> Circuit Breaker (when to stop calling altogether)</li>
+      <li><a href="08-05-middleware-pipelines.html">08-05</a> Middleware (wrapping calls in layers)</li>
+    </ul></div>
+    <div class="card"><h4>New words</h4><ul>
+      <li><a href="../glossary.html#transient-error">transient error</a>: a failure that may not happen on the next try (timeout, 503)</li>
+      <li><a href="../glossary.html#exponential-backoff">exponential backoff</a>: each wait is a multiple of the previous one, up to a cap</li>
+      <li><a href="../glossary.html#jitter">jitter</a>: randomness added to a wait so that clients do not retry in step</li>
+      <li><a href="../glossary.html#thundering-herd">thundering herd</a>: many clients acting at the same instant and overloading a server</li>
+      <li><a href="../glossary.html#idempotent">idempotent</a>: doing it twice has the same effect as doing it once</li>
+      <li><a href="../glossary.html#idempotency-key">idempotency key</a>: a client-chosen id that lets the server recognize a repeated request</li>
+      <li><a href="../glossary.html#retry-budget">retry budget</a>: a cap on retries as a share of requests</li>
+      <li><a href="../glossary.html#retry-amplification">retry amplification</a>: retries at several layers multiplying the load on the bottom one</li>
+    </ul></div>
+  </div>
+
+  <div class="colorkey">
+    <span class="chip c-client">the client (the caller)</span>
+    <span class="chip c-abstract">the shared interface (<code>Shipments</code>)</span>
+    <span class="chip c-concrete">the real client, the decorator, the server</span>
+    <span class="chip c-message">a call, a retry, a wait</span>
+    <span class="chip c-instance">a request, a response, a key</span>
+    <span class="chip c-plumbing">the clock, the sleeper, the random source</span>
+    <span class="chip c-state">counters: attempts, budget, stored keys</span>
+    <span class="chip c-fail">what breaks (only in problem steps)</span>
+  </div>
+  <p class="muted small">Beyond the book, built on it: the retrying wrapper is a Decorator (<i>Design Patterns</i> pp. 196–207, lesson 04-04) and the backoff rule a Strategy (pp. 349–359, lesson 05-09). Retry practice is beyond the book; this lesson retells the AWS Architecture Blog post "Exponential Backoff And Jitter" (Marc Brooker) and two chapters of Google's <i>Site Reliability Engineering</i> book in our own words, with our own examples and numbers.
+    Order: <b>① See it → ② Why → ③ Check it → ④ Do it</b>.</p>
+
+  <!-- ═══════════════════════════════ ① SEE IT -->
+  <h2 id="problem"><span class="step">① See it</span>The problem: the retry loop that makes things worse</h2>
+  <p>The first retry most of us write: <code>while (true) { try { return call(); } catch (e) { } }</code>. It retries at once, forever, on every error. Four things go wrong.
+    A 400 "bad address" is retried although it can never succeed. When the server restarts, ten clients that failed together retry together, every time, in lockstep: a <b>thundering herd</b>. Each layer of a call chain adds its own retries, so one user click becomes dozens of calls at the bottom. And if the server <i>did</i> create the shipment but the answer got lost, the retry creates a second one.</p>
+  <div id="problem-picture"></div>
+  <div class="grid">
+    <div class="card comp c-fail"><h4>Hopeless retries</h4><p>Retrying a permanent error only adds load and delay.</p></div>
+    <div class="card comp c-fail"><h4>Synchronized clients</h4><p>Same failure time + same waits = the same retry time for everyone.</p></div>
+    <div class="card comp c-fail"><h4>Multiplied load</h4><p>Retries at every layer multiply; the bottom service sees the product.</p></div>
+    <div class="card comp c-fail"><h4>Duplicates</h4><p>A retried write that already happened happens twice.</p></div>
+  </div>
+
+  <h2 id="solution"><span class="step">① See it</span>The solution: six rules for a polite retry</h2>
+  <p>Each rule answers one of those problems. Together they fit in one small wrapper around the call, plus one change on the server.</p>
+  <div id="solution-picture"></div>
+  <div class="grid">
+    <div class="card comp c-concrete"><h4>1. Only transient errors</h4><p>Timeouts, 503, connection reset: yes. 400, 404, 422: never.</p></div>
+    <div class="card comp c-concrete"><h4>2. A few attempts</h4><p>Three in total is a common choice; then the error goes to the caller.</p></div>
+    <div class="card comp c-concrete"><h4>3. Exponential backoff</h4><p>Waits double: 100, 200, 400 ms … up to a cap.</p></div>
+    <div class="card comp c-concrete"><h4>4. Jitter</h4><p>Randomize each wait so clients that failed together do not retry together.</p></div>
+    <div class="card comp c-concrete"><h4>5. A budget</h4><p>During an outage, retries may add only a small share of extra load.</p></div>
+    <div class="card comp c-concrete"><h4>6. Idempotency</h4><p>Writes carry a key; the server answers a repeat with the first result.</p></div>
+  </div>
+
+  <h2 id="analogy"><span class="step">① See it</span>Real-world analogy: a call center after an outage</h2>
+  <p>A bank's phone lines go down for ten minutes. If every customer redials every 30 seconds on the dot, the lines come back to a wall of calls arriving in waves, and go down again. A better recorded message says: "Please call back later, at a time of your choosing within the next hour; if you already gave us your reference number, we will not process your transfer twice." Customers who only wanted the opening hours (a question the message already answers) do not call again at all.</p>
+  <div id="analogy-picture"></div>
+  <div class="table-scroll">
+    <table class="fields plain stack">
+      <tr><th>At the call center</th><th>In the code</th><th>Role</th></tr>
+      <tr><td>Calling back</td><td>another attempt</td><td><b class="s-message">retry</b></td></tr>
+      <tr><td>"Wait longer each time"</td><td><code>exponential(attempt)</code></td><td><b class="s-concrete">backoff</b> (a Strategy)</td></tr>
+      <tr><td>"Any time in the next hour"</td><td><code>random.between(0, wait)</code></td><td><b class="s-concrete">jitter</b></td></tr>
+      <tr><td>The reference number</td><td><code>key-A-7</code></td><td><b class="s-instance">idempotency key</b></td></tr>
+      <tr><td>A question the message answers</td><td>400 Bad Request</td><td><b class="s-instance">permanent error</b></td></tr>
+    </table>
+  </div>
+  <p class="muted small"><b>Where the analogy stops.</b> Customers decide for themselves; in code, one wrapper decides for every caller, and a budget can say "no more retries" for all of them at once.</p>
+
+  <h2 id="motivation"><span class="step">① See it</span>The run: schedules, a herd, a lost answer</h2>
+  <p>First the waits (base 100 ms, cap 2000 ms). The random numbers come from a seeded generator: they are <b>computed from the seed</b>, the same in all three languages, not measured. Then ten clients that failed together: without jitter all ten retry in the same 10 ms window; with full jitter, at most 3 do.</p>
+<pre class="out" data-example="08-08/backoff-schedules">wait before retry n, in ms (base 100, cap 2000, seed 42; computed from the seed)
+  n  exponential  full  equal  decorrelated
+  0          100     9     80           196
+  1          200   168    168           553
+  2          400   341    286          1377
+  3          800   401    780          1995
+  4         1600  1220    892          1182
+  5         2000  1400   1679          1176
+  6         2000  1146   1791          2000
+10 clients fail at t=0 and retry 4 times each (seed 7):
+  no jitter: client 1 retries at [100, 300, 700, 1500] ms; busiest 10 ms window: 10 retries; windows used: 4
+  full jitter: client 1 retries at [52, 205, 450, 958] ms; busiest 10 ms window: 3 retries; windows used: 32</pre>
+  <div class="formula wrap sm" id="backoff-formula">
+    <span class="eq">wait before retry <span class="s-client" data-sym="n">n</span> = min(<span class="s-plumbing" data-sym="cap">cap</span>, <span class="s-concrete" data-sym="base">base</span> × 2<sup>n</sup>)<span class="s-state" data-sym="j">, then jitter</span></span>
+  </div>
+  <div class="formula wrap sm" id="herd-formula">
+    <span class="eq"><span class="s-client" data-sym="t">time of a client's retry</span> = <span class="s-concrete" data-sym="sum">the sum of its waits so far</span></span>
+  </div>
+  <p>Then the wrapper: a lost answer retried with and without a key, a 400, and a 50-request outage with and without a budget.</p>
+<pre class="out" data-example="08-08/retry-decorator">1) a lost response, retried with an idempotency key:
+    server: creates S-1 for order A-7
+  attempt 1 failed: timeout (the shipment was created, the answer was lost); wait 100 ms
+    server: key key-A-7 seen before, returns S-1 again
+  result S-1; shipments on the server: 1
+2) the same without a key:
+    server: creates S-1 for order A-7
+  attempt 1 failed: timeout (the shipment was created, the answer was lost); wait 100 ms
+    server: creates S-2 for order A-7
+  result S-2; shipments on the server: 2 (one is a duplicate)
+3) a 400 is not retried:
+  failed at once: 400 missing order id; server calls: 1
+4) an outage: 50 requests, up to 3 attempts each:
+  without a retry budget: 150 calls reached the server
+  with a retry budget (3 + 10% of requests): 58 calls reached the server
+simulated waiting in total: 16100 ms</pre>
+  <p class="muted small">The code is in <a href="#sample-code">④ Sample code</a>. "Full", "equal" and "decorrelated" jitter are the names from the AWS post; the formulas are from its public simulator code.</p>
+
+  <h2 id="structure"><span class="step">① See it</span>The structure: a Decorator with a Strategy inside</h2>
+  <p>Our class diagram (drawn for this lesson). The retrying client has the same interface as the real one, so callers do not change; how long it waits is a replaceable rule.</p>
+  <div id="structure-diagram"></div>
+
+  <h3 id="participants">Participants</h3>
+  <ol class="cd-roles" data-for="structure">
+    <li><b>Component</b> <code>Shipments</code>
+      <ul><li>the interface callers use; the retry wrapper keeps it unchanged.</li></ul></li>
+    <li><b>Concrete component</b> <code>ShipmentServer</code> (the real client in production)
+      <ul><li>makes the remote call; may time out, answer 503, or reject bad input.</li></ul></li>
+    <li><b>Decorator</b> <code>RetryingShipments</code>
+      <ul><li>forwards to the wrapped client; on a transient error waits and tries again, up to a limit.</li></ul></li>
+    <li><b>Backoff</b> (a Strategy) <code>exponential</code>, <code>fullJitter</code>
+      <ul><li>says how long to wait before retry <i>n</i>; swap it without touching the decorator.</li></ul></li>
+    <li><b>Retry budget</b> <code>RetryBudget</code>
+      <ul><li>shared by all calls of a client; refuses retries once they exceed a share of the requests.</li></ul></li>
+    <li><b>Sleeper and random source</b>
+      <ul><li>injected so tests and examples control time and randomness.</li></ul></li>
+  </ol>
+
+  <h2 id="collaborations"><span class="step">① See it</span>Collaborations: a lost answer, retried safely</h2>
+  <p>Part 1 of the run, as calls. The server did its work; only the answer was lost. The key turns the retry into a harmless repeat.</p>
+  <div id="retry-lanes"></div>
+
+  <div class="hook" id="hook">
+    <b>Retry what may pass, a few times, later each time, at a random moment, within a budget, with a key.</b>
+    <span>Without the key, the retry of a write is a second write.</span>
+  </div>
+
+  <!-- ═══════════════════════════════ ② WHY -->
+  <h2 id="intent"><span class="step">② Why</span>Intent, and when to use it</h2>
+  <div class="callout why">
+    <strong>Intent (our summary)</strong>
+    Turn short-lived failures of a remote call into successes by calling again, while making sure the extra calls cannot overload the service or repeat a side effect: retry only errors that may pass, a bounded number of times, after waits that grow and are randomized, within a share of the normal traffic, and only for requests the server can recognize as repeats.
+  </div>
+  <p class="muted small">Our statement. The AWS post argues for jittered backoff from a simulation of competing clients; the SRE book argues for limits per request and per client from overload incidents. Neither is quoted here.</p>
+  <div class="grid">
+    <div class="card"><h4>Why backoff</h4><p>If the server is overloaded, retrying at once adds load exactly when it hurts. Growing waits give it time; the cap keeps the wait reasonable for the user.</p></div>
+    <div class="card"><h4>Why jitter</h4><p>Backoff alone keeps synchronized clients synchronized: they just meet less often. Randomness spreads them, which our herd run shows (10 per window → 3).</p></div>
+    <div class="card"><h4>Also known as</h4><p>"Retry policy" (gRPC, Polly), <code>Retry</code> (Resilience4j), "retry mode" (AWS SDKs), <code>@Retryable</code> (Spring Retry). Idempotency keys: "request ids", "deduplication ids". <span class="muted small">(gRPC, Polly, Spring Retry not re-checked.)</span></p></div>
+  </div>
+
+  <h3 id="applicability">Use it when</h3>
+  <div class="pair">
+    <div class="card"><h4>✅ All of these are true</h4>
+      <ul>
+        <li>The error is <b>transient</b>: a timeout, 503, 429, a dropped connection, a leader election.</li>
+        <li>The operation is <b>idempotent</b>, or made so with a key (GET, PUT of a whole value, a write with a key).</li>
+        <li>The caller can <b>afford the wait</b>: there is time left before its own deadline.</li>
+        <li>You are the <b>layer right above</b> the one that failed (not three layers up).</li>
+      </ul></div>
+    <div class="card"><h4 id="not-for">🚫 Not for</h4>
+      <ul>
+        <li><b>Permanent errors</b>: 400, 401, 403, 404, 422. The next try fails the same way.</li>
+        <li><b>Non-idempotent writes without a key</b>: "charge $20" twice is a bug report.</li>
+        <li><b>An open circuit breaker</b>: a refusal is not a glitch; retrying it just spins (<a href="08-07-circuit-breaker.html">08-07</a>).</li>
+        <li><b>Long outages</b>: after a few attempts, fail and let a queue or the user retry later.</li>
+      </ul></div>
+  </div>
+
+  <h2 id="known-uses"><span class="step">② Why</span>Where it is used</h2>
+  <div class="book-vs"><b>The book; today</b> The book has no retry pattern; its Decorator and Strategy are the building blocks. The AWS post, the SRE book chapters and Resilience4j's retry page checked 2026-12-14; the other cards say when they were not re-checked.</div>
+  <div class="then-now">
+    <div class="card"><h4>AWS <span class="chip c-concrete">SDKs</span></h4><p>The post (2015) compared no jitter with full, equal and decorrelated jitter on a simulated contended write; its 2023 update says most AWS SDKs now apply exponential backoff with jitter in their "standard" and "adaptive" retry modes, so you rarely write it yourself for AWS calls.</p></div>
+    <div class="card"><h4>Google SRE book <span class="chip c-plumbing">practice</span></h4><p>"Handling Overload": at most three attempts per request, a per-client retry budget of 10% of requests, a retry counter sent along, an "overloaded; don't retry" answer, and retries only at the layer directly above the overloaded one. "Addressing Cascading Failures": always randomized exponential backoff, and limits on retries per request and per process.</p></div>
+    <div class="card"><h4>Resilience4j <span class="chip c-concrete">Java</span></h4><p><code>Retry</code> with <code>maxAttempts</code> (default 3, counting the first call), <code>waitDuration</code> (default 500 ms), an <code>intervalFunction</code> for backoff such as <code>IntervalFunction.ofExponentialBackoff()</code>, <code>retryExceptions</code> and <code>ignoreExceptions</code>. In its Spring integration the default order is Retry outside CircuitBreaker.</p></div>
+    <div class="card"><h4>Idempotency keys <span class="chip c-concrete">APIs</span></h4><p>Payment APIs such as Stripe accept an <code>Idempotency-Key</code> header and return the first result for a repeated key; queues offer deduplication ids. HTTP itself marks GET, PUT and DELETE as idempotent methods. <span class="muted small">(Not re-checked for this lesson.)</span></p></div>
+  </div>
+
+  <h2 id="consequences"><span class="step">② Why</span>What you get, and what it costs</h2>
+  <div class="grid">
+    <div class="card comp c-concrete"><h4>✅ Glitches disappear</h4><p>A timeout during a failover becomes a 100 ms delay instead of an error page.</p></div>
+    <div class="card comp c-concrete"><h4>✅ Bounded extra load</h4><p>Our outage run: 58 calls instead of 150, with the same three attempts per request.</p></div>
+    <div class="card comp c-concrete"><h4>✅ Safe writes</h4><p>With keys, "did it go through?" stops mattering: send it again.</p></div>
+    <div class="card comp c-fail"><h4>⚠️ Latency</h4><p>A request that succeeds on the third try took the sum of its waits longer. Keep an overall deadline.</p></div>
+    <div class="card comp c-fail"><h4>⚠️ Hidden errors</h4><p>Retries hide a flaky dependency until it fails for good. Count retries in your metrics.</p></div>
+    <div class="card comp c-fail"><h4>⚠️ Server-side state</h4><p>Idempotency keys must be stored (and expired) on the server, atomically with the work they protect.</p></div>
+  </div>
+
+  <h3 id="overuse">🚫 Over-use and pitfalls</h3>
+  <ul>
+    <li><b>Retries at every layer.</b> Three retrying layers with four attempts each make up to 64 calls on the database per user action (the SRE book's own example); retry at one layer.</li>
+    <li><b>No jitter.</b> Clients that failed together stay together (our herd run).</li>
+    <li><b>Retrying the refusal of an open breaker.</b> Keep the usual order (retry outside, breaker inside) and treat "refused" as final: an open breaker will refuse the next attempt too (<a href="#impl-6">issue 6</a>).</li>
+    <li><b>Keys generated per attempt.</b> A new key on each retry defeats the point: generate the key once per logical request.</li>
+    <li><b><code>sleep</code> in tests.</b> Inject the sleeper and the random source; our tests never wait.</li>
+  </ul>
+
+  <!-- ═══════════════════════════════ ③ CHECK IT -->
+  <h2 id="check"><span class="step">③ Check it</span>Eleven questions</h2>
+  <p>Nine to choose, two to think through. No score. Every option explains itself after you choose.</p>
+  <div id="retry-quiz"></div>
+
+  <!-- ═══════════════════════════════ ④ DO IT -->
+  <h2 id="how-to-implement"><span class="step">④ Do it</span>How to implement it: 7 steps</h2>
+  <ol class="howto">
+    <li class="c-fail"><b>Classify errors</b>
+      <p>Write the predicate "may this pass?" first: timeouts, 503, 429 yes; other 4xx no (<a href="#impl-1">issue 1</a>).</p></li>
+    <li class="c-state"><b>Bound the attempts and the time</b>
+      <p>Max attempts (counting the first) and an overall deadline (<a href="#impl-2">issue 2</a>).</p></li>
+    <li class="c-concrete"><b>Pick a backoff strategy</b>
+      <p>Capped exponential with full jitter is a good default (<a href="#impl-3">issue 3</a>).</p></li>
+    <li class="c-abstract"><b>Wrap the call</b>
+      <p>A decorator with the same interface, or a library's retry around a function.</p></li>
+    <li class="c-message"><b>Add a budget, and retry at one layer</b>
+      <p>Per client, a share of requests; pass "don't retry" upward (<a href="#impl-4">issue 4</a>).</p></li>
+    <li class="c-instance"><b>Make writes idempotent</b>
+      <p>One key per logical request; the server stores key → result (<a href="#impl-5">issue 5</a>).</p></li>
+    <li class="c-plumbing"><b>Inject time and randomness</b>
+      <p>A sleeper and a seeded random source; test the exact waits (<a href="#impl-7">issue 7</a>).</p></li>
+  </ol>
+
+  <h2 id="implementation"><span class="step">④ Do it</span>Seven design questions</h2>
+
+  <h3 id="impl-1"><span class="issue-n">1</span>Which errors are worth a retry?</h3>
+  <p>Ask: could the same request succeed in a second? A <b>timeout</b> or a <b>dropped connection</b>: yes (and you do not know whether the server acted, which is issue 5). <b>503</b> and <b>429</b>: yes, and a <code>Retry-After</code> header tells you how long to wait; honor it instead of your own backoff. <b>500</b>: maybe; often a bug that repeats. <b>400, 401, 403, 404, 409, 422</b>: no.
+    The SRE book adds a useful twist: an overloaded backend can answer "overloaded; don't retry", and the layer above stops retrying and passes that answer up. In our code, errors are split by type (<code>RetryableException</code> vs <code>BadRequest</code>); the lab passes a predicate.</p>
+
+  <h3 id="impl-2"><span class="issue-n">2</span>How many attempts, and how much time?</h3>
+  <p>Count attempts including the first (Resilience4j's <code>maxAttempts</code> does; its default is 3, and the SRE book also caps a request at three attempts). Also bound <b>time</b>: if the caller has 2 seconds left, three attempts with 2-second timeouts cannot all happen. Pass the remaining deadline down and stop retrying when it is nearly used up; the SRE book recommends propagating deadlines through the whole call tree. No sleep after the last attempt: the caller is waiting for the error.</p>
+
+  <h3 id="impl-3"><span class="issue-n">3</span>Backoff and jitter: which formula?</h3>
+  <p>Capped exponential backoff waits <code>min(cap, base × 2ⁿ)</code>. The AWS post names three jittered variants and compares them in a simulation of many clients updating one record: <b>full jitter</b> (uniform from 0 to that value), <b>equal jitter</b> (half of it fixed, half random) and <b>decorrelated jitter</b> (uniform from the base to three times the previous wait, capped). Its findings: plain exponential backoff without jitter did clearly worst; among the jittered ones, equal jitter did more work and took longer; full and decorrelated were close (full used slightly less work, decorrelated slightly less time).
+    Our table shows the shapes: full jitter can wait almost nothing (9 ms), equal jitter never less than half, decorrelated wanders. Full jitter is a fine default. In code it is a Strategy (05-09): the decorator asks "how long before retry <i>n</i>?" and does not care how the answer is made.</p>
+
+  <h3 id="impl-4"><span class="issue-n">4</span>Budgets, and retrying at one layer only</h3>
+  <p>Per-request limits are not enough during a real outage: three attempts per request still triples the load. The SRE book describes a <b>per-client retry budget</b>: retry only while retries stay under 10% of requests. Our budget is the same idea with a starting allowance (3 + 10%), so a quiet client can still retry a glitch; in the outage run it cut 150 calls to 58.
+    Layers multiply: if a frontend, a service and its database client each make three attempts, one click can cause 3 × 3 × 3 = 27 calls at the bottom (the SRE book's own example: three layers with four attempts each, 4³ = 64 attempts on the database). The rule from "Handling Overload": retry only at the layer <b>directly above</b> the one that failed; above that, pass the failure up.</p>
+
+  <h3 id="impl-5"><span class="issue-n">5</span>Idempotency: making a write safe to repeat</h3>
+  <p>A timeout does not tell you whether the server acted. Reads are safe to repeat; "set the address to X" is too; "create a shipment" or "charge $20" is not. The fix: the client generates an <b>idempotency key</b> once per logical request (a UUID) and sends it with every attempt; the server stores <code>key → result</code> in the same transaction as the work, and answers a repeated key with the stored result. Part 2 of our run shows the duplicate without a key.
+    Details that matter: the same key with a different body is a client bug (the lab refuses it); keys expire after a while (hours or days); two attempts that arrive at the same time need a lock or a unique constraint on the key.</p>
+
+  <h3 id="impl-6"><span class="issue-n">6</span>Retry, breaker, timeout: in which order?</h3>
+  <p>These are decorators around one call, so their order is a design choice. A common stack: <b>retry outside</b> the circuit breaker, a <b>timeout inside</b> each attempt. Then each attempt has its own time limit, a failing attempt counts toward the breaker, and once the breaker opens, its refusal is not retryable and ends the retries at once. Resilience4j's Spring integration uses exactly that default (Retry around CircuitBreaker around RateLimiter around TimeLimiter around Bulkhead).
+    The other order (breaker outside retry) counts one failure per <i>request</i> instead of per attempt; it is fine too, if you write it down. Either way, retries must not retry a refusal.</p>
+
+  <h3 id="impl-7"><span class="issue-n">7</span>Testing retries without waiting</h3>
+  <p>Inject the two things that make retries hard to test: <b>time</b> (a sleeper that records instead of sleeping, a clock you move) and <b>randomness</b> (a random source you control). Our examples use a seeded generator written out in all three languages (Park–Miller "minstd": multiply by 48271, modulo 2³¹ − 1), so the jitter table is the same everywhere; the lab uses a fake that returns the highest or lowest allowed value, so tests can assert exact waits. In C++, <code>std::minstd_rand</code> is the same generator.</p>
+
+  <h2 id="sample-code"><span class="step">④ Do it</span>Sample code</h2>
+  <h3 id="code-schedules">Backoff schedules and the herd</h3>
+  <p>The program behind the first block of <a href="#motivation">the run</a>: the seeded generator, the four schedules, and ten clients counted per 10 ms window.</p>
+<div class="code-tabs" data-example="08-08/backoff-schedules">
+<pre data-lang="cpp">// Backoff schedules: how long to wait before retry number n. Plain capped exponential backoff, and the three
+// jittered versions named in the AWS Architecture Blog post "Exponential Backoff And Jitter" (full, equal, decorrelated).
+// The random numbers come from a tiny seeded generator (Park–Miller "minstd"), written out so that Java, C++ and
+// JavaScript draw exactly the same numbers: every value printed is computed from the seed, not measured.
+#include &lt;algorithm&gt;
+#include &lt;cstdint&gt;
+#include &lt;iomanip&gt;
+#include &lt;iostream&gt;
+#include &lt;map&gt;
+#include &lt;string&gt;
+#include &lt;vector&gt;
+
+constexpr std::int64_t baseMs = 100;
+constexpr std::int64_t capMs = 2000;
+
+// minstd: state = state * 48271 mod (2^31 - 1). Integer math only, identical in every language.
+// (std::minstd_rand is the same generator, but the course spells it out to match Java and JS line for line.)
+class SeededRandom {
+public:
+    explicit SeededRandom(std::int64_t seed) : state_(seed) {}
+    std::int64_t between(std::int64_t low, std::int64_t high) {   // a whole number in [low, high]
+        state_ = state_ * 48271 % 2147483647;
+        return low + state_ % (high - low + 1);
+    }
+private:
+    std::int64_t state_;
+};
+
+std::int64_t exponential(int attempt) {                  // min(cap, base * 2^attempt)
+    return attempt &gt;= 31 ? capMs : std::min(capMs, baseMs &lt;&lt; attempt);
+}
+
+std::int64_t fullJitter(int attempt, SeededRandom&amp; random) {    // anywhere from 0 up to the exponential value
+    return random.between(0, exponential(attempt));
+}
+
+std::int64_t equalJitter(int attempt, SeededRandom&amp; random) {   // half fixed, half random
+    const std::int64_t half = exponential(attempt) / 2;
+    return half + random.between(0, half);
+}
+
+class DecorrelatedJitter {                               // grows from the previous sleep, not from the attempt
+public:
+    std::int64_t next(SeededRandom&amp; random) {
+        sleep_ = std::min(capMs, random.between(baseMs, sleep_ * 3));
+        return sleep_;
+    }
+private:
+    std::int64_t sleep_ = baseMs;
+};
+
+int main() {
+    std::cout &lt;&lt; "wait before retry n, in ms (base " &lt;&lt; baseMs &lt;&lt; ", cap " &lt;&lt; capMs &lt;&lt; ", seed 42; computed from the seed)\n";
+    std::cout &lt;&lt; "  n  exponential  full  equal  decorrelated\n";
+    SeededRandom full(42), equal(42), decorrelatedRandom(42);
+    DecorrelatedJitter decorrelated;
+    for (int attempt = 0; attempt &lt; 7; ++attempt) {
+        std::cout &lt;&lt; std::setw(3) &lt;&lt; attempt &lt;&lt; std::setw(13) &lt;&lt; exponential(attempt) &lt;&lt; std::setw(6) &lt;&lt; fullJitter(attempt, full)
+                  &lt;&lt; std::setw(7) &lt;&lt; equalJitter(attempt, equal) &lt;&lt; std::setw(14) &lt;&lt; decorrelated.next(decorrelatedRandom) &lt;&lt; '\n';
+    }
+
+    // A herd: 10 clients fail at the same moment (say, a server restart) and each retries 4 times.
+    // Where do their retries land? Count retries per 10 ms window: retries in one window hit the server together.
+    std::cout &lt;&lt; "10 clients fail at t=0 and retry 4 times each (seed 7):\n";
+    for (const std::string kind : {"no jitter", "full jitter"}) {
+        SeededRandom random(7);
+        std::map&lt;std::int64_t, int&gt; perWindow;
+        std::vector&lt;std::int64_t&gt; firstClient;
+        for (int client = 0; client &lt; 10; ++client) {
+            std::int64_t time = 0;
+            for (int attempt = 0; attempt &lt; 4; ++attempt) {
+                time += kind == "no jitter" ? exponential(attempt) : fullJitter(attempt, random);
+                ++perWindow[time / 10];
+                if (client == 0) firstClient.push_back(time);
+            }
+        }
+        int busiest = 0;
+        for (const auto&amp; [window, count] : perWindow) busiest = std::max(busiest, count);
+        std::string times;
+        for (const std::int64_t time : firstClient) times += (times.empty() ? "" : ", ") + std::to_string(time);
+        std::cout &lt;&lt; "  " &lt;&lt; kind &lt;&lt; ": client 1 retries at [" &lt;&lt; times &lt;&lt; "] ms; busiest 10 ms window: " &lt;&lt; busiest
+                  &lt;&lt; " retries; windows used: " &lt;&lt; perWindow.size() &lt;&lt; '\n';
+    }
+}</pre>
+<pre data-lang="java">// Backoff schedules: how long to wait before retry number n. Plain capped exponential backoff, and the three
+// jittered versions named in the AWS Architecture Blog post "Exponential Backoff And Jitter" (full, equal, decorrelated).
+// The random numbers come from a tiny seeded generator (Park–Miller "minstd"), written out so that Java, C++ and
+// JavaScript draw exactly the same numbers: every value printed is computed from the seed, not measured.
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+
+public final class Main {
+    static final long BASE_MS = 100;
+    static final long CAP_MS = 2000;
+
+    /** minstd: state = state * 48271 mod (2^31 - 1). Integer math only, identical in every language. */
+    static final class SeededRandom {
+        private long state;
+        SeededRandom(long seed) { state = seed; }
+        long between(long low, long high) {                  // a whole number in [low, high]
+            state = state * 48271 % 2147483647;
+            return low + state % (high - low + 1);
+        }
+    }
+
+    static long exponential(int attempt) {                   // min(cap, base * 2^attempt)
+        return attempt &gt;= 31 ? CAP_MS : Math.min(CAP_MS, BASE_MS &lt;&lt; attempt);
+    }
+
+    static long fullJitter(int attempt, SeededRandom random) {     // anywhere from 0 up to the exponential value
+        return random.between(0, exponential(attempt));
+    }
+
+    static long equalJitter(int attempt, SeededRandom random) {    // half fixed, half random
+        long half = exponential(attempt) / 2;
+        return half + random.between(0, half);
+    }
+
+    static final class DecorrelatedJitter {                       // grows from the previous sleep, not from the attempt
+        private long sleep = BASE_MS;
+        long next(SeededRandom random) {
+            sleep = Math.min(CAP_MS, random.between(BASE_MS, sleep * 3));
+            return sleep;
+        }
+    }
+
+    static String pad(long value, int width) {
+        String text = String.valueOf(value);
+        return " ".repeat(Math.max(0, width - text.length())) + text;
+    }
+
+    public static void main(String[] args) {
+        System.out.println("wait before retry n, in ms (base " + BASE_MS + ", cap " + CAP_MS + ", seed 42; computed from the seed)");
+        System.out.println("  n  exponential  full  equal  decorrelated");
+        SeededRandom full = new SeededRandom(42);
+        SeededRandom equal = new SeededRandom(42);
+        SeededRandom decorrelatedRandom = new SeededRandom(42);
+        DecorrelatedJitter decorrelated = new DecorrelatedJitter();
+        for (int attempt = 0; attempt &lt; 7; attempt++) {
+            System.out.println(pad(attempt, 3) + pad(exponential(attempt), 13) + pad(fullJitter(attempt, full), 6)
+                + pad(equalJitter(attempt, equal), 7) + pad(decorrelated.next(decorrelatedRandom), 14));
+        }
+
+        // A herd: 10 clients fail at the same moment (say, a server restart) and each retries 4 times.
+        // Where do their retries land? Count retries per 10 ms window: retries in one window hit the server together.
+        System.out.println("10 clients fail at t=0 and retry 4 times each (seed 7):");
+        for (String kind : List.of("no jitter", "full jitter")) {
+            SeededRandom random = new SeededRandom(7);
+            Map&lt;Long, Integer&gt; perWindow = new HashMap&lt;&gt;();
+            List&lt;Long&gt; firstClient = new ArrayList&lt;&gt;();
+            for (int client = 0; client &lt; 10; client++) {
+                long time = 0;
+                for (int attempt = 0; attempt &lt; 4; attempt++) {
+                    time += kind.equals("no jitter") ? exponential(attempt) : fullJitter(attempt, random);
+                    perWindow.merge(time / 10, 1, Integer::sum);
+                    if (client == 0) firstClient.add(time);
+                }
+            }
+            int busiest = perWindow.values().stream().mapToInt(Integer::intValue).max().orElse(0);
+            System.out.println("  " + kind + ": client 1 retries at " + firstClient + " ms; busiest 10 ms window: "
+                + busiest + " retries; windows used: " + perWindow.size());
+        }
+    }
+}</pre>
+<pre data-lang="js">// Backoff schedules: how long to wait before retry number n. Plain capped exponential backoff, and the three
+// jittered versions named in the AWS Architecture Blog post "Exponential Backoff And Jitter" (full, equal, decorrelated).
+// The random numbers come from a tiny seeded generator (Park–Miller "minstd"), written out so that Java, C++ and
+// JavaScript draw exactly the same numbers: every value printed is computed from the seed, not measured.
+const BASE_MS = 100;
+const CAP_MS = 2000;
+
+/** minstd: state = state * 48271 mod (2^31 - 1). Integer math only (products stay below 2^53), identical in every language. */
+class SeededRandom {
+  #state;
+  constructor(seed) { this.#state = seed; }
+  between(low, high) {                                    // a whole number in [low, high]
+    this.#state = (this.#state * 48271) % 2147483647;
+    return low + (this.#state % (high - low + 1));
+  }
+}
+
+const exponential = (attempt) =&gt; (attempt &gt;= 31 ? CAP_MS : Math.min(CAP_MS, BASE_MS * 2 ** attempt));   // min(cap, base * 2^attempt)
+
+const fullJitter = (attempt, random) =&gt; random.between(0, exponential(attempt));      // anywhere from 0 up to the exponential value
+
+function equalJitter(attempt, random) {                   // half fixed, half random
+  const half = Math.floor(exponential(attempt) / 2);
+  return half + random.between(0, half);
+}
+
+class DecorrelatedJitter {                                // grows from the previous sleep, not from the attempt
+  #sleep = BASE_MS;
+  next(random) {
+    this.#sleep = Math.min(CAP_MS, random.between(BASE_MS, this.#sleep * 3));
+    return this.#sleep;
+  }
+}
+
+const pad = (value, width) =&gt; String(value).padStart(width);
+
+console.log(`wait before retry n, in ms (base ${BASE_MS}, cap ${CAP_MS}, seed 42; computed from the seed)`);
+console.log("  n  exponential  full  equal  decorrelated");
+const full = new SeededRandom(42);
+const equal = new SeededRandom(42);
+const decorrelatedRandom = new SeededRandom(42);
+const decorrelated = new DecorrelatedJitter();
+for (let attempt = 0; attempt &lt; 7; attempt++) {
+  console.log(pad(attempt, 3) + pad(exponential(attempt), 13) + pad(fullJitter(attempt, full), 6)
+    + pad(equalJitter(attempt, equal), 7) + pad(decorrelated.next(decorrelatedRandom), 14));
+}
+
+// A herd: 10 clients fail at the same moment (say, a server restart) and each retries 4 times.
+// Where do their retries land? Count retries per 10 ms window: retries in one window hit the server together.
+console.log("10 clients fail at t=0 and retry 4 times each (seed 7):");
+for (const kind of ["no jitter", "full jitter"]) {
+  const random = new SeededRandom(7);
+  const perWindow = new Map();
+  const firstClient = [];
+  for (let client = 0; client &lt; 10; client++) {
+    let time = 0;
+    for (let attempt = 0; attempt &lt; 4; attempt++) {
+      time += kind === "no jitter" ? exponential(attempt) : fullJitter(attempt, random);
+      const window = Math.floor(time / 10);
+      perWindow.set(window, (perWindow.get(window) ?? 0) + 1);
+      if (client === 0) firstClient.push(time);
+    }
+  }
+  const busiest = Math.max(...perWindow.values());
+  console.log(`  ${kind}: client 1 retries at [${firstClient.join(", ")}] ms; busiest 10 ms window: ${busiest} retries; windows used: ${perWindow.size}`);
+}</pre>
+</div>
+<pre class="out" data-example="08-08/backoff-schedules">wait before retry n, in ms (base 100, cap 2000, seed 42; computed from the seed)
+  n  exponential  full  equal  decorrelated
+  0          100     9     80           196
+  1          200   168    168           553
+  2          400   341    286          1377
+  3          800   401    780          1995
+  4         1600  1220    892          1182
+  5         2000  1400   1679          1176
+  6         2000  1146   1791          2000
+10 clients fail at t=0 and retry 4 times each (seed 7):
+  no jitter: client 1 retries at [100, 300, 700, 1500] ms; busiest 10 ms window: 10 retries; windows used: 4
+  full jitter: client 1 retries at [52, 205, 450, 958] ms; busiest 10 ms window: 3 retries; windows used: 32</pre>
+
+  <h3 id="code-decorator">A retrying decorator, a budget and idempotency keys</h3>
+  <p>The program behind the second block. <code>RetryingShipments</code> implements <code>Shipments</code> and wraps another <code>Shipments</code>; the simulated server can lose an answer, be down, or reject bad input. The JavaScript version stays synchronous so all three languages print the same lines; the lab's JavaScript is <code>async</code>.</p>
+<div class="code-tabs" data-example="08-08/retry-decorator">
+<pre data-lang="cpp">// Retry as a Decorator (04-04): RetryingShipments has the same interface as the real client and wraps it.
+// It retries only errors that may go away (a timeout, a 503), waits with capped exponential backoff between attempts,
+// and spends retries from a budget. The server side shows why retries need idempotency keys.
+// Waiting is simulated: the sleeper only adds up milliseconds, so every run prints the same lines.
+#include &lt;algorithm&gt;
+#include &lt;cstdint&gt;
+#include &lt;iostream&gt;
+#include &lt;limits&gt;
+#include &lt;map&gt;
+#include &lt;optional&gt;
+#include &lt;stdexcept&gt;
+#include &lt;string&gt;
+
+class Shipments {
+public:
+    virtual ~Shipments() = default;
+    virtual std::string create(const std::string&amp; orderId, const std::optional&lt;std::string&gt;&amp; idempotencyKey) = 0;
+};
+
+struct RetryableError : std::runtime_error { using std::runtime_error::runtime_error; };   // the request may succeed later
+struct BadRequest : std::runtime_error { using std::runtime_error::runtime_error; };       // the same request will fail again
+
+// The server, simulated. It can lose the response of its first call, be down, or reject bad input.
+class ShipmentServer : public Shipments {
+public:
+    explicit ShipmentServer(bool remembersKeys) : remembersKeys_(remembersKeys) {}
+    std::string create(const std::string&amp; orderId, const std::optional&lt;std::string&gt;&amp; idempotencyKey) override {
+        ++calls;
+        if (down) throw RetryableError("503 unavailable");
+        if (orderId.empty()) throw BadRequest("400 missing order id");
+        if (remembersKeys_ &amp;&amp; idempotencyKey &amp;&amp; byKey_.contains(*idempotencyKey)) {
+            std::cout &lt;&lt; "    server: key " &lt;&lt; *idempotencyKey &lt;&lt; " seen before, returns " &lt;&lt; byKey_.at(*idempotencyKey) &lt;&lt; " again\n";
+            return byKey_.at(*idempotencyKey);
+        }
+        const std::string shipment = "S-" + std::to_string(++shipments);
+        if (idempotencyKey) byKey_[*idempotencyKey] = shipment;
+        std::cout &lt;&lt; "    server: creates " &lt;&lt; shipment &lt;&lt; " for order " &lt;&lt; orderId &lt;&lt; '\n';
+        if (loseNextResponse) {
+            loseNextResponse = false;
+            throw RetryableError("timeout (the shipment was created, the answer was lost)");
+        }
+        return shipment;
+    }
+    int calls = 0;
+    int shipments = 0;
+    bool loseNextResponse = false;
+    bool down = false;
+private:
+    bool remembersKeys_;
+    std::map&lt;std::string, std::string&gt; byKey_;
+};
+
+// Spend retries only while they stay under a share of the requests: startRetries + percent% of requests.
+class RetryBudget {
+public:
+    RetryBudget(std::int64_t startRetries, std::int64_t percent) : startRetries_(startRetries), percent_(percent) {}
+    void recordRequest() { ++requests_; }
+    bool tryRetry() {
+        if (retries_ &gt;= startRetries_ + requests_ * percent_ / 100) return false;
+        ++retries_;
+        return true;
+    }
+private:
+    std::int64_t startRetries_, percent_, requests_ = 0, retries_ = 0;
+};
+
+struct Sleeper {
+    std::int64_t sleptMs = 0;
+    void sleep(std::int64_t ms) { sleptMs += ms; }
+};
+
+// The decorator: same interface, adds retries around the wrapped client.
+class RetryingShipments : public Shipments {
+public:
+    RetryingShipments(Shipments&amp; inner, int maxAttempts, RetryBudget&amp; budget, Sleeper&amp; sleeper, bool verbose)
+        : inner_(inner), maxAttempts_(maxAttempts), budget_(budget), sleeper_(sleeper), verbose_(verbose) {}
+    std::string create(const std::string&amp; orderId, const std::optional&lt;std::string&gt;&amp; idempotencyKey) override {
+        budget_.recordRequest();
+        for (int attempt = 1; ; ++attempt) {
+            try {
+                return inner_.create(orderId, idempotencyKey);
+            } catch (const RetryableError&amp; failure) {
+                if (attempt == maxAttempts_ || !budget_.tryRetry()) throw;
+                const std::int64_t waitMs = std::min&lt;std::int64_t&gt;(2000, std::int64_t{100} &lt;&lt; (attempt - 1));
+                if (verbose_) std::cout &lt;&lt; "  attempt " &lt;&lt; attempt &lt;&lt; " failed: " &lt;&lt; failure.what() &lt;&lt; "; wait " &lt;&lt; waitMs &lt;&lt; " ms\n";
+                sleeper_.sleep(waitMs);
+            }
+        }
+    }
+private:
+    Shipments&amp; inner_;
+    int maxAttempts_;
+    RetryBudget&amp; budget_;
+    Sleeper&amp; sleeper_;
+    bool verbose_;
+};
+
+int main() {
+    Sleeper sleeper;
+
+    std::cout &lt;&lt; "1) a lost response, retried with an idempotency key:\n";
+    ShipmentServer server(true);
+    server.loseNextResponse = true;
+    RetryBudget budget1(3, 10);
+    std::string shipment = RetryingShipments(server, 3, budget1, sleeper, true).create("A-7", "key-A-7");
+    std::cout &lt;&lt; "  result " &lt;&lt; shipment &lt;&lt; "; shipments on the server: " &lt;&lt; server.shipments &lt;&lt; '\n';
+
+    std::cout &lt;&lt; "2) the same without a key:\n";
+    ShipmentServer secondServer(true);
+    secondServer.loseNextResponse = true;
+    RetryBudget budget2(3, 10);
+    shipment = RetryingShipments(secondServer, 3, budget2, sleeper, true).create("A-7", std::nullopt);
+    std::cout &lt;&lt; "  result " &lt;&lt; shipment &lt;&lt; "; shipments on the server: " &lt;&lt; secondServer.shipments &lt;&lt; " (one is a duplicate)\n";
+
+    std::cout &lt;&lt; "3) a 400 is not retried:\n";
+    ShipmentServer strict(true);
+    RetryBudget budget3(3, 10);
+    try {
+        RetryingShipments(strict, 3, budget3, sleeper, true).create("", "key-empty");
+    } catch (const BadRequest&amp; rejected) {
+        std::cout &lt;&lt; "  failed at once: " &lt;&lt; rejected.what() &lt;&lt; "; server calls: " &lt;&lt; strict.calls &lt;&lt; '\n';
+    }
+
+    std::cout &lt;&lt; "4) an outage: 50 requests, up to 3 attempts each:\n";
+    for (const bool withBudget : {false, true}) {
+        ShipmentServer outage(true);
+        outage.down = true;
+        RetryBudget budget = withBudget ? RetryBudget(3, 10) : RetryBudget(std::numeric_limits&lt;std::int64_t&gt;::max() / 2, 0);
+        RetryingShipments client(outage, 3, budget, sleeper, false);
+        for (int request = 0; request &lt; 50; ++request) {
+            try { client.create("B-" + std::to_string(request), "key-B-" + std::to_string(request)); } catch (const RetryableError&amp;) { /* still down */ }
+        }
+        std::cout &lt;&lt; "  " &lt;&lt; (withBudget ? "with a retry budget (3 + 10% of requests)" : "without a retry budget") &lt;&lt; ": " &lt;&lt; outage.calls &lt;&lt; " calls reached the server\n";
+    }
+    std::cout &lt;&lt; "simulated waiting in total: " &lt;&lt; sleeper.sleptMs &lt;&lt; " ms\n";
+}</pre>
+<pre data-lang="java">// Retry as a Decorator (04-04): RetryingShipments has the same interface as the real client and wraps it.
+// It retries only errors that may go away (a timeout, a 503), waits with capped exponential backoff between attempts,
+// and spends retries from a budget. The server side shows why retries need idempotency keys.
+// Waiting is simulated: the sleeper only adds up milliseconds, so every run prints the same lines.
+import java.util.HashMap;
+import java.util.Map;
+
+public final class Main {
+    interface Shipments { String create(String orderId, String idempotencyKey); }
+
+    static class RetryableException extends RuntimeException {           // the request may succeed later
+        private static final long serialVersionUID = 1L;
+        RetryableException(String message) { super(message); }
+    }
+    static final class BadRequest extends RuntimeException {             // the same request will fail again
+        private static final long serialVersionUID = 1L;
+        BadRequest(String message) { super(message); }
+    }
+
+    // The server, simulated. It can lose the response of its first call, be down, or reject bad input.
+    static final class ShipmentServer implements Shipments {
+        private final boolean remembersKeys;
+        private final Map&lt;String, String&gt; byKey = new HashMap&lt;&gt;();
+        int calls;
+        int shipments;
+        boolean loseNextResponse;
+        boolean down;
+
+        ShipmentServer(boolean remembersKeys) { this.remembersKeys = remembersKeys; }
+
+        @Override public String create(String orderId, String idempotencyKey) {
+            calls++;
+            if (down) throw new RetryableException("503 unavailable");
+            if (orderId.isEmpty()) throw new BadRequest("400 missing order id");
+            if (remembersKeys &amp;&amp; idempotencyKey != null &amp;&amp; byKey.containsKey(idempotencyKey)) {
+                System.out.println("    server: key " + idempotencyKey + " seen before, returns " + byKey.get(idempotencyKey) + " again");
+                return byKey.get(idempotencyKey);
+            }
+            String shipment = "S-" + (++shipments);
+            if (idempotencyKey != null) byKey.put(idempotencyKey, shipment);
+            System.out.println("    server: creates " + shipment + " for order " + orderId);
+            if (loseNextResponse) {
+                loseNextResponse = false;
+                throw new RetryableException("timeout (the shipment was created, the answer was lost)");
+            }
+            return shipment;
+        }
+    }
+
+    /** Spend retries only while they stay under a share of the requests: startRetries + percent% of requests. */
+    static final class RetryBudget {
+        private final long startRetries;
+        private final long percent;
+        private long requests;
+        private long retries;
+        RetryBudget(long startRetries, long percent) { this.startRetries = startRetries; this.percent = percent; }
+        void recordRequest() { requests++; }
+        boolean tryRetry() {
+            if (retries &gt;= startRetries + requests * percent / 100) return false;
+            retries++;
+            return true;
+        }
+    }
+
+    static final class Sleeper {
+        long sleptMs;
+        void sleep(long ms) { sleptMs += ms; }
+    }
+
+    // The decorator: same interface, adds retries around the wrapped client.
+    static final class RetryingShipments implements Shipments {
+        private final Shipments inner;
+        private final int maxAttempts;
+        private final RetryBudget budget;
+        private final Sleeper sleeper;
+        private final boolean verbose;
+
+        RetryingShipments(Shipments inner, int maxAttempts, RetryBudget budget, Sleeper sleeper, boolean verbose) {
+            this.inner = inner;
+            this.maxAttempts = maxAttempts;
+            this.budget = budget;
+            this.sleeper = sleeper;
+            this.verbose = verbose;
+        }
+
+        @Override public String create(String orderId, String idempotencyKey) {
+            budget.recordRequest();
+            for (int attempt = 1; ; attempt++) {
+                try {
+                    return inner.create(orderId, idempotencyKey);
+                } catch (RetryableException failure) {
+                    if (attempt == maxAttempts || !budget.tryRetry()) throw failure;
+                    long waitMs = Math.min(2000, 100L &lt;&lt; (attempt - 1));
+                    if (verbose) System.out.println("  attempt " + attempt + " failed: " + failure.getMessage() + "; wait " + waitMs + " ms");
+                    sleeper.sleep(waitMs);
+                }
+            }
+        }
+    }
+
+    public static void main(String[] args) {
+        Sleeper sleeper = new Sleeper();
+
+        System.out.println("1) a lost response, retried with an idempotency key:");
+        ShipmentServer server = new ShipmentServer(true);
+        server.loseNextResponse = true;
+        String shipment = new RetryingShipments(server, 3, new RetryBudget(3, 10), sleeper, true).create("A-7", "key-A-7");
+        System.out.println("  result " + shipment + "; shipments on the server: " + server.shipments);
+
+        System.out.println("2) the same without a key:");
+        ShipmentServer secondServer = new ShipmentServer(true);
+        secondServer.loseNextResponse = true;
+        shipment = new RetryingShipments(secondServer, 3, new RetryBudget(3, 10), sleeper, true).create("A-7", null);
+        System.out.println("  result " + shipment + "; shipments on the server: " + secondServer.shipments + " (one is a duplicate)");
+
+        System.out.println("3) a 400 is not retried:");
+        ShipmentServer strict = new ShipmentServer(true);
+        try {
+            new RetryingShipments(strict, 3, new RetryBudget(3, 10), sleeper, true).create("", "key-empty");
+        } catch (BadRequest rejected) {
+            System.out.println("  failed at once: " + rejected.getMessage() + "; server calls: " + strict.calls);
+        }
+
+        System.out.println("4) an outage: 50 requests, up to 3 attempts each:");
+        for (boolean withBudget : new boolean[] {false, true}) {
+            ShipmentServer outage = new ShipmentServer(true);
+            outage.down = true;
+            RetryBudget budget = withBudget ? new RetryBudget(3, 10) : new RetryBudget(Long.MAX_VALUE / 2, 0);
+            Shipments client = new RetryingShipments(outage, 3, budget, sleeper, false);
+            for (int request = 0; request &lt; 50; request++) {
+                try { client.create("B-" + request, "key-B-" + request); } catch (RetryableException expected) { /* still down */ }
+            }
+            System.out.println("  " + (withBudget ? "with a retry budget (3 + 10% of requests)" : "without a retry budget") + ": " + outage.calls + " calls reached the server");
+        }
+        System.out.println("simulated waiting in total: " + sleeper.sleptMs + " ms");
+    }
+}</pre>
+<pre data-lang="js">// Retry as a Decorator (04-04): RetryingShipments has the same interface as the real client and wraps it.
+// It retries only errors that may go away (a timeout, a 503), waits with capped exponential backoff between attempts,
+// and spends retries from a budget. The server side shows why retries need idempotency keys.
+// Waiting is simulated: the sleeper only adds up milliseconds, so every run prints the same lines.
+// (Kept synchronous so all three languages match line for line; the lab's version is async.)
+
+class RetryableError extends Error {}                    // the request may succeed later
+class BadRequest extends Error {}                        // the same request will fail again
+
+// The server, simulated. It can lose the response of its first call, be down, or reject bad input.
+class ShipmentServer {
+  #byKey = new Map();
+  calls = 0;
+  shipments = 0;
+  loseNextResponse = false;
+  down = false;
+  constructor(remembersKeys) { this.remembersKeys = remembersKeys; }
+
+  create(orderId, idempotencyKey) {
+    this.calls++;
+    if (this.down) throw new RetryableError("503 unavailable");
+    if (orderId === "") throw new BadRequest("400 missing order id");
+    if (this.remembersKeys &amp;&amp; idempotencyKey !== null &amp;&amp; this.#byKey.has(idempotencyKey)) {
+      console.log(`    server: key ${idempotencyKey} seen before, returns ${this.#byKey.get(idempotencyKey)} again`);
+      return this.#byKey.get(idempotencyKey);
+    }
+    const shipment = `S-${++this.shipments}`;
+    if (idempotencyKey !== null) this.#byKey.set(idempotencyKey, shipment);
+    console.log(`    server: creates ${shipment} for order ${orderId}`);
+    if (this.loseNextResponse) {
+      this.loseNextResponse = false;
+      throw new RetryableError("timeout (the shipment was created, the answer was lost)");
+    }
+    return shipment;
+  }
+}
+
+/** Spend retries only while they stay under a share of the requests: startRetries + percent% of requests. */
+class RetryBudget {
+  #requests = 0;
+  #retries = 0;
+  constructor(startRetries, percent) { this.startRetries = startRetries; this.percent = percent; }
+  recordRequest() { this.#requests++; }
+  tryRetry() {
+    if (this.#retries &gt;= this.startRetries + Math.floor((this.#requests * this.percent) / 100)) return false;
+    this.#retries++;
+    return true;
+  }
+}
+
+class Sleeper {
+  sleptMs = 0;
+  sleep(ms) { this.sleptMs += ms; }
+}
+
+// The decorator: same interface, adds retries around the wrapped client.
+class RetryingShipments {
+  constructor(inner, maxAttempts, budget, sleeper, verbose) {
+    Object.assign(this, { inner, maxAttempts, budget, sleeper, verbose });
+  }
+
+  create(orderId, idempotencyKey) {
+    this.budget.recordRequest();
+    for (let attempt = 1; ; attempt++) {
+      try {
+        return this.inner.create(orderId, idempotencyKey);
+      } catch (failure) {
+        if (!(failure instanceof RetryableError) || attempt === this.maxAttempts || !this.budget.tryRetry()) throw failure;
+        const waitMs = Math.min(2000, 100 * 2 ** (attempt - 1));
+        if (this.verbose) console.log(`  attempt ${attempt} failed: ${failure.message}; wait ${waitMs} ms`);
+        this.sleeper.sleep(waitMs);
+      }
+    }
+  }
+}
+
+const sleeper = new Sleeper();
+
+console.log("1) a lost response, retried with an idempotency key:");
+const server = new ShipmentServer(true);
+server.loseNextResponse = true;
+let shipment = new RetryingShipments(server, 3, new RetryBudget(3, 10), sleeper, true).create("A-7", "key-A-7");
+console.log(`  result ${shipment}; shipments on the server: ${server.shipments}`);
+
+console.log("2) the same without a key:");
+const secondServer = new ShipmentServer(true);
+secondServer.loseNextResponse = true;
+shipment = new RetryingShipments(secondServer, 3, new RetryBudget(3, 10), sleeper, true).create("A-7", null);
+console.log(`  result ${shipment}; shipments on the server: ${secondServer.shipments} (one is a duplicate)`);
+
+console.log("3) a 400 is not retried:");
+const strict = new ShipmentServer(true);
+try {
+  new RetryingShipments(strict, 3, new RetryBudget(3, 10), sleeper, true).create("", "key-empty");
+} catch (rejected) {
+  if (!(rejected instanceof BadRequest)) throw rejected;
+  console.log(`  failed at once: ${rejected.message}; server calls: ${strict.calls}`);
+}
+
+console.log("4) an outage: 50 requests, up to 3 attempts each:");
+for (const withBudget of [false, true]) {
+  const outage = new ShipmentServer(true);
+  outage.down = true;
+  const budget = withBudget ? new RetryBudget(3, 10) : new RetryBudget(Number.MAX_SAFE_INTEGER, 0);
+  const client = new RetryingShipments(outage, 3, budget, sleeper, false);
+  for (let request = 0; request &lt; 50; request++) {
+    try { client.create(`B-${request}`, `key-B-${request}`); } catch (error) { if (!(error instanceof RetryableError)) throw error; }
+  }
+  console.log(`  ${withBudget ? "with a retry budget (3 + 10% of requests)" : "without a retry budget"}: ${outage.calls} calls reached the server`);
+}
+console.log(`simulated waiting in total: ${sleeper.sleptMs} ms`);</pre>
+</div>
+<pre class="out" data-example="08-08/retry-decorator">1) a lost response, retried with an idempotency key:
+    server: creates S-1 for order A-7
+  attempt 1 failed: timeout (the shipment was created, the answer was lost); wait 100 ms
+    server: key key-A-7 seen before, returns S-1 again
+  result S-1; shipments on the server: 1
+2) the same without a key:
+    server: creates S-1 for order A-7
+  attempt 1 failed: timeout (the shipment was created, the answer was lost); wait 100 ms
+    server: creates S-2 for order A-7
+  result S-2; shipments on the server: 2 (one is a duplicate)
+3) a 400 is not retried:
+  failed at once: 400 missing order id; server calls: 1
+4) an outage: 50 requests, up to 3 attempts each:
+  without a retry budget: 150 calls reached the server
+  with a retry budget (3 + 10% of requests): 58 calls reached the server
+simulated waiting in total: 16100 ms</pre>
+
+  <h3 id="code-resilience4j">The same in Resilience4j</h3>
+  <p>A sketch (our code, written against the Resilience4j retry and getting-started docs; not compiled here, the course installs no libraries). The interval function gives exponential backoff with a random spread and a cap; the decorator builder stacks retry and circuit breaker around one <code>Callable</code>. It is a <code>Callable</code>, not a <code>Supplier</code>, because <code>shipments.create</code> declares checked exceptions here.</p>
+<pre data-sketch>// sketch, not compiled: needs io.github.resilience4j:resilience4j-retry, -circuitbreaker, -all (Decorators)
+RetryConfig config = RetryConfig.custom()
+    .maxAttempts(3)                                   // counts the first call
+    // start 100 ms, factor 2, spread ±50%, cap 2000 ms
+    .intervalFunction(IntervalFunction.ofExponentialRandomBackoff(100L, 2d, 0.5, 2000L))
+    .retryExceptions(IOException.class, TimeoutException.class)
+    .ignoreExceptions(BadRequestException.class)      // a 400 will be a 400 again
+    .build();
+Retry retry = RetryRegistry.of(config).retry("shipments");
+
+// create throws IOException and TimeoutException: a Callable may, a Supplier may not
+Callable&lt;String&gt; create = () -&gt; shipments.create(orderId, idempotencyKey);   // one key for all attempts
+Callable&lt;String&gt; protectedCreate = Decorators.ofCallable(create)
+    .withCircuitBreaker(breaker)                      // inner: each attempt counts toward the breaker
+    .withRetry(retry)                                 // outer: retries the attempts
+    .decorate();
+String shipment = protectedCreate.call();           // declares "throws Exception"</pre>
+  <p class="muted small">With <code>retryExceptions</code> set, only those types (and their subclasses) are retried: a client that wraps them in an unchecked exception gets no retry until you list the wrapper. The breaker's <code>CallNotPermittedException</code> is not on the list either, so a refusal ends the retries. The docs say the same about checked exceptions: use a checked variant of the functional interface. <code>RetryRegistry.of(config)</code> and <code>registry.retry(name)</code> are on the Retry page; <code>Decorators.ofCallable</code> and <code>ofExponentialRandomBackoff</code> are not, and were checked in the library's source (2026-12-16). Its spread is ±50% around the plain value here: close to the AWS post's idea, but not full jitter.</p>
+
+  <h2 id="across-languages"><span class="step">④ Do it</span>🔀 Across languages</h2>
+  <div class="table-scroll">
+    <table class="fields plain stack" style="min-width: 720px">
+      <tr><th></th><th>C++20</th><th>Java 21+</th><th>JavaScript</th></tr>
+      <tr><td>Wrapping a call</td><td>a class implementing the interface, or a function template taking any callable</td><td>a class implementing the interface, or a method taking a <code>Supplier&lt;T&gt;</code></td><td>a function returning an <code>async</code> function (<code>withRetry(fn)</code>)</td></tr>
+      <tr><td>Waiting</td><td><code>std::this_thread::sleep_for</code> (injected in tests)</td><td><code>Thread.sleep</code>, or a scheduler; virtual threads make blocking waits cheap</td><td><code>await new Promise(r =&gt; setTimeout(r, ms))</code></td></tr>
+      <tr><td>Seeded randomness</td><td><code>std::minstd_rand</code> (same generator as ours)</td><td><code>new Random(seed)</code> (another generator: different numbers)</td><td>no seeded built-in; write one (as our examples do)</td></tr>
+      <tr><td>Overflow in <code>base × 2ⁿ</code></td><td>shifting by ≥ the width is undefined behavior: stop at the cap</td><td><code>1L &lt;&lt; n</code> uses <code>n % 64</code>: stop at the cap, or use <code>Math.pow</code> and <code>Math.min</code></td><td><code>&lt;&lt;</code> works on 32 bits and uses <code>n % 32</code>; <code>2 ** n</code> is safe: exact for every power of two, then <code>Infinity</code>, and <code>Math.min(cap, …)</code> still gives the cap</td></tr>
+      <tr><td>Error classes</td><td>exception types, <code>catch</code> by type</td><td>exception classes; a predicate on <code>Throwable</code></td><td>error classes and <code>instanceof</code>, or a status field</td></tr>
+    </table>
+  </div>
+
+  <h2 id="refactor"><span class="step">④ Do it</span>Refactor: from plain backoff to full jitter</h2>
+  <div id="jitter-refactor"></div>
+
+  <h2 id="related"><span class="step">④ Do it</span>Related patterns</h2>
+  <div id="related-compare"></div>
+  <div class="grid">
+    <div class="card"><h4>Decorator <span class="muted small"><a href="../04-structural/04-04-decorator.html">04-04</a></span></h4><p><code>RetryingShipments</code> implements <code>Shipments</code> and wraps one: callers do not change. 04-04's own scenario question builds a retrying HTTP client from decorators.</p></div>
+    <div class="card"><h4>Strategy <span class="muted small"><a href="../05-behavioral/05-09-strategy.html">05-09</a></span></h4><p>05-09's <code>FixedBackoff</code>, <code>LinearBackoff</code> and <code>ExponentialBackoff</code> are exactly this lesson's rules; full jitter is one more strategy.</p></div>
+    <div class="card"><h4>Circuit Breaker <span class="muted small"><a href="08-07-circuit-breaker.html">08-07</a></span></h4><p>Retry adds calls; the breaker removes them. Together: retry outside, breaker inside, and a refusal is never retried.</p></div>
+    <div class="card"><h4>Command <span class="muted small"><a href="../05-behavioral/05-02-command.html">05-02</a></span></h4><p>A request object (with its idempotency key) can be sent again, queued, or logged: retries are easiest when requests are commands.</p></div>
+    <div class="card"><h4>Proxy <span class="muted small"><a href="../04-structural/04-07-proxy.html">04-07</a></span></h4><p>A generated client stub (gRPC, a REST client) is a remote proxy; retry policies are often configured right there.</p></div>
+    <div class="card"><h4>Outbox and idempotent consumers <span class="muted small"><a href="08-09-outbox-and-reactive.html">08-09</a></span></h4><p>A message relay that may deliver twice needs consumers that recognize repeats: the same idea as idempotency keys, on the receiving side.</p></div>
+  </div>
+
+  <!-- ═══════════════════════════════ one picture -->
+  <h2 id="one-picture">One picture</h2>
+  <div id="one-picture-figure"></div>
+  <div class="recap">
+    <h2>Recap</h2>
+    <ul>
+      <li><b>Retry only transient errors</b>, a few times (attempts include the first), within an overall deadline.</li>
+      <li><b>Exponential backoff</b> gives the server time; <b>jitter</b> keeps clients that failed together from retrying together.</li>
+      <li><b>Full, equal, decorrelated jitter</b> are the AWS post's names; full jitter is a good default.</li>
+      <li><b>A retry budget</b> and <b>retrying at one layer</b> keep retries from multiplying an outage.</li>
+      <li><b>Idempotency keys</b> make writes safe to repeat; generate one per logical request.</li>
+      <li><b>Patterns inside:</b> the retrier is a Decorator; the backoff rule is a Strategy; it sits outside a circuit breaker.</li>
+    </ul>
+  </div>
+  <div class="callout">
+    <strong>🧪 Lab: <code>labs/08-08_retry_backoff/</code></strong>
+    You write it twice, in Java and in async JavaScript: capped exponential backoff, full jitter with an injected random source, a retrier that retries only transient errors and sleeps through an injected sleeper, a retry budget, and an idempotent <code>ShipmentService</code>.
+    Break it → fix it: retry every error and watch a 400 get hammered.
+    The finished C++ version sits next to yours. Check it with <code>node tools/check-code.mjs labs --only 08-08</code>: ⏳ until done, ✓ when right.
+    <p class="muted small lab-private">The labs and the runnable example projects are part of the private course repo and aren't included on this site. Every example's code is on the page.</p>
+  </div>
+  <div class="callout book">
+    <strong>Sources: beyond the book, built on it</strong>
+    Decorator and Strategy are in <i>Design Patterns</i> (pp. 196–207 and 349–359; lessons 04-04 and 05-09); retry practice is beyond the book. This lesson retells the sources below in our own words, with our own examples and code.
+    Added here: the shipments example and its runs, the seeded schedules table and the 10-client herd count, our budget variant (3 + 10%), the call-center analogy, the quiz and the lab.
+    Credited, not ours: the names and formulas of full, equal and decorrelated jitter and the findings of the comparison (Marc Brooker, AWS Architecture Blog; formulas as in the post's public simulator); the three-attempt limit, the 10% per-client retry budget, the "overloaded; don't retry" answer, retrying only at the layer above, the 4³ = 64 attempts example, randomized backoff and deadline propagation (Google, <i>Site Reliability Engineering</i>, "Handling Overload" and "Addressing Cascading Failures"); the setting names and the default decorator order (Resilience4j).
+    <p class="small"><b>Sources.</b> Marc Brooker, <a href="https://aws.amazon.com/blogs/architecture/exponential-backoff-and-jitter/">"Exponential Backoff And Jitter"</a> (AWS Architecture Blog, 2015, updated 2023; read 2026-12-14) and its simulator, <a href="https://github.com/aws-samples/aws-arch-backoff-simulator">aws-samples/aws-arch-backoff-simulator</a> ·
+      Google, <i>Site Reliability Engineering</i>, <a href="https://sre.google/sre-book/handling-overload/">"Handling Overload"</a> and <a href="https://sre.google/sre-book/addressing-cascading-failures/">"Addressing Cascading Failures"</a> (read 2026-12-14) ·
+      Resilience4j, <a href="https://resilience4j.readme.io/docs/retry">"Retry"</a>, <a href="https://resilience4j.readme.io/docs/getting-started">"Getting Started"</a> and <a href="https://resilience4j.readme.io/docs/getting-started-3">"Getting Started: Spring Boot 3"</a> (read 2026-12-14).
+      Page numbers follow the electronic edition of the book; printed editions number pages differently.</p>
+  </div>
+  <div class="next-prev">
+    <a href="08-07-circuit-breaker.html"><small>◀ Back</small>08-07 · Circuit Breaker</a>
+    <a class="next" href="08-09-outbox-and-reactive.html"><small>Next ▶</small>08-09 · Transactional Outbox and reactive streams</a>
+  </div>
+</main>
+<script src="../../assets/lab.js"></script>
+<script src="08-08-picture.js"></script>
+<script>
+  GofLab.markCurrentNav();
+  const { $ } = GofLab;
+
+  /* ── ① the problem: four things the naive retry loop does. Quoted numbers: examples/08-08 (expected.txt) ── */
+  GofLab.infographic($("problem-picture"), {
+    id: "problem-picture", title: "The problem: retry at once, forever, on every error", sub: "four things go wrong · our sketch, the numbers are from <code>examples/08-08</code>",
+    label: "Four cases of a naive retry loop: a 400 error is retried forever; ten clients that failed together retry together in the same 10 millisecond window; a frontend, a service and a database client each retry, so the calls multiply; a lost answer is retried and the server creates a second shipment",
+    items: [
+      { id: "c1", icon: "undo", label: "A client", sub: "retries a 400", tone: "client", x: 0, y: 0 },
+      { id: "s1", icon: "cross", label: "400 again", sub: "it can never pass", tone: "fail", x: 0, y: 1 },
+      { id: "c2", icon: "team", label: "Ten clients", sub: "failed together", tone: "client", x: 1, y: 0 },
+      { id: "s2", icon: "server", label: "The server", sub: "10 retries at once", tone: "fail", x: 1, y: 1 },
+      { id: "fe", icon: "laptop", label: "Frontend", sub: "3 attempts", tone: "client", x: 2, y: 0 },
+      { id: "svc", icon: "gear", label: "Service", sub: "3 attempts each", tone: "concrete", x: 2, y: 1 },
+      { id: "db", icon: "database", label: "Database", sub: "up to 27 calls", tone: "fail", x: 2, y: 2 },
+      { id: "c4", icon: "envelope", label: "A lost answer", sub: "the client retries", tone: "client", x: 3, y: 0 },
+      { id: "s4", icon: "copy", label: "S-1 and S-2", sub: "for one order, A-7", tone: "fail", x: 3, y: 1 },
+    ],
+    frames: [
+      { id: "f1", label: "Hopeless", tone: "fail", items: ["c1", "s1"] }, { id: "f2", label: "A herd", tone: "fail", items: ["c2", "s2"] },
+      { id: "f3", label: "Layers", tone: "fail", items: ["fe", "svc", "db"] }, { id: "f4", label: "Duplicates", tone: "fail", items: ["c4", "s4"] },
+    ],
+    arrows: [
+      { from: "c1", to: "s1", n: 1, style: "blocked", note: "<b>A permanent error is retried.</b> A 400 “bad address” fails the same way every time; the loop only adds load and delay." },
+      { from: "c2", to: "s2", n: 2, style: "fat", tone: "fail", note: "<b>A thundering herd.</b> The same failure time and the same waits give everyone the same retry time: in our run all 10 retries land in one 10 ms window, four times." },
+      { from: "fe", to: "svc", n: 3, tone: "fail", note: "<b>Retries at every layer multiply.</b> Three layers with three attempts each: one click, up to 3 × 3 × 3 = 27 calls at the bottom." },
+      { from: "svc", to: "db", n: 3, style: "fat", tone: "fail" },
+      { from: "c4", to: "s4", n: 4, tone: "fail", note: "<b>A retried write happens twice.</b> The server created shipment S-1, the answer was lost, and the retry created S-2 for the same order." },
+    ],
+    steps: [
+      { title: "A 400 is retried, forever", text: "The loop does not ask what kind of error it caught.", highlight: ["f1", 1] },
+      { title: "Ten clients fail together, retry together", text: "<code>no jitter: client 1 retries at [100, 300, 700, 1500] ms; busiest 10 ms window: 10 retries; windows used: 4</code>.", highlight: ["f2", 2] },
+      { title: "Every layer retries", text: "The frontend retries the service, the service retries the database: the bottom sees the product.", highlight: ["f3", 3] },
+      { title: "The answer was lost; the retry creates a second shipment", text: "<code>result S-2; shipments on the server: 2 (one is a duplicate)</code>.", highlight: ["f4", 4] },
+      { title: "The whole problem", text: "A retry is a second request. Sent blindly it turns a glitch into load, and a write into two." },
+    ],
+  });
+
+  /* ── ① the solution: six rules. Numbers: examples/08-08 (expected.txt) ── */
+  GofLab.infographic($("solution-picture"), {
+    id: "solution-picture", title: "The solution: six rules for a polite retry", sub: "five in a wrapper around the call, one on the server · <code>examples/08-08/retry-decorator</code>",
+    label: "Checkout calls a retry wrapper that calls the real client; the wrapper follows five rules: only transient errors, a few attempts, waits that double up to a cap, a random jitter on each wait, and a retry budget; the server follows the sixth: it remembers idempotency keys and answers a repeat with the first result",
+    items: [
+      { id: "caller", icon: "cart", label: "Checkout", sub: "does not change", tone: "client", x: 0, y: 0, compact: { x: 0, y: 0 } },
+      { id: "wrap", icon: "gift", label: "Retry wrapper", sub: "RetryingShipments", tone: "concrete", x: 1, y: 0, compact: { x: 1, y: 0 } },
+      { id: "server", icon: "server", label: "The server", sub: "ShipmentServer", tone: "concrete", x: 2, y: 0, compact: { x: 1, y: 1 } },
+      { id: "r1", label: "Transient only", sub: "timeout, 503: yes · 400: never", tone: "abstract", x: 0, y: 1, compact: { x: 0, y: 2 } },
+      { id: "r2", label: "A few attempts", sub: "3 in total", tone: "abstract", x: 1, y: 1, compact: { x: 1, y: 2 } },
+      { id: "r3", label: "Backoff", sub: "100, 200, 400 … 2000 ms", tone: "abstract", x: 0, y: 2, compact: { x: 0, y: 3 } },
+      { id: "r4", label: "Jitter", sub: "a random part of that wait", tone: "abstract", x: 1, y: 2, compact: { x: 1, y: 3 } },
+      { id: "r5", label: "A budget", sub: "3 + 10% of requests", tone: "state", x: 0, y: 3, compact: { x: 0, y: 4 } },
+      { id: "r6", label: "A key", sub: "key-A-7: S-1 again", tone: "instance", x: 2, y: 1, compact: { x: 0, y: 1 } },
+    ],
+    frames: [{ id: "fw", label: "in the wrapper", tone: "concrete", items: ["r1", "r2", "r3", "r4", "r5"] }, { id: "fs", label: "on the server", tone: "concrete", items: ["r6"] }],
+    badges: [{ on: "r1", mark: "1", tone: "abstract" }, { on: "r2", mark: "2", tone: "abstract" }, { on: "r3", mark: "3", tone: "abstract" }, { on: "r4", mark: "4", tone: "abstract" }, { on: "r5", mark: "5", tone: "state" }, { on: "r6", mark: "6", tone: "instance" }],
+    arrows: [
+      { from: "caller", to: "wrap" },
+      { from: "wrap", to: "server", style: "fat" },
+    ],
+    steps: [
+      { title: "1. Only transient errors", text: "A timeout or a 503 may pass next time. <code>failed at once: 400 missing order id; server calls: 1</code>: a 400 is returned to the caller, not retried.", highlight: ["wrap", "r1"] },
+      { title: "2. A few attempts", text: "Three in total is a common choice. Then the error goes to the caller, who can still fall back.", highlight: ["wrap", "r2"] },
+      { title: "3. Growing waits", text: "100, 200, 400 ms … doubling, and never more than the cap, 2000 ms. A server in trouble gets longer and longer pauses.", highlight: ["wrap", "r3"] },
+      { title: "4. Jitter", text: "Each client draws a random wait up to that value. The ten clients spread out: the busiest 10 ms window holds 3 retries instead of 10.", highlight: ["wrap", "r4"] },
+      { title: "5. A retry budget", text: "Retries may add only a share of the load. In the outage run: <code>58 calls reached the server</code> instead of 150.", highlight: ["wrap", "r5"] },
+      { title: "6. An idempotency key on writes", text: "The request carries <code>key-A-7</code>. <code>server: key key-A-7 seen before, returns S-1 again</code>: the repeat is harmless.", highlight: ["server", "r6"] },
+      { title: "Six rules", text: "Retry what may pass, a few times, later each time, at a random moment, within a budget, with a key." },
+    ],
+  });
+
+  /* ── ① analogy: the call center ── */
+  GofLab.infographic($("analogy-picture"), {
+    id: "analogy-picture", title: "Real-world analogy: a call center after an outage", sub: "the bank's phone lines were down for ten minutes",
+    label: "Customers redial a bank whose lines were down; if everyone redials every 30 seconds the calls arrive in waves; a recorded message asks them to call back at a time of their choosing within the hour, to wait longer each time, and to give their reference number so a transfer is not processed twice; a question the message already answers needs no call back",
+    items: [
+      { id: "callers", icon: "team", label: "Customers", sub: "all cut off at once", tone: "client", x: 0, y: 0 },
+      { id: "lines", icon: "phone", label: "Phone lines", sub: "back after 10 minutes", tone: "plumbing", x: 1, y: 0 },
+      { id: "bank", icon: "store", label: "The bank", sub: "answers calls", tone: "concrete", x: 2, y: 0 },
+      { id: "wave", icon: "alert", label: "Every 30 s", sub: "everyone redials together", tone: "fail", x: 0, y: 1 },
+      { id: "spread", icon: "clock", label: "Any time this hour", sub: "the calls spread out", tone: "concrete", x: 1, y: 1 },
+      { id: "longer", icon: "list", label: "Longer each time", sub: "1, 2, 4 minutes", tone: "concrete", x: 2, y: 1 },
+      { id: "ref", icon: "key", label: "Reference number", sub: "no second transfer", tone: "instance", x: 1, y: 2, compact: { x: 0, y: 3 } },
+      { id: "hours", icon: "chat", label: "Opening hours?", sub: "the message says it", tone: "plumbing", x: 2, y: 2, compact: { x: 1, y: 3 } },
+    ],
+    badges: [{ on: "wave", mark: "1", tone: "fail" }, { on: "spread", mark: "2", tone: "concrete" }, { on: "longer", mark: "3", tone: "concrete" }, { on: "ref", mark: "4", tone: "instance" }, { on: "hours", mark: "5", tone: "plumbing" }],
+    arrows: [{ from: "callers", to: "lines", style: "fat" }, { from: "lines", to: "bank" }],
+    steps: [
+      { title: "Lines down: everyone redials every 30 seconds", text: "The lines come back to a wall of calls arriving in waves, and go down again.", highlight: ["callers", "lines", "wave"] },
+      { title: "“Call back any time in the next hour”", text: "Each customer picks a moment. The calls no longer arrive together: jitter.", highlight: ["callers", "spread"] },
+      { title: "After each failed call, wait longer", text: "The gaps grow: backoff. (The minutes on the card are our illustration.)", highlight: ["callers", "longer"] },
+      { title: "“Give us your reference number”", text: "The agent finds it and says “already done”. A repeated request does no second transfer: idempotency.", highlight: ["bank", "ref"] },
+      { title: "A question the message answers: no call back", text: "Calling again would get the same answer: an error that is not worth a retry.", highlight: ["hours"] },
+      { title: "The whole picture", text: "Not everyone, not at once, not forever, and never the same transfer twice." },
+    ],
+  });
+
+  /* ── ① explainer 1: the schedules. Every number is a cell of the table printed by examples/08-08/backoff-schedules (expected.txt, seed 42).
+        “Full”, “equal” and “decorrelated” jitter are the names of the AWS Architecture Blog post; the bars are our picture. ── */
+  const WAITS = { none: [100, 200, 400, 800, 1600, 2000, 2000], full: [9, 168, 341, 401, 1220, 1400, 1146], equal: [80, 168, 286, 780, 892, 1679, 1791], decor: [196, 553, 1377, 1995, 1182, 1176, 2000] };
+  const WAIT_NAMES = { none: "no jitter", full: "full jitter", equal: "equal jitter", decor: "decorrelated jitter" };
+  const WAIT_KINDS = { none: "concrete", full: "state", equal: "instance", decor: "creation" };
+  /* the range a wait is drawn from: [low, high] in ms (the formulas of the page's design question 3) */
+  const waitRange = (mode, n) => (mode === "full" ? [0, WAITS.none[n]] : mode === "equal" ? [WAITS.none[n] / 2, WAITS.none[n]] : mode === "decor" ? [100, Math.min(2000, 3 * (n ? WAITS.decor[n - 1] : 100))] : null);
+  const pct = (ms, of) => `${((100 * ms) / of).toFixed(1)}%`;
+  GofLab.explain($("backoff-formula"), {
+    says: "Before retry n, wait the base time doubled n times, but never longer than the cap. Jitter then replaces that wait by a random one.",
+    readAloud: [{ say: "the wait before retry n", key: "n" }, "is", { say: "the base", key: "base" }, "times two to the power n,", "but at most", { say: "the cap", key: "cap" }, { say: "then, with jitter, a random part of it", key: "j" }],
+    parts: [
+      { key: "n", means: "which retry: 0 is the first one, after the first failed attempt", fig: "label" },
+      { key: "base", means: "the first wait: 100 ms in the run", fig: "exp" },
+      { key: "cap", means: "the longest wait allowed: 2000 ms in the run", fig: "cap" },
+      { key: "j", means: "a random draw that replaces the plain wait, so clients differ", fig: "range bar" },
+    ],
+    figureTitle: "The wait before each retry", open: true, start: "last",
+    figure: { kind: "html", label: "Seven rows, one per retry: a bar for the wait in milliseconds on a track from 0 to the cap, 2000 ms; with jitter, the band it was drawn from and a dashed mark at the plain exponential value", digits: 0,
+      data: () => ({ mode: "none" }),
+      stages: ["n0", "n1", "n2", "n3", "n4", "n5", "n6"],
+      render: (S, shown) => {
+        let html = `<div class="bo"><div class="bo-row bo-head"><span>retry</span><span>0 ms … 2000 ms (the cap) · ${WAIT_NAMES[S.mode]}</span><span>wait</span></div>`;
+        for (let n = 0; n < 7; n++) {
+          const wait = WAITS[S.mode][n], plain = WAITS.none[n], range = waitRange(S.mode, n), on = n < shown;
+          html += `<div class="bo-row${on ? "" : " is-off"}" data-at="${n + 1}"><span data-fig="label">n = ${n}</span><span class="bo-track" data-fig="cap">`
+            + (on && range ? `<i class="bo-range" data-fig="range" style="left: ${pct(range[0], 2000)}; width: ${pct(range[1] - range[0], 2000)}"></i>` : "")
+            + (on ? `<i class="bo-bar" data-fig="bar" style="--c: var(--${WAIT_KINDS[S.mode]}); width: ${pct(wait, 2000)}"></i>` : "")
+            + (on && S.mode !== "none" ? `<i class="bo-exp" data-fig="exp" style="left: ${pct(plain, 2000)}"></i>` : "")
+            + `</span><span class="bo-num">${on ? `<b>${wait}</b> ms` : ""}</span></div>`;
+        }
+        return html + `</div>`;
+      },
+      calc: (S, shown) => {
+        if (!shown) return "";
+        const n = shown - 1, plain = WAITS.none[n], range = waitRange(S.mode, n);
+        const how = `min(2000, 100 × 2<sup>${n}</sup>) = ${plain} ms`;
+        return range ? `retry ${n}: plain ${how}; drawn from ${range[0]} … ${range[1]} ms: <b>${WAITS[S.mode][n]} ms</b>` : `retry ${n}: ${how}`;
+      },
+      item: (S) => (S.mode === "none" ? "Every client that runs this code gets exactly these waits." : "Computed from seed 42, as in the run's table: another seed, another client, other numbers. Dashed mark: the plain value. Band: where the wait may fall."),
+      values: (S) => Object.fromEntries(WAITS[S.mode].map((w, n) => [`w${n}`, w]).concat([["name", WAIT_NAMES[S.mode]]])),
+      results: (S, base) => [0, 6].map((n) => ({ label: `wait before retry ${n}`, kind: WAIT_KINDS[S.mode], value: WAITS[S.mode][n], ...(base ? { before: WAITS[base.mode][n] } : {}) })) },
+    steps: [
+      { title: "Retry 0: {w0} ms", html: "The first retry. Plain backoff waits the base, 100 ms.", stage: "n0" },
+      { title: "Retries 1 to 4: {w1}, {w2}, {w3}, {w4} ms", html: "The plain wait doubles each time: 200, 400, 800, 1600 ms. A server in trouble gets longer and longer pauses.", stage: "n4" },
+      { title: "Retries 5 and 6: {w5} and {w6} ms", html: "Doubling again would give 3200 ms. The cap holds the plain wait at 2000 ms, so no caller waits for minutes.", stage: "n6" },
+    ],
+    whatIf: [
+      { label: "Full jitter", set: { mode: "full" }, step: 2,
+        html: "Each wait is a random number from 0 up to the plain value: <b>{w0}, {w1}, {w2}, {w3}, {w4}, {w5}, {w6} ms</b>. It can be almost nothing (9 ms), and retry 6 is shorter than retry 5. The AWS post names this one Full Jitter." },
+      { label: "Equal jitter", set: { mode: "equal" }, step: 2,
+        html: "Half of the plain value is kept, the other half is random: <b>{w0}, {w1}, {w2}, {w3}, {w4}, {w5}, {w6} ms</b>. Never less than half, so the bars stay in the right half of their band. The post's name: Equal Jitter." },
+      { label: "Decorrelated jitter", set: { mode: "decor" }, step: 2,
+        html: "A random number from the base (100 ms) up to three times the <b>previous</b> wait, capped: <b>{w0}, {w1}, {w2}, {w3}, {w4}, {w5}, {w6} ms</b>. It does not use n at all, so it wanders: 1995 ms, then 1182 ms. The post's name: Decorrelated Jitter." },
+    ],
+    whatIfReset: "Back to plain exponential (no jitter)",
+    why: ["<b>Backoff</b> protects the server: the longer it is down, the rarer the retries.", "<b>Jitter</b> protects it from the clients' agreement: a formula without randomness gives every client the same schedule."],
+  });
+
+  /* ── ① explainer 2: the herd. Numbers: the last two lines of examples/08-08/backoff-schedules (expected.txt, seed 7).
+        Only client 1's retry times are printed, so only client 1 gets marks in the jittered picture. ── */
+  const HERD = { none: { times: [100, 300, 700, 1500], busiest: 10, windows: 4 }, full: { times: [52, 205, 450, 958], busiest: 3, windows: 32 } };
+  GofLab.explain($("herd-formula"), {
+    says: "A client's retries happen at the running sum of its waits. If all clients compute the same waits, all their retries happen at the same moments.",
+    readAloud: [{ say: "the time of a client's retry", key: "t" }, "is", { say: "the sum of its waits so far", key: "sum" }],
+    parts: [
+      { key: "t", means: "milliseconds after the shared failure at t = 0", fig: "one" },
+      { key: "sum", means: "100, then 100 + 200, then 100 + 200 + 400 … with no jitter: the same for every client", fig: "all" },
+    ],
+    figureTitle: "Ten clients fail at t = 0 and retry four times each", open: true, start: "last",
+    figure: { kind: "html", label: "A time axis from 0 to 1600 milliseconds with the four retries of client 1 as marks, the retries of all ten clients below, and two counts: the retries in the busiest 10 millisecond window and the number of windows used", digits: 0,
+      data: () => ({ jitter: "none" }),
+      stages: ["one", "all", "count"],
+      render: (S, shown) => {
+        const H = HERD[S.jitter], full = S.jitter === "full", kind = full ? "state" : "client";
+        const ticks = (list, text, cls, tone) => list.map((t, k) => `<i class="hd-tick ${cls}" style="left: ${pct(t, 1600)}; --c: var(--${tone})"><b>${text(t, k)}</b></i>`).join("");
+        const axis = `<div class="hd-row"><span></span><span class="hd-axis">${[0, 500, 1000, 1500].map((t) => `<span style="left: ${pct(t, 1600)}">${t}${t === 1500 ? " ms" : ""}</span>`).join("")}</span></div>`;
+        const count = (label, value, of, tone) => `<div class="hd-count"><span>${label}</span><span class="bo-track"><i class="bo-bar" style="--c: var(--${tone}); width: ${pct(value, of)}"></i></span><span class="bo-num"><b>${value}</b> of ${of}</span></div>`;
+        return `<div class="hd">`
+          + `<div class="hd-row" data-fig="one" data-at="1"><span>client 1</span><span class="hd-track">${shown >= 1 ? ticks(H.times, (t) => t, "", kind) : ""}</span></div>`
+          + `<div class="hd-row" data-fig="all" data-at="2"><span>all 10 clients</span><span class="hd-track tall">${shown < 2 ? "" : full
+            ? `<i class="hd-band" style="width: ${pct(1500, 1600)}"></i><em class="hd-note">each client draws its own waits: 40 retries, somewhere in here</em>`
+            : ticks(H.times, () => "10", "tall", "fail")}</span></div>`
+          + axis
+          + (shown >= 3 ? `<div data-fig="count" data-at="3">${count("busiest 10 ms window", H.busiest, 10, full ? "concrete" : "fail")}${count("windows used", H.windows, 40, full ? "concrete" : "fail")}</div>` : "")
+          + `</div>`;
+      },
+      item: (S) => (S.jitter === "full" ? "Seed 7. The run prints only client 1's times, so only client 1 has marks; the two counts are over all ten clients." : "No randomness: every run and every client gives these four moments."),
+      values: (S) => { const H = HERD[S.jitter]; return { t1: H.times[0], t2: H.times[1], t3: H.times[2], t4: H.times[3], busiest: H.busiest, windows: H.windows }; },
+      results: (S, base) => { const H = HERD[S.jitter], B = base ? HERD[base.jitter] : null; const bad = S.jitter === "none";
+        return [{ label: "retries in the busiest 10 ms window", kind: bad ? "fail" : "concrete", value: H.busiest, ...(B ? { before: B.busiest } : {}) }, { label: "10 ms windows used, of 40 retries", kind: bad ? "fail" : "concrete", value: H.windows, ...(B ? { before: B.windows } : {}) }]; } },
+    steps: [
+      { title: "Client 1 retries at {t1}, {t2}, {t3} and {t4} ms", html: "Its waits, added up. With plain backoff: 100, then 100 + 200, then + 400, then + 800.", stage: "one" },
+      { title: "The other nine clients", html: "They failed at the same moment and run the same code. What do their four retry times look like?", stage: "all" },
+      { title: "Counted per 10 ms window", html: "The busiest window holds <b>{busiest}</b> retries, and the 40 retries use <b>{windows}</b> windows.", stage: "count" },
+    ],
+    whatIf: [
+      { label: "Full jitter", set: { jitter: "full" }, step: 2,
+        html: "Client 1 now retries at <b>{t1}, {t2}, {t3} and {t4} ms</b>, and every other client draws its own numbers. Busiest window: 10 → <b>{busiest}</b> retries. Windows used: 4 → <b>{windows}</b>. The same 40 retries, spread out." },
+    ],
+    whatIfReset: "Back to no jitter",
+    why: ["Ten retries in one 10 ms window, four times in a row, is how a restart turns into a second outage. Spread over 32 windows, the same 40 retries are ordinary load."],
+  });
+
+  /* ── ① the structure (our diagram): examples/08-08/retry-decorator; Backoff and its two functions show where a Strategy fits (ours) ── */
+  GofLab.classDiagram($("structure-diagram"), {
+    id: "structure", label: "Checkout refers to the Shipments interface; ShipmentServer and RetryingShipments implement it; RetryingShipments wraps another Shipments and refers to a RetryBudget and a Sleeper; the wait rule is drawn as a Backoff strategy with the functions exponential and fullJitter, which uses a SeededRandom",
+    classes: [
+      { id: "Checkout", name: "Checkout", kind: "client", role: "<b>Client</b> (ours: in the example <code>main</code> plays it). Holds a <code>Shipments</code> and cannot tell whether it retries." },
+      { id: "Shipments", name: "Shipments", stereotype: "interface", kind: "abstract", role: "<b>Component.</b> The interface callers use; the retry wrapper keeps it unchanged.", methods: [{ sig: "create(orderId, key)", abstract: true }] },
+      { id: "ShipmentServer", name: "ShipmentServer", role: "<b>Concrete component.</b> The real call (here a stand-in for the server). With <code>byKey</code> it answers a repeated key with the first result.", fields: ["byKey: Map"], methods: ["create(orderId, key)"] },
+      { id: "RetryingShipments", name: "RetryingShipments", role: "<b>Decorator.</b> Forwards to the wrapped client; on a retryable error it checks the attempt count and the budget, sleeps, and tries again.", fields: ["maxAttempts"], methods: [{ sig: "create(orderId, key)", note: "a loop around <code>inner.create(…)</code>: only a <code>RetryableException</code> is caught; a <code>BadRequest</code> flies straight to the caller" }] },
+      { id: "RetryBudget", name: "RetryBudget", kind: "state", role: "<b>Retry budget.</b> Shared by all calls of a client; refuses retries once they exceed a share of the requests.", methods: ["recordRequest()", "tryRetry(): boolean"] },
+      { id: "Sleeper", name: "Sleeper", kind: "plumbing", role: "<b>Sleeper.</b> Injected: the example's sleeper only adds up the milliseconds, so the run takes no time.", methods: ["sleep(ms)"] },
+      { id: "Backoff", name: "Backoff", stereotype: "ours: a Strategy", kind: "abstract", external: true, role: "<b>Backoff (a Strategy, 05-09).</b> Ours: the example writes the wait inline; this box shows where a replaceable rule fits.", methods: [{ sig: "waitBefore(retry)", abstract: true }] },
+      { id: "exponential", name: "exponential", stereotype: "function", role: "<b>A backoff rule:</b> <code>min(cap, base × 2ⁿ)</code>, from <code>examples/08-08/backoff-schedules</code>." },
+      { id: "fullJitter", name: "fullJitter", stereotype: "function", role: "<b>A backoff rule:</b> a random wait from 0 up to the exponential value." },
+      { id: "SeededRandom", name: "SeededRandom", kind: "plumbing", role: "<b>Random source.</b> Injected and seeded, so the jitter is the same in every run and every language.", methods: ["between(low, high)"] },
+    ],
+    relations: [
+      { from: "Checkout", to: "Shipments", type: "associates", label: "shipments" },
+      { from: "ShipmentServer", to: "Shipments", type: "implements" },
+      { from: "RetryingShipments", to: "Shipments", type: "implements" },
+      { from: "RetryingShipments", to: "Shipments", type: "associates", label: "inner" },
+      { from: "RetryingShipments", to: "RetryBudget", type: "associates", label: "budget" },
+      { from: "RetryingShipments", to: "Sleeper", type: "associates", label: "sleeper" },
+      { from: "RetryingShipments", to: "Backoff", type: "uses", label: "wait?", compact: { label: "" } },
+      { from: "exponential", to: "Backoff", type: "implements" },
+      { from: "fullJitter", to: "Backoff", type: "implements" },
+      { from: "fullJitter", to: "SeededRandom", type: "uses", label: "random" },
+    ],
+    layout: { rows: [["Checkout", "Shipments"], ["ShipmentServer", "RetryingShipments"], ["RetryBudget", "Sleeper", "Backoff"], ["exponential", "fullJitter", "SeededRandom"]], gapX: 50 },
+    compact: [["Checkout"], ["Shipments"], ["ShipmentServer"], ["RetryingShipments"], ["RetryBudget", "Sleeper"], ["Backoff"], ["exponential", "fullJitter"], ["SeededRandom"]],
+    callouts: [{ on: "Shipments", n: 1 }, { on: "ShipmentServer", n: 2 }, { on: "RetryingShipments", n: 3 }, { on: "Backoff", n: 4 }, { on: "exponential", n: 4 }, { on: "fullJitter", n: 4 }, { on: "RetryBudget", n: 5 }, { on: "Sleeper", n: 6 }, { on: "SeededRandom", n: 6 }],
+    steps: [
+      { title: "The component", text: "One method. Checkout depends on this interface only.", highlight: ["Checkout", "Shipments"] },
+      { title: "The real client", text: "<code>ShipmentServer</code> implements it and does the work (or fails).", highlight: ["Shipments", "ShipmentServer"] },
+      { title: "The decorator", text: "<code>RetryingShipments</code> implements the same interface <b>and</b> holds one: <code>inner</code>. Two lines to <code>Shipments</code>: “is a” and “wraps a”, as in Decorator (04-04).", highlight: ["Shipments", "RetryingShipments"] },
+      { title: "The wait rule is a Strategy", text: "How long before retry <i>n</i>? The dashed box is ours: the example computes the wait inline. The two functions are from the schedules example.", highlight: ["RetryingShipments", "Backoff", "exponential", "fullJitter"] },
+      { title: "The budget", text: "One object for all calls of this client: it counts requests and retries, and may say no.", highlight: ["RetryingShipments", "RetryBudget"] },
+      { title: "Time and randomness come from outside", text: "A sleeper that only records, and a seeded random source: tests run in no time and always the same way.", highlight: ["RetryingShipments", "Sleeper", "fullJitter", "SeededRandom"] },
+      { title: "The whole structure", text: "A Decorator around the call, a Strategy for the wait, and two injected helpers." },
+    ],
+  });
+
+  /* ── ① collaborations: part 1 of examples/08-08/retry-decorator ── */
+  GofLab.lanes($("retry-lanes"), {
+    id: "retry-lanes", title: "Collaborations: a lost answer, retried with a key", sub: "part 1 of the run · <code>examples/08-08/retry-decorator</code>",
+    label: "Checkout calls create on the retrying wrapper with a key; the wrapper records the request in the budget and calls the server, which creates shipment S-1 but the answer is lost; the wrapper asks the budget, sleeps 100 milliseconds and calls again with the same key; the server has seen the key and returns S-1 again",
+    lanes: [
+      { id: "checkout", label: "checkout", kind: "client", icon: "cart", short: "shop" },
+      { id: "retry", label: "retrying", sub: "the decorator", kind: "concrete", icon: "gift", short: "retry" },
+      { id: "budget", label: "budget", sub: ": RetryBudget", kind: "data", icon: "coin", short: "bud" },
+      { id: "sleeper", label: "sleeper", kind: "plumbing", icon: "clock", short: "slp" },
+      { id: "server", label: "server", sub: ": ShipmentServer", kind: "concrete", icon: "server", short: "srv" },
+    ],
+    messages: [
+      { from: "checkout", to: "retry", label: "create(A-7)", note: "key-A-7", text: "Checkout creates a shipment for order A-7 and passes an idempotency key." },
+      { from: "retry", to: "budget", label: "recordRequest()", text: "Every request is counted once, however many attempts it takes. The budget is a share of this count." },
+      { from: "retry", to: "server", label: "create(A-7)", note: "key-A-7", text: "Attempt 1: the wrapper forwards the call unchanged. <code>server: creates S-1 for order A-7</code>, and the server remembers that <code>key-A-7</code> gave S-1." },
+      { from: "server", to: "retry", kind: "return", label: "timeout", note: "S-1 exists", tone: "fail", text: "<code>attempt 1 failed: timeout (the shipment was created, the answer was lost); wait 100 ms</code>. The wrapper cannot know the work was done." },
+      { from: "retry", to: "budget", label: "tryRetry()", note: "true", text: "A timeout is retryable, attempt 1 of 3 is not the last, and the budget allows a retry." },
+      { from: "retry", to: "sleeper", label: "sleep(100)", text: "The wait before retry 0: the base, 100 ms. The example's sleeper only adds it up." },
+      { from: "retry", to: "server", label: "create(A-7)", note: "the same key", text: "Attempt 2: the same request, the same key." },
+      { from: "server", to: "retry", kind: "return", label: "S-1", note: "seen before", text: "<code>server: key key-A-7 seen before, returns S-1 again</code>. No second shipment." },
+      { from: "retry", to: "checkout", kind: "return", label: "S-1", text: "<code>result S-1; shipments on the server: 1</code>. Checkout never saw the timeout." },
+    ],
+    doneTitle: "The whole call",
+    done: "Two calls reached the server, ③ and ⑦; one shipment exists. Without the key (part 2 of the run) the answer ⑧ would be a new shipment, S-2.",
+  });
+
+  /* ── ④ refactor: both panes are examples/08-08/backoff-schedules/java/Main.java, verbatim ── */
+  GofLab.refactor($("jitter-refactor"), {
+    id: "jitter-refactor", lang: "java",
+    before: { title: "Before: every client computes the same wait", code: `
+    static long exponential(int attempt) {                   // min(cap, base * 2^attempt)
+        return attempt >= 31 ? CAP_MS : Math.min(CAP_MS, BASE_MS << attempt);
+    }` },
+    after: { title: "After: a random wait up to that value", code: `
+    static long fullJitter(int attempt, SeededRandom random) {     // anywhere from 0 up to the exponential value
+        return random.between(0, exponential(attempt));
+    }` },
+    moved: [
+      { from: 2, to: 2, kind: "state", label: "One line: draw the wait at random", text: "The old function is still there, as the upper bound. The wait itself is a number between 0 and it." },
+      { from: 1, to: 1, kind: "plumbing", label: "The random source comes in as a parameter", text: "Injected, so a test can pass a seeded or a fake one and the result is the same every time." },
+    ],
+    note: "Before: <code>no jitter: client 1 retries at [100, 300, 700, 1500] ms; busiest 10 ms window: 10 retries; windows used: 4</code>. After: <code>full jitter: client 1 retries at [52, 205, 450, 958] ms; busiest 10 ms window: 3 retries; windows used: 32</code>.",
+  });
+
+  /* ── ④ related patterns ── */
+  const mini = (items, arrows) => ({ compact: "same", items, arrows });
+  const box = (id, label, tone, x) => ({ id, label, tone, x, y: 0 });
+  GofLab.compare($("related-compare"), {
+    id: "related-compare", title: "Retry with backoff · Decorator · Strategy · Circuit Breaker", cols: 2,
+    cards: [
+      { title: "Retry with backoff", sub: "this lesson", tone: "concrete", icon: "undo", picked: "This lesson",
+        mini: mini([box("a", "caller", "client", 0), box("b", "retry", "concrete", 1), box("c", "service", "concrete", 2)], [{ from: "a", to: "b" }, { from: "b", to: "c", style: "fat" }]),
+        rows: [
+          { label: "Purpose", items: ["Turn a short glitch into a success"] },
+          { label: "Calls to the service", items: ["<b>More</b>, when it fails"] },
+          { label: "Watch out", items: ["Amplification across layers", "Duplicated writes without a key"] },
+        ], link: { href: "#structure", label: "Structure" } },
+      { title: "Decorator", sub: "04-04: same interface, more behavior", tone: "concrete", icon: "gift",
+        mini: mini([box("a", "client", "client", 0), box("b", "decorator", "concrete", 1), box("c", "component", "abstract", 2)], [{ from: "a", to: "b" }, { from: "b", to: "c" }]),
+        rows: [
+          { label: "Purpose", items: ["Add responsibilities to an object by wrapping it"] },
+          { label: "Calls to the service", items: ["The retrying client <b>is</b> a decorator: it forwards, and adds “again”"] },
+          { label: "Watch out", items: ["The order of the wrappers changes the behavior"] },
+        ], link: { href: "../04-structural/04-04-decorator.html", label: "04-04 Decorator" } },
+      { title: "Strategy", sub: "05-09: a replaceable rule", tone: "abstract", icon: "branch",
+        mini: mini([box("a", "retry", "concrete", 0), box("b", "Backoff", "abstract", 1), box("c", "jitter", "concrete", 2)], [{ from: "a", to: "b" }, { from: "c", to: "b" }]),
+        rows: [
+          { label: "Purpose", items: ["Make an algorithm interchangeable"] },
+          { label: "Calls to the service", items: ["Decides <b>when</b> the next one happens: fixed, linear, exponential, jittered"] },
+          { label: "Watch out", items: ["An interface for a rule that never changes"] },
+        ], link: { href: "../05-behavioral/05-09-strategy.html", label: "05-09 Strategy" } },
+      { title: "Circuit Breaker", sub: "08-07: stop calling", tone: "concrete", icon: "shield",
+        mini: mini([box("a", "caller", "client", 0), box("b", "breaker", "concrete", 1), box("c", "service", "concrete", 2)], [{ from: "a", to: "b" }, { from: "b", to: "c", style: "dashed" }]),
+        rows: [
+          { label: "Purpose", items: ["Fail fast while a service is down"] },
+          { label: "Calls to the service", items: ["<b>Fewer</b>, when it fails"] },
+          { label: "Watch out", items: ["Order: retry outside, breaker inside, a timeout per attempt"] },
+        ], link: { href: "08-07-circuit-breaker.html", label: "08-07 Circuit Breaker" } },
+    ],
+  });
+
+  /* ── one picture ── */
+  GofLab.onePicture($("one-picture-figure"), "08-08");
+
+  /* ── ③ the quiz ── */
+  /* In the data the right option is written first. PLACES[k] = where question k shows it (0 = A, 1 = B, 2 = C). */
+  const PLACES = [0, 2, 1, 2, 0, 1, 2, 1, 0];
+  const placed = (questions) => { let k = 0; return questions.map((q) => { if (!q.options) return q; const [right, ...rest] = q.options; const at = PLACES[k++ % PLACES.length]; rest.splice(at, 0, right); return { ...q, options: rest }; }); };
+  GofLab.quiz($("retry-quiz"), placed([
+    { tag: "what", prompt: "What does jitter add to exponential backoff?", options: [
+      { text: "Randomness in each wait, so clients that failed together do not retry together.", correct: true, explain: "In our herd run: 10 retries per 10 ms window without jitter, at most 3 with full jitter." },
+      { text: "A longer cap.", explain: "The cap is a separate setting; jitter randomizes the wait below it." },
+      { text: "More attempts.", explain: "The number of attempts is unchanged; only when they happen changes." }] },
+    { tag: "what", prompt: "What is an idempotency key?", options: [
+      { text: "An id the client generates once per logical request and sends with every attempt, so the server can answer a repeat with the first result.", correct: true, explain: "Part 1 of the run: key-A-7 made the retry return S-1 again." },
+      { text: "A key that encrypts the request.", explain: "It identifies the request; it protects nothing cryptographically." },
+      { text: "A new random id for each attempt.", explain: "Then every retry looks new, and the server creates duplicates." }] },
+    { tag: "why", prompt: "Why did the call without a key create a duplicate shipment in the run?", options: [
+      { text: "The server had created S-1 but the answer was lost; the retry looked like a new request.", correct: true, explain: "A timeout does not tell you whether the server acted." },
+      { text: "The retrier called the server twice in parallel.", explain: "It called once, waited 100 ms, and called again." },
+      { text: "The server has a bug.", explain: "It did exactly what it was asked, twice." }] },
+    { tag: "why", prompt: "Why does a retry budget matter if each request already has a limit of 3 attempts?", options: [
+      { text: "During an outage every request uses all 3 attempts, tripling the load on a struggling service; a budget caps retries as a share of all requests.", correct: true, explain: "Our outage run: 150 calls without a budget, 58 with one." },
+      { text: "It doesn't; 3 attempts is always safe.", explain: "Three times the normal traffic is rarely safe for a service that is already failing." },
+      { text: "It makes each retry faster.", explain: "It decides whether a retry happens, not how fast." }] },
+    { tag: "where", prompt: "What does Resilience4j's <code>maxAttempts</code> count?", options: [
+      { text: "All attempts, including the first call (default 3).", correct: true, explain: "The docs say so explicitly: the initial call is the first attempt." },
+      { text: "Only the retries after the first call.", explain: "Then the default 3 would mean 4 calls; it means 3." },
+      { text: "The number of seconds to keep trying.", explain: "Time is configured with <code>waitDuration</code> or an interval function." }] },
+    { tag: "where", prompt: "According to the SRE book's \"Handling Overload\", at which layer should a failing request be retried?", options: [
+      { text: "Only at the layer directly above the one that rejected it.", correct: true, explain: "Higher layers get an \"overloaded; don't retry\" answer and pass it up, avoiding multiplied retries." },
+      { text: "At every layer, to maximize the chance of success.", explain: "That multiplies load: 3 attempts at each of 3 layers is 27 calls at the bottom." },
+      { text: "Only in the user's browser.", explain: "The closest layer above the failure is the best place; it has the context and avoids multiplication." }] },
+    { tag: "how", prompt: "Your Java backoff is <code>Math.min(cap, base &lt;&lt; attempt)</code>. Why is that wrong for large attempts, although <code>Math.min</code> caps it?", options: [
+      { text: "The shift overflows: bits fall off the top (the result can even be negative), and Java shifts a <code>long</code> by <code>attempt % 64</code>, so the value can end up below the cap.", correct: true, explain: "Stop doubling once you reach the cap (the lab's second test checks attempt 70)." },
+      { text: "It throws an ArithmeticException.", explain: "Shifts never throw; they wrap silently." },
+      { text: "Nothing is wrong: <code>Math.min</code> fixes any large value.", explain: "<code>Math.min</code> only helps when the shifted value is large; after overflow it may be small or negative." }] },
+    { tag: "how", prompt: "How do you test that the second retry waits between 0 and 200 ms, without sleeping?", options: [
+      { text: "Inject a sleeper that records waits and a random source you control (e.g. one that returns the highest allowed value), then assert the recorded waits.", correct: true, explain: "That is how the lab's tests work: exact waits, no real time." },
+      { text: "Run it 1000 times and measure with a stopwatch.", explain: "Slow and flaky; and still not exact." },
+      { text: "Set the base to 0 in tests.", explain: "Then you test nothing about the schedule." }] },
+    { tag: "notfor", prompt: "Which of these should NOT be retried?", options: [
+      { text: "A 422 \"invalid postal code\" from the shipping API.", correct: true, explain: "The same input fails the same way; show the error to the user." },
+      { text: "A timeout on a GET.", explain: "Transient and idempotent: the classic retry." },
+      { text: "A 503 with <code>Retry-After: 2</code>.", explain: "Retry, after the 2 seconds the server asked for." }] },
+    { tag: "scenario", prompt: "After a database failover lasting 5 seconds, your API servers recover, then fall over again twice, in waves about 1, 2 and 4 seconds apart. Every client uses <code>sleep(100 × 2^attempt)</code> and retries up to 8 times. What is happening, and what do you change?",
+      hint: "What do the waves line up with?",
+      reveal: "<p>All clients failed at the same moment, so with deterministic backoff they retry at the same moments: 100 ms, 300 ms, 700 ms, 1.5 s, 3.1 s … The waves are the herd arriving together, each one big enough to knock the servers over again. Add jitter (full jitter: a random wait from 0 to the exponential value), cut attempts to about 3 with an overall deadline, add a per-client retry budget so an outage adds only a small share of traffic, and honor <code>Retry-After</code> when the servers send one. Then test with an injected random source and a recording sleeper.</p>" },
+    { tag: "scenario", prompt: "A customer was charged twice. Logs show: POST /charges timed out after 10 s, the client retried, both calls succeeded at the payment provider. Design the fix on the client and the server.",
+      hint: "What would let the second call be recognized as the first one again?",
+      reveal: "<p>Client: generate an idempotency key once per checkout (not per attempt), store it with the order, and send it on every attempt as a header. Server (or the payment provider, which typically supports such a header): in the same transaction as the charge, store <code>key → result</code>; on a repeated key, return the stored result without charging; on the same key with a different amount, reject it. Handle two attempts arriving at once with a unique constraint on the key. Keep keys for longer than the client's maximum retry time. Add a test: lose the first answer, retry, assert one charge.</p>" },
+  ]));
+</script>
+</body>
+</html>

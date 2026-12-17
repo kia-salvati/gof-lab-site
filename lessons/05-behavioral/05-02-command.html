@@ -1,0 +1,1729 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>05-02 Command · GoF Lab</title>
+  <link rel="stylesheet" href="../../assets/style.css">
+  <style>
+    /* page-local: the step badge in a section title, the memory hook, issue numbers, then/now cards, visual slots before the visual pass */
+    h2 .step { display: inline-block; margin-right: 8px; padding: 1px 9px; border-radius: 99px; font: 700 12px var(--mono); letter-spacing: .06em;
+      text-transform: uppercase; vertical-align: 3px; color: var(--accent); border: 1px solid var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
+    .hook { margin: 18px 0; padding: 16px 20px; border: 1px solid var(--abstract); border-radius: var(--radius); text-align: center;
+      background: color-mix(in srgb, var(--abstract) 8%, var(--bg-raised)); }
+    .hook b { display: block; font-size: 1.25rem; line-height: 1.35; }
+    .hook span { color: var(--text-dim); font-size: 14.5px; }
+    .cd-roles ul { margin: 4px 0 2px; padding-left: 1.15em; }
+    .fields.plain td:first-child { font-family: var(--sans); font-size: 14px; font-weight: 600; }
+    .issue-n { display: inline-block; min-width: 1.7em; margin-right: 6px; padding: 0 6px; border-radius: 6px; text-align: center; font: 700 13px/1.6 var(--mono);
+      color: var(--on-color); background: var(--plumbing); vertical-align: 1px; }
+    .then-now { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); }
+    .then-now > .card { margin: 0; }
+    .card h4 .chip { margin-left: 6px; vertical-align: 1px; }
+  </style>
+  <link rel="manifest" href="../../manifest.webmanifest">
+  <meta name="theme-color" content="#0f1419">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="GoF Lab">
+  <link rel="icon" type="image/svg+xml" href="../../assets/pwa/icon.svg">
+  <link rel="apple-touch-icon" href="../../assets/pwa/apple-touch-icon.png">
+  <link rel="stylesheet" href="../../assets/pwa/pwa.css">
+  <script defer src="../../assets/pwa/pwa.js"></script>
+</head>
+<body>
+<nav class="topbar">
+  <a class="brand" href="../../index.html">GoF Lab</a>
+  <a href="../../index.html#roadmap">Course map</a>
+  <a href="../glossary.html">Glossary</a>
+  <a href="../../index.html#m05">05 Behavioral patterns</a>
+  <a href="05-02-command.html">05-02 Command</a>
+</nav>
+
+<main>
+  <span class="lesson-tag">Module 05 · Lesson 02 · ~70 min</span>
+  <h1>Command: a request you can hold, pass around, queue, log and undo</h1>
+  <p class="lede">A menu item that runs "whatever it was given". A job waiting in a queue. An undo stack. A log replayed after a crash.
+    <b>Command</b> turns a request into an <b>object</b>, so the code that triggers it never needs to know what it does or who does it,
+    and the request itself can be stored, combined, sent away or taken back.</p>
+
+  <div class="grid lesson-head">
+    <div class="card"><h4>Goals</h4><ul>
+      <li>Draw the Command structure and name its five roles (Command, ConcreteCommand, Client, Invoker, Receiver)</li>
+      <li>Write commands that undo themselves, a macro that undoes its parts in reverse, and a history with a fixed depth</li>
+      <li>Explain what a command must save to undo, and why recomputing instead of restoring drifts</li>
+      <li>Choose between a lambda (<code>Runnable</code>, <code>std::function</code>, a closure) and a command object</li>
+      <li>Spot commands today: Swing actions, job queues, CQRS commands, logs that are replayed, game input</li>
+    </ul></div>
+    <div class="card"><h4>Needs</h4><ul>
+      <li><a href="../02-lexi/02-06-user-operations.html">02-06</a> Lexi's commands: <code>Execute</code>, <code>Unexecute</code>, <code>Reversible</code> and the command history</li>
+      <li><a href="../04-structural/04-03-composite.html">04-03</a> Composite (a macro is a composite command)</li>
+      <li><a href="05-01-chain-of-responsibility.html">05-01</a> the behavioral patterns and Chain of Responsibility</li>
+    </ul></div>
+    <div class="card"><h4>New words</h4><ul>
+      <li><a href="../glossary.html#command">Command</a>: a request packed as an object with an operation that carries it out</li>
+      <li><a href="../glossary.html#receiver">receiver</a>: the object that knows how to do the work</li>
+      <li><a href="../glossary.html#invoker">invoker</a>: the object that triggers a command without knowing what it does (a menu item, a button, a queue worker)</li>
+      <li><a href="../glossary.html#macro-command">macro command</a>: a command made of commands, run in order</li>
+      <li><a href="../glossary.html#callback">callback</a>: a function registered now, to be called later</li>
+      <li><a href="../glossary.html#hysteresis">hysteresis</a> (in undo): small errors that pile up when undo and redo recompute values</li>
+      <li><a href="../glossary.html#cqrs">CQRS</a>: an architecture that separates commands (change state) from queries (read state)</li>
+    </ul></div>
+  </div>
+
+  <div class="colorkey">
+    <span class="chip c-client">client code: wires commands</span>
+    <span class="chip c-abstract">abstract type: Command</span>
+    <span class="chip c-concrete">concrete class: ConcreteCommand, Receiver</span>
+    <span class="chip c-message">a call: execute, action</span>
+    <span class="chip c-instance">a live command object</span>
+    <span class="chip c-state">data: undo information, a log line</span>
+    <span class="chip c-creation">creation</span>
+    <span class="chip c-fail">what breaks (only in problem steps)</span>
+  </div>
+  <p class="muted small">Replaces the book's Command chapter (pages 263–273): every section of it is here, in the order <b>① See it → ② Why → ③ Check it → ④ Do it</b>.
+    Lexi already used Command for its menus and undo (<a href="../02-lexi/02-06-user-operations.html">02-06</a>); this lesson does not repeat that, it goes deeper. Code is in C++, Java and JavaScript: pick a tab once and every listing on the page follows.</p>
+
+  <!-- ═══════════════════════════════ ① SEE IT -->
+  <h2 id="problem"><span class="step">① See it</span>The problem: a toolkit button can't know what to do</h2>
+  <p>Sometimes an object must issue a request while knowing <b>nothing</b> about the operation or about the object that will carry it out.
+    A user interface toolkit is the classic case: its buttons and menus react to the user, but the toolkit cannot put the work <b>into</b> them, because only the application
+    built on the toolkit knows which object should do what. The toolkit's authors cannot know the receiver of the request, nor the operations that will serve it.</p>
+  <div id="problem-picture"></div>
+  <p>Lexi met the same problem (<a href="../02-lexi/02-06-user-operations.html#alternatives">02-06, the rejected designs</a>): a <code>MenuItem</code> subclass per request couples each request to one widget, and a plain function pointer has no room for state and no undo.</p>
+
+  <h2 id="solution"><span class="step">① See it</span>The solution: make the request an object</h2>
+  <p>Toolkit objects can then make requests of application objects they have never heard of: they hold <b>the request itself</b>, as an object, and call one operation on it.
+    Because a request is now an ordinary value, you can keep it in a field or a list and hand it to other code. Everything rests on one abstract class, <code>Command</code>: it declares how to run the request, and at its smallest that is one abstract <code>execute</code>.</p>
+  <div id="solution-picture"></div>
+  <div class="grid">
+    <div class="card comp c-abstract"><h4>1. One operation</h4><p>Every command answers <code>execute()</code>. The trigger needs nothing else.</p></div>
+    <div class="card comp c-concrete"><h4>2. A receiver-action pair</h4><p>A concrete command keeps its <b>receiver</b> in a field and implements <code>execute</code> by calling the right operation on it. The receiver knows how to do the work.</p></div>
+    <div class="card comp c-instance"><h4>3. An object, so more</h4><p>Being an object, a command can be shared, swapped, put in a list, combined, queued, written down and, with one more operation, undone.</p></div>
+  </div>
+
+  <h2 id="analogy"><span class="step">① See it</span>Real-world analogy: request slips at a hotel desk</h2>
+  <p>A guest asks the front desk for a wake-up call at 7. The clerk writes it on a slip and pins it to the board. At 7 the night porter takes the slip and makes the call.
+    The guest never met the porter, and the clerk never makes calls. A slip can wait, be cancelled, be copied into the day's log, or be clipped together with others ("late checkout + taxi").</p>
+  <div id="analogy-picture"></div>
+  <div class="table-scroll">
+    <table class="fields plain stack">
+      <tr><th>In the picture</th><th>In the code</th><th>Role</th></tr>
+      <tr><td>The clerk who writes the slip and names the porter</td><td>the application that creates <code>PasteCommand(document)</code></td><td><b class="s-client">Client</b></td></tr>
+      <tr><td>"A slip": something that can be carried out</td><td><code>Command</code> with <code>execute()</code></td><td><b class="s-abstract">Command</b></td></tr>
+      <tr><td>The wake-up slip, room 12, 7:00</td><td><code>PasteCommand</code> with its document</td><td><b class="s-concrete">ConcreteCommand</b></td></tr>
+      <tr><td>The board and whoever picks up a slip at the right time</td><td><code>MenuItem</code>, a toolbar button, a queue worker</td><td><b class="s-message">Invoker</b></td></tr>
+      <tr><td>The porter who knows how to make calls</td><td><code>Document</code>, <code>Application</code></td><td><b class="s-concrete">Receiver</b></td></tr>
+    </table>
+  </div>
+  <p class="muted small"><b>Where the analogy stops.</b> A slip is only data: someone reads it and decides what to do. A command object carries its <b>behavior</b> (<code>execute</code>) and a reference to its receiver.
+    The "data only" version is real too: it is how CQRS and job queues usually send commands across processes (<a href="#uses-today">today</a>).</p>
+
+  <h2 id="motivation"><span class="step">① See it</span>Watch it run: menus made of commands</h2>
+  <p>The book's Motivation (pp. 263–265): each choice in a <code>Menu</code> is a <code>MenuItem</code>. An <code>Application</code> creates the menus and items with the rest of the interface, and keeps track of the <code>Document</code>s the user has open.
+    It configures each item with a concrete <code>Command</code>; when the user picks the item, the item calls <code>execute</code> on its command. Items never learn which subclass they hold.</p>
+  <div id="menu-lanes"></div>
+  <div class="grid">
+    <div class="card comp c-concrete"><h4><code>PasteCommand</code></h4><p>Pastes the clipboard into a document. Its receiver is the <code>Document</code> it gets when created; <code>execute</code> calls <code>paste</code> on it.</p></div>
+    <div class="card comp c-concrete"><h4><code>OpenCommand</code></h4><p>Different: <code>execute</code> asks the user for a document name, creates that <code>Document</code>, adds it to its receiving <code>Application</code>, and opens it.</p></div>
+    <div class="card comp c-instance"><h4><code>MacroCommand</code></h4><p>"Center the page at normal size" is a <code>CenterDocumentCommand</code> plus a <code>NormalSizeCommand</code>. A <code>MacroCommand</code> runs any number of commands in order; it has no receiver of its own, because each part has one.</p></div>
+  </div>
+  <div id="menu-diagram"></div>
+  <div id="macro-diagram"></div>
+  <p class="muted small">Two diagrams, our redrawing of the book's four figures on pp. 263–265 (menu classes p. 263, PasteCommand and OpenCommand p. 264, MacroCommand p. 265), merged into these two. Ours, not in those figures: the macro's two parts drawn as classes (the book names them in its text).</p>
+  <p>The invoker and the client's wiring, in each language. The commands themselves are in <a href="#sample-code">Sample code</a>.</p>
+  <div class="code-tabs" data-example="05-02/menu-commands">
+<pre data-lang="cpp">// ---- Invoker -----------------------------------------------------------------------
+class MenuItem {
+public:
+    MenuItem(std::string label, std::shared_ptr&lt;Command&gt; command) : label_(std::move(label)), command_(std::move(command)) {}
+    void clicked() {
+        std::cout &lt;&lt; label_ &lt;&lt; '\n';
+        command_-&gt;execute();   // the menu item does not know which command this is
+    }
+
+private:
+    std::string label_;
+    std::shared_ptr&lt;Command&gt; command_;   // shared: a menu item and a toolbar button may run the same command
+};
+
+int main() {
+    Application application;
+    UserPrompt prompt({"report.txt", ""});
+
+    MenuItem open("File &gt; Open...", std::make_shared&lt;OpenCommand&gt;(application, prompt));
+    open.clicked();
+
+    Document&amp; report = application.document(0);
+    auto paste = std::make_shared&lt;PasteCommand&gt;(report);
+    MenuItem pasteItem("Edit &gt; Paste", paste);
+    MenuItem pasteButton("[Paste] toolbar button", paste);   // same command object as the menu item
+    pasteItem.clicked();
+    pasteButton.clicked();
+
+    auto centerAtNormalSize = std::make_shared&lt;MacroCommand&gt;();
+    centerAtNormalSize-&gt;add(std::make_unique&lt;CenterDocumentCommand&gt;(report));
+    centerAtNormalSize-&gt;add(std::make_unique&lt;NormalSizeCommand&gt;(report));
+    MenuItem view("View &gt; Center at normal size", centerAtNormalSize);
+    view.clicked();
+
+    open.clicked();   // the user cancels this time
+}</pre>
+<pre data-lang="java">// ---- Invoker -----------------------------------------------------------------------
+final class MenuItem {
+    private final String label;
+    private final Command command;   // a menu item and a toolbar button may hold the same command
+
+    MenuItem(String label, Command command) {
+        this.label = label;
+        this.command = command;
+    }
+
+    void clicked() {
+        System.out.println(label);
+        command.execute();   // the menu item does not know which command this is
+    }
+}
+
+public final class Main {
+    private Main() {}
+
+    public static void main(String[] args) {
+        Application application = new Application();
+        UserPrompt prompt = new UserPrompt(List.of("report.txt", ""));
+
+        MenuItem open = new MenuItem("File &gt; Open...", new OpenCommand(application, prompt));
+        open.clicked();
+
+        Document report = application.document(0);
+        PasteCommand paste = new PasteCommand(report);
+        MenuItem pasteItem = new MenuItem("Edit &gt; Paste", paste);
+        MenuItem pasteButton = new MenuItem("[Paste] toolbar button", paste);   // same command object as the menu item
+        pasteItem.clicked();
+        pasteButton.clicked();
+
+        MacroCommand centerAtNormalSize = new MacroCommand();
+        centerAtNormalSize.add(new CenterDocumentCommand(report));
+        centerAtNormalSize.add(new NormalSizeCommand(report));
+        MenuItem view = new MenuItem("View &gt; Center at normal size", centerAtNormalSize);
+        view.clicked();
+
+        open.clicked();   // the user cancels this time
+    }
+}</pre>
+<pre data-lang="js">// ---- Invoker -----------------------------------------------------------------------
+class MenuItem {
+  #label;
+  #command;   // a menu item and a toolbar button may hold the same command
+  constructor(label, command) {
+    this.#label = label;
+    this.#command = command;
+  }
+  clicked() {
+    console.log(this.#label);
+    this.#command.execute();   // the menu item does not know which command this is
+  }
+}
+
+const application = new Application();
+const prompt = new UserPrompt(["report.txt", ""]);
+
+const open = new MenuItem("File &gt; Open...", new OpenCommand(application, prompt));
+open.clicked();
+
+const report = application.document(0);
+const paste = new PasteCommand(report);
+const pasteItem = new MenuItem("Edit &gt; Paste", paste);
+const pasteButton = new MenuItem("[Paste] toolbar button", paste);   // same command object as the menu item
+pasteItem.clicked();
+pasteButton.clicked();
+
+const centerAtNormalSize = new MacroCommand();
+centerAtNormalSize.add(new CenterDocumentCommand(report));
+centerAtNormalSize.add(new NormalSizeCommand(report));
+const view = new MenuItem("View &gt; Center at normal size", centerAtNormalSize);
+view.clicked();
+
+open.clicked();   // the user cancels this time</pre>
+  </div>
+  <pre class="out" data-example="05-02/menu-commands">File &gt; Open...
+  application: report.txt added (1 open)
+  report.txt: opened
+Edit &gt; Paste
+  report.txt: pasted, text is now "hello"
+[Paste] toolbar button
+  report.txt: pasted, text is now "hellohello"
+View &gt; Center at normal size
+  report.txt: page centered
+  report.txt: zoom 100%
+File &gt; Open...
+  (cancelled: nothing opened)</pre>
+  <p>Notice what this buys. The object that <b>triggers</b> an operation no longer depends on the one that <b>can do</b> it. A menu and a push button offer the same feature by sharing one command object.
+    Commands can be <b>replaced</b> at run time, which is what context-sensitive menus need. And commands can be composed into bigger ones: <b>command scripting</b>.
+    All of it works because the issuer only needs to know <b>how to issue</b> a request, not how it will be carried out.</p>
+
+  <h2 id="structure"><span class="step">① See it</span>The structure: five roles</h2>
+  <p>The book's Structure (p. 266). The numbers are the roles in the list below.</p>
+  <div id="structure-diagram"></div>
+
+  <h3 id="participants">Participants</h3>
+  <p class="muted small">In <code>code</code>: who plays the role in the menu example.</p>
+  <ol class="cd-roles" data-for="structure">
+    <li><b>Command</b> <code>Command</code>
+      <ul><li>declares the interface for carrying out an operation.</li></ul></li>
+    <li><b>ConcreteCommand</b> <code>PasteCommand</code>, <code>OpenCommand</code>
+      <ul><li>binds one Receiver to one action;</li><li>implements <code>execute</code> by calling the matching operation(s) on its Receiver.</li></ul></li>
+    <li><b>Client</b> <code>Application</code>
+      <ul><li>creates the ConcreteCommand and gives it its receiver.</li></ul></li>
+    <li><b>Invoker</b> <code>MenuItem</code>
+      <ul><li>asks its command to run (calls <code>execute</code>).</li></ul></li>
+    <li><b>Receiver</b> <code>Document</code>, <code>Application</code>
+      <ul><li>knows how to do the work the request stands for. <b>Any</b> class can be a receiver.</li></ul></li>
+  </ol>
+
+  <h2 id="collaborations"><span class="step">① See it</span>Collaborations: create, store, execute, act</h2>
+  <p>Four steps. The client creates a ConcreteCommand and names its receiver. An invoker stores the command. Later the invoker calls <code>execute</code>; if commands can be undone, the command first saves what it needs to undo.
+    Then the command calls operations on its receiver. The invoker never meets the receiver, nor the request it carries out.</p>
+  <div id="command-lanes"></div>
+
+  <div class="hook" id="hook">
+    <b>A request you can hold.</b>
+    <span>Once a request is an object, it can wait, travel, combine, be written down, and be taken back.</span>
+  </div>
+
+  <!-- ═══════════════════════════════ ② WHY -->
+  <h2 id="intent"><span class="step">② Why</span>Intent, and when to use it</h2>
+  <div class="callout why">
+    <strong>Intent</strong>
+    Turn a request into an object of its own. Then clients can be configured with <b>different requests</b>, requests can wait in a <b>queue</b> or be written to a <b>log</b>,
+    and operations can be <b>undone</b>.
+  </div>
+  <div class="grid">
+    <div class="card"><h4>The problem before</h4><p>Widgets called application code directly, or each widget was subclassed per operation; undo was written into every operation by hand.</p></div>
+    <div class="card"><h4>Why it was built this way</h4><p>One abstract operation (<code>execute</code>) separates "when and by whom" from "what and to whom". Everything else (undo, logs, macros) is added on that object.</p></div>
+    <div class="card"><h4>Also known as</h4><p><b>Action</b>, <b>Transaction</b>. Today also "job", "task", "message" (when sent), and in C++ often a <b>functor</b> or <code>std::function</code>.</p></div>
+  </div>
+
+  <h3 id="applicability">Use it when you want to</h3>
+  <div class="grid">
+    <div class="card comp c-client"><h4>1. Parameterize objects by an action</h4><p>As the menu items above. In a procedural language you would register a <b>callback</b>, a function to be called later; commands are the object-oriented replacement for callbacks.</p></div>
+    <div class="card comp c-instance"><h4>2. Specify, queue and run requests at different times</h4><p>A command can live longer than the request that made it. If its receiver can be named independently of an address space, the command can even move to another process and run there.</p></div>
+    <div class="card comp c-state"><h4>3. Support undo</h4><p><code>execute</code> can keep in the command what it needs to reverse its effect; the interface gets an <code>unexecute</code>. Executed commands go on a history list; walking it back and forth with <code>unexecute</code> and <code>execute</code> gives unlimited undo and redo.</p></div>
+    <div class="card comp c-plumbing"><h4>4. Log changes for crash recovery</h4><p>Give commands load and store operations and keep a persistent log of changes. After a crash, reload the logged commands and execute them again.</p></div>
+    <div class="card comp c-abstract"><h4>5. Build on high-level operations</h4><p>Systems with <b>transactions</b> (a set of changes to data, as one unit) can model each transaction as a command. They share one interface, so every transaction is invoked the same way, and new ones are easy to add.</p></div>
+  </div>
+  <div class="book-vs"><b>The book; here</b> Book slip S20 (p. 266): the fifth bullet says "primitives operations"; it means "primitive operations".</div>
+  <div class="book-vs"><b>The book; today</b> Drift D-L3 and D-C9. "Commands are an object-oriented replacement for callbacks" was written when C++ had no closures. Today a <b>lambda</b> captures its receiver and arguments
+    (C++11, Java 8, every JavaScript function), so for case 1 a function is usually enough: Java's <code>Runnable</code> is a one-method interface marked <code>@FunctionalInterface</code> (Java API).
+    Cases 2–5 still want an object: a lambda cannot undo itself, describe itself, be stored as text, or be inspected. <a href="#impl-4">Issue 4</a> and <a href="#refactor">the refactor</a> show the line.</div>
+
+  <h3 id="queue-code">Queue, log, replay: applicability 2 and 4, running</h3>
+  <p>Commands are queued now and run later by a worker. Each one that succeeds is written to a log as one line of text (<code>store</code>); a refused one is not. After a "crash" the account is gone but the log survived:
+    each line is turned back into a command for the <b>new</b> receiver (<code>load</code>) and executed again.</p>
+  <div class="code-tabs" data-example="05-02/command-queue">
+<pre data-lang="cpp">class AccountCommand {
+public:
+    virtual ~AccountCommand() = default;
+    virtual bool execute() = 0;              // false: the receiver refused
+    virtual std::string store() const = 0;   // the command as one line of text
+};
+
+class Deposit : public AccountCommand {
+public:
+    Deposit(Account&amp; account, int amount) : account_(account), amount_(amount) {}
+    bool execute() override {
+        account_.deposit(amount_);
+        return true;
+    }
+    std::string store() const override { return "deposit " + std::to_string(amount_); }
+
+private:
+    Account&amp; account_;
+    int amount_;
+};
+
+class Withdraw : public AccountCommand {
+public:
+    Withdraw(Account&amp; account, int amount) : account_(account), amount_(amount) {}
+    bool execute() override { return account_.withdraw(amount_); }
+    std::string store() const override { return "withdraw " + std::to_string(amount_); }
+
+private:
+    Account&amp; account_;
+    int amount_;
+};
+
+// The other half of store(): turn a line back into a command for a given receiver.
+std::unique_ptr&lt;AccountCommand&gt; load(const std::string&amp; line, Account&amp; account) {
+    std::istringstream in(line);
+    std::string verb;
+    int amount = 0;
+    in &gt;&gt; verb &gt;&gt; amount;
+    if (verb == "deposit") return std::make_unique&lt;Deposit&gt;(account, amount);
+    if (verb == "withdraw") return std::make_unique&lt;Withdraw&gt;(account, amount);
+    throw std::invalid_argument("unknown command: " + line);
+}
+
+using CommandQueue = std::deque&lt;std::unique_ptr&lt;AccountCommand&gt;&gt;;
+
+void submit(CommandQueue&amp; queue, std::unique_ptr&lt;AccountCommand&gt; command) {
+    std::cout &lt;&lt; "queued: " &lt;&lt; command-&gt;store() &lt;&lt; '\n';
+    queue.push_back(std::move(command));   // nothing runs yet
+}
+
+int main() {
+    Account account;
+    CommandQueue queue;
+    submit(queue, std::make_unique&lt;Deposit&gt;(account, 100));
+    submit(queue, std::make_unique&lt;Withdraw&gt;(account, 30));
+    submit(queue, std::make_unique&lt;Withdraw&gt;(account, 500));
+    submit(queue, std::make_unique&lt;Deposit&gt;(account, 5));
+
+    std::cout &lt;&lt; "the worker runs the queue later:\n";
+    std::vector&lt;std::string&gt; logOnDisk;
+    while (!queue.empty()) {
+        const std::unique_ptr&lt;AccountCommand&gt; command = std::move(queue.front());
+        queue.pop_front();
+        if (command-&gt;execute()) {
+            logOnDisk.push_back(command-&gt;store());
+            std::cout &lt;&lt; "  " &lt;&lt; command-&gt;store() &lt;&lt; " -&gt; balance " &lt;&lt; account.balance() &lt;&lt; ", logged\n";
+        } else {
+            std::cout &lt;&lt; "  " &lt;&lt; command-&gt;store() &lt;&lt; " -&gt; refused (balance " &lt;&lt; account.balance() &lt;&lt; "), not logged\n";
+        }
+    }
+    std::cout &lt;&lt; "log on disk:";
+    for (const auto&amp; line : logOnDisk) std::cout &lt;&lt; " [" &lt;&lt; line &lt;&lt; ']';
+    std::cout &lt;&lt; '\n';
+
+    Account restarted;   // a crash: memory is gone, the log survived
+    std::cout &lt;&lt; "crash: the new process starts with balance " &lt;&lt; restarted.balance() &lt;&lt; '\n';
+    for (const auto&amp; line : logOnDisk) load(line, restarted)-&gt;execute();
+    std::cout &lt;&lt; "replay " &lt;&lt; logOnDisk.size() &lt;&lt; " logged commands -&gt; balance " &lt;&lt; restarted.balance() &lt;&lt; '\n';
+}</pre>
+<pre data-lang="java">interface AccountCommand {
+    boolean execute();   // false: the receiver refused
+    String store();      // the command as one line of text
+
+    /** The other half of store(): turn a line back into a command for a given receiver. */
+    static AccountCommand load(String line, Account account) {
+        String[] parts = line.split(" ");
+        int amount = Integer.parseInt(parts[1]);
+        return switch (parts[0]) {
+            case "deposit" -&gt; new Deposit(account, amount);
+            case "withdraw" -&gt; new Withdraw(account, amount);
+            default -&gt; throw new IllegalArgumentException("unknown command: " + line);
+        };
+    }
+}
+
+record Deposit(Account account, int amount) implements AccountCommand {
+    public boolean execute() {
+        account.deposit(amount);
+        return true;
+    }
+    public String store() { return "deposit " + amount; }
+}
+
+record Withdraw(Account account, int amount) implements AccountCommand {
+    public boolean execute() { return account.withdraw(amount); }
+    public String store() { return "withdraw " + amount; }
+}
+
+public final class Main {
+    private Main() {}
+
+    static void submit(Deque&lt;AccountCommand&gt; queue, AccountCommand command) {
+        System.out.println("queued: " + command.store());
+        queue.addLast(command);   // nothing runs yet
+    }
+
+    public static void main(String[] args) {
+        Account account = new Account();
+        Deque&lt;AccountCommand&gt; queue = new ArrayDeque&lt;&gt;();
+        submit(queue, new Deposit(account, 100));
+        submit(queue, new Withdraw(account, 30));
+        submit(queue, new Withdraw(account, 500));
+        submit(queue, new Deposit(account, 5));
+
+        System.out.println("the worker runs the queue later:");
+        List&lt;String&gt; logOnDisk = new ArrayList&lt;&gt;();
+        while (!queue.isEmpty()) {
+            AccountCommand command = queue.removeFirst();
+            if (command.execute()) {
+                logOnDisk.add(command.store());
+                System.out.println("  " + command.store() + " -&gt; balance " + account.balance() + ", logged");
+            } else {
+                System.out.println("  " + command.store() + " -&gt; refused (balance " + account.balance() + "), not logged");
+            }
+        }
+        StringBuilder log = new StringBuilder("log on disk:");
+        for (String line : logOnDisk) log.append(" [").append(line).append(']');
+        System.out.println(log);
+
+        Account restarted = new Account();   // a crash: memory is gone, the log survived
+        System.out.println("crash: the new process starts with balance " + restarted.balance());
+        for (String line : logOnDisk) AccountCommand.load(line, restarted).execute();
+        System.out.println("replay " + logOnDisk.size() + " logged commands -&gt; balance " + restarted.balance());
+    }
+}</pre>
+<pre data-lang="js">class Deposit {
+  constructor(account, amount) { Object.assign(this, { account, amount }); }
+  execute() {
+    this.account.deposit(this.amount);
+    return true;
+  }
+  store() { return `deposit ${this.amount}`; }
+}
+
+class Withdraw {
+  constructor(account, amount) { Object.assign(this, { account, amount }); }
+  execute() { return this.account.withdraw(this.amount); }
+  store() { return `withdraw ${this.amount}`; }
+}
+
+/** The other half of store(): turn a line back into a command for a given receiver. */
+function load(line, account) {
+  const [verb, amount] = line.split(" ");
+  if (verb === "deposit") return new Deposit(account, Number(amount));
+  if (verb === "withdraw") return new Withdraw(account, Number(amount));
+  throw new Error(`unknown command: ${line}`);
+}
+
+function submit(queue, command) {
+  console.log(`queued: ${command.store()}`);
+  queue.push(command);   // nothing runs yet
+}
+
+const account = new Account();
+const queue = [];
+submit(queue, new Deposit(account, 100));
+submit(queue, new Withdraw(account, 30));
+submit(queue, new Withdraw(account, 500));
+submit(queue, new Deposit(account, 5));
+
+console.log("the worker runs the queue later:");
+const logOnDisk = [];
+while (queue.length &gt; 0) {
+  const command = queue.shift();
+  if (command.execute()) {
+    logOnDisk.push(command.store());
+    console.log(`  ${command.store()} -&gt; balance ${account.balance}, logged`);
+  } else {
+    console.log(`  ${command.store()} -&gt; refused (balance ${account.balance}), not logged`);
+  }
+}
+console.log(`log on disk:${logOnDisk.map((line) =&gt; ` [${line}]`).join("")}`);
+
+const restarted = new Account();   // a crash: memory is gone, the log survived
+console.log(`crash: the new process starts with balance ${restarted.balance}`);
+for (const line of logOnDisk) load(line, restarted).execute();
+console.log(`replay ${logOnDisk.length} logged commands -&gt; balance ${restarted.balance}`);</pre>
+  </div>
+  <pre class="out" data-example="05-02/command-queue">queued: deposit 100
+queued: withdraw 30
+queued: withdraw 500
+queued: deposit 5
+the worker runs the queue later:
+  deposit 100 -&gt; balance 100, logged
+  withdraw 30 -&gt; balance 70, logged
+  withdraw 500 -&gt; refused (balance 70), not logged
+  deposit 5 -&gt; balance 75, logged
+log on disk: [deposit 100] [withdraw 30] [deposit 5]
+crash: the new process starts with balance 0
+replay 3 logged commands -&gt; balance 75</pre>
+  <p class="muted small">Replay is only correct if commands are <b>deterministic</b> (the same line gives the same change). Real systems also number log entries so a replay can resume where it stopped; databases call this a write-ahead log.</p>
+
+  <div class="pair">
+    <div class="card"><h4 id="not-for">🚫 Not for</h4>
+      <ul>
+        <li><b>Fire-and-forget actions</b> with no undo, no queue and no log: a lambda or method reference is shorter (drift D-L3).</li>
+        <li><b>Undo by snapshot</b> when the state is small: saving the whole state before each change (Memento, <a href="05-06-memento.html">05-06</a>) can be simpler than an <code>unexecute</code> per command.</li>
+        <li><b>Operations that can't be reversed</b> (send an email, charge a card): don't fake an <code>unexecute</code>; keep them out of the history or add a compensating command and say so.</li>
+        <li><b>Changes that bypass the commands</b>: one direct edit to the receiver breaks every later undo.</li>
+      </ul></div>
+    <div class="card"><h4>A sign you need one</h4>
+      <ul>
+        <li>The same feature reachable from a menu, a shortcut, a button and a script.</li>
+        <li>"Undo" on the wish list, or "do this later / on another machine / again after a crash".</li>
+        <li>A <code>switch</code> on an action name in the UI layer that calls into the domain.</li>
+      </ul></div>
+  </div>
+
+  <h2 id="known-uses"><span class="step">② Why</span>Where it is used</h2>
+  <h3 id="uses-then">Then: the book's Known Uses (pp. 272–273)</h3>
+  <div class="then-now">
+    <div class="card"><h4>Lieberman, MacApp <span class="chip c-plumbing">history</span></h4><p>The first example may be in a paper by Lieberman [Lie85]. MacApp made commands popular for <b>undoable operations</b>. ET++, InterViews and Unidraw also have classes that follow the pattern.</p></div>
+    <div class="card"><h4>InterViews <span class="chip c-plumbing">toolkit</span></h4><p>An abstract <code>Action</code> class gives the command functionality, and an <code>ActionCallback</code> template, parameterized by the action method, creates command subclasses automatically: the idea of <a href="#impl-4">issue 4</a>.</p></div>
+    <div class="card"><h4>THINK "Tasks" <span class="chip c-plumbing">class library</span></h4><p>The THINK class library uses commands for undoable actions and calls them Tasks; they travel along a <b>Chain of Responsibility</b> (<a href="05-01-chain-of-responsibility.html">05-01</a>) until something consumes them.</p></div>
+    <div class="card"><h4>Unidraw <span class="chip c-plumbing">graphical editors</span></h4><p>Unidraw commands can behave like <b>messages</b>: a command is sent to an object that interprets it, and the result depends on the receiver, which may pass the interpretation on to its parent, as in a chain.
+      So the receiver is <b>computed</b>, not stored. The mechanism relies on run-time type information. (Book slip S22, p. 272: "interpration" means "interpretation".)</p></div>
+    <div class="card"><h4>Coplien's functors <span class="chip c-plumbing">C++</span></h4><p>Coplien shows C++ <b>functors</b>: objects that act as functions by overloading <code>operator()</code>, which makes them almost transparent to use. Command differs in focus: it keeps a <b>receiver bound to an action</b>, not just a function.</p></div>
+  </div>
+
+  <h3 id="uses-today">Today</h3>
+  <div class="book-vs"><b>The book; today</b> Drift D-K14. Checked against the official documentation on 2026-12-13, except where a card says otherwise.</div>
+  <div class="then-now">
+    <div class="card"><h4>Swing <code>Action</code> <span class="chip c-plumbing">Java</span></h4><p>The Java API: <code>Action</code> extends <code>ActionListener</code> for cases where several controls offer the same function. A menu item and a toolbar button share one action, and <code>setEnabled(false)</code> disables both at once: the book's shared command.</p></div>
+    <div class="card"><h4>Executors and job queues <span class="chip c-plumbing">backend</span></h4><p><code>ExecutorService.submit(Runnable)</code> queues a task and returns a <code>Future</code> (Java API). Background job queues (Sidekiq, Celery, BullMQ) store each job as data (a name and arguments) and run it on a worker later. <span class="muted small">The job-queue libraries were not checked on 2026-12-13.</span></p></div>
+    <div class="card"><h4>JavaScript task queues <span class="chip c-plumbing">JS</span></h4><p><code>setTimeout(fn)</code>, <code>queueMicrotask(fn)</code> and promise callbacks are commands as closures: the event loop is the invoker, and it calls them later. No undo, no log: the "fire and forget" end of the spectrum. <span class="muted small">(Not re-checked on MDN on 2026-12-13.)</span></p></div>
+    <div class="card"><h4>CQRS commands <span class="chip c-plumbing">architecture</span></h4><p>CQRS (Command Query Responsibility Segregation; Fowler credits Greg Young) separates the model that <b>changes</b> state (commands) from the one that <b>reads</b> it (queries). Its "commands" (<code>PlaceOrder</code>) are usually <b>data only</b>, handed to a handler: the request half of this pattern, without <code>execute</code> on the object. Fowler warns that for most systems it adds risky complexity.</p></div>
+    <div class="card"><h4>Editor undo stacks <span class="chip c-plumbing">everywhere</span></h4><p>Text editors, IDEs, image editors: each edit is a command with undo information, kept on a history with a limit on its length (<a href="#impl-2">issue 2</a>).</p></div>
+    <div class="card"><h4>Input actions and transactions <span class="chip c-instance">Unreal</span></h4><p>Unreal's Enhanced Input binds named <b>Input Actions</b> to code, and mapping contexts decide which keys trigger them: a key is decoupled from the function it runs, as a menu item from its command. The editor's undo uses <code>FScopedTransaction</code>: objects call <code>Modify()</code>, which snapshots them into a transaction buffer. That is undo by <b>snapshot</b> (Memento, <a href="05-06-memento.html">05-06</a>), not by <code>unexecute</code>.
+      <span class="muted small">Checked in Epic's API reference via search on 2026-12-13; details may differ by engine version.</span></p></div>
+  </div>
+
+  <h2 id="consequences"><span class="step">② Why</span>What you get, and what it costs</h2>
+  <div class="grid">
+    <div class="card comp c-concrete"><h4>✅ 1. Invoker and performer decoupled</h4><p>The object that triggers an operation does not depend on the one that knows how to do it.</p></div>
+    <div class="card comp c-concrete"><h4>✅ 2. First-class objects</h4><p>Commands can be handled and extended like any other object: stored, passed, subclassed.</p></div>
+    <div class="card comp c-concrete"><h4>✅ 3. Composite commands</h4><p>Commands can be assembled into bigger ones, like <code>MacroCommand</code>. In general, composite commands are an instance of Composite (<a href="../04-structural/04-03-composite.html">04-03</a>).</p></div>
+    <div class="card comp c-concrete"><h4>✅ 4. New commands are cheap</h4><p>Adding a command changes no existing class.</p></div>
+    <div class="card comp c-fail"><h4>🚫 The costs</h4><p>One class per operation (unless you use <a href="#impl-4">issue 4</a>); every undoable command stores state, which costs memory (a big delete keeps everything it deleted); undo is correct only if <b>every</b> change goes through commands.</p></div>
+  </div>
+
+  <h3 id="overuse">🚫 Over-use</h3>
+  <ul>
+    <li><b>A class for every button click</b> when nothing is ever undone, queued or logged: a lambda says the same in one line.</li>
+    <li><b>"Command" objects that only call a service method</b>, in a layer that adds nothing but indirection.</li>
+    <li><b>Commands that hold live object references in a log</b>: they cannot be stored or replayed; store names and values instead (the queue example's <code>store</code>).</li>
+    <li><b>An undo stack nobody limits</b>: memory grows with every edit; pick a depth (<a href="#impl-2">issue 2</a>).</li>
+  </ul>
+
+  <!-- ═══════════════════════════════ ③ CHECK IT -->
+  <h2 id="check"><span class="step">③ Check it</span>Twelve questions</h2>
+  <p>Ten to choose, two to think through. No score. Every option explains itself after you choose.</p>
+  <div id="command-quiz"></div>
+
+  <!-- ═══════════════════════════════ ④ DO IT -->
+  <h2 id="how-to-implement"><span class="step">④ Do it</span>How to implement it: 8 steps</h2>
+  <ol class="howto">
+    <li class="c-abstract"><b>Declare the Command interface</b>
+      <p><code>execute()</code>; add <code>unexecute()</code> if you need undo, <code>store()</code> if commands are logged or sent. (<a href="#sample-command">sample 1</a>)</p></li>
+    <li class="c-concrete"><b>Pick each command's receiver</b>
+      <p>Usually an existing domain object; sometimes none (the command does the work itself) or one it finds at run time. (<a href="#impl-1">issue 1</a>)</p></li>
+    <li class="c-state"><b>Store what the command needs</b>
+      <p>Receiver, arguments, and for undo the original values, saved <b>before</b> the change. (<a href="#impl-2">issue 2</a>)</p></li>
+    <li class="c-client"><b>Let the client create and wire commands</b>
+      <p>The application builds commands with their receivers and hands them to invokers. (<a href="#motivation">motivation</a>)</p></li>
+    <li class="c-message"><b>Make invokers call only <code>execute</code></b>
+      <p>Menu items, buttons, shortcuts, queue workers: none of them may know the concrete command.</p></li>
+    <li class="c-instance"><b>Add a history if you undo</b>
+      <p>A fresh (or copied) command per execution; a fixed depth; decide what a new command does to the redo list. (<a href="#impl-2">issue 2</a>)</p></li>
+    <li class="c-plumbing"><b>Group with a macro</b>
+      <p>Execute parts in order, undo them in reverse. (<a href="#sample-macro">sample 4</a>)</p></li>
+    <li class="c-creation"><b>Use a function where a class is overkill</b>
+      <p>No undo, no arguments to remember: <code>std::function</code>, <code>Runnable</code>, a closure. (<a href="#impl-4">issue 4</a>)</p></li>
+  </ol>
+
+  <h2 id="implementation"><span class="step">④ Do it</span>Four implementation questions</h2>
+
+  <h3 id="impl-1"><span class="issue-n">1</span>How intelligent should a command be?</h3>
+  <div class="formula wrap" id="intelligence-scale">
+    <span class="eq"><span class="s-concrete" data-sym="binding">only a binding</span> → <span class="s-message" data-sym="finds">finds its receiver</span> → <span class="s-instance" data-sym="all">does everything itself</span></span>
+  </div>
+  <p>A command's abilities vary widely. At one end it is nothing but a <b>binding</b> of a receiver to the right actions. At the other end it does <b>everything</b> itself and delegates to no receiver at all.
+    That end is useful when commands should not depend on classes that already exist, when there is no fitting receiver, or when the command knows its receiver implicitly: a command that creates a new application window
+    can create it as well as any other object could. Between the two are commands that know enough to <b>find</b> their receiver at run time.</p>
+
+  <h3 id="impl-2"><span class="issue-n">2</span>Supporting undo and redo</h3>
+  <p>A command can be undone and redone if it offers a way to <b>reverse</b> their execution (an <code>unexecute</code> or <code>undo</code> operation). A ConcreteCommand may need extra state for that:
+    the <b>receiver</b> that actually performs the operations, the <b>arguments</b> of the operation it performed, and any <b>original values</b> in the receiver that the request may change.
+    The receiver must offer operations that let the command put it back the way it was.</p>
+  <div class="grid">
+    <div class="card comp c-state"><h4>One level</h4><p>To undo once, the application stores only the command executed last.</p></div>
+    <div class="card comp c-instance"><h4>Many levels</h4><p>For multiple undo and redo it keeps a <b>history list</b> of executed commands. Walking back and unexecuting cancels their effects; walking forward and executing redoes them.
+      The list's <b>maximum length</b> is the number of undo/redo levels.</p></div>
+    <div class="card comp c-creation"><h4>Copy before you record</h4><p>A command object that served a menu item will serve it again later. If its state varies per call, <b>copy it</b> after execution and put the copy on the history: a <code>DeleteCommand</code> deletes different objects each time.
+      Commands whose state never changes can be recorded by reference. Commands copied this way act as <b>prototypes</b> (<a href="../03-creational/03-04-prototype.html">03-04</a>).</p></div>
+  </div>
+  <p>Lexi's history, with its "present" line, the <code>Reversible</code> test and redo, is in <a href="../02-lexi/02-06-user-operations.html#history">02-06</a>. Two things it did not show: a <b>macro's</b> undo, and a history of fixed <b>depth</b>.
+    A macro must undo its parts in <b>reverse</b> order: each part's undo is only right for the state that part left behind. (Here the parts undo by inverse operations, which do not commute: the wrong order gives 10, not 5. The lab's <code>SetCell</code> saves old values instead, and there the order matters just as much.) And a history that keeps three levels forgets the oldest command when a fourth arrives.</p>
+  <div class="code-tabs" data-example="05-02/macro-undo">
+<pre data-lang="cpp">class MacroCommand : public UndoableCommand {
+public:
+    void add(std::unique_ptr&lt;UndoableCommand&gt; command) { commands_.push_back(std::move(command)); }
+    void execute() override {
+        for (const auto&amp; command : commands_) command-&gt;execute();
+    }
+    // The last thing done is the first thing undone.
+    void unexecute() override {
+        for (auto command = commands_.rbegin(); command != commands_.rend(); ++command) (*command)-&gt;unexecute();
+    }
+
+private:
+    std::vector&lt;std::unique_ptr&lt;UndoableCommand&gt;&gt; commands_;
+};
+
+// The history keeps at most `levels` commands: its length is the number of undo levels.
+class History {
+public:
+    explicit History(std::size_t levels) : levels_(levels) {}
+    void run(std::unique_ptr&lt;UndoableCommand&gt; command) {
+        command-&gt;execute();
+        done_.push_back(std::move(command));
+        if (done_.size() &gt; levels_) {
+            done_.pop_front();   // the oldest command is forgotten: it can no longer be undone
+            ++forgotten_;
+        }
+    }
+    bool undo() {
+        if (done_.empty()) return false;
+        done_.back()-&gt;unexecute();
+        done_.pop_back();
+        return true;
+    }
+    int forgotten() const { return forgotten_; }
+
+private:
+    std::size_t levels_;
+    std::deque&lt;std::unique_ptr&lt;UndoableCommand&gt;&gt; done_;
+    int forgotten_ = 0;
+};</pre>
+<pre data-lang="java">final class MacroCommand implements UndoableCommand {
+    private final List&lt;UndoableCommand&gt; commands = new ArrayList&lt;&gt;();
+
+    void add(UndoableCommand command) { commands.add(command); }
+
+    @Override
+    public void execute() {
+        for (UndoableCommand command : commands) command.execute();
+    }
+
+    /** The last thing done is the first thing undone. */
+    @Override
+    public void unexecute() {
+        for (UndoableCommand command : commands.reversed()) command.unexecute();
+    }
+}
+
+/** The history keeps at most `levels` commands: its length is the number of undo levels. */
+final class History {
+    private final int levels;
+    private final Deque&lt;UndoableCommand&gt; done = new ArrayDeque&lt;&gt;();
+    private int forgotten;
+
+    History(int levels) { this.levels = levels; }
+
+    void run(UndoableCommand command) {
+        command.execute();
+        done.addLast(command);
+        if (done.size() &gt; levels) {
+            done.removeFirst();   // the oldest command is forgotten: it can no longer be undone
+            forgotten++;
+        }
+    }
+
+    boolean undo() {
+        if (done.isEmpty()) return false;
+        done.removeLast().unexecute();
+        return true;
+    }
+
+    int forgotten() { return forgotten; }
+}</pre>
+<pre data-lang="js">class MacroCommand {
+  #commands = [];
+  add(command) { this.#commands.push(command); }
+  execute() {
+    for (const command of this.#commands) command.execute();
+  }
+  /** The last thing done is the first thing undone. */
+  unexecute() {
+    for (const command of this.#commands.toReversed()) command.unexecute();
+  }
+}
+
+/** The history keeps at most `levels` commands: its length is the number of undo levels. */
+class History {
+  #done = [];
+  #forgotten = 0;
+  constructor(levels) { this.levels = levels; }
+  run(command) {
+    command.execute();
+    this.#done.push(command);
+    if (this.#done.length &gt; this.levels) {
+      this.#done.shift();   // the oldest command is forgotten: it can no longer be undone
+      this.#forgotten++;
+    }
+  }
+  undo() {
+    if (this.#done.length === 0) return false;
+    this.#done.pop().unexecute();
+    return true;
+  }
+  get forgotten() { return this.#forgotten; }
+}</pre>
+  </div>
+  <pre class="out" data-example="05-02/macro-undo">macro "move +10, then scale x2" on x = 5:
+  execute: x = 30
+  undo, last part first: x = 5
+  undo in the same order (wrong): x = 10
+history with 3 levels, five moves of +1 from x = 0:
+  after five moves: x = 5
+  undo: x = 4
+  undo: x = 3
+  undo: x = 2
+  undo: nothing left (the oldest 2 commands were forgotten)</pre>
+  <p class="muted small">x = 5, move +10 → 15, scale ×2 → 30. Undoing the scale first gives 15, then the move gives 5. Undoing the move first gives 20, then halving gives 10: wrong. The lab's break-it is exactly this bug.</p>
+
+  <h3 id="impl-3"><span class="issue-n">3</span>Keeping errors from piling up during undo</h3>
+  <p><b>Hysteresis</b> can make undo and redo unreliable: as commands are executed, unexecuted and executed again many times, small errors <b>pile up</b>, and the application's state drifts away from the original values.
+    So a command may have to store <b>more</b> information, enough to put objects back exactly as they were. The Memento pattern (<a href="05-06-memento.html">05-06</a>) can give the command that information without exposing other objects' internals.</p>
+  <div class="code-tabs" data-example="05-02/hysteresis">
+<pre data-lang="cpp">// Undo by running the formula backwards: x * 13 / 10, then x * 10 / 13.
+class BrightenByInverse : public UndoableCommand {
+public:
+    explicit BrightenByInverse(Photo&amp; photo) : photo_(photo) {}
+    void execute() override { photo_.brightness = photo_.brightness * 13 / 10; }
+    void unexecute() override { photo_.brightness = photo_.brightness * 10 / 13; }
+
+private:
+    Photo&amp; photo_;
+};
+
+// Undo by restoring the value saved before execute (the state a Memento would keep).
+class BrightenBySavedValue : public UndoableCommand {
+public:
+    explicit BrightenBySavedValue(Photo&amp; photo) : photo_(photo) {}
+    void execute() override {
+        before_ = photo_.brightness;
+        photo_.brightness = photo_.brightness * 13 / 10;
+    }
+    void unexecute() override { photo_.brightness = before_; }
+
+private:
+    Photo&amp; photo_;
+    int before_ = 0;
+};</pre>
+<pre data-lang="java">/** Undo by running the formula backwards: x * 13 / 10, then x * 10 / 13. */
+final class BrightenByInverse implements UndoableCommand {
+    private final Photo photo;
+
+    BrightenByInverse(Photo photo) { this.photo = photo; }
+
+    @Override
+    public void execute() { photo.brightness = photo.brightness * 13 / 10; }
+
+    @Override
+    public void unexecute() { photo.brightness = photo.brightness * 10 / 13; }
+}
+
+/** Undo by restoring the value saved before execute (the state a Memento would keep). */
+final class BrightenBySavedValue implements UndoableCommand {
+    private final Photo photo;
+    private int before;
+
+    BrightenBySavedValue(Photo photo) { this.photo = photo; }
+
+    @Override
+    public void execute() {
+        before = photo.brightness;
+        photo.brightness = photo.brightness * 13 / 10;
+    }
+
+    @Override
+    public void unexecute() { photo.brightness = before; }
+}</pre>
+<pre data-lang="js">/** Undo by running the formula backwards: x * 13 / 10, then x * 10 / 13. */
+class BrightenByInverse {
+  constructor(photo) { this.photo = photo; }
+  execute() { this.photo.brightness = Math.trunc(this.photo.brightness * 13 / 10); }
+  unexecute() { this.photo.brightness = Math.trunc(this.photo.brightness * 10 / 13); }
+}
+
+/** Undo by restoring the value saved before execute (the state a Memento would keep). */
+class BrightenBySavedValue {
+  #before = 0;
+  constructor(photo) { this.photo = photo; }
+  execute() {
+    this.#before = this.photo.brightness;
+    this.photo.brightness = Math.trunc(this.photo.brightness * 13 / 10);
+  }
+  unexecute() { this.photo.brightness = this.#before; }
+}</pre>
+  </div>
+  <pre class="out" data-example="05-02/hysteresis">brighten by 30% and undo it, five times, starting at 77:
+  undo by the inverse formula: 76 75 74 73 72  (off by 5)
+  undo by the saved value: 77 77 77 77 77  (off by 0)</pre>
+  <p class="muted small">77 × 13 / 10 = 100 (the 0.1 is lost); 100 × 10 / 13 = 76 (the 0.92 is lost). Each round trip loses a point. Floating-point numbers drift the same way, only more slowly. Restoring the saved value never drifts.</p>
+
+  <h3 id="impl-4"><span class="issue-n">4</span>Using C++ templates (and, today, lambdas)</h3>
+  <p>For commands that (1) can't be undone and (2) take no arguments, a C++ class template avoids writing a Command subclass for every pair of action and receiver. The book's <code>SimpleCommand</code> is parameterized by the receiver type
+    and stores the receiver and a pointer to one of its member functions (<a href="#sample-simple">sample 3</a>). It only fits simple commands: once a command must keep arguments or undo state, it needs a subclass of its own.</p>
+  <div class="code-tabs" data-example="05-02/simple-command">
+<pre data-lang="cpp">class Command {
+public:
+    virtual ~Command() = default;
+    virtual void execute() = 0;
+};
+
+// The book's template, in C++20: a receiver and a member function with no arguments.
+template &lt;class Receiver&gt;
+class SimpleCommand : public Command {
+public:
+    using Action = void (Receiver::*)();
+    SimpleCommand(Receiver&amp; receiver, Action action) : receiver_(receiver), action_(action) {}
+    void execute() override { std::invoke(action_, receiver_); }   // same as (receiver_.*action_)()
+
+private:
+    Receiver&amp; receiver_;
+    Action action_;
+};
+
+// Any callable as a command: a lambda can capture arguments too.
+class FunctionCommand : public Command {
+public:
+    explicit FunctionCommand(std::function&lt;void()&gt; action) : action_(std::move(action)) {}
+    void execute() override { action_(); }
+
+private:
+    std::function&lt;void()&gt; action_;
+};
+
+int main() {
+    Light hall("hall");
+    Light kitchen("kitchen");
+
+    std::cout &lt;&lt; "1 receiver + member function (SimpleCommand):\n";
+    SimpleCommand&lt;Light&gt; hallOn(hall, &amp;Light::on);
+    hallOn.execute();
+
+    std::cout &lt;&lt; "2 a closure that also captures an argument:\n";
+    FunctionCommand dimKitchen([&amp;kitchen] { kitchen.dim(30); });
+    dimKitchen.execute();
+
+    std::cout &lt;&lt; "3 plain functions kept in a list and run later:\n";
+    std::vector&lt;std::function&lt;void()&gt;&gt; goodNight = {[&amp;hall] { hall.off(); }, [&amp;kitchen] { kitchen.off(); }};
+    for (const auto&amp; step : goodNight) step();
+}</pre>
+<pre data-lang="java">final class Light {
+    private final String room;
+
+    Light(String room) { this.room = room; }
+
+    void on() { System.out.println("  " + room + ": on"); }
+    void off() { System.out.println("  " + room + ": off"); }
+    void dim(int percent) { System.out.println("  " + room + ": dimmed to " + percent + "%"); }
+}
+
+public final class Main {
+    private Main() {}
+
+    public static void main(String[] args) {
+        Light hall = new Light("hall");
+        Light kitchen = new Light("kitchen");
+
+        System.out.println("1 receiver + member function (SimpleCommand):");
+        Runnable hallOn = hall::on;   // a bound method reference: receiver + action
+        hallOn.run();
+
+        System.out.println("2 a closure that also captures an argument:");
+        Runnable dimKitchen = () -&gt; kitchen.dim(30);
+        dimKitchen.run();
+
+        System.out.println("3 plain functions kept in a list and run later:");
+        List&lt;Runnable&gt; goodNight = List.of(hall::off, kitchen::off);
+        for (Runnable step : goodNight) step.run();
+    }
+}</pre>
+<pre data-lang="js">class Light {
+  #room;
+  constructor(room) { this.#room = room; }
+  on() { console.log(`  ${this.#room}: on`); }
+  off() { console.log(`  ${this.#room}: off`); }
+  dim(percent) { console.log(`  ${this.#room}: dimmed to ${percent}%`); }
+}
+
+const hall = new Light("hall");
+const kitchen = new Light("kitchen");
+
+console.log("1 receiver + member function (SimpleCommand):");
+const hallOn = hall.on.bind(hall);   // without bind, `this` would be lost
+hallOn();
+
+console.log("2 a closure that also captures an argument:");
+const dimKitchen = () =&gt; kitchen.dim(30);
+dimKitchen();
+
+console.log("3 plain functions kept in a list and run later:");
+const goodNight = [() =&gt; hall.off(), () =&gt; kitchen.off()];
+for (const step of goodNight) step();</pre>
+  </div>
+  <pre class="out" data-example="05-02/simple-command">1 receiver + member function (SimpleCommand):
+  hall: on
+2 a closure that also captures an argument:
+  kitchen: dimmed to 30%
+3 plain functions kept in a list and run later:
+  hall: off
+  kitchen: off</pre>
+  <div class="book-vs"><b>The book; today</b> Drift D-C9. <code>SimpleCommand</code> still compiles in C++20 (<code>std::invoke</code>, C++17, calls a member-function pointer); but a lambda in a <code>std::function</code> (C++11) does more:
+    it can capture <b>arguments</b>, which the template cannot. Java has no member-function pointers; a <b>bound method reference</b> (<code>hall::on</code>) is a <code>Runnable</code> with the receiver inside. JavaScript functions are objects, but a method taken off its object loses <code>this</code>: <code>bind</code> it, or wrap it in an arrow function.
+    All three stay "simple commands": no undo, nothing to store.</div>
+
+  <h2 id="sample-code"><span class="step">④ Do it</span>Sample code: the menu commands</h2>
+  <p>The book's sample (pp. 269–272) sketches the classes of the Motivation: <code>OpenCommand</code>, <code>PasteCommand</code>, <code>SimpleCommand</code> and <code>MacroCommand</code>.</p>
+  <div class="book-vs"><b>The book; here</b> The "C++98, as in the book" tab is <b>this course's code</b> in the book's style, with the book's names. <b>Ours, not the book's:</b> <code>Document</code>, <code>Application</code> and <code>MenuItem</code> (the book only names them),
+    minimal <code>List</code> and <code>ListIterator</code> stand-ins for the book's foundation classes (Appendix C, lesson <a href="05-04-iterator.html">05-04</a>), a scripted <code>AskUser</code>, initializing the unused <code>_response</code>, the output lines, the body of <code>MacroCommand</code>'s destructor, and the <code>delete</code>s.
+    Two layout glitches in the electronic edition: S21 (p. 270) runs <code>PasteCommand</code>'s constructor and <code>Execute</code> into one line, and, slip S45 (p. 271), <code>SimpleCommand&lt;Receiver&gt;::Execute</code> is printed as <code>SimpleCommand&amp;ltReceiver&gt;</code>. The tab writes both normally.
+    The modern tabs replace the receiver pointers with references, let the application own its documents (<code>unique_ptr</code>), and share a command between two invokers with <code>shared_ptr</code>.</div>
+
+  <h4 id="sample-command">1. <code>Command</code> and <code>OpenCommand</code></h4>
+  <p>The abstract <code>Command</code> has a virtual destructor, a pure virtual <code>Execute</code>, and a protected constructor (only subclasses create commands). <code>OpenCommand</code> opens a document whose name the user supplies: it gets an <code>Application</code> in its constructor,
+    and <code>AskUser</code> is a protected helper that prompts for the name. <code>Execute</code> asks; if the user gave a name, it creates the <code>Document</code>, adds it to the application, and opens it.</p>
+  <div class="code-tabs" data-example="05-02/menu-commands">
+<pre data-lang="cpp">class Command {
+public:
+    virtual ~Command() = default;
+    virtual void execute() = 0;
+
+protected:
+    Command() = default;
+};
+
+class OpenCommand : public Command {
+public:
+    OpenCommand(Application&amp; application, UserPrompt&amp; prompt) : application_(application), prompt_(prompt) {}
+    void execute() override {
+        const std::optional&lt;std::string&gt; name = prompt_.askForDocumentName();
+        if (!name) {
+            std::cout &lt;&lt; "  (cancelled: nothing opened)\n";
+            return;
+        }
+        Document&amp; document = application_.add(std::make_unique&lt;Document&gt;(*name));
+        document.open();
+    }
+
+private:
+    Application&amp; application_;   // the receiver
+    UserPrompt&amp; prompt_;
+};</pre>
+<pre data-lang="java">interface Command {
+    void execute();
+}
+
+final class OpenCommand implements Command {
+    private final Application application;   // the receiver
+    private final UserPrompt prompt;
+
+    OpenCommand(Application application, UserPrompt prompt) {
+        this.application = application;
+        this.prompt = prompt;
+    }
+
+    @Override
+    public void execute() {
+        Optional&lt;String&gt; name = prompt.askForDocumentName();
+        if (name.isEmpty()) {
+            System.out.println("  (cancelled: nothing opened)");
+            return;
+        }
+        Document document = application.add(new Document(name.get()));
+        document.open();
+    }
+}</pre>
+<pre data-lang="js">// ---- Command and the concrete commands (Command = "anything with execute()") -------
+class OpenCommand {
+  #application;   // the receiver
+  #prompt;
+  constructor(application, prompt) {
+    this.#application = application;
+    this.#prompt = prompt;
+  }
+  execute() {
+    const name = this.#prompt.askForDocumentName();
+    if (name === null) {
+      console.log("  (cancelled: nothing opened)");
+      return;
+    }
+    const document = this.#application.add(new Document(name));
+    document.open();
+  }
+}</pre>
+<pre data-lang="book-cpp" data-label="C++98, as in the book (pp. 269–270)">class Command {
+public:
+    virtual ~Command();
+    virtual void Execute() = 0;
+protected:
+    Command();
+};
+
+Command::Command () { }
+Command::~Command () { }
+
+class OpenCommand : public Command {
+public:
+    OpenCommand(Application*);
+    virtual void Execute();
+protected:
+    virtual const char* AskUser();
+private:
+    Application* _application;
+    char* _response;
+};
+
+OpenCommand::OpenCommand (Application* a) {
+    _application = a;
+    _response = 0;
+}
+
+const char* OpenCommand::AskUser () {
+    return "memo.txt";   // ours: a real version would show a file dialog
+}
+
+void OpenCommand::Execute () {
+    const char* name = AskUser();
+    if (name != 0) {
+        Document* document = new Document(name);
+        _application-&gt;Add(document);
+        document-&gt;Open();
+    }
+}</pre>
+  </div>
+
+  <h4 id="sample-paste">2. <code>PasteCommand</code></h4>
+  <p>A <code>PasteCommand</code> receives its <code>Document</code> as a constructor parameter, and <code>Execute</code> calls <code>Paste</code> on it. The smallest possible receiver-action pair.</p>
+  <div class="code-tabs" data-example="05-02/menu-commands">
+<pre data-lang="cpp">class PasteCommand : public Command {
+public:
+    explicit PasteCommand(Document&amp; document) : document_(document) {}
+    void execute() override { document_.paste(); }
+
+private:
+    Document&amp; document_;   // the receiver
+};</pre>
+<pre data-lang="java">final class PasteCommand implements Command {
+    private final Document document;   // the receiver
+
+    PasteCommand(Document document) { this.document = document; }
+
+    @Override
+    public void execute() { document.paste(); }
+}</pre>
+<pre data-lang="js">class PasteCommand {
+  #document;   // the receiver
+  constructor(document) { this.#document = document; }
+  execute() { this.#document.paste(); }
+}</pre>
+<pre data-lang="book-cpp" data-label="C++98, as in the book (p. 270)">class PasteCommand : public Command {
+public:
+    PasteCommand(Document*);
+    virtual void Execute();
+private:
+    Document* _document;
+};
+
+PasteCommand::PasteCommand (Document* doc) {
+    _document = doc;
+}
+
+void PasteCommand::Execute () {
+    _document-&gt;Paste();
+}</pre>
+  </div>
+
+  <h4 id="sample-simple">3. <code>SimpleCommand</code></h4>
+  <p>A class template parameterized by <code>Receiver</code>. It declares <code>Action</code> as a pointer to a member function of <code>Receiver</code> that takes and returns nothing. The constructor stores the receiver and the action; <code>Execute</code> applies the action to the receiver with <code>(_receiver-&gt;*_action)()</code>.
+    A client writes <code>new SimpleCommand&lt;MyClass&gt;(receiver, &amp;MyClass::Action)</code> and later calls <code>Execute</code>; our tab uses <code>Document::Center</code> and <code>Document::NormalSize</code>. The modern tabs are in <a href="#impl-4">issue 4</a>.</p>
+  <div class="code-tabs" data-example="05-02/menu-commands">
+<pre data-lang="book-cpp" data-label="C++98, as in the book (pp. 270–271)">template &lt;class Receiver&gt;
+class SimpleCommand : public Command {
+public:
+    typedef void (Receiver::* Action)();
+
+    SimpleCommand(Receiver* r, Action a) :
+        _action(a), _receiver(r) { }
+    virtual void Execute();
+private:
+    Action _action;
+    Receiver* _receiver;
+};
+
+template &lt;class Receiver&gt;
+void SimpleCommand&lt;Receiver&gt;::Execute () {
+    (_receiver-&gt;*_action)();
+}</pre>
+  </div>
+
+  <h4 id="sample-macro">4. <code>MacroCommand</code></h4>
+  <p>A <code>MacroCommand</code> manages a sequence of subcommands, with <code>Add</code> and <code>Remove</code>. It needs no explicit receiver: the subcommands have theirs. The key is <code>Execute</code>, which walks the list with a <code>ListIterator</code> and executes each subcommand.
+    If a macro implements <code>Unexecute</code>, it must unexecute its subcommands in <b>reverse</b> order (<a href="#impl-2">issue 2</a>). The macro is also responsible for <b>deleting</b> its subcommands.</p>
+  <div class="code-tabs" data-example="05-02/menu-commands">
+<pre data-lang="cpp">// A command made of commands. It has no receiver of its own: each part knows its receiver.
+class MacroCommand : public Command {
+public:
+    void add(std::unique_ptr&lt;Command&gt; command) { commands_.push_back(std::move(command)); }
+    void execute() override {
+        for (const auto&amp; command : commands_) command-&gt;execute();
+    }
+
+private:
+    std::vector&lt;std::unique_ptr&lt;Command&gt;&gt; commands_;   // the macro owns (and deletes) its parts
+};</pre>
+<pre data-lang="java">/** A command made of commands. It has no receiver of its own: each part knows its receiver. */
+final class MacroCommand implements Command {
+    private final List&lt;Command&gt; commands = new ArrayList&lt;&gt;();
+
+    void add(Command command) { commands.add(command); }
+
+    @Override
+    public void execute() {
+        for (Command command : commands) command.execute();
+    }
+}</pre>
+<pre data-lang="js">/** A command made of commands. It has no receiver of its own: each part knows its receiver. */
+class MacroCommand {
+  #commands = [];
+  add(command) { this.#commands.push(command); }
+  execute() {
+    for (const command of this.#commands) command.execute();
+  }
+}</pre>
+<pre data-lang="book-cpp" data-label="C++98, as in the book (pp. 271–272)">class MacroCommand : public Command {
+public:
+    MacroCommand();
+    virtual ~MacroCommand();
+
+    virtual void Add(Command*);
+    virtual void Remove(Command*);
+
+    virtual void Execute();
+private:
+    List&lt;Command*&gt;* _cmds;
+};
+
+MacroCommand::MacroCommand () : _cmds(new List&lt;Command*&gt;) { }
+
+MacroCommand::~MacroCommand () {   // the macro deletes its subcommands
+    ListIterator&lt;Command*&gt; i(_cmds);
+    for (i.First(); !i.IsDone(); i.Next()) {
+        delete i.CurrentItem();
+    }
+    delete _cmds;
+}
+
+void MacroCommand::Execute () {
+    ListIterator&lt;Command*&gt; i(_cmds);
+
+    for (i.First(); !i.IsDone(); i.Next()) {
+        Command* c = i.CurrentItem();
+        c-&gt;Execute();
+    }
+}
+
+void MacroCommand::Add (Command* c) {
+    _cmds-&gt;Append(c);
+}
+
+void MacroCommand::Remove (Command* c) {
+    _cmds-&gt;Remove(c);
+}</pre>
+  </div>
+  <p class="muted small" id="book-output"><b>Which tab prints what.</b> The modern tabs print the output in <a href="#motivation">Watch it run</a>. The C++98 tab runs its own short client (open, paste, a macro of two <code>SimpleCommand</code>s) and prints:</p>
+  <pre class="out">Application: Add
+memo.txt: Open
+Application: Add
+draft.txt: Paste
+draft.txt: Center
+draft.txt: NormalSize</pre>
+
+  <h2 id="across-languages"><span class="step">④ Do it</span>🔀 Across languages</h2>
+  <div class="table-scroll">
+    <table class="fields plain stack" style="min-width: 760px">
+      <tr><th>Question</th><th>C++20</th><th>Java 21+</th><th>JavaScript</th></tr>
+      <tr><td>The Command type</td><td>an abstract class with a virtual destructor</td><td>an interface (one method: a functional interface)</td><td>no type: any object with <code>execute()</code></td></tr>
+      <tr><td>A simple command</td><td><code>std::function&lt;void()&gt;</code> + a lambda; <code>SimpleCommand</code> with <code>std::invoke</code></td><td><code>Runnable</code>, a method reference <code>receiver::action</code></td><td>a closure; <code>method.bind(receiver)</code></td></tr>
+      <tr><td>Who owns commands?</td><td>the history (<code>unique_ptr</code>); shared invokers use <code>shared_ptr</code>; commands hold the receiver by reference, so it must outlive them</td><td>the GC</td><td>the GC</td></tr>
+      <tr><td>Undo state</td><td>fields saved in <code>execute</code></td><td>same (a record cannot, its fields are final: use a class)</td><td>same; <code>#private</code> fields keep it hidden</td></tr>
+      <tr><td>Copying for the history</td><td>a copy constructor or a virtual <code>clone()</code> (Prototype)</td><td>a copy method; avoid <code>Cloneable</code></td><td><code>structuredClone</code> does not copy methods or private fields: write <code>clone()</code></td></tr>
+      <tr><td>Storing as text</td><td>by hand (<code>store</code> / <code>load</code>)</td><td>by hand, or a serialization library; records help</td><td><code>JSON.stringify</code> of a plain data object</td></tr>
+    </table>
+  </div>
+  <div class="callout">
+    <strong>Heading to Unreal C++?</strong>
+    You will bind input actions to functions (a key decoupled from what it does) and wrap editor changes in transactions for undo. Engine delegates (Module 07) are the "simple command" of Unreal: a bound object and function, no undo.
+    <span class="chip c-instance">Unreal</span> <span class="muted small">Undo in the Unreal editor works by snapshots (<code>Modify()</code>), which is Memento's territory (<a href="05-06-memento.html">05-06</a>).</span>
+  </div>
+
+  <h2 id="refactor"><span class="step">④ Do it</span>Refactor: a callback → a command that can be undone</h2>
+  <p>The smell: a button with a callback, and then the request "add undo". A function has one operation and keeps nothing after it ran. Give the button a <b>factory</b> of commands instead; each click makes a fresh command, which saves the old value and goes on a history.</p>
+  <div id="callback-refactor"></div>
+  <pre class="out" data-example="05-02/callback-to-command">before: the button holds a callback
+  click: font is Courier
+  undo: impossible, nothing kept the old font (still Courier)
+after: the button makes a command
+  click: font is Courier
+  undo: font is Times</pre>
+
+  <h2 id="related"><span class="step">④ Do it</span>Related patterns</h2>
+  <p>Command sits next to several patterns that also put behavior in an object.</p>
+  <div id="related-compare"></div>
+
+  <h3 id="related-book">How the book connects them (p. 273)</h3>
+  <div class="grid">
+    <div class="card"><h4>Composite <span class="muted small"><a href="../04-structural/04-03-composite.html">04-03</a></span></h4><p>A Composite can implement MacroCommands.</p></div>
+    <div class="card"><h4>Memento <span class="muted small"><a href="05-06-memento.html">05-06</a></span></h4><p>A Memento can keep the state a command needs to undo its effect.</p></div>
+    <div class="card"><h4>Prototype <span class="muted small"><a href="../03-creational/03-04-prototype.html">03-04</a></span></h4><p>A command that must be copied before it goes on the history list acts as a Prototype.</p></div>
+    <div class="card"><h4>Also met in this lesson</h4><p><b>Chain of Responsibility</b> (<a href="05-01-chain-of-responsibility.html">05-01</a>): THINK's Tasks travel along one. <b>Strategy</b> (<a href="05-09-strategy.html">05-09</a>) also wraps behavior in an object, but to choose an algorithm, not to issue a request.
+      <b>Observer</b> (<a href="05-07-observer.html">05-07</a>) and engine delegates call back many listeners; a command calls one receiver.</p></div>
+  </div>
+
+  <!-- ═══════════════════════════════ one picture -->
+  <h2 id="one-picture">One picture</h2>
+  <div id="one-picture-figure"></div>
+
+  <div class="recap">
+    <h2>Recap</h2>
+    <ul>
+      <li><b>Command</b> (Action, Transaction): a request as an object, so clients can be configured with requests, requests can be queued or logged, and operations undone.</li>
+      <li><b>Roles:</b> Command (<code>execute</code>), ConcreteCommand (receiver + action + state), Client (creates it, sets the receiver), Invoker (calls <code>execute</code>), Receiver (does the work; any class).</li>
+      <li><b>Use it</b> to replace callbacks, run requests later or elsewhere, undo and redo, log and replay changes, and model transactions.</li>
+      <li><b>Consequences:</b> invoker and performer decoupled; commands are objects; macros are composites; new commands change nothing. Cost: a class and saved state per operation.</li>
+      <li><b>Issues:</b> from a bare binding to a command that does everything · undo needs receiver, arguments and original values; history depth = undo levels; copy commands whose state varies (Prototype); macros undo in reverse · hysteresis: restore saved values (Memento) · <code>SimpleCommand</code> template, today lambdas.</li>
+      <li><b>Today:</b> Swing <code>Action</code>, <code>Runnable</code> and executors, JS task queues, CQRS commands (data only), editor undo stacks, Unreal input actions.</li>
+    </ul>
+  </div>
+
+  <div class="callout">
+    <strong>🧪 Lab: <code>labs/05-02_command/</code></strong>
+    You write undoable spreadsheet edits in C++20: a <code>SetCell</code> command that saves the old value, a macro, a history with three levels of undo and a redo list, and a replay of a text log after a crash.
+    Break it → fix it: the shipped macro undoes its parts front to back, and a cell written twice comes back wrong until you reverse the order.
+    Finished Java and JavaScript versions sit next to yours. Check it with <code>node tools/check-code.mjs labs --only 05-02</code>: ⏳ until done, ✓ when right.
+    <p class="muted small lab-private">The labs and the runnable example projects are part of the private course repo and aren't included on this site. Every example's code is on the page.</p>
+  </div>
+
+  <div class="callout book">
+    <strong>The book: Command (pages 263–273)</strong>
+    This lesson covers every section: Intent, Also Known As (Action, Transaction), Motivation (toolkit menus, <code>PasteCommand</code>, <code>OpenCommand</code>, <code>MacroCommand</code>, shared and replaceable commands, scripting), Applicability (all five uses),
+    Structure, Participants, Collaborations (the interaction diagram), the four Consequences, the four Implementation issues (how intelligent, undo and redo with history and copying, hysteresis, C++ templates),
+    Sample Code (<code>Command</code>, <code>OpenCommand</code>, <code>PasteCommand</code>, <code>SimpleCommand</code>, <code>MacroCommand</code>), Known Uses and Related Patterns.
+    Book slips S20, S21, S22 and S45 and drift D-L3, D-C9 and D-K14 are labeled.
+    Added here, beyond the book: the hotel analogy, a queue with a log replayed after a crash, macro undo order and a fixed-depth history as code, the hysteresis example, lambdas next to <code>SimpleCommand</code>, today's known uses, the across-languages table, the refactor, the over-use list.
+    <p class="small"><b>Sources.</b> Gamma, Helm, Johnson, Vlissides, <i>Design Patterns</i> (1994), pp. 263–273 ·
+      <a href="https://docs.oracle.com/en/java/javase/21/docs/api/java.desktop/javax/swing/Action.html">Oracle: javax.swing.Action</a> ·
+      <a href="https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/ExecutorService.html">Oracle: ExecutorService</a> ·
+      <a href="https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Runnable.html">Oracle: Runnable</a> ·
+      <a href="https://martinfowler.com/bliki/CQRS.html">Martin Fowler: CQRS</a> ·
+      <a href="https://en.cppreference.com/w/cpp/utility/functional/function">cppreference: std::function</a> ·
+      <a href="https://dev.epicgames.com/documentation/unreal-engine/API/Editor/UnrealEd/FScopedTransaction">Unreal Engine API: FScopedTransaction</a> ·
+      <a href="https://dev.epicgames.com/documentation/unreal-engine/enhanced-input-in-unreal-engine">Unreal Engine: Enhanced Input</a>.</p>
+    <p class="small">Page numbers follow the electronic edition of the book; printed editions number pages differently.</p>
+  </div>
+  <div class="next-prev">
+    <a href="05-01-chain-of-responsibility.html"><small>◀ Back</small>05-01 · Chain of Responsibility</a>
+    <a class="next" href="05-03-interpreter.html"><small>Next ▶</small>05-03 · Interpreter</a>
+  </div>
+</main>
+
+<script src="../../assets/lab.js"></script>
+<script src="05-02-picture.js"></script>
+<script>
+  GofLab.markCurrentNav();
+  const { $ } = GofLab;
+
+  /* ── ① the problem ── */
+  GofLab.infographic($("problem-picture"), {
+    id: "problem-picture", title: "The problem: the trigger is tied to the work", sub: "a toolkit's widgets would have to know the application's classes",
+    label: "A toolkit's MenuItem and Button would have to call the application's Document and Application classes directly, or be subclassed once per operation and once more per kind of widget.",
+    items: [
+      { id: "item", icon: "list", label: "MenuItem", sub: "Paste, Open…", tone: "plumbing", x: 0, y: 0, compact: { x: 0, y: 0 } },
+      { id: "button", icon: "square", label: "Button", sub: "toolbar: Paste", tone: "plumbing", x: 0, y: 1.2, compact: { x: 0, y: 1.3 } },
+      { id: "doc", icon: "file", label: "Document", sub: "paste()", tone: "concrete", x: 2, y: 0, compact: { x: 1, y: 0 } },
+      { id: "app", icon: "home", label: "Application", sub: "add(document)", tone: "concrete", x: 2, y: 1.2, compact: { x: 1, y: 1.3 } },
+      { id: "subs", icon: "copy", label: "A subclass each?", sub: "PasteMenuItem, OpenMenuItem, PasteButton, OpenButton …", tone: "fail", x: 0, y: 2.6, compact: { x: 0, y: 2.8 } },
+    ],
+    frames: [
+      { id: "toolkit", label: "Toolkit", tone: "plumbing", items: ["item", "button"] },
+      { id: "application", label: "Application code", tone: "concrete", items: ["doc", "app"] },
+    ],
+    arrows: [
+      { id: "p1", from: "item", to: "doc", n: 1, tone: "fail", route: "fan", trunk: 0.3, note: "<b>Paste</b> must call <code>paste()</code> on a document. The toolkit's class would have to know <code>Document</code>." },
+      { id: "p2", from: "item", to: "app", n: 2, tone: "fail", route: "fan", trunk: 0.3, note: "<b>Open</b> must ask for a name, create a <code>Document</code> and add it to the <code>Application</code>: more application classes inside a toolkit class." },
+      { id: "p3", from: "button", to: "doc", n: 3, tone: "fail", route: "fan", trunk: 0.7, compact: { at: 0.85 }, note: "<b>A toolbar button</b> for Paste needs the same wiring a second time." },
+      { id: "p4", from: "toolkit", to: "subs", n: 4, style: "blocked", note: "<b>Subclass the widget per operation?</b> Then every operation needs one subclass per kind of widget: 2 × N classes for N operations." },
+    ],
+    steps: [
+      { title: "The toolkit ships a MenuItem class", text: "It reacts to the user. Its authors have never seen your application.", highlight: ["toolkit"] },
+      { title: "Paste should call <code>document.paste()</code>", text: "Put that call into <code>MenuItem</code> and the toolkit depends on an application class it cannot know.", highlight: ["item", "doc", "p1"] },
+      { title: "Open should do three things", text: "Ask for a name, create a <code>Document</code>, add it to the <code>Application</code>. Still more application knowledge in the widget.", highlight: ["item", "doc", "app", "p1", "p2"] },
+      { title: "A subclass per operation?", text: "<code>PasteMenuItem</code>, <code>OpenMenuItem</code>… and a toolbar button repeats every one of them: <code>PasteButton</code>, <code>OpenButton</code>…", highlight: ["toolkit", "subs", "doc", "p3", "p4"] },
+      { title: "The whole problem", text: "The object that <b>triggers</b> a request is welded to the object that <b>carries it out</b>, and to the operation's name." },
+    ],
+  });
+
+  /* ── ① the solution: the real run of examples/05-02/menu-commands ── */
+  GofLab.infographic($("solution-picture"), {
+    id: "solution-picture", title: "The solution: the widget holds a request object", sub: "the widgets call <code>execute()</code>; the command knows the receiver and the action",
+    label: "A menu item and a toolbar button hold the same PasteCommand object and call execute on it; the command calls paste on its document. Another menu item holds a MacroCommand that runs two commands.",
+    items: [
+      { id: "m1", icon: "list", label: "Edit › Paste", sub: "a MenuItem", tone: "plumbing", x: 0, y: 0, compact: { x: 0, y: 0 } },
+      { id: "b1", icon: "square", label: "[Paste]", sub: "a toolbar button", tone: "plumbing", x: 0, y: 1, compact: { x: 0, y: 1.2 } },
+      { id: "m2", icon: "list", label: "View › Center", sub: "a MenuItem", tone: "plumbing", x: 0, y: 2.3, compact: { x: 0, y: 4 } },
+      { id: "paste", icon: "copy", label: "PasteCommand", sub: "report.txt + paste()", tone: "instance", x: 1.7, y: 0.5, compact: { x: 1, y: 0.6 } },
+      { id: "macro", icon: "layers", label: "MacroCommand", sub: "center, then normal size", tone: "instance", x: 1.7, y: 2.3, compact: { x: 1, y: 4 } },
+      { id: "doc", icon: "file", label: "Document", sub: "report.txt", tone: "concrete", x: 3.4, y: 0.5, compact: { x: 1, y: 2.3 } },
+    ],
+    frames: [{ id: "toolkit", label: "Toolkit", tone: "plumbing", items: ["m1", "b1", "m2"] }],
+    arrows: [
+      { id: "s1", from: "m1", to: "paste", n: 1, bend: "hv", note: "<b>Edit › Paste</b> calls <code>execute()</code> on its command: <code>report.txt: pasted, text is now \"hello\"</code>." },
+      { id: "s2", from: "b1", to: "paste", n: 2, bend: "hv", note: "<b>The toolbar button holds the same object.</b> Its click prints <code>report.txt: pasted, text is now \"hellohello\"</code>." },
+      { id: "s3", from: "paste", to: "doc", n: 3, label: "paste()", compact: { label: "", shift: 28 }, note: "<b>The command does the wiring.</b> It was created with its document and calls <code>paste()</code> on it." },
+      { id: "s4", from: "m2", to: "macro", n: 4, note: "<b>View › Center at normal size</b> holds a macro: one <code>execute()</code> from the widget's side." },
+      { id: "s5", from: "macro", to: "doc", n: 5, bend: "hv", compact: { bend: undefined }, note: "The macro runs its two commands in order: <code>report.txt: page centered</code>, <code>report.txt: zoom 100%</code>." },
+    ],
+    steps: [
+      { title: "The toolkit knows only Command", text: "A widget holds a <code>Command</code> and calls <code>execute()</code>. That one abstract operation is all the toolkit depends on.", highlight: ["toolkit", "paste", "macro", "s1", "s2", "s4"] },
+      { title: "The application writes PasteCommand", text: "It holds a <code>Document</code>, its <b>receiver</b>, and its <code>execute()</code> calls <code>paste()</code>, the <b>action</b>. Application knowledge stays in application code.", highlight: ["paste", "doc", "s3"] },
+      { title: "Two widgets, one command object", text: "The menu item and the toolbar button share it: <code>hello</code>, then <code>hellohello</code> in the same document. Nothing was written twice.", highlight: ["m1", "b1", "paste", "doc", "s1", "s2", "s3"] },
+      { title: "A macro is a command too", text: "<code>MacroCommand</code> runs a <code>CenterDocumentCommand</code> and a <code>NormalSizeCommand</code>. The menu item cannot tell it from a simple command.", highlight: ["m2", "macro", "doc", "s4", "s5"] },
+      { title: "The whole solution", text: "The trigger knows <b>how to ask</b>. What happens, and to which object, is inside the command." },
+    ],
+  });
+
+  /* ── ① analogy ── */
+  GofLab.infographic($("analogy-picture"), {
+    id: "analogy-picture", title: "Real-world analogy: a request written on a slip", sub: "once it is on paper it can wait, be carried out by someone else, be filed, be clipped to others",
+    label: "A guest asks the desk clerk for a wake-up call. The clerk writes a slip and pins it to the board. At seven the porter takes the slip and makes the call. The slip is filed in the log book. Two slips can be clipped together.",
+    items: [
+      { id: "guest", icon: "person", label: "Guest", sub: "asks", tone: "client", x: 0, y: 0 },
+      { id: "clerk", icon: "person", label: "Desk clerk", sub: "writes slips", tone: "client", x: 1, y: 0 },
+      { id: "slip", icon: "file", label: "The slip", sub: "wake-up call, room 12, 7:00", tone: "instance", x: 2, y: 0 },
+      { id: "porter", icon: "bell", label: "Porter", sub: "makes the call", tone: "concrete", x: 3, y: 0 },
+      { id: "clip", icon: "copy", label: "Two slips", sub: "late checkout + taxi", tone: "instance", x: 1, y: 1.3 },
+      { id: "log", icon: "magazine", label: "Log book", sub: "the day's slips", tone: "state", x: 2, y: 1.3 },
+    ],
+    arrows: [
+      { from: "guest", to: "clerk", n: 1, tone: "client", note: "<b>The guest asks.</b> A wake-up call at 7." },
+      { from: "clerk", to: "slip", n: 2, tone: "creation", note: "<b>The clerk writes a slip</b> and pins it to the board: wake-up call, room 12, 7:00. Now the request waits by itself." },
+      { from: "slip", to: "porter", n: 3, note: "<b>At 7:00 the porter takes the slip</b> and calls room 12. He never met the guest; the clerk never makes calls." },
+      { from: "slip", to: "log", n: 4, tone: "state", note: "<b>The slip goes into the log book.</b> The day could be read back from it." },
+      { from: "clerk", to: "clip", n: 5, tone: "creation", style: "dashed", note: "<b>Two slips clipped together,</b> late checkout + taxi, are handed over as one." },
+    ],
+    steps: [
+      { title: "The guest asks; the clerk writes a slip", text: "Wake-up call, room 12, 7:00. Writing it down is <b>creating</b> the request.", highlight: ["guest", "clerk", "slip", 1, 2] },
+      { title: "The slip waits on the board", text: "Nobody acts yet. The request exists apart from the person who made it and from the one who will do it.", highlight: ["slip"] },
+      { title: "At 7:00 the porter carries it out", text: "He takes the slip and calls room 12: the slip is <b>executed</b> by someone who knows how to make calls.", highlight: ["slip", "porter", 3] },
+      { title: "The slip is filed", text: "It goes into the log book, where it could be read again later.", highlight: ["slip", "log", 4] },
+      { title: "Slips can be clipped together", text: "\"Late checkout + taxi\": two requests handled as one.", highlight: ["clerk", "clip", 5] },
+      { title: "The whole picture", text: "The request lives on its own: it can wait, travel, be recorded and be combined." },
+    ],
+  });
+
+  /* ── ① Motivation: the real run of examples/05-02/menu-commands, the two Paste clicks ── */
+  GofLab.lanes($("menu-lanes"), {
+    id: "menu-lanes", title: "Paste, twice: a menu item, then a toolbar button", sub: "lines 4 to 7 of the example's output below",
+    label: "The user picks Edit, Paste: the menu item calls execute on the paste command, which calls paste on the document. Then the user clicks the toolbar button: it calls execute on the same command object.",
+    lanes: [
+      { id: "user", label: "user", kind: "client", icon: "person" },
+      { id: "item", label: "pasteItem", sub: ": MenuItem", kind: "plumbing", icon: "list", short: "item" },
+      { id: "button", label: "pasteButton", sub: "the [Paste] button", kind: "plumbing", icon: "square", short: "button" },
+      { id: "paste", label: "paste", sub: ": PasteCommand", kind: "object", icon: "copy" },
+      { id: "doc", label: "document", sub: "report.txt", kind: "concrete", icon: "file", short: "doc" },
+    ],
+    messages: [
+      { from: "user", to: "item", label: "clicked()", text: "The user picks <i>Edit › Paste</i>." },
+      { from: "item", to: "paste", label: "execute()", text: "The item calls <code>execute()</code> on the command it was configured with. It does not know that it is a <code>PasteCommand</code>." },
+      { from: "paste", to: "doc", label: "paste()", note: "\"hello\"", text: "The command calls the action on its receiver: <code>report.txt: pasted, text is now \"hello\"</code>." },
+      { from: "user", to: "button", label: "clicked()", text: "Now the user clicks the <i>[Paste]</i> button in the toolbar." },
+      { from: "button", to: "paste", label: "execute()", text: "The button holds <b>the same command object</b> as the menu item. One <code>execute()</code> again." },
+      { from: "paste", to: "doc", label: "paste()", note: "\"hellohello\"", text: "The same document gets the text a second time: <code>report.txt: pasted, text is now \"hellohello\"</code>." },
+    ],
+    groups: [
+      { from: 1, to: 3, kind: "frame", label: "Edit › Paste" },
+      { from: 4, to: 6, kind: "frame", label: "[Paste] toolbar button" },
+    ],
+    doneTitle: "The whole exchange",
+    done: "Two invokers, one command, one receiver. Neither widget ever calls the document. The other three clicks of the run have the same shape: an item calls <code>execute()</code> on an <code>OpenCommand</code> or a <code>MacroCommand</code>.",
+  });
+
+  /* ── ① Motivation: the book's figures (pp. 263–265, merged): the application, its menus and two commands ── */
+  GofLab.classDiagram($("menu-diagram"), {
+    id: "menu-diagram", label: "Application owns Menus and Documents; a Menu owns MenuItems; a MenuItem refers to a Command; PasteCommand refers to a Document, OpenCommand to the Application; both inherit from Command",
+    classes: [
+      { id: "Application", name: "Application", kind: "client", role: "<b>Client</b>, and for <code>OpenCommand</code> also the <b>Receiver</b>. Creates the menus, the items and their commands; keeps the open documents.", methods: ["add(document)"] },
+      { id: "Menu", name: "Menu", kind: "plumbing", role: "A toolkit class: a list of menu items.", methods: ["add(menuItem)"] },
+      { id: "MenuItem", name: "MenuItem", kind: "plumbing", role: "<b>Invoker.</b> A toolkit class. When the user picks it, it calls <code>execute()</code> on its command.",
+        methods: [{ sig: "clicked()", note: "<code style=\"white-space: nowrap\">command-&gt;execute()</code>" }] },
+      { id: "Command", name: "Command", abstract: true, role: "<b>Command.</b> One abstract operation: <code>execute()</code>.", methods: [{ sig: "execute()", abstract: true }] },
+      { id: "Document", name: "Document", role: "<b>Receiver</b> of <code>PasteCommand</code>. It knows how to do the work.", methods: ["open()", "close()", "cut()", "copy()", "paste()"] },
+      { id: "PasteCommand", name: "PasteCommand", role: "<b>ConcreteCommand.</b> Binds a document to the action <code>paste()</code>.", methods: [{ sig: "execute()", note: "<code style=\"white-space: nowrap\">document-&gt;paste()</code>" }] },
+      { id: "OpenCommand", name: "OpenCommand", role: "<b>ConcreteCommand.</b> Does more than one call: asks for a name, creates the document, adds it to the application, opens it.",
+        methods: [{ sig: "execute()", note: "<code style=\"white-space: nowrap\">name = askUser()</code>; <code style=\"white-space: nowrap\">doc = new Document(name)</code>; <code style=\"white-space: nowrap\">application-&gt;add(doc)</code>; <code style=\"white-space: nowrap\">doc-&gt;open()</code>" }, "askUser()"] },
+    ],
+    relations: [
+      { from: "Application", to: "Menu", type: "composes", many: true },
+      { from: "Menu", to: "MenuItem", type: "composes", many: true },
+      { from: "MenuItem", to: "Command", type: "associates", label: "command" },
+      { from: "Application", to: "Document", type: "composes", many: true },
+      { from: "PasteCommand", to: "Command", type: "inherits" },
+      { from: "OpenCommand", to: "Command", type: "inherits" },
+      { from: "PasteCommand", to: "Document", type: "associates", label: "document", compact: { labelSide: "left" } },
+      { from: "OpenCommand", to: "Application", type: "associates", label: "application" },
+    ],
+    callouts: [{ on: "Command", n: 1 }, { on: "PasteCommand", n: 2 }, { on: "OpenCommand", n: 2 }, { on: "Application", n: 3 }, { on: "MenuItem", n: 4 }, { on: "Document", n: 5 }],
+    layout: { rows: [["Application", "Menu", "MenuItem", "Command"], ["Document", "PasteCommand", null, "OpenCommand"]], grid: true, gapX: 30 },
+    compact: [["Application", "Menu"], ["Document", "MenuItem"], [null, "Command"], ["PasteCommand", "OpenCommand"]],
+    steps: [
+      { title: "The application and its interface", text: "An <code>Application</code> owns its <code>Menu</code>s, each menu its <code>MenuItem</code>s, and the application keeps the <code>Document</code>s the user has open.",
+        highlight: ["Application", "Menu", "MenuItem", "Document"], relations: [0, 1, 3] },
+      { title: "A menu item holds a command", text: "<code>MenuItem::clicked()</code> is one line (note ⓐ). The item never learns which subclass of <code>Command</code> it holds.", highlight: ["MenuItem", "Command", "MenuItem.clicked", "Command.execute"], relations: [2] },
+      { title: "PasteCommand: a receiver and an action", text: "It gets its <code>Document</code> when it is created; <code>execute()</code> calls <code>paste()</code> on it (note ⓑ).", highlight: ["Command", "PasteCommand", "Document", "PasteCommand.execute", "Document.paste"], relations: [4, 6] },
+      { title: "OpenCommand: several steps", text: "Its receiver is the <code>Application</code>. <code>execute()</code> asks the user for a name, creates the document, adds it, opens it (note ⓒ).", highlight: ["Command", "OpenCommand", "Application", "OpenCommand.execute", "OpenCommand.askUser"], relations: [5, 7] },
+      { title: "The whole design", text: "The numbers are the five roles of the pattern (<a href=\"#participants\">Participants</a>): ① Command, ② ConcreteCommand, ③ Client, ④ Invoker, ⑤ Receiver." },
+    ],
+  });
+
+  /* ── ① Motivation: MacroCommand (p. 265); the two parts as drawn classes are ours ── */
+  GofLab.classDiagram($("macro-diagram"), {
+    id: "macro-diagram", label: "MacroCommand inherits from Command and owns a list of Commands; CenterDocumentCommand and NormalSizeCommand inherit from Command",
+    classes: [
+      { id: "Command", name: "Command", abstract: true, role: "<b>Command.</b> The parts and the macro share this interface.", methods: [{ sig: "execute()", abstract: true }] },
+      { id: "MacroCommand", name: "MacroCommand", role: "<b>ConcreteCommand</b> with no receiver of its own: it runs a sequence of commands.",
+        methods: [{ sig: "execute()", note: "for each <code style=\"white-space: nowrap\">c</code> in <code style=\"white-space: nowrap\">commands</code>: <code style=\"white-space: nowrap\">c-&gt;execute()</code>" }] },
+      { id: "CenterDocumentCommand", name: "CenterDocumentCommand", role: "A part of the macro. <b>Ours</b> as a drawn class: the book names it in the text.", methods: ["execute()"] },
+      { id: "NormalSizeCommand", name: "NormalSizeCommand", role: "The macro's other part. <b>Ours</b> as a drawn class: the book names it in the text.", methods: ["execute()"] },
+    ],
+    relations: [
+      { from: "MacroCommand", to: "Command", type: "inherits" },
+      { from: "CenterDocumentCommand", to: "Command", type: "inherits" },
+      { from: "NormalSizeCommand", to: "Command", type: "inherits" },
+      { from: "MacroCommand", to: "Command", type: "composes", label: "commands", many: true },
+    ],
+    layout: { rows: [["Command"], ["CenterDocumentCommand", "NormalSizeCommand", "MacroCommand"]], gapX: 30 },
+    compact: [["Command"], ["MacroCommand"], ["CenterDocumentCommand"], ["NormalSizeCommand"]],
+    steps: [
+      { title: "A macro is a command", text: "<code>MacroCommand</code> inherits from <code>Command</code>, so a menu item can hold one like any other.", highlight: ["Command", "MacroCommand"], relations: [0] },
+      { title: "It owns commands", text: "<code>execute()</code> walks the list and executes each part (note ⓐ). It has no receiver: every part brings its own.", highlight: ["Command", "MacroCommand", "MacroCommand.execute"], relations: [3] },
+      { title: "The whole macro", text: "\"Center the page at normal size\" = a <code>CenterDocumentCommand</code> and a <code>NormalSizeCommand</code> in one <code>MacroCommand</code>. Drawing the two parts as classes is ours; the book's figure shows only <code>MacroCommand</code>." },
+    ],
+  });
+
+  /* ── ① Structure (p. 266) ── */
+  GofLab.classDiagram($("structure-diagram"), {
+    id: "structure", label: "Command: an Invoker refers to a Command; ConcreteCommand inherits from Command and refers to a Receiver; the Client creates the ConcreteCommand and knows the Receiver",
+    classes: [
+      { id: "Client", name: "Client", kind: "client", role: "<b>Client</b> (Application). Creates a ConcreteCommand and sets its receiver." },
+      { id: "Invoker", name: "Invoker", kind: "plumbing", role: "<b>Invoker</b> (MenuItem). Asks the command to carry out the request." },
+      { id: "Command", name: "Command", abstract: true, role: "<b>Command.</b> Declares the interface for executing an operation.", methods: [{ sig: "execute()", abstract: true }] },
+      { id: "Receiver", name: "Receiver", role: "<b>Receiver</b> (Document, Application). Knows how to do the work. Any class can be one.", methods: ["action()"] },
+      { id: "ConcreteCommand", name: "ConcreteCommand", role: "<b>ConcreteCommand</b> (PasteCommand, OpenCommand). Binds a Receiver to an action; implements <code>execute()</code> by calling the Receiver.",
+        fields: ["state"], methods: [{ sig: "execute()", note: "<code style=\"white-space: nowrap\">receiver-&gt;action()</code>" }] },
+    ],
+    relations: [
+      { from: "Invoker", to: "Command", type: "associates" },
+      { from: "ConcreteCommand", to: "Command", type: "inherits" },
+      { from: "ConcreteCommand", to: "Receiver", type: "associates", label: "receiver" },
+      { from: "Client", to: "Receiver", type: "associates" },
+      { from: "Client", to: "ConcreteCommand", type: "creates" },
+    ],
+    callouts: [{ on: "Command", n: 1 }, { on: "ConcreteCommand", n: 2 }, { on: "Client", n: 3 }, { on: "Invoker", n: 4 }, { on: "Receiver", n: 5 }],
+    layout: { rows: [["Client", "Invoker", "Command"], ["Receiver", null, "ConcreteCommand"]], grid: true },
+    compact: [["Invoker", "Command"], ["Client", "ConcreteCommand"], ["Receiver"]],
+    steps: [
+      { title: "The invoker holds a command", text: "<b>Invoker</b> knows the abstract <b>Command</b> and its <code>execute()</code>. Nothing else.", highlight: ["Invoker", "Command"], relations: [0] },
+      { title: "A concrete command binds receiver and action", text: "<b>ConcreteCommand</b> keeps a reference to its <b>Receiver</b> and, if needed, some <code>state</code>. Its <code>execute()</code> calls <code>receiver-&gt;action()</code> (note ⓐ).",
+        highlight: ["Command", "ConcreteCommand", "Receiver", "ConcreteCommand.execute", "Receiver.action"], relations: [1, 2] },
+      { title: "The client wires it", text: "<b>Client</b> creates the ConcreteCommand and tells it its receiver. It is the only one that knows both sides.", highlight: ["Client", "ConcreteCommand", "Receiver"], relations: [3, 4] },
+      { title: "The whole pattern", text: "Follow the arrows from Invoker to Receiver: there is none. They are connected only through the Command." },
+    ],
+  });
+
+  /* ── ① Collaborations: the book's interaction diagram (p. 267) ── */
+  GofLab.lanes($("command-lanes"), {
+    id: "command-lanes", title: "Collaborations: create, store, execute, act", sub: "our drawing of the interaction diagram on p. 267; the \"save undo state\" step is ours, from the Collaborations text",
+    label: "The client creates a command for a receiver and stores it in the invoker. Later the invoker calls execute; the command saves what it needs for undo and calls action on the receiver.",
+    lanes: [
+      { id: "receiver", label: "aReceiver", kind: "concrete", icon: "file", short: "receiver" },
+      { id: "client", label: "aClient", kind: "client", icon: "laptop", short: "client" },
+      { id: "command", label: "aCommand", kind: "object", icon: "copy", short: "command" },
+      { id: "invoker", label: "anInvoker", kind: "plumbing", icon: "list", short: "invoker" },
+    ],
+    messages: [
+      { from: "client", to: "command", kind: "create", text: "<code>new Command(aReceiver)</code>: the client creates the command and names its receiver." },
+      { from: "client", to: "invoker", label: "storeCommand()", note: "aCommand", text: "The client hands the command to an invoker, which keeps it." },
+      { from: "invoker", to: "command", label: "execute()", text: "Later (a click, a queue worker) the invoker issues the request: one call." },
+      { from: "command", to: "command", kind: "self", tone: "state", label: "save undo state", note: "if undoable (ours)", text: "A command that can be undone first stores what it needs to reverse its effect. (Ours: the book's diagram has no such message; its Collaborations text says it.)" },
+      { from: "command", to: "receiver", label: "action()", text: "The command calls the operation(s) on its receiver that carry out the request." },
+    ],
+    groups: [{ from: 3, to: 5, kind: "frame", label: "later" }],
+    doneTitle: "The whole exchange",
+    done: "The invoker and the receiver never meet. Between ② and ③ any amount of time may pass: that gap is what makes queues, logs and undo possible.",
+  });
+
+  /* ── ④ issue 1: how much a command knows ── */
+  GofLab.explain($("intelligence-scale"), {
+    says: "Commands sit on a scale. At one end a command only connects a receiver to an action; at the other it does all the work itself and has no receiver.",
+    parts: [
+      { key: "binding", means: "the command only binds a receiver to the action(s) that carry out the request", fig: "binding" },
+      { key: "finds", means: "the command knows enough to find its receiver at run time", fig: "finds" },
+      { key: "all", means: "the command implements everything itself and delegates to no receiver", fig: "all" },
+    ],
+    figureTitle: "Three places on the scale",
+    figure: { kind: "html", label: "Three kinds of command, from a plain binding to one that does everything itself",
+      data: () => ({ undo: 0 }),
+      stages: ["binding", "finds", "all"],
+      render: (S, shown, h) => {
+        const extra = S.undo ? [{ html: "+ the values it changed", mark: true }] : [];
+        return h.cards([
+          h.card({ fig: "binding", at: 1, kind: "concrete", state: shown >= 1 ? "in" : "off", title: "Only a binding", lines: ["PasteCommand", "receiver: a Document", "action: paste()", ...extra], note: "the receiver does the work" }),
+          h.card({ fig: "finds", at: 2, kind: "message", state: shown >= 2 ? "in" : "off", title: "Finds its receiver", lines: ["no receiver stored", "looked up when it runs", ...extra], note: "Unidraw; a request sent down a chain (05-01)" }),
+          h.card({ fig: "all", at: 3, kind: "instance", state: shown >= 3 ? "in" : "off", title: "Does everything itself", lines: ["no receiver at all", "e.g. create a new application window", ...extra], note: "the command can do it as well as any object" }),
+        ]) + (S.undo ? h.out({ tone: "act", html: "Undo adds state at <b>every</b> place on the scale", note: "the receiver, the arguments, the original values (issue 2)" }) : "");
+      },
+      results: (S) => [{ label: "extra state for undo", kind: "state", value: S.undo ? "yes" : "none" }] },
+    steps: [
+      { title: "Only a binding", html: "<code>PasteCommand</code>: a receiver and the action to call on it. All the knowledge is in the receiver.", stage: "binding" },
+      { title: "Finds its receiver", html: "In between: commands that know enough to locate their receiver dynamically, when they run.", stage: "finds" },
+      { title: "Does everything itself", html: "Useful when a command should not depend on existing classes, when no fitting receiver exists, or when it knows its receiver implicitly.", stage: "all" },
+    ],
+    start: "last", open: true,
+    whatIf: [
+      { label: "The command must be undoable", set: { undo: 1 }, html: "Wherever it sits on the scale, the command now also keeps what it changed: even the plain binding stops being stateless." },
+    ],
+    whatIfReset: "Back to no undo",
+    why: ["The pattern fixes only the interface, <code>execute()</code>. How much happens inside is a design choice per command."],
+  });
+
+  /* ── ④ refactor: examples/05-02/callback-to-command ── */
+  GofLab.refactor($("callback-refactor"), {
+    id: "callback-refactor", lang: "cpp",
+    before: { title: "The button holds a function: it runs and forgets", code: `
+      class CallbackButton {
+      public:
+          explicit CallbackButton(std::function<void()> onClick) : onClick_(std::move(onClick)) {}
+          void click() { onClick_(); }
+
+      private:
+          std::function<void()> onClick_;
+      };` },
+    after: { title: "The button makes a command per click", code: `
+      class FontCommand : public Command {
+      public:
+          FontCommand(Text& text, std::string font) : text_(text), font_(std::move(font)) {}
+          void execute() override {
+              previous_ = text_.font;   // undo information, saved before the change
+              text_.font = font_;
+          }
+          void unexecute() override { text_.font = previous_; }
+
+      private:
+          Text& text_;
+          std::string font_;
+          std::string previous_;
+      };
+      // …
+      class CommandButton {
+      public:
+          CommandButton(History& history, std::function<std::unique_ptr<Command>()> makeCommand)
+              : history_(history), makeCommand_(std::move(makeCommand)) {}
+          void click() { history_.run(makeCommand_()); }   // a fresh command per click, recorded
+
+      private:
+          History& history_;
+          std::function<std::unique_ptr<Command>()> makeCommand_;
+      };` },
+    moved: [
+      { from: null, to: [4, 7], label: "The action becomes a class", text: "What the callback did is now <code>FontCommand::execute()</code>. Before the change it saves the old font in <code>previous_</code>.", kind: "state" },
+      { from: null, to: 8, label: "A second operation", text: "<code>unexecute()</code> puts the saved font back. A function has one operation; an object can have two.", kind: "instance" },
+      { from: 7, to: [23, 24], label: "The button holds a factory and a history", text: "Not the action itself any more: a function that <b>makes</b> a command, and the history that will keep it.", kind: "creation" },
+      { from: 4, to: 20, label: "A fresh command per click", text: "Each click creates its own command, so each click has its own <code>previous_</code>, and the history records it.", kind: "message" },
+    ],
+    note: "Output below. Before: <code>undo: impossible, nothing kept the old font (still Courier)</code>. After: <code>undo: font is Times</code>. The click itself prints the same line in both.",
+  });
+
+  /* ── ④ Related patterns ── */
+  const mini = (items, arrows) => ({ compact: "same", items, arrows });
+  GofLab.compare($("related-compare"), {
+    id: "related-compare", title: "Behavior in an object: four neighbors", cols: 2,
+    cards: [
+      { title: "Command", sub: "this lesson", tone: "instance", icon: "bolt", picked: "This lesson",
+        mini: mini([{ id: "i", label: "invoker", tone: "plumbing", x: 0, y: 0 }, { id: "c", label: "command", tone: "instance", x: 1, y: 0 }, { id: "r", label: "receiver", tone: "concrete", x: 2, y: 0 }], [{ from: "i", to: "c" }, { from: "c", to: "r" }]),
+        rows: [
+          { label: "Purpose", items: ["A request as an object: queue it, log it, undo it"] },
+          { label: "Who decides what happens", items: ["The command: it is told <b>what</b> to do and to whom"] },
+          { label: "Is the object kept", items: ["Yes: in a widget, a queue, a log, a history"] },
+          { label: "Remember", items: ["Undo works only if every change goes through commands", "Helpers: a MacroCommand is a <b>Composite</b>; a command copied onto the history is a <b>Prototype</b>"] },
+        ], link: { href: "#structure", label: "Structure" } },
+      { title: "Strategy", sub: "05-09: one job, several ways", tone: "abstract", icon: "branch",
+        mini: mini([{ id: "x", label: "context", tone: "client", x: 0, y: 0 }, { id: "s", label: "strategy", tone: "instance", x: 1, y: 0 }], [{ from: "x", to: "s" }]),
+        rows: [
+          { label: "Purpose", items: ["Interchangeable ways to do one job"] },
+          { label: "Who decides what happens", items: ["The context: the strategy is only asked <b>how</b>"] },
+          { label: "Is the object kept", items: ["By its context, to be asked again; not queued, not undone"] },
+          { label: "Remember", items: ["Both wrap behavior in an object; Strategy picks an algorithm, Command issues a request"] },
+        ], link: { href: "05-09-strategy.html", label: "05-09 Strategy" } },
+      { title: "Memento", sub: "05-06: a snapshot of state", tone: "state", icon: "lock",
+        mini: mini([{ id: "c", label: "command", tone: "instance", x: 0, y: 0 }, { id: "m", label: "memento", tone: "state", x: 1, y: 0 }], [{ from: "c", to: "m" }]),
+        rows: [
+          { label: "Purpose", items: ["Capture an object's state so it can be restored"] },
+          { label: "Who decides what happens", items: ["Nobody: a memento is data, it does nothing"] },
+          { label: "Is the object kept", items: ["Yes: by whoever may want to restore"] },
+          { label: "Remember", items: ["It can keep the state a command needs to undo its effect (issue 3)"] },
+        ], link: { href: "05-06-memento.html", label: "05-06 Memento" } },
+      { title: "Chain of Responsibility", sub: "05-01: who takes it?", tone: "message", icon: "list",
+        mini: mini([{ id: "s", label: "sender", tone: "client", x: 0, y: 0 }, { id: "a", label: "h1", tone: "instance", x: 1, y: 0 }, { id: "b", label: "h2", tone: "instance", x: 2, y: 0 }], [{ from: "s", to: "a" }, { from: "a", to: "b", style: "dashed" }]),
+        rows: [
+          { label: "Purpose", items: ["Find a handler for a request without naming it"] },
+          { label: "Who decides what happens", items: ["The first handler on the chain that takes the request"] },
+          { label: "Is the object kept", items: ["The request is passed on, not kept"] },
+          { label: "Remember", items: ["They combine: a command object can travel along a chain (THINK's Tasks, Unidraw)"] },
+        ], link: { href: "05-01-chain-of-responsibility.html", label: "05-01 Chain of Responsibility" } },
+    ],
+  });
+
+  /* ── one picture ── */
+  GofLab.onePicture($("one-picture-figure"), "05-02");
+
+  /* ── ③ the quiz ── */
+  /* In the data the right option is written first. PLACES[k] = where question k shows it (0 = A, 1 = B, 2 = C). */
+  const PLACES = [1, 0, 2, 1, 2, 0, 2, 1, 0, 1];
+  const placed = (questions) => { let k = 0; return questions.map((q) => { if (!q.options) return q; const [right, ...rest] = q.options; const at = PLACES[k++ % PLACES.length]; rest.splice(at, 0, right); return { ...q, options: rest }; }); };
+  GofLab.quiz($("command-quiz"), placed([
+    { tag: "what", prompt: "Which role knows how to actually do the work?", options: [
+      { text: "The Receiver: the command only calls it.", correct: true, explain: "Any class can be a receiver: Document, Application, an Account." },
+      { text: "The Invoker.", explain: "The invoker only calls <code>execute</code>; it knows neither the work nor the receiver." },
+      { text: "The abstract Command.", explain: "It only declares <code>execute</code>." }] },
+    { tag: "what", prompt: "Why does <code>MacroCommand</code> have no receiver of its own?", options: [
+      { text: "Each subcommand already has its receiver; the macro only runs them.", correct: true, explain: "The book's point (p. 265). It is a Composite of commands." },
+      { text: "Because macros cannot be undone.", explain: "They can: in reverse order." },
+      { text: "Because its receiver is always the Application.", explain: "Its parts may act on any receivers." }] },
+    { tag: "why", prompt: "Why does the undo version of a command save the old value <b>before</b> changing the receiver?", options: [
+      { text: "After the change, the old value is gone; undo has nothing to restore.", correct: true, explain: "The lab's TODO 1 tests exactly this order." },
+      { text: "So redo can skip calling the receiver.", explain: "Redo calls <code>execute</code> again." },
+      { text: "Because the receiver forbids reading after writing.", explain: "It is only about losing the information." }] },
+    { tag: "why", prompt: "Why must some commands be <b>copied</b> before going on the history list?", options: [
+      { text: "The same object will run again later with different state; each history entry needs the state of its own run.", correct: true, explain: "The book's DeleteCommand example; such commands act as prototypes." },
+      { text: "Because the history deletes its commands.", explain: "Ownership is a separate question." },
+      { text: "Copies run faster.", explain: "Copying is about correctness, not speed." }] },
+    { tag: "where", prompt: "In Swing, one <code>Action</code> serves a menu item and a toolbar button. What does <code>setEnabled(false)</code> do?", options: [
+      { text: "Disables both controls at once.", correct: true, explain: "The Java API says so: the controls follow their shared Action." },
+      { text: "Disables only the menu item.", explain: "Every control bound to the action follows it." },
+      { text: "Deletes the action.", explain: "It only changes its enabled state." }] },
+    { tag: "where", prompt: "A CQRS <code>PlaceOrder</code> command usually has no <code>execute</code> method. Is it still the Command pattern?", options: [
+      { text: "Partly: it is the request as an object (data), handed to a handler that does the work.", correct: true, explain: "It keeps the queueable, loggable request; the behavior lives in the handler instead of the object." },
+      { text: "No, it has nothing in common with Command.", explain: "Turning the request into a storable object is the heart of both." },
+      { text: "Yes, exactly as in the book.", explain: "The book's command carries its behavior and receiver; a CQRS command usually doesn't." }] },
+    { tag: "how", prompt: "A macro sets x: +10, then ×2, from x = 5 (x = 30). It undoes the parts in the order they ran. What is x?", options: [
+      { text: "10", correct: true, explain: "30 − 10 = 20, then 20 / 2 = 10. Reverse order gives 5 (the macro-undo example)." },
+      { text: "5", explain: "That is the correct result, from undoing in reverse." },
+      { text: "15", explain: "Only one part would be undone." }] },
+    { tag: "how", prompt: "A history keeps 3 levels. You run 5 commands and press undo 4 times. What happens on the 4th?", options: [
+      { text: "Nothing: the 2 oldest commands were forgotten when the history passed 3.", correct: true, explain: "The maximum length of the history is the number of undo levels." },
+      { text: "It undoes the 2nd command.", explain: "That one was already dropped." },
+      { text: "It crashes.", explain: "A well-written history returns false, as in the example." }] },
+    { tag: "notfor", prompt: "A button only has to log \"clicked\"; nothing is undone, queued or stored. What fits best?", options: [
+      { text: "A lambda or method reference as the callback.", correct: true, explain: "Drift D-L3: closures cover the simple case. A command class adds nothing here." },
+      { text: "A Command subclass with <code>execute</code> and <code>unexecute</code>.", explain: "There is nothing to undo." },
+      { text: "A MacroCommand of one command.", explain: "Even more structure for no gain." }] },
+    { tag: "notfor", prompt: "Undo works in tests, but users report it restores wrong values after a bulk import. The import writes to the model directly. Why?", options: [
+      { text: "A change that bypasses the commands breaks every later undo: the commands' saved values no longer match.", correct: true, explain: "Command-based undo is safe only if every change goes through commands (or the history is cleared)." },
+      { text: "The history is too short.", explain: "A short history loses old undos; it does not restore wrong values." },
+      { text: "The import should be a Chain of Responsibility.", explain: "The problem is the bypass." }] },
+    { tag: "scenario", prompt: "A drawing app wants: undo/redo for every edit, a \"replay this session\" feature for bug reports, and a menu, toolbar and shortcuts for the same actions. Sketch the design.",
+      hint: "Which roles, what does each command store, and what goes into the session file?",
+      reveal: "<p>One <code>Command</code> interface with <code>execute</code>, <code>unexecute</code> and <code>store</code>. Each edit (move, recolor, delete) is a ConcreteCommand bound to the drawing (the receiver) that saves what it changes before changing it. Menu items, toolbar buttons and shortcuts are invokers that hold a <b>factory</b> and create a fresh command per use, run through a <code>History</code> with a fixed depth. Each executed command's <code>store()</code> line is appended to the session log; replay = <code>load</code> each line for a new drawing and <code>execute</code>. Grouped edits are macros that undo in reverse.</p>" },
+    { tag: "scenario", prompt: "Your undo for \"rotate by 15°\" rotates back by −15°, and after many undo/redo cycles shapes are slightly off. What do you change?",
+      hint: "Implementation issue 3.",
+      reveal: "<p>That is hysteresis: floating-point rounding piles up when undo <b>recomputes</b>. Make the command save the shape's original geometry (or a Memento of it) in <code>execute</code> and <b>restore</b> it in <code>unexecute</code>; redo can recompute from the saved original, or save the result too. The hysteresis example shows the integer version: 77 drifts to 72 in five cycles, the saved value stays 77.</p>" },
+  ]));
+</script>
+</body>
+</html>

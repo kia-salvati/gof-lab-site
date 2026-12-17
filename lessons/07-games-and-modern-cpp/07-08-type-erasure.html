@@ -1,0 +1,1453 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>07-08 Type erasure and engine subsystems · GoF Lab</title>
+  <link rel="stylesheet" href="../../assets/style.css">
+  <style>
+    /* page-local: the step badge in a section title, the memory hook, issue numbers, then/now cards, visual slots before the visual pass */
+    h2 .step { display: inline-block; margin-right: 8px; padding: 1px 9px; border-radius: 99px; font: 700 12px var(--mono); letter-spacing: .06em;
+      text-transform: uppercase; vertical-align: 3px; color: var(--accent); border: 1px solid var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
+    .hook { margin: 18px 0; padding: 16px 20px; border: 1px solid var(--abstract); border-radius: var(--radius); text-align: center;
+      background: color-mix(in srgb, var(--abstract) 8%, var(--bg-raised)); }
+    .hook b { display: block; font-size: 1.25rem; line-height: 1.35; }
+    .hook span { color: var(--text-dim); font-size: 14.5px; }
+    .cd-roles ul { margin: 4px 0 2px; padding-left: 1.15em; }
+    .fields.plain td:first-child { font-family: var(--sans); font-size: 14px; font-weight: 600; }
+    .issue-n { display: inline-block; min-width: 1.7em; margin-right: 6px; padding: 0 6px; border-radius: 6px; text-align: center; font: 700 13px/1.6 var(--mono);
+      color: var(--on-color); background: var(--plumbing); vertical-align: 1px; }
+    .then-now { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); }
+    .then-now > .card { margin: 0; }
+    .card h4 .chip { margin-left: 6px; vertical-align: 1px; }
+  </style>
+  <link rel="manifest" href="../../manifest.webmanifest">
+  <meta name="theme-color" content="#0f1419">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="GoF Lab">
+  <link rel="icon" type="image/svg+xml" href="../../assets/pwa/icon.svg">
+  <link rel="apple-touch-icon" href="../../assets/pwa/apple-touch-icon.png">
+  <link rel="stylesheet" href="../../assets/pwa/pwa.css">
+  <script defer src="../../assets/pwa/pwa.js"></script>
+</head>
+<body>
+<nav class="topbar">
+  <a class="brand" href="../../index.html">GoF Lab</a>
+  <a href="../../index.html#roadmap">Course map</a>
+  <a href="../glossary.html">Glossary</a>
+  <a href="../../index.html#m07">07 Games + modern C++</a>
+  <a href="07-08-type-erasure.html">07-08 Type erasure and subsystems</a>
+</nav>
+
+<main>
+  <span class="lesson-tag">Module 07 · Lesson 08 · ~55 min</span>
+  <h1>Type erasure and engine subsystems</h1>
+  <p class="lede">The book's Command and Strategy put every variant behind an abstract base class. That works until the variant is a lambda, a free function, or a type from a library that can't inherit from your base.
+    <b>Type erasure</b> gives you run-time choice without a shared base: <code>std::function</code> holds anything callable with the right signature, <code>std::any</code> holds any value at all.
+    The second half of the lesson looks at the other way engines replace the book's classes: global services. Unreal's <b>subsystems</b> do Singleton's job with an owner and a lifetime.</p>
+
+  <div class="grid lesson-head">
+    <div class="card"><h4>Goals</h4><ul>
+      <li>Explain type erasure: a template constructor that remembers the type and an interface that forgets it</li>
+      <li>Write commands and strategies as <code>std::function</code>s instead of class hierarchies</li>
+      <li>Write a small type-erased value class (Concept / Model) by hand</li>
+      <li>Explain what the small-buffer optimization saves, and read our measured table</li>
+      <li>Choose between a Singleton and a subsystem owned by a host</li>
+    </ul></div>
+    <div class="card"><h4>Needs</h4><ul>
+      <li><a href="../05-behavioral/05-02-command.html">05-02</a> Command</li>
+      <li><a href="../05-behavioral/05-09-strategy.html">05-09</a> Strategy</li>
+      <li><a href="../03-creational/03-05-singleton.html">03-05</a> Singleton</li>
+      <li><a href="07-06-raii-and-ownership.html">07-06</a> RAII and ownership (owners, value semantics, moves)</li>
+      <li><a href="07-07-crtp-and-policies.html">07-07</a> CRTP and policies (static vs dynamic polymorphism)</li>
+    </ul></div>
+    <div class="card"><h4>New words</h4><ul>
+      <li><a href="../glossary.html#type-erasure">type erasure</a>: one wrapper type holds objects of many unrelated types that share an operation, and hides which type it holds</li>
+      <li><a href="../glossary.html#concept-and-model-type-erasure">Concept / Model</a>: the private interface and the per-type template class inside a type-erasing wrapper</li>
+      <li><a href="../glossary.html#small-buffer-optimization-sbo">small-buffer optimization (SBO)</a>: storing a small held object inside the wrapper instead of on the heap</li>
+      <li><a href="../glossary.html#callable">callable</a>: anything you can call with <code>()</code>: a function, a lambda, a function object, a bound member</li>
+      <li><a href="../glossary.html#engine-subsystem">engine subsystem</a>: a service object created, owned and destroyed by a host such as the game instance</li>
+      <li><a href="../glossary.html#blackboard">blackboard</a>: a table of named facts of different types that several AI parts read and write</li>
+    </ul></div>
+  </div>
+
+  <div class="colorkey">
+    <span class="chip c-client">game code</span>
+    <span class="chip c-abstract">the hidden interface (Concept), the host's lookup</span>
+    <span class="chip c-concrete">the wrapper, a subsystem</span>
+    <span class="chip c-message">a call through the wrapper</span>
+    <span class="chip c-instance">the held object (Model&lt;T&gt;)</span>
+    <span class="chip c-plumbing">storage: the small buffer or the heap</span>
+    <span class="chip c-creation">the template constructor (remembers the type)</span>
+    <span class="chip c-state">lifetimes: start-up, shutdown</span>
+    <span class="chip c-fail">what breaks (only in problem steps)</span>
+  </div>
+  <p class="muted small">Beyond the book: <i>Design Patterns</i> has no type erasure and no engine subsystems. This lesson follows cppreference, Sean Parent's talk "Inheritance Is the Base Class of Evil" and Epic's "Programming Subsystems" page (sources at the end), in our own words and examples. Anything marked <span class="chip c-instance">Unreal</span> was checked on Epic's pages.
+    Order: <b>① See it → ② Why → ③ Check it → ④ Do it</b>.</p>
+
+  <!-- ═══════════════════════════════ ① SEE IT -->
+  <h2 id="problem"><span class="step">① See it</span>The problem: every variant must inherit from your base</h2>
+  <p>Key bindings are a textbook Command (<a href="../05-behavioral/05-02-command.html">05-02</a>): each key runs a command, and commands can be undone. The book's form needs a <code>Command</code> base class and one subclass per action: <code>MoveCommand</code>, <code>PauseCommand</code>, <code>QuickSaveCommand</code>, each with a constructor that stores its receiver.
+    But the actions already exist as a lambda, a free function <code>quickSave()</code> and a member function <code>Hud::togglePause</code>. None of them can inherit from <code>Command</code>; each needs a wrapper class written by hand.
+    The same wall stands in front of a list of things to draw that includes an <code>int</code> or a library's type, and in front of an AI that wants to store "facts" of any type by name.</p>
+  <div id="problem-picture"></div>
+
+  <h2 id="solution"><span class="step">① See it</span>The solution: a wrapper that remembers the type, then forgets it</h2>
+  <p>A type-erasing wrapper has a <b>template constructor</b>: when you hand it a lambda, it makes a small object of a class generated for <i>that</i> lambda's type, the <b>Model</b>. Every Model implements one private interface, the <b>Concept</b> (here: "call me"). The wrapper keeps a pointer to the Concept, so after construction nothing outside knows the type any more: it has been erased.
+    The inheritance is still there, but it is <b>inside</b> the wrapper, generated by the compiler, and your types never see it. <code>std::function&lt;void()&gt;</code> is exactly this for "callable with no arguments"; <code>std::any</code> is this with no operations at all, just "hold a copyable value".</p>
+  <div id="solution-picture"></div>
+  <div class="grid">
+    <div class="card comp c-creation"><h4>1. Remember</h4><p>A template constructor sees the real type <code>F</code> and builds <code>Model&lt;F&gt;</code>.</p></div>
+    <div class="card comp c-abstract"><h4>2. Forget</h4><p>The wrapper stores a <code>Concept</code>; its own type does not mention <code>F</code>. A <code>std::function&lt;void()&gt;</code> is one type for every callable.</p></div>
+    <div class="card comp c-concrete"><h4>3. Behave like a value</h4><p>Copying the wrapper copies the held object (<code>clone()</code>); no shared pointers, no owner questions (<a href="07-06-raii-and-ownership.html">07-06</a>).</p></div>
+  </div>
+
+  <h2 id="analogy"><span class="step">① See it</span>Real-world analogy: a wall socket</h2>
+  <p>A wall socket doesn't care whether you plug in a lamp, a kettle or a phone charger, or who made it. It only cares about one thing: the plug fits and the device runs on the voltage. The socket is the wrapper; the plug and voltage are the signature, <code>void()</code>; the device is the callable.
+    Devices don't inherit from "socket-compatible appliance". The plug is the adapter, built into each device by its maker, the way the compiler builds a Model for each type.
+    And a hotel's front desk is the other half of this lesson: you don't go looking for "the" global laundry; you ask the desk of <i>this</i> hotel for its laundry service, which opens and closes with the hotel.</p>
+  <div id="analogy-picture"></div>
+  <p class="muted small"><b>Where the analogy stops.</b> A socket can't copy your kettle; a <code>std::function</code> copies what it holds. And unlike a power plug, the "fit" is checked by the compiler when you plug in, not by sparks.</p>
+
+  <h2 id="motivation"><span class="step">① See it</span>Key bindings and undo with <code>std::function</code></h2>
+  <p>One map, <code>std::map&lt;char, std::function&lt;void()&gt;&gt;</code>, holds a lambda made on the spot (move), a function pointer (quick save) and a member function bound to an object with <code>std::bind_front</code> (C++20). The undo history is a vector of <code>std::function</code>s too: each move pushes "how to reverse me". Rebinding a key is an assignment.</p>
+  <pre class="out" data-example="07-08/function-commands">press d: move right -&gt; x 1
+press d: move right -&gt; x 2
+press a: move left -&gt; x 1
+press p: pause on
+press s: quick save written
+undo -&gt; x 2
+undo -&gt; x 1
+press d: rebound: d now dodges
+an empty command is empty; calling it throws an error</pre>
+  <p class="muted small">The book's <code>SimpleCommand</code> template with a member-function pointer (p. 271, taught in 05-02) is this idea in 1994 C++; today a lambda or <code>std::bind_front</code> replaces it (drift D-C9). The code is in <a href="#sample-code">④ Sample code</a>.</p>
+
+  <h2 id="structure"><span class="step">① See it</span>The structure: Concept and Model inside a value</h2>
+  <p>Our diagram (ours) of the hand-written <code>Drawable</code> from the sample code: it holds a <code>Circle</code>, a <code>Label</code> or an <code>int</code>, types that share no base class. The numbers are the roles below.</p>
+  <div id="structure-diagram"></div>
+
+  <h3 id="participants">Participants</h3>
+  <ol class="cd-roles" data-for="structure">
+    <li><b>Wrapper</b> <code>Drawable</code>, <code>std::function&lt;void()&gt;</code>, <code>std::any</code>, the lab's <code>Task</code>
+      <ul><li>a value type with a template constructor; offers the operation (<code>draw</code>, <code>operator()</code>) and copies.</li></ul></li>
+    <li><b>Concept</b> (private) <code>Drawable::Concept</code>
+      <ul><li>the interface of the erased operations, plus <code>clone()</code> so the wrapper can copy.</li></ul></li>
+    <li><b>Model</b> (private) <code>Drawable::Model&lt;T&gt;</code>
+      <ul><li>one class per stored type, generated by the compiler; holds the value and forwards each operation to it.</li></ul></li>
+    <li><b>Erased type</b> <code>Circle</code>, <code>Label</code>, <code>int</code>, any lambda
+      <ul><li>only needs the operation (a free <code>draw</code>, or being callable); knows nothing about the wrapper.</li></ul></li>
+    <li><b>Client</b> the scene, the key map
+      <ul><li>stores wrappers by value, in ordinary containers.</li></ul></li>
+  </ol>
+
+  <h2 id="collaborations"><span class="step">① See it</span>Collaborations: construct, call, copy</h2>
+  <p>Three moments: the constructor (the only time the type is known), a call (through the hidden interface), and a copy (the Model clones itself, so the copy is independent).</p>
+  <div id="erasure-lanes"></div>
+  <pre class="out" data-example="07-08/value-erasure">scene: circle r=2 | label "Start" | number 42
+copy of the scene, first item replaced: circle r=5 | label "Start" | number 42
+original unchanged: circle r=2 | label "Start" | number 42
+blackboard: target orc, alert level 3, last seen (4, 7)
+alert level read as a string: wrong type, nothing converted
+patrolRoute stored? no</pre>
+  <p class="muted small">The last three lines are <code>std::any</code> as an AI <b>blackboard</b>: values of any type under names, read back only as the type that was stored (<code>std::any_cast</code>); asking for the wrong type throws <code>std::bad_any_cast</code> instead of converting.</p>
+
+  <h2 id="subsystems"><span class="step">① See it</span>Engine services: from Singleton to subsystems</h2>
+  <p>Games are full of services: score, saves, audio, achievements, online sessions. The book's answer is Singleton (<a href="../03-creational/03-05-singleton.html">03-05</a>): one instance, global access. Its weak spot in a game is <b>lifetime</b>: a singleton lives from first use until the program exits, so when the player returns to the menu and starts a new game, the old session's state is still there. Tests that run two sessions in one process see the same leak.
+    Engines answer with <b>subsystems</b>: service objects that a <b>host</b> (the engine, the editor, the game instance, a local player) creates when it starts, initializes in order, deinitializes in reverse order when it ends, and hands out by type: <code>getSubsystem&lt;ScoreSubsystem&gt;()</code>. Still one instance per host and easy to reach, but owned, with a start and an end.</p>
+  <div id="subsystem-lanes"></div>
+  <pre class="out" data-example="07-08/subsystems">session 1 (singleton): starts with score 0, ends with 150
+session 2 (singleton): starts with score 150, ends with 300
+session 1 (subsystems):
+  initialize ScoreSubsystem
+  initialize SaveSubsystem (uses ScoreSubsystem)
+  starts with score 0, ends with 150
+  deinitialize SaveSubsystem: saved score 150
+  deinitialize ScoreSubsystem
+session 2 (subsystems):
+  initialize ScoreSubsystem
+  initialize SaveSubsystem (uses ScoreSubsystem)
+  starts with score 0, ends with 150
+  deinitialize SaveSubsystem: saved score 150
+  deinitialize ScoreSubsystem</pre>
+
+  <div class="hook" id="hook">
+    <b>Remember the type in the constructor, forget it everywhere else.</b>
+    <span>Type erasure: run-time choice without a base class for your types. Subsystems: a singleton's convenience with an owner and a lifetime.</span>
+  </div>
+
+  <!-- ═══════════════════════════════ ② WHY -->
+  <h2 id="intent"><span class="step">② Why</span>Intent, and when to use it</h2>
+  <div class="callout why">
+    <strong>Intent (our summary)</strong>
+    <b>Type erasure:</b> let one ordinary value type hold and use objects of any type that supports a given set of operations, chosen at run time, without those types sharing (or even knowing about) a base class.
+    <b>Subsystems:</b> give each engine-wide or session-wide service exactly one instance per host, created, initialized and shut down with that host and reached through it by type, instead of a global that lives as long as the program.
+  </div>
+  <div class="grid">
+    <div class="card"><h4>The problem before</h4><p>Commands and strategies forced into class hierarchies; wrapper classes written per callable; <code>void*</code> plus a type tag for "any value"; singletons whose state outlives the session.</p></div>
+    <div class="card"><h4>Why it was built this way</h4><p>Templates can see every type but make every container type-specific; virtual functions give one type but need a shared base. Type erasure uses a template at the edge and a virtual interface inside. Subsystems keep the one-instance access and add the RAII lifetime (<a href="07-06-raii-and-ownership.html">07-06</a>).</p></div>
+    <div class="card"><h4>Also known as</h4><p>"Runtime polymorphism without inheritance", "value-based polymorphism" (Sean Parent); <b>external polymorphism</b>; in Java and JavaScript simply "a lambda". Subsystems: <b>service locator</b> scoped to a host; managed singletons.</p></div>
+  </div>
+
+  <h3 id="applicability">Use it when</h3>
+  <div class="pair">
+    <div class="card"><h4>✅ Any of these is true</h4>
+      <ul>
+        <li>You store <b>callbacks</b>: key bindings, UI events, timers, delegates (<a href="07-09-delegates-and-signals.html">07-09</a>), job systems.</li>
+        <li>The variants are <b>lambdas or other people's types</b> that can't inherit from yours.</li>
+        <li>You want <b>value semantics</b> (copy, put in a vector) for polymorphic things.</li>
+        <li>A service must exist <b>once per engine, editor, game or player</b>, and start and stop with it (subsystem).</li>
+      </ul></div>
+    <div class="card"><h4 id="not-for">🚫 Not for</h4>
+      <ul>
+        <li><b>A closed, known set of types.</b> <code>std::variant</code> (C++17) with <code>std::visit</code> checks every case at compile time and needs no heap (05-11).</li>
+        <li><b>The hottest inner loop</b> with one known type: a template (<a href="07-07-crtp-and-policies.html">07-07</a>) is faster; the erased call can't be inlined.</li>
+        <li><b><code>std::any</code> as a design.</b> Every read needs the exact type; a struct with named fields is clearer when you know the fields.</li>
+        <li><b>Hiding every dependency in subsystems.</b> A subsystem reached from everywhere is still global state; pass what a class needs when you can (<a href="../08-backend/08-01-dependency-injection.html">08-01</a>, dependency injection).</li>
+      </ul></div>
+  </div>
+
+  <h2 id="known-uses"><span class="step">② Why</span>Where it is used</h2>
+  <div class="book-vs"><b>No book; today</b> Standard versions tested with g++ 16 feature-test macros on 2026-12-14; Unreal names checked on Epic's pages the same day (subsystem page fetched; function types through Epic's API search results).</div>
+  <div class="then-now">
+    <div class="card"><h4>The standard library <span class="chip c-plumbing">C++</span></h4><p><code>std::function</code> (C++11), <code>std::any</code> (C++17), <code>std::move_only_function</code> (C++23, holds callables that can't be copied), <code>std::copyable_function</code> and <code>std::function_ref</code> (C++26; g++ 16 offers both in <code>-std=c++26</code> mode). <code>std::shared_ptr</code>'s deleter is erased too: unlike <code>unique_ptr&lt;T, Deleter&gt;</code> (<a href="07-07-crtp-and-policies.html">07-07</a>) it is not part of the type.</p></div>
+    <div class="card"><h4>Unreal function types <span class="chip c-instance">Unreal</span></h4><p><code>TFunction</code> (copyable, owning), <code>TUniqueFunction</code> (move-only, can hold a lambda that captures a <code>TUniquePtr</code>) and <code>TFunctionRef</code> (a non-owning reference to a callable, for parameters; Epic warns it dangles if the lambda goes out of scope). Unreal's delegates are the same idea with more features (<a href="07-09-delegates-and-signals.html">07-09</a>).</p></div>
+    <div class="card"><h4>Unreal subsystems <span class="chip c-instance">Unreal</span></h4><p>Base classes <code>UEngineSubsystem</code>, <code>UEditorSubsystem</code>, <code>UGameInstanceSubsystem</code>, <code>ULocalPlayerSubsystem</code>. Epic calls them "automatically instanced classes with managed lifetimes": you override <code>Initialize(FSubsystemCollectionBase&amp;)</code> and <code>Deinitialize()</code>, and reach one with <code>GEngine-&gt;GetEngineSubsystem&lt;UMyEngineSubsystem&gt;()</code> or <code>GameInstance-&gt;GetSubsystem&lt;UMyGameSubsystem&gt;()</code>. A game-instance subsystem is created with its <code>UGameInstance</code> and deinitialized when it shuts down.</p></div>
+    <div class="card"><h4>Java and JavaScript <span class="chip c-plumbing">Java · JS</span></h4><p>Every Java lambda and method reference is an object implementing a functional interface (<code>Runnable</code>, <code>Function&lt;T, R&gt;</code>): erasure built into the language. <code>Object</code> plays <code>std::any</code>. In JavaScript functions are values; nothing needs erasing. DI containers' scopes (singleton, request, session) are Java's subsystems (<a href="../08-backend/08-01-dependency-injection.html">08-01</a>).</p></div>
+  </div>
+  <p class="muted small">Epic's subsystem page compares subsystems with overriding engine classes and with adding more API to a busy class such as the game instance; it does not mention Singleton. The comparison with Singleton is ours.</p>
+
+  <h2 id="consequences"><span class="step">② Why</span>What you get, and what it costs</h2>
+  <div class="grid">
+    <div class="card comp c-concrete"><h4>✅ No base class for your types</h4><p>Lambdas, functions, library types and <code>int</code> all fit, as long as they support the operation.</p></div>
+    <div class="card comp c-concrete"><h4>✅ Values, not pointers</h4><p>Wrappers copy and move like <code>int</code>s and live in ordinary containers; no owner to decide (<a href="07-06-raii-and-ownership.html">07-06</a>).</p></div>
+    <div class="card comp c-concrete"><h4>✅ Subsystems: a lifetime</h4><p>Created and shut down with their host, in a defined order; each new game session gets fresh ones.</p></div>
+    <div class="card comp c-fail"><h4>⚠️ An indirect call</h4><p>Every call goes through the hidden interface and can't be inlined: like a virtual call.</p></div>
+    <div class="card comp c-fail"><h4>⚠️ Maybe a heap allocation</h4><p>Callables too big (or not cheap to move) for the small buffer go to the heap. Our measurement: a lambda capturing a <code>shared_ptr</code> already does, with libstdc++ (<a href="#impl-2">issue 2</a>).</p></div>
+    <div class="card comp c-fail"><h4>⚠️ The type is gone</h4><p>You get only the erased operations back. <code>std::any</code> needs the exact type to read; <code>std::function</code> can't be compared for equality (a problem for "unsubscribe this callback", <a href="07-09-delegates-and-signals.html">07-09</a>).</p></div>
+  </div>
+
+  <h3 id="overuse">🚫 Over-use and pitfalls</h3>
+  <ul>
+    <li><b>Dangling captures.</b> A <code>std::function</code> that captured <code>[&amp;]</code> or <code>this</code> outlives the objects it refers to: the stored callback crashes later. Capture by value, or tie the callback's lifetime to its target (<a href="07-09-delegates-and-signals.html">07-09</a>).</li>
+    <li><b><code>std::function</code> for everything.</b> A parameter used only during the call can be a template or a <code>std::function_ref</code> / <code>TFunctionRef</code> (non-owning, no allocation).</li>
+    <li><b>Move-only captures.</b> <code>std::function</code> requires a copyable callable; capturing a <code>unique_ptr</code> fails to compile (<a href="#impl-3">issue 3</a>). Use <code>std::move_only_function</code> (C++23) or <code>TUniqueFunction</code>.</li>
+    <li><b><code>std::any</code> where a <code>struct</code> or <code>std::variant</code> would do.</b> The compiler can't check any of it.</li>
+    <li><b>Subsystems as a junk drawer.</b> Twenty subsystems that all reach each other at start-up are the Singleton problem again, with an initialization order to debug.</li>
+  </ul>
+
+  <!-- ═══════════════════════════════ ③ CHECK IT -->
+  <h2 id="check"><span class="step">③ Check it</span>Twelve questions</h2>
+  <p>Ten to choose, two to think through. No score. Every option explains itself after you choose.</p>
+  <div id="erasure-quiz"></div>
+
+  <!-- ═══════════════════════════════ ④ DO IT -->
+  <h2 id="how-to-implement"><span class="step">④ Do it</span>How to implement it: 6 steps</h2>
+  <ol class="howto">
+    <li class="c-abstract"><b>Name the operations you need</b>
+      <p>"Callable with no arguments", "can be drawn", "can be updated". That list becomes the Concept.</p></li>
+    <li class="c-plumbing"><b>Use the standard wrapper if it fits</b>
+      <p><code>std::function</code>, <code>std::move_only_function</code>, <code>std::any</code>, <code>std::variant</code> for a closed set. Write your own only for other operations.</p></li>
+    <li class="c-creation"><b>Template constructor → <code>Model&lt;T&gt;</code></b>
+      <p>Constrain it so it never captures the wrapper's own type (<code>requires (!std::same_as&lt;…, Wrapper&gt;)</code>).</p></li>
+    <li class="c-concrete"><b>Make it a value</b>
+      <p>Copy = <code>clone()</code> the Model; moves are the default <code>unique_ptr</code> moves.</p></li>
+    <li class="c-state"><b>For services, pick a host</b>
+      <p>Engine, editor, game instance, player: whose lifetime should the service share?</p></li>
+    <li class="c-message"><b>Initialize in order, shut down in reverse</b>
+      <p>A subsystem that uses another asks the collection for it during start-up.</p></li>
+  </ol>
+
+  <h2 id="implementation"><span class="step">④ Do it</span>Six design questions</h2>
+
+  <h3 id="impl-1"><span class="issue-n">1</span>The Concept / Model trick</h3>
+  <p>Three pieces, all private to the wrapper: an abstract <code>Concept</code> with the operations and <code>clone()</code>; a template <code>Model&lt;T&gt; : Concept</code> that holds a <code>T</code> and forwards each operation to it (for <code>Drawable</code>: <code>draw(value, out)</code>, found by overload for each <code>T</code>); and a <code>std::unique_ptr&lt;Concept&gt;</code> member.
+    Sean Parent's talk "Inheritance Is the Base Class of Evil" (GoingNative 2013) made this the standard way to explain it: polymorphism becomes a property of how a value is <i>used</i>, not of how its type was <i>declared</i>. The lab's <code>Task</code> is the same three pieces for "call me".</p>
+
+  <h3 id="impl-2"><span class="issue-n">2</span>The small-buffer optimization, measured</h3>
+  <p>Allocating a <code>Model</code> on the heap for every tiny lambda would be slow, so implementations keep a small buffer <b>inside</b> the wrapper and build small Models there. How small, and which types qualify, is up to the library. We asked each wrapper where its object lives (the address of the held object vs the wrapper's own bytes) with the C++-only example <code>sbo-probe</code>:</p>
+  <pre class="out" data-example="07-08/sbo-probe">sizeof std::function&lt;void()&gt;: 32 bytes
+  lambda, no capture (sizeof 1): inside
+  lambda capturing one pointer (sizeof 8): inside
+  lambda capturing two pointers (sizeof 16): inside
+  lambda capturing three pointers (sizeof 24): heap
+  lambda capturing a shared_ptr (sizeof 16): heap
+  lambda capturing a std::string (sizeof 32): heap
+sizeof std::any: 16 bytes
+  int (sizeof 4): inside
+  double (sizeof 8): inside
+  std::array&lt;char, 8&gt; (sizeof 8): inside
+  std::array&lt;char, 9&gt; (sizeof 9): heap
+  std::shared_ptr&lt;int&gt; (sizeof 16): heap
+  std::string (sizeof 32): heap</pre>
+  <div id="sbo-picture"></div>
+  <p class="muted small"><b>Implementation-specific.</b> Measured with g++ 16.2.1 and its libstdc++ on x86-64, 2026-12-14. libstdc++'s <code>std::function</code> keeps a callable inside only if it fits in 16 bytes <b>and</b> can be copied as plain bytes, which is why a 16-byte lambda holding a <code>shared_ptr</code> goes to the heap while two raw pointers stay inside; its <code>std::any</code> keeps up to 8 bytes. A counting <code>operator new</code> (built without optimization) agreed, and also showed C++23's <code>std::move_only_function</code> (40 bytes here) keeping 24-byte and <code>shared_ptr</code>-capturing lambdas inside. Other libraries (MSVC's, libc++) choose other limits. In Java and JavaScript every closure is a heap object anyway, so this example has no Java or JavaScript version.</p>
+
+  <h3 id="impl-3"><span class="issue-n">3</span>Which function wrapper?</h3>
+  <div class="table-scroll">
+    <table class="fields plain stack" style="min-width: 640px">
+      <tr><th>Wrapper</th><th>Owns the callable?</th><th>Copyable?</th><th>Since</th><th>Use for</th></tr>
+      <tr><td><code>std::function</code></td><td>yes</td><td>yes; the callable must be copyable</td><td>C++11</td><td>stored callbacks</td></tr>
+      <tr><td><code>std::move_only_function</code></td><td>yes</td><td>no (move only)</td><td>C++23</td><td>callbacks that capture a <code>unique_ptr</code>, jobs</td></tr>
+      <tr><td><code>std::copyable_function</code></td><td>yes</td><td>yes</td><td>C++26</td><td><code>std::function</code> with const-correct calls</td></tr>
+      <tr><td><code>std::function_ref</code></td><td>no: refers</td><td>cheap copy</td><td>C++26</td><td>parameters used only during the call</td></tr>
+      <tr><td>Unreal <code>TFunction</code> / <code>TUniqueFunction</code> / <code>TFunctionRef</code></td><td>yes / yes / no</td><td>yes / no / cheap</td><td>engine</td><td>the same three jobs</td></tr>
+    </table>
+  </div>
+  <p>Tested with g++ 16: a <code>std::function&lt;int()&gt;</code> built from a lambda that captures a <code>std::unique_ptr</code> fails with <code>static assertion failed: std::function target must be copy-constructible</code>; the same lambda in a <code>std::move_only_function&lt;int()&gt;</code> compiles and runs (<code>-std=c++23</code>). Calling an empty <code>std::function</code> throws <code>std::bad_function_call</code> (the example's last line); calling an empty <code>move_only_function</code> is undefined behavior, per cppreference.</p>
+
+  <h3 id="impl-4"><span class="issue-n">4</span><code>std::any</code> or <code>std::variant</code>?</h3>
+  <p><code>std::any</code> is an open set: anything copyable, discovered when read. <code>std::variant&lt;int, std::string, Position&gt;</code> is a closed set named in the type: no heap, and <code>std::visit</code> makes you handle every alternative (drift D-C5, Visitor 05-11). A blackboard whose facts come from data files or plugins needs the open set; one whose facts are fixed by the game's code is better as a <code>struct</code> or a <code>variant</code>.</p>
+
+  <h3 id="impl-5"><span class="issue-n">5</span>A subsystem collection</h3>
+  <p>The host owns a map from type to <code>std::unique_ptr&lt;Subsystem&gt;</code> (keyed by <code>std::type_index</code>) plus the order they were added. Start-up calls <code>initialize(collection)</code> in that order, so a subsystem can look up one that started before it; shutdown calls <code>deinitialize()</code> in reverse, so nothing uses a service that already stopped (the destructor rule from <a href="07-06-raii-and-ownership.html">07-06</a>). Lookup is by type: <code>get&lt;T&gt;()</code> finds <code>typeid(T)</code> and casts back.
+    Unreal's version passes an <code>FSubsystemCollectionBase&amp;</code> to <code>Initialize</code> for the same reason, and creates the subsystems itself (Epic: "automatically instanced"): you write the class, the engine makes the instance. Our host lists its subsystems by hand.</p>
+
+  <h3 id="impl-6"><span class="issue-n">6</span>Singleton, revisited</h3>
+  <p>The C++11 rule that a function-local <code>static</code> is initialized exactly once, even with threads racing (drift D-C7), made the "Meyers singleton" safe to build. Its lifetime problem remains: it lives until the program exits, at exit it is destroyed in the reverse order in which the singletons were first used, so one whose destructor uses another may find that one already gone (Alexandrescu's "dead reference" problem; a two-singleton test with g++ 16 shows it), and every test in one process shares it. Subsystems keep "one per host, easy to find" and fix the lifetime; dependency injection (<a href="../08-backend/08-01-dependency-injection.html">08-01</a>) also fixes "found from anywhere".
+    The course's drift list already names Unreal subsystems among Singleton's known uses today (D-K6, next to the book's InterViews examples on p. 152).</p>
+
+  <h2 id="sample-code"><span class="step">④ Do it</span>Sample code</h2>
+  <h3 id="code-function-commands">Commands as <code>std::function</code></h3>
+  <p>The program behind <a href="#motivation">the key bindings</a>. In Java the map holds <code>Runnable</code>s (lambdas and method references); in JavaScript it holds functions.</p>
+  <div class="code-tabs" data-example="07-08/function-commands">
+<pre data-lang="cpp">// Command without a Command class hierarchy. std::function&lt;void()&gt; holds ANY callable with that signature
+// (a lambda, a free function, a member function bound to an object) behind one type: type erasure.
+// The input map and the undo history store callables, not objects of a common base class.
+#include &lt;functional&gt;
+#include &lt;iostream&gt;
+#include &lt;map&gt;
+#include &lt;string&gt;
+#include &lt;utility&gt;
+#include &lt;vector&gt;
+
+struct Player {
+    int x = 0;
+};
+
+class Hud {
+public:
+    void togglePause() {
+        paused_ = !paused_;
+        std::cout &lt;&lt; "pause " &lt;&lt; (paused_ ? "on" : "off") &lt;&lt; '\n';
+    }
+private:
+    bool paused_ = false;
+};
+
+void quickSave() { std::cout &lt;&lt; "quick save written\n"; }   // a plain free function
+
+class History {                                       // undo: remember how to reverse each action
+public:
+    void run(const std::function&lt;void()&gt;&amp; action, std::function&lt;void()&gt; reverse) {
+        action();
+        undos_.push_back(std::move(reverse));
+    }
+    void undo() {
+        if (undos_.empty()) { std::cout &lt;&lt; "nothing to undo\n"; return; }
+        undos_.back()();
+        undos_.pop_back();
+    }
+private:
+    std::vector&lt;std::function&lt;void()&gt;&gt; undos_;
+};
+
+int main() {
+    Player player;
+    Hud hud;
+    History history;
+    auto move = [&amp;](int step) {                       // returns a NEW callable: a command made on the spot
+        return [&amp;player, &amp;history, step] {
+            history.run([&amp;player, step] { player.x += step; }, [&amp;player, step] { player.x -= step; });
+            std::cout &lt;&lt; "move " &lt;&lt; (step &gt; 0 ? "right" : "left") &lt;&lt; " -&gt; x " &lt;&lt; player.x &lt;&lt; '\n';
+        };
+    };
+
+    std::map&lt;char, std::function&lt;void()&gt;&gt; keys;      // three different kinds of callable, one type
+    keys['d'] = move(+1);                             // a lambda (with captured state)
+    keys['a'] = move(-1);
+    keys['s'] = quickSave;                            // a function pointer
+    keys['p'] = std::bind_front(&amp;Hud::togglePause, &amp;hud);   // a member function bound to an object (C++20)
+
+    for (char key : std::string("ddaps")) {
+        std::cout &lt;&lt; "press " &lt;&lt; key &lt;&lt; ": ";
+        keys.at(key)();
+    }
+    for (int i = 0; i &lt; 2; ++i) {
+        history.undo();
+        std::cout &lt;&lt; "undo -&gt; x " &lt;&lt; player.x &lt;&lt; '\n';
+    }
+
+    keys['d'] = [] { std::cout &lt;&lt; "rebound: d now dodges\n"; };   // rebinding = assigning another callable
+    std::cout &lt;&lt; "press d: ";
+    keys.at('d')();
+    std::function&lt;void()&gt; unbound;
+    std::cout &lt;&lt; "an empty command is " &lt;&lt; (unbound ? "callable" : "empty");
+    try {
+        unbound();
+    } catch (const std::bad_function_call&amp;) {
+        std::cout &lt;&lt; "; calling it throws an error\n";
+    }
+}</pre>
+<pre data-lang="java">// Command without a Command class hierarchy. In Java every lambda and method reference already IS an object of
+// a functional interface (here Runnable), so "any callable behind one type" is built into the language.
+import java.util.ArrayDeque;
+import java.util.Deque;
+import java.util.Map;
+import java.util.TreeMap;
+
+public final class Main {
+    static final class Player { int x = 0; }
+
+    static final class Hud {
+        private boolean paused = false;
+        void togglePause() {
+            paused = !paused;
+            System.out.println("pause " + (paused ? "on" : "off"));
+        }
+    }
+
+    static void quickSave() { System.out.println("quick save written"); }   // a static method
+
+    static final class History {                       // undo: remember how to reverse each action
+        private final Deque&lt;Runnable&gt; undos = new ArrayDeque&lt;&gt;();
+        void run(Runnable action, Runnable reverse) {
+            action.run();
+            undos.push(reverse);
+        }
+        void undo() {
+            if (undos.isEmpty()) { System.out.println("nothing to undo"); return; }
+            undos.pop().run();
+        }
+    }
+
+    public static void main(String[] args) {
+        Player player = new Player();
+        Hud hud = new Hud();
+        History history = new History();
+        java.util.function.IntFunction&lt;Runnable&gt; move = (step) -&gt; () -&gt; {   // returns a NEW command made on the spot
+            history.run(() -&gt; player.x += step, () -&gt; player.x -= step);
+            System.out.println("move " + (step &gt; 0 ? "right" : "left") + " -&gt; x " + player.x);
+        };
+
+        Map&lt;Character, Runnable&gt; keys = new TreeMap&lt;&gt;();   // lambdas and method references, one type
+        keys.put('d', move.apply(+1));
+        keys.put('a', move.apply(-1));
+        keys.put('s', Main::quickSave);
+        keys.put('p', hud::togglePause);                   // a method bound to an object
+
+        for (char key : "ddaps".toCharArray()) {
+            System.out.print("press " + key + ": ");
+            keys.get(key).run();
+        }
+        for (int i = 0; i &lt; 2; i++) {
+            history.undo();
+            System.out.println("undo -&gt; x " + player.x);
+        }
+
+        keys.put('d', () -&gt; System.out.println("rebound: d now dodges"));
+        System.out.print("press d: ");
+        keys.get('d').run();
+        Runnable unbound = null;
+        System.out.print("an empty command is " + (unbound != null ? "callable" : "empty"));
+        try {
+            unbound.run();
+        } catch (NullPointerException error) {         // Java's version of an empty function: a null reference
+            System.out.println("; calling it throws an error");
+        }
+    }
+}</pre>
+<pre data-lang="js">// Command without a Command class hierarchy. In JavaScript functions are values, so "any callable behind one
+// type" needs no wrapper at all: arrow functions, plain functions and bound methods all go into the same map.
+class Hud {
+  #paused = false;
+  togglePause() {
+    this.#paused = !this.#paused;
+    console.log(`pause ${this.#paused ? "on" : "off"}`);
+  }
+}
+
+function quickSave() { console.log("quick save written"); }
+
+class History {                                        // undo: remember how to reverse each action
+  #undos = [];
+  run(action, reverse) { action(); this.#undos.push(reverse); }
+  undo() {
+    if (this.#undos.length === 0) { console.log("nothing to undo"); return; }
+    this.#undos.pop()();
+  }
+}
+
+const player = { x: 0 };
+const hud = new Hud();
+const history = new History();
+const move = (step) =&gt; () =&gt; {                          // returns a NEW command made on the spot
+  history.run(() =&gt; { player.x += step; }, () =&gt; { player.x -= step; });
+  console.log(`move ${step &gt; 0 ? "right" : "left"} -&gt; x ${player.x}`);
+};
+
+const keys = new Map();
+keys.set("d", move(+1));
+keys.set("a", move(-1));
+keys.set("s", quickSave);
+keys.set("p", hud.togglePause.bind(hud));               // a method bound to an object
+
+const write = (text) =&gt; process.stdout.write(text);
+for (const key of "ddaps") {
+  write(`press ${key}: `);
+  keys.get(key)();
+}
+for (let i = 0; i &lt; 2; i++) {
+  history.undo();
+  console.log(`undo -&gt; x ${player.x}`);
+}
+
+keys.set("d", () =&gt; console.log("rebound: d now dodges"));
+write("press d: ");
+keys.get("d")();
+const unbound = undefined;
+write(`an empty command is ${unbound ? "callable" : "empty"}`);
+try {
+  unbound();
+} catch {                                               // JS's version of an empty function: calling undefined
+  console.log("; calling it throws an error");
+}</pre>
+</div>
+
+  <h3 id="code-value-erasure">Type erasure by hand, and <code>std::any</code></h3>
+  <p>The program behind <a href="#collaborations">construct, call, copy</a>. Java and JavaScript capture "how to draw this one thing" in a closure, the hidden Model of their languages; <code>Object</code> and a <code>Map</code> play <code>std::any</code>.</p>
+  <div class="code-tabs" data-example="07-08/value-erasure">
+<pre data-lang="cpp">// Type erasure by hand ("runtime polymorphism without a base class for the user's types").
+// Drawable can hold ANY type that has a free function draw(const T&amp;, std::ostream&amp;). Circle, Label and int share
+// no base class. The only inheritance (Concept / Model) is hidden inside Drawable, and Drawable is a VALUE:
+// copying a Drawable copies what it holds. std::any is the same machinery with no operations at all.
+#include &lt;any&gt;
+#include &lt;concepts&gt;
+#include &lt;iostream&gt;
+#include &lt;map&gt;
+#include &lt;memory&gt;
+#include &lt;string&gt;
+#include &lt;type_traits&gt;
+#include &lt;utility&gt;
+#include &lt;vector&gt;
+
+struct Circle { int radius; };
+struct Label { std::string text; };
+void draw(const Circle&amp; circle, std::ostream&amp; out) { out &lt;&lt; "circle r=" &lt;&lt; circle.radius; }
+void draw(const Label&amp; label, std::ostream&amp; out) { out &lt;&lt; "label \"" &lt;&lt; label.text &lt;&lt; '"'; }
+void draw(int number, std::ostream&amp; out) { out &lt;&lt; "number " &lt;&lt; number; }   // even an int can be drawn
+
+class Drawable {
+public:
+    template &lt;class T&gt;
+        requires(!std::same_as&lt;std::remove_cvref_t&lt;T&gt;, Drawable&gt;)
+    Drawable(T value) : self_(std::make_unique&lt;Model&lt;T&gt;&gt;(std::move(value))) {}   // remembers T, then forgets it
+
+    Drawable(const Drawable&amp; other) : self_(other.self_-&gt;clone()) {}   // a real copy of the held value
+    Drawable&amp; operator=(const Drawable&amp; other) {
+        Drawable copy(other);
+        std::swap(self_, copy.self_);
+        return *this;
+    }
+    Drawable(Drawable&amp;&amp;) noexcept = default;
+    Drawable&amp; operator=(Drawable&amp;&amp;) noexcept = default;
+
+    friend void draw(const Drawable&amp; drawable, std::ostream&amp; out) { drawable.self_-&gt;drawTo(out); }
+
+private:
+    struct Concept {                                  // the interface, private to Drawable
+        virtual ~Concept() = default;
+        virtual void drawTo(std::ostream&amp; out) const = 0;
+        virtual std::unique_ptr&lt;Concept&gt; clone() const = 0;
+    };
+    template &lt;class T&gt;
+    struct Model final : Concept {                    // one Model per stored type, made by the template constructor
+        T value;
+        explicit Model(T stored) : value(std::move(stored)) {}
+        void drawTo(std::ostream&amp; out) const override { draw(value, out); }   // finds the free function for T
+        std::unique_ptr&lt;Concept&gt; clone() const override { return std::make_unique&lt;Model&gt;(*this); }
+    };
+    std::unique_ptr&lt;Concept&gt; self_;
+};
+
+void show(const std::string&amp; title, const std::vector&lt;Drawable&gt;&amp; scene) {
+    std::cout &lt;&lt; title &lt;&lt; ": ";
+    for (std::size_t i = 0; i &lt; scene.size(); ++i) {
+        if (i &gt; 0) std::cout &lt;&lt; " | ";
+        draw(scene[i], std::cout);
+    }
+    std::cout &lt;&lt; '\n';
+}
+
+struct Position { int x; int y; };
+
+int main() {
+    std::vector&lt;Drawable&gt; scene{Circle{2}, Label{"Start"}, 42};
+    show("scene", scene);
+    std::vector&lt;Drawable&gt; copy = scene;               // copies three values, not three pointers
+    copy[0] = Circle{5};
+    show("copy of the scene, first item replaced", copy);
+    show("original unchanged", scene);
+
+    // std::any: holds one value of any copyable type; you get it back only as the type you put in.
+    std::map&lt;std::string, std::any&gt; blackboard;       // an AI "blackboard": facts of different types by name
+    blackboard["target"] = std::string("orc");
+    blackboard["alertLevel"] = 3;
+    blackboard["lastSeen"] = Position{4, 7};
+    const auto&amp; seen = std::any_cast&lt;const Position&amp;&gt;(blackboard.at("lastSeen"));
+    std::cout &lt;&lt; "blackboard: target " &lt;&lt; std::any_cast&lt;std::string&gt;(blackboard.at("target"))
+              &lt;&lt; ", alert level " &lt;&lt; std::any_cast&lt;int&gt;(blackboard.at("alertLevel"))
+              &lt;&lt; ", last seen (" &lt;&lt; seen.x &lt;&lt; ", " &lt;&lt; seen.y &lt;&lt; ")\n";
+    try {
+        std::cout &lt;&lt; std::any_cast&lt;std::string&gt;(blackboard.at("alertLevel")) &lt;&lt; '\n';
+    } catch (const std::bad_any_cast&amp;) {
+        std::cout &lt;&lt; "alert level read as a string: wrong type, nothing converted\n";
+    }
+    std::cout &lt;&lt; "patrolRoute stored? " &lt;&lt; (blackboard.contains("patrolRoute") ? "yes" : "no") &lt;&lt; '\n';
+}</pre>
+<pre data-lang="java">// Type erasure, the Java way: Circle, Label and Integer share no interface of ours. A Drawable is a small value
+// that captures "how to draw this one thing" in a lambda; the lambda's class is the hidden Model.
+// Java's Object plays std::any: a Map&lt;String, Object&gt; holds anything, and a cast gets it back (or fails).
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.function.Consumer;
+
+public final class Main {
+    record Circle(int radius) {}
+    record Label(String text) {}
+    record Position(int x, int y) {}
+
+    static void draw(Circle circle, StringBuilder out) { out.append("circle r=").append(circle.radius()); }
+    static void draw(Label label, StringBuilder out) { out.append("label \"").append(label.text()).append('"'); }
+    static void draw(Integer number, StringBuilder out) { out.append("number ").append(number); }
+
+    /** Holds one drawable thing; the type is known only inside the lambda that made it. */
+    record Drawable(Consumer&lt;StringBuilder&gt; drawTo) {
+        static Drawable of(Circle circle) { return new Drawable(out -&gt; draw(circle, out)); }
+        static Drawable of(Label label) { return new Drawable(out -&gt; draw(label, out)); }
+        static Drawable of(Integer number) { return new Drawable(out -&gt; draw(number, out)); }
+    }
+
+    static void show(String title, List&lt;Drawable&gt; scene) {
+        StringBuilder out = new StringBuilder(title).append(": ");
+        for (int i = 0; i &lt; scene.size(); i++) {
+            if (i &gt; 0) out.append(" | ");
+            scene.get(i).drawTo().accept(out);
+        }
+        System.out.println(out);
+    }
+
+    public static void main(String[] args) {
+        List&lt;Drawable&gt; scene = List.of(Drawable.of(new Circle(2)), Drawable.of(new Label("Start")), Drawable.of(42));
+        show("scene", scene);
+        List&lt;Drawable&gt; copy = new ArrayList&lt;&gt;(scene);  // copies references; safe here because records never change
+        copy.set(0, Drawable.of(new Circle(5)));
+        show("copy of the scene, first item replaced", copy);
+        show("original unchanged", scene);
+
+        Map&lt;String, Object&gt; blackboard = new HashMap&lt;&gt;();
+        blackboard.put("target", "orc");
+        blackboard.put("alertLevel", 3);
+        blackboard.put("lastSeen", new Position(4, 7));
+        Position seen = (Position) blackboard.get("lastSeen");
+        System.out.println("blackboard: target " + (String) blackboard.get("target")
+                + ", alert level " + (Integer) blackboard.get("alertLevel")
+                + ", last seen (" + seen.x() + ", " + seen.y() + ")");
+        try {
+            System.out.println((String) blackboard.get("alertLevel"));
+        } catch (ClassCastException error) {
+            System.out.println("alert level read as a string: wrong type, nothing converted");
+        }
+        System.out.println("patrolRoute stored? " + (blackboard.containsKey("patrolRoute") ? "yes" : "no"));
+    }
+}</pre>
+<pre data-lang="js">// Type erasure is the default in JavaScript: any value can sit anywhere, and a call is looked up when it runs.
+// To mirror the C++ version, a Drawable still captures "how to draw this one thing" in a closure (the hidden Model).
+// A Map plays std::any; a typeof / instanceof check plays any_cast.
+const drawCircle = (circle) =&gt; `circle r=${circle.radius}`;
+const drawLabel = (label) =&gt; `label "${label.text}"`;
+const drawNumber = (number) =&gt; `number ${number}`;
+
+const drawable = (value, drawFn) =&gt; Object.freeze({ draw: () =&gt; drawFn(value) });
+
+const show = (title, scene) =&gt; console.log(`${title}: ${scene.map((item) =&gt; item.draw()).join(" | ")}`);
+
+const scene = [drawable({ radius: 2 }, drawCircle), drawable({ text: "Start" }, drawLabel), drawable(42, drawNumber)];
+show("scene", scene);
+const copy = [...scene];                               // copies references; safe here because the items are frozen
+copy[0] = drawable({ radius: 5 }, drawCircle);
+show("copy of the scene, first item replaced", copy);
+show("original unchanged", scene);
+
+class Position { constructor(x, y) { this.x = x; this.y = y; } }
+const blackboard = new Map([["target", "orc"], ["alertLevel", 3], ["lastSeen", new Position(4, 7)]]);
+const seen = blackboard.get("lastSeen");
+console.log(`blackboard: target ${blackboard.get("target")}, alert level ${blackboard.get("alertLevel")}, last seen (${seen.x}, ${seen.y})`);
+const asString = (value) =&gt; {
+  if (typeof value !== "string") throw new TypeError("not a string");
+  return value;
+};
+try {
+  console.log(asString(blackboard.get("alertLevel")));
+} catch {
+  console.log("alert level read as a string: wrong type, nothing converted");
+}
+console.log(`patrolRoute stored? ${blackboard.has("patrolRoute") ? "yes" : "no"}`);</pre>
+</div>
+
+  <h3 id="code-sbo-probe">The small-buffer probe (C++ only)</h3>
+  <p>The program behind <a href="#impl-2">the measured table</a>. <code>target&lt;F&gt;()</code> and <code>std::any_cast&lt;T&gt;(&amp;box)</code> return the address of the held object; if it lies inside the wrapper's own bytes, the object was stored inside.</p>
+  <div class="code-tabs" data-example="07-08/sbo-probe">
+<pre data-lang="cpp">// Small-buffer optimization, measured. A type-erasing wrapper keeps a small buffer inside itself; a callable or
+// value that fits (and is cheap and safe to move) is stored there, anything else goes to the heap.
+// We ask each wrapper WHERE it put the object: inside its own bytes, or somewhere else.
+// The numbers are IMPLEMENTATION-SPECIFIC: this is what g++ 16 / libstdc++ on x86-64 does; the standard does not fix them.
+#include &lt;any&gt;
+#include &lt;array&gt;
+#include &lt;cstddef&gt;
+#include &lt;functional&gt;
+#include &lt;iostream&gt;
+#include &lt;memory&gt;
+#include &lt;string&gt;
+
+template &lt;class Wrapper&gt;
+bool storedInside(const Wrapper&amp; wrapper, const void* object) {
+    const auto* begin = reinterpret_cast&lt;const std::byte*&gt;(&amp;wrapper);
+    const auto* where = static_cast&lt;const std::byte*&gt;(object);
+    return where &gt;= begin &amp;&amp; where &lt; begin + sizeof(Wrapper);
+}
+
+template &lt;class Callable&gt;
+void probeFunction(const std::string&amp; what, Callable callable) {
+    const std::function&lt;void()&gt; function(callable);
+    std::cout &lt;&lt; "  " &lt;&lt; what &lt;&lt; " (sizeof " &lt;&lt; sizeof(Callable) &lt;&lt; "): "
+              &lt;&lt; (storedInside(function, function.template target&lt;Callable&gt;()) ? "inside" : "heap") &lt;&lt; '\n';
+}
+
+template &lt;class Value&gt;
+void probeAny(const std::string&amp; what, Value value) {
+    const std::any box(value);
+    std::cout &lt;&lt; "  " &lt;&lt; what &lt;&lt; " (sizeof " &lt;&lt; sizeof(Value) &lt;&lt; "): "
+              &lt;&lt; (storedInside(box, std::any_cast&lt;Value&gt;(&amp;box)) ? "inside" : "heap") &lt;&lt; '\n';
+}
+
+int main() {
+    std::cout &lt;&lt; "sizeof std::function&lt;void()&gt;: " &lt;&lt; sizeof(std::function&lt;void()&gt;) &lt;&lt; " bytes\n";
+    int hp = 30;
+    int* target = &amp;hp;
+    auto shared = std::make_shared&lt;int&gt;(1);
+    std::string name = "a name too long for the string's own small buffer";
+    probeFunction("lambda, no capture", [] {});
+    probeFunction("lambda capturing one pointer", [target] { ++*target; });
+    probeFunction("lambda capturing two pointers", [target, &amp;hp] { *target += hp; });
+    probeFunction("lambda capturing three pointers", [target, &amp;hp, &amp;name] { *target += hp + static_cast&lt;int&gt;(name.size()); });
+    probeFunction("lambda capturing a shared_ptr", [shared] { ++*shared; });
+    probeFunction("lambda capturing a std::string", [name] { (void)name.size(); });
+
+    std::cout &lt;&lt; "sizeof std::any: " &lt;&lt; sizeof(std::any) &lt;&lt; " bytes\n";
+    probeAny("int", 42);
+    probeAny("double", 1.5);
+    probeAny("std::array&lt;char, 8&gt;", std::array&lt;char, 8&gt;{});
+    probeAny("std::array&lt;char, 9&gt;", std::array&lt;char, 9&gt;{});
+    probeAny("std::shared_ptr&lt;int&gt;", shared);
+    probeAny("std::string", name);
+}</pre>
+</div>
+
+  <h3 id="code-subsystems">Subsystems vs a singleton</h3>
+  <p>The program behind <a href="#subsystems">the two sessions</a>. Java keys its collection by <code>Class</code>, JavaScript by the class itself; both use a map that keeps insertion order.</p>
+  <div class="code-tabs" data-example="07-08/subsystems">
+<pre data-lang="cpp">// Engine subsystems vs Singleton. A singleton (lesson 03-05) lives from first use until the program ends, so state
+// leaks from one game session into the next. A subsystem is owned by a host (here a GameSession, in Unreal e.g. the
+// game instance): created and initialized when the host starts, deinitialized in reverse order when it ends,
+// and found by its TYPE through the host instead of through a global.
+#include &lt;iostream&gt;
+#include &lt;memory&gt;
+#include &lt;string&gt;
+#include &lt;typeindex&gt;
+#include &lt;unordered_map&gt;
+#include &lt;utility&gt;
+#include &lt;vector&gt;
+
+// ── BEFORE: one score for the whole program ──────────────────────────────────────────────────────
+class GlobalScore {
+public:
+    static GlobalScore&amp; instance() {
+        static GlobalScore theScore;                  // built on first use, destroyed at program exit
+        return theScore;
+    }
+    int points = 0;
+private:
+    GlobalScore() = default;
+};
+
+void playWithSingleton(const std::string&amp; session) {
+    GlobalScore&amp; score = GlobalScore::instance();
+    std::cout &lt;&lt; session &lt;&lt; " (singleton): starts with score " &lt;&lt; score.points;
+    score.points += 150;
+    std::cout &lt;&lt; ", ends with " &lt;&lt; score.points &lt;&lt; '\n';
+}
+
+// ── AFTER: subsystems owned by the session ───────────────────────────────────────────────────────
+class SubsystemCollection;
+
+class Subsystem {
+public:
+    virtual ~Subsystem() = default;
+    virtual void initialize(SubsystemCollection&amp;) {}
+    virtual void deinitialize() {}
+};
+
+class SubsystemCollection {
+public:
+    template &lt;class T&gt;
+    void add() {
+        order_.emplace_back(typeid(T));
+        byType_.emplace(typeid(T), std::make_unique&lt;T&gt;());
+    }
+    template &lt;class T&gt;
+    T* get() {                                        // lookup by type; nullptr if the host has none
+        const auto found = byType_.find(typeid(T));
+        return found == byType_.end() ? nullptr : static_cast&lt;T*&gt;(found-&gt;second.get());
+    }
+    void initializeAll() { for (const std::type_index&amp; type : order_) byType_.at(type)-&gt;initialize(*this); }
+    void deinitializeAll() {                          // reverse order: later subsystems may use earlier ones
+        for (auto type = order_.rbegin(); type != order_.rend(); ++type) byType_.at(*type)-&gt;deinitialize();
+    }
+private:
+    std::vector&lt;std::type_index&gt; order_;
+    std::unordered_map&lt;std::type_index, std::unique_ptr&lt;Subsystem&gt;&gt; byType_;
+};
+
+class ScoreSubsystem : public Subsystem {
+public:
+    void initialize(SubsystemCollection&amp;) override { std::cout &lt;&lt; "  initialize ScoreSubsystem\n"; }
+    void deinitialize() override { std::cout &lt;&lt; "  deinitialize ScoreSubsystem\n"; }
+    int points = 0;
+};
+
+class SaveSubsystem : public Subsystem {
+public:
+    void initialize(SubsystemCollection&amp; collection) override {
+        score_ = collection.get&lt;ScoreSubsystem&gt;();    // a dependency, found through the host
+        std::cout &lt;&lt; "  initialize SaveSubsystem (uses ScoreSubsystem)\n";
+    }
+    void deinitialize() override { std::cout &lt;&lt; "  deinitialize SaveSubsystem: saved score " &lt;&lt; score_-&gt;points &lt;&lt; '\n'; }
+private:
+    ScoreSubsystem* score_ = nullptr;                 // borrowed: the collection owns both
+};
+
+class GameSession {
+public:
+    explicit GameSession(std::string name) : name_(std::move(name)) {
+        std::cout &lt;&lt; name_ &lt;&lt; " (subsystems):\n";
+        subsystems_.add&lt;ScoreSubsystem&gt;();
+        subsystems_.add&lt;SaveSubsystem&gt;();
+        subsystems_.initializeAll();
+    }
+    ~GameSession() { subsystems_.deinitializeAll(); }
+    GameSession(const GameSession&amp;) = delete;
+    GameSession&amp; operator=(const GameSession&amp;) = delete;
+    template &lt;class T&gt;
+    T* getSubsystem() { return subsystems_.get&lt;T&gt;(); }
+private:
+    std::string name_;
+    SubsystemCollection subsystems_;
+};
+
+void playWithSubsystems(const std::string&amp; session) {
+    GameSession game(session);
+    ScoreSubsystem* score = game.getSubsystem&lt;ScoreSubsystem&gt;();
+    std::cout &lt;&lt; "  starts with score " &lt;&lt; score-&gt;points;
+    score-&gt;points += 150;
+    std::cout &lt;&lt; ", ends with " &lt;&lt; score-&gt;points &lt;&lt; '\n';
+}
+
+int main() {
+    playWithSingleton("session 1");
+    playWithSingleton("session 2");                   // the score of session 1 is still there
+    playWithSubsystems("session 1");
+    playWithSubsystems("session 2");
+}</pre>
+<pre data-lang="java">// Engine subsystems vs Singleton. A singleton (lesson 03-05) lives as long as its class is loaded, so state leaks
+// from one game session into the next. A subsystem is owned by a host (here a GameSession): created and initialized
+// when the host starts, deinitialized in reverse order when it ends, and found by its type through the host.
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.function.Supplier;
+
+public final class Main {
+    // ── BEFORE: one score for the whole program ──
+    static final class GlobalScore {
+        private static final GlobalScore INSTANCE = new GlobalScore();
+        int points = 0;
+        private GlobalScore() {}
+        static GlobalScore instance() { return INSTANCE; }
+    }
+
+    static void playWithSingleton(String session) {
+        GlobalScore score = GlobalScore.instance();
+        System.out.print(session + " (singleton): starts with score " + score.points);
+        score.points += 150;
+        System.out.println(", ends with " + score.points);
+    }
+
+    // ── AFTER: subsystems owned by the session ──
+    abstract static class Subsystem {
+        void initialize(SubsystemCollection collection) {}
+        void deinitialize() {}
+    }
+
+    static final class SubsystemCollection {
+        private final Map&lt;Class&lt;? extends Subsystem&gt;, Subsystem&gt; byType = new LinkedHashMap&lt;&gt;();   // keeps the order
+
+        &lt;T extends Subsystem&gt; void add(Class&lt;T&gt; type, Supplier&lt;T&gt; create) { byType.put(type, create.get()); }
+        &lt;T extends Subsystem&gt; T get(Class&lt;T&gt; type) { return type.cast(byType.get(type)); }   // null if the host has none
+        void initializeAll() { byType.values().forEach(subsystem -&gt; subsystem.initialize(this)); }
+        void deinitializeAll() {
+            List&lt;Subsystem&gt; reversed = new ArrayList&lt;&gt;(byType.values());
+            Collections.reverse(reversed);
+            reversed.forEach(Subsystem::deinitialize);
+        }
+    }
+
+    static final class ScoreSubsystem extends Subsystem {
+        int points = 0;
+        @Override void initialize(SubsystemCollection collection) { System.out.println("  initialize ScoreSubsystem"); }
+        @Override void deinitialize() { System.out.println("  deinitialize ScoreSubsystem"); }
+    }
+
+    static final class SaveSubsystem extends Subsystem {
+        private ScoreSubsystem score;
+        @Override void initialize(SubsystemCollection collection) {
+            score = collection.get(ScoreSubsystem.class);
+            System.out.println("  initialize SaveSubsystem (uses ScoreSubsystem)");
+        }
+        @Override void deinitialize() { System.out.println("  deinitialize SaveSubsystem: saved score " + score.points); }
+    }
+
+    static final class GameSession implements AutoCloseable {
+        private final SubsystemCollection subsystems = new SubsystemCollection();
+        GameSession(String name) {
+            System.out.println(name + " (subsystems):");
+            subsystems.add(ScoreSubsystem.class, ScoreSubsystem::new);
+            subsystems.add(SaveSubsystem.class, SaveSubsystem::new);
+            subsystems.initializeAll();
+        }
+        &lt;T extends Subsystem&gt; T getSubsystem(Class&lt;T&gt; type) { return subsystems.get(type); }
+        @Override public void close() { subsystems.deinitializeAll(); }
+    }
+
+    static void playWithSubsystems(String session) {
+        try (GameSession game = new GameSession(session)) {
+            ScoreSubsystem score = game.getSubsystem(ScoreSubsystem.class);
+            System.out.print("  starts with score " + score.points);
+            score.points += 150;
+            System.out.println(", ends with " + score.points);
+        }
+    }
+
+    public static void main(String[] args) {
+        playWithSingleton("session 1");
+        playWithSingleton("session 2");                // the score of session 1 is still there
+        playWithSubsystems("session 1");
+        playWithSubsystems("session 2");
+    }
+}</pre>
+<pre data-lang="js">// Engine subsystems vs Singleton. A module-level singleton (lesson 03-05) lives as long as the program, so state
+// leaks from one game session into the next. A subsystem is owned by a host (here a GameSession): created and
+// initialized when the host starts, deinitialized in reverse order when it ends, and found by its class through the host.
+
+// ── BEFORE: one score for the whole program ──
+const globalScore = { points: 0 };
+
+function playWithSingleton(session) {
+  const before = globalScore.points;
+  globalScore.points += 150;
+  console.log(`${session} (singleton): starts with score ${before}, ends with ${globalScore.points}`);
+}
+
+// ── AFTER: subsystems owned by the session ──
+class Subsystem {
+  initialize() {}
+  deinitialize() {}
+}
+
+class SubsystemCollection {
+  #byType = new Map();                                 // a Map keeps insertion order
+  add(type) { this.#byType.set(type, new type()); }
+  get(type) { return this.#byType.get(type) ?? null; }
+  initializeAll() { for (const subsystem of this.#byType.values()) subsystem.initialize(this); }
+  deinitializeAll() { for (const subsystem of [...this.#byType.values()].reverse()) subsystem.deinitialize(); }
+}
+
+class ScoreSubsystem extends Subsystem {
+  points = 0;
+  initialize() { console.log("  initialize ScoreSubsystem"); }
+  deinitialize() { console.log("  deinitialize ScoreSubsystem"); }
+}
+
+class SaveSubsystem extends Subsystem {
+  #score = null;
+  initialize(collection) {
+    this.#score = collection.get(ScoreSubsystem);
+    console.log("  initialize SaveSubsystem (uses ScoreSubsystem)");
+  }
+  deinitialize() { console.log(`  deinitialize SaveSubsystem: saved score ${this.#score.points}`); }
+}
+
+class GameSession {
+  #subsystems = new SubsystemCollection();
+  constructor(name) {
+    console.log(`${name} (subsystems):`);
+    this.#subsystems.add(ScoreSubsystem);
+    this.#subsystems.add(SaveSubsystem);
+    this.#subsystems.initializeAll();
+  }
+  getSubsystem(type) { return this.#subsystems.get(type); }
+  close() { this.#subsystems.deinitializeAll(); }
+}
+
+function playWithSubsystems(session) {
+  const game = new GameSession(session);
+  try {
+    const score = game.getSubsystem(ScoreSubsystem);
+    const before = score.points;
+    score.points += 150;
+    console.log(`  starts with score ${before}, ends with ${score.points}`);
+  } finally {
+    game.close();
+  }
+}
+
+playWithSingleton("session 1");
+playWithSingleton("session 2");                        // the score of session 1 is still there
+playWithSubsystems("session 1");
+playWithSubsystems("session 2");</pre>
+</div>
+
+  <h2 id="across-languages"><span class="step">④ Do it</span>🔀 Across languages</h2>
+  <div class="table-scroll">
+    <table class="fields plain stack" style="min-width: 720px">
+      <tr><th></th><th>C++20</th><th>Java 21+</th><th>JavaScript</th></tr>
+      <tr><td>Any callable, one type</td><td><code>std::function&lt;R(Args...)&gt;</code> (a library wrapper)</td><td>a functional interface (<code>Runnable</code>, <code>Function</code>): built in</td><td>a function value: built in</td></tr>
+      <tr><td>A bound member function</td><td><code>std::bind_front(&amp;Hud::togglePause, &amp;hud)</code> or a lambda</td><td><code>hud::togglePause</code></td><td><code>hud.togglePause.bind(hud)</code></td></tr>
+      <tr><td>Any value</td><td><code>std::any</code> + <code>any_cast</code></td><td><code>Object</code> + a cast or <code>instanceof</code></td><td>any variable</td></tr>
+      <tr><td>Where the held object lives</td><td>inside the wrapper (small) or on the heap</td><td>always the heap</td><td>always the heap</td></tr>
+      <tr><td>Copying the wrapper</td><td>copies the held object</td><td>copies the reference</td><td>copies the reference</td></tr>
+      <tr><td>Services per host</td><td>a subsystem collection; Unreal subsystems</td><td>DI container scopes</td><td>a registry per app instance</td></tr>
+    </table>
+  </div>
+
+  <h2 id="refactor"><span class="step">④ Do it</span>Refactor: a singleton → a subsystem</h2>
+  <div id="subsystem-refactor"></div>
+
+  <h2 id="related"><span class="step">④ Do it</span>Related patterns and lessons</h2>
+  <div id="related-compare"></div>
+  <div class="grid">
+    <div class="card"><h4>Command <span class="muted small"><a href="../05-behavioral/05-02-command.html">05-02</a></span></h4><p>A <code>std::function&lt;void()&gt;</code> is a command with no class of its own; an undoable command is a pair of them. Keep real Command classes when commands need names, serialization or merging.</p></div>
+    <div class="card"><h4>Strategy <span class="muted small"><a href="../05-behavioral/05-09-strategy.html">05-09</a></span></h4><p>A strategy that is one function is a <code>std::function</code> member: chosen at run time, no hierarchy.</p></div>
+    <div class="card"><h4>Adapter <span class="muted small"><a href="../04-structural/04-01-adapter.html">04-01</a></span></h4><p>Each <code>Model&lt;T&gt;</code> adapts <code>T</code> to the hidden interface: the compiler writes one adapter per type.</p></div>
+    <div class="card"><h4>Singleton <span class="muted small"><a href="../03-creational/03-05-singleton.html">03-05</a></span></h4><p>Subsystems keep one instance and easy access, and add an owner and a lifetime.</p></div>
+    <div class="card"><h4>CRTP and policies <span class="muted small"><a href="07-07-crtp-and-policies.html">07-07</a></span></h4><p>The compile-time alternative: no erasure, no indirect call, but no mixed types in one container.</p></div>
+    <div class="card"><h4>Delegates <span class="muted small"><a href="07-09-delegates-and-signals.html">07-09</a></span></h4><p>An Unreal delegate is an erased callable plus an object it is bound to; a multicast delegate is a list of them.</p></div>
+  </div>
+
+  <!-- ═══════════════════════════════ one picture -->
+  <h2 id="one-picture">One picture</h2>
+  <div id="one-picture-figure"></div>
+
+  <div class="recap">
+    <h2>Recap</h2>
+    <ul>
+      <li><b>Type erasure</b>: a template constructor builds a <code>Model&lt;T&gt;</code> behind a private interface; the wrapper's type no longer mentions <code>T</code>.</li>
+      <li><b><code>std::function</code></b> holds any callable of one signature: lambdas, functions, bound members. Commands and one-method strategies need no class hierarchy.</li>
+      <li><b>Value semantics</b>: copying the wrapper clones the held object. <code>std::any</code> holds any copyable value, read back only as its exact type.</li>
+      <li><b>Costs</b>: an indirect call, maybe a heap allocation (SBO limits are per library: measured, not promised), and the type is gone.</li>
+      <li><b>Pick the wrapper</b>: <code>function</code> (copyable), <code>move_only_function</code> (C++23), <code>function_ref</code> (C++26, non-owning parameter); a closed set → <code>std::variant</code>.</li>
+      <li><b>Subsystems</b> replace engine singletons: one per host, created and initialized with it, shut down in reverse order, found by type.</li>
+    </ul>
+  </div>
+
+  <div class="callout">
+    <strong>🧪 Lab: <code>labs/07-08_type_erasure/</code></strong>
+    You finish <code>Task</code>, a small <code>std::function&lt;void()&gt;</code>: the hidden Model's <code>run</code> and <code>clone</code> and the copy constructor; then a <code>SubsystemCollection</code>'s <code>get&lt;T&gt;()</code> and its reverse-order shutdown.
+    Break it → fix it: a <code>run</code> that runs nothing compiles fine and fails four tests; copying an empty task without a check is a null dereference that AddressSanitizer stops.
+    C++ only. Check it with <code>node tools/check-code.mjs labs --only 07-08</code>: ⏳ until done, ✓ when right.
+    <p class="muted small lab-private">The labs and the runnable example projects are part of the private course repo and aren't included on this site. Every example's code is on the page.</p>
+  </div>
+
+  <div class="callout book">
+    <strong>Sources: beyond the book</strong>
+    <i>Design Patterns</i> has no type erasure or subsystems. This lesson connects them to the book's Command (<code>SimpleCommand</code>, p. 271), Strategy and Singleton (Implementation, pp. 146–147; known uses, p. 152); those rows are taught in 05-02, 05-09 and 03-05 (drift D-C7, D-C9, D-K6).
+    Added here: the key map, the hand-written <code>Drawable</code>, the blackboard, the measured small buffer, the subsystem collection, the quiz and the lab.
+    Page numbers follow the electronic edition of the book; printed editions number pages differently.
+    <p class="small"><b>Sources.</b> cppreference: <a href="https://en.cppreference.com/w/cpp/utility/functional/function">std::function</a>, <a href="https://en.cppreference.com/w/cpp/utility/functional/move_only_function">std::move_only_function</a>, <a href="https://en.cppreference.com/w/cpp/utility/any">std::any</a>, <a href="https://en.cppreference.com/w/cpp/header/functional">&lt;functional&gt;</a> (read through search results; the site refused direct fetches; versions tested with g++ 16, 2026-12-14) ·
+      Sean Parent, "Inheritance Is the Base Class of Evil" (talk, GoingNative 2013) ·
+      Epic Games, <a href="https://dev.epicgames.com/documentation/en-us/unreal-engine/programming-subsystems-in-unreal-engine">Programming Subsystems</a> (read 2026-12-14), API reference for <a href="https://dev.epicgames.com/documentation/unreal-engine/API/Runtime/Core/TFunctionRef">TFunctionRef</a> and <a href="https://dev.epicgames.com/documentation/unreal-engine/API/Runtime/Core/TUniqueFunction">TUniqueFunction</a> (through Epic's search results) ·
+      Oracle, <a href="https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/function/package-summary.html">java.util.function</a> ·
+      MDN, <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Function/bind">Function.prototype.bind()</a>.</p>
+  </div>
+  <div class="next-prev">
+    <a href="07-07-crtp-and-policies.html"><small>◀ Back</small>07-07 · CRTP, static polymorphism and policy-based design</a>
+    <a class="next" href="07-09-delegates-and-signals.html"><small>Next ▶</small>07-09 · Delegates, signals and Observer in engines</a>
+  </div>
+</main>
+
+<script src="../../assets/lab.js"></script>
+<script src="07-08-picture.js"></script>
+<script>
+  GofLab.markCurrentNav();
+  const { $ } = GofLab;
+
+  /* ── ① the problem ── */
+  GofLab.infographic($("problem-picture"), {
+    id: "problem-picture", title: "The problem: the key map wants Commands, and nothing you have is one", sub: "the book's Command needs a subclass per action",
+    label: "A key map stores pointers to an abstract Command; a lambda, a free function, a member function, and also an int or a library type cannot inherit from Command; so every action gets a wrapper class written by hand",
+    items: [
+      { id: "keymap", icon: "list", label: "Key map", sub: "d, a, p, s", tone: "client", x: 1, y: 0, compact: { x: 0, y: 0 } },
+      { id: "cmd", icon: "interface", label: "Command", sub: "an abstract base", tone: "abstract", x: 2, y: 0, compact: { x: 1, y: 0 } },
+      { id: "lam", icon: "code", label: "A lambda", sub: "[&] { x += 1; }", tone: "instance", x: 0, y: 1.3, compact: { x: 0, y: 1.3 } },
+      { id: "fn", icon: "code", label: "A function", sub: "quickSave()", tone: "instance", x: 1, y: 1.3, compact: { x: 1, y: 1.3 } },
+      { id: "mem", icon: "code", label: "A member", sub: "Hud::togglePause", tone: "instance", x: 2, y: 1.3, compact: { x: 0, y: 2.3 } },
+      { id: "other", icon: "box", label: "An int", sub: "or a library's type", tone: "plumbing", x: 3, y: 1.3, compact: { x: 1, y: 2.3 } },
+      { id: "wrappers", icon: "copy", label: "Wrapper classes", sub: "one per action, each inherits Command", tone: "concrete", x: 1.5, y: 2.6, compact: { x: 0.5, y: 3.6 } },
+    ],
+    frames: [{ id: "have", label: "What you already have", tone: "instance", items: ["lam", "fn", "mem", "other"] }],
+    arrows: [
+      { from: "keymap", to: "cmd", n: 1, label: "Command*", tone: "abstract", compact: { label: "" }, note: "<b>The map stores <code>Command*</code>.</b> Whatever a key runs must be an object of a class derived from <code>Command</code>." },
+      { from: "have", to: "cmd", n: 2, style: "blocked", note: "<b>None of these can inherit.</b> A lambda's type is made by the compiler; a free function and a member function are not classes at all; an <code>int</code> or a library's type is not yours to change." },
+      { from: "have", to: "wrappers", n: 3, tone: "fail", note: "<b>So: one wrapper class per action, by hand.</b> <code>MoveCommand</code>, <code>QuickSaveCommand</code>, <code>PauseCommand</code>, each with a constructor that stores its receiver and an <code>execute()</code> of one line: boilerplate." },
+    ],
+    badges: [{ on: "wrappers", mark: "warn" }],
+    steps: [
+      { title: "The map stores Command*", text: "The book's Command: an abstract base, a subclass per action.", highlight: ["keymap", "cmd", 1] },
+      { title: "A lambda can't inherit", text: "Its type has no name you could write a base class for.", highlight: ["lam", "cmd", 2] },
+      { title: "Neither can a free function or a member function", text: "<code>quickSave()</code> and <code>Hud::togglePause</code> already do the job. They just aren't <code>Command</code>s.", highlight: ["fn", "mem", "cmd", 2] },
+      { title: "So: one wrapper class per action, by hand", text: "Three small classes whose only job is to be a <code>Command</code> that calls something else.", highlight: ["have", "wrappers", 3] },
+      { title: "The same wall for an int, or a library type", text: "A draw list that should hold an <code>int</code>, an AI that stores facts of any type: neither can be given your base class.", highlight: ["other", "cmd", 2] },
+      { title: "The whole problem", text: "A shared base class is a demand on every type that wants to take part." },
+    ],
+  });
+
+  /* ── ① the solution: remember, then forget ── */
+  GofLab.infographic($("solution-picture"), {
+    id: "solution-picture", title: "The solution: the constructor remembers the type, the wrapper forgets it", sub: "what <code>std::function&lt;void()&gt;</code> does with your lambda",
+    label: "The wrapper's template constructor sees the lambda's real type F and builds a Model of F that holds it; Model implements the hidden interface Concept; the wrapper keeps only a Concept; a call goes from the key map to the wrapper, through the Concept to the Model and the lambda; a small Model is stored inside the wrapper, a big one on the heap",
+    items: [
+      { id: "lam", icon: "code", label: "Your lambda", sub: "its type: F", tone: "client", x: 0, y: 0, compact: { x: 0, y: 0 } },
+      { id: "ctor", icon: "factory", label: "Constructor", sub: "a template: sees F", tone: "creation", x: 1, y: 0, compact: { x: 1, y: 0 } },
+      { id: "model", icon: "box", label: "Model<F>", sub: "holds the lambda", tone: "instance", x: 2, y: 0, compact: { x: 1, y: 1.3 } },
+      { id: "store", icon: "database", label: "Storage", sub: "inside if small, else the heap", tone: "plumbing", x: 3, y: 0, compact: { x: 0, y: 1.3 } },
+      { id: "caller", icon: "list", label: "Key map", sub: "calls the wrapper", tone: "client", x: 0, y: 1, compact: { x: 0, y: 3.3 } },
+      { id: "wrapper", icon: "gift", label: "The wrapper", sub: "one type for every F", tone: "concrete", x: 1, y: 1, compact: { x: 0, y: 2.3 } },
+      { id: "concept", icon: "interface", label: "Concept", sub: "call(): the interface", tone: "abstract", x: 2, y: 1, compact: { x: 1, y: 2.3 } },
+    ],
+    frames: [{ id: "hidden", label: "Hidden", tone: "plumbing", items: ["model", "concept"] }],
+    arrows: [
+      { from: "lam", to: "ctor", n: 1, tone: "creation", note: "<b>Remember.</b> The constructor is a template, so at this one place the compiler knows the real type <code>F</code> of what you hand in." },
+      { from: "ctor", to: "model", n: 2, tone: "creation", compact: { shift: 44 }, note: "<b>It builds a <code>Model&lt;F&gt;</code>:</b> a small class generated for this type, holding your lambda and implementing the <b>Concept</b>, the one private interface every Model shares." },
+      { from: "wrapper", to: "concept", n: 3, tone: "concrete", note: "<b>Forget.</b> The wrapper keeps only a <code>Concept</code>. Its own type, <code>std::function&lt;void()&gt;</code>, doesn't mention <code>F</code>: the type is erased." },
+      { from: "caller", to: "wrapper", n: 4, tone: "message", note: "<b>A call</b> goes wrapper → <code>Concept::call</code> → <code>Model&lt;F&gt;::call</code> → your lambda: one virtual call, hidden inside." },
+      { from: "concept", to: "model", n: 4, tone: "message" },
+      { from: "model", to: "store", n: 5, tone: "plumbing", style: "dashed", note: "<b>Where the Model lives.</b> Small callables are built in a buffer inside the wrapper (the small-buffer optimization); bigger ones on the heap. The limits are up to the library (<a href=\"#impl-2\">measured below</a>)." },
+    ],
+    steps: [
+      { title: "The constructor sees the real type", text: "<code>F</code> = the type of this lambda. Hand in a function pointer or a <code>std::bind_front</code> result and <code>F</code> is that type instead.", highlight: ["lam", "ctor", 1] },
+      { title: "It builds Model<F>, which implements Concept", text: "The inheritance the book's Command asked of <b>you</b> still exists, but the compiler writes it, inside the wrapper.", highlight: ["ctor", "model", "concept", 2] },
+      { title: "The wrapper keeps only a Concept: the type is erased", text: "A lambda, a function pointer and a bound member function all become the same type of object.", highlight: ["wrapper", "concept", 3] },
+      { title: "A call: wrapper → Concept → Model<F> → the lambda", text: "The key map calls the wrapper like a function. Inside, one virtual call finds the right Model.", highlight: ["caller", "wrapper", "concept", "model", 4] },
+      { title: "Small callables live inside the wrapper, big ones on the heap", text: "An optimization, not a promise: how small is small differs between libraries.", highlight: ["model", "store", 5] },
+      { title: "The whole solution", text: "A run-time choice, and no base class for your types." },
+    ],
+  });
+
+  /* ── ① analogy ── */
+  GofLab.infographic($("analogy-picture"), {
+    id: "analogy-picture", title: "Real-world analogy: a wall socket, and a hotel's front desk", sub: "one socket, any device · this hotel's own services",
+    label: "One wall socket powers a lamp, a kettle and a charger from unrelated makers, because each has the same plug built in; and a guest asks the front desk of this hotel for its laundry service, which opens and closes with the hotel",
+    items: [
+      { id: "socket", icon: "plug", label: "One socket", sub: "the signature: void()", tone: "concrete", x: 0, y: 1, compact: { x: 0, y: 1 } },
+      { id: "lamp", icon: "bolt", label: "Lamp", sub: "maker A, same plug", tone: "instance", x: 1, y: 0, compact: { x: 1, y: 0 } },
+      { id: "kettle", icon: "bolt", label: "Kettle", sub: "maker B, same plug", tone: "instance", x: 1, y: 1, compact: { x: 1, y: 1 } },
+      { id: "charger", icon: "bolt", label: "Charger", sub: "maker C, same plug", tone: "instance", x: 1, y: 2, compact: { x: 1, y: 2 } },
+      { id: "guest", icon: "person", label: "Guest", sub: "needs laundry", tone: "client", x: 2, y: 0, compact: { x: 0, y: 3.3 } },
+      { id: "desk", icon: "bell", label: "Front desk", sub: "of this hotel", tone: "abstract", x: 2, y: 1.3, compact: { x: 1, y: 3.3 } },
+      { id: "laundry", icon: "gear", label: "Laundry", sub: "opens and closes with the hotel", tone: "concrete", x: 2, y: 2.3, compact: { x: 1, y: 4.3 } },
+    ],
+    frames: [{ id: "hotel", label: "This hotel", tone: "state", items: ["desk", "laundry"] }],
+    arrows: [
+      { from: "socket", to: "lamp", n: 1, route: "fan", tone: "message", note: "<b>The socket just delivers power</b> to whatever is plugged in: a call through the wrapper. The devices share no maker and no “socket-compatible appliance” base class; each has the plug <b>built in</b>, the way the compiler builds a Model for each type." },
+      { from: "socket", to: "kettle", n: 1, route: "fan", tone: "message" },
+      { from: "socket", to: "charger", n: 1, route: "fan", tone: "message" },
+      { from: "guest", to: "desk", n: 2, tone: "client", note: "<b>Ask this hotel's desk.</b> You don't look for “the” global laundry; you ask the host you're in: <code>getSubsystem&lt;…&gt;()</code>." },
+      { from: "desk", to: "laundry", n: 2, tone: "state", note: "<b>The service belongs to the hotel.</b> It opens when the hotel opens and closes when it closes: a subsystem's lifetime." },
+    ],
+    steps: [
+      { title: "One socket", text: "It cares about one thing: the plug fits. That's the signature, <code>void()</code>.", highlight: ["socket"] },
+      { title: "Lamp, kettle, charger: unrelated makers", text: "Nothing connects them except what they can do: run on this socket.", highlight: ["lamp", "kettle", "charger"] },
+      { title: "Each has the same plug: the adapter is built in", text: "The plug is the <code>Model&lt;T&gt;</code>: made for each device, the same shape on the outside.", highlight: ["socket", "lamp", "kettle", "charger"] },
+      { title: "The socket just delivers power", text: "It never learns what it is powering.", highlight: ["socket", "lamp", "kettle", "charger", 1] },
+      { title: "A hotel desk hands out this hotel's services", text: "The other half of the lesson: one laundry per hotel, reached through the hotel, alive as long as the hotel.", highlight: ["guest", "hotel", 2] },
+      { title: "The whole analogy", text: "A socket for anything that fits; services that belong to a host." },
+    ],
+  });
+
+  /* ── ① the structure (our diagram): Drawable of examples/07-08/value-erasure ── */
+  GofLab.classDiagram($("structure-diagram"), {
+    id: "structure", label: "A Scene holds Drawables by value; a Drawable owns one Concept through a unique_ptr; Model of T inherits from Concept and holds a value of type T; Circle, Label and int are the stored types and know none of these classes",
+    classes: [
+      { id: "Scene", name: "Scene", kind: "client", role: "<b>The client.</b> Keeps wrappers by value in an ordinary container: <code>std::vector&lt;Drawable&gt; scene{Circle{2}, Label{\"Start\"}, 42}</code>.",
+        fields: ["items: vector<Drawable>"] },
+      { id: "Drawable", name: "Drawable", kind: "concrete", role: "<b>The wrapper:</b> a value type. Its template constructor is the only place that knows <code>T</code>; its copy constructor clones the held Model; the free function <code>draw(drawable, out)</code> is the erased operation.",
+        fields: ["self_: unique_ptr<Concept>"],
+        methods: ["Drawable(value: T)", "Drawable(const Drawable&)", { sig: "draw(drawable, out)", note: "the erased operation: <code>drawable.self_-&gt;drawTo(out)</code>. The two constructors above it: the template one remembers <code>T</code> and builds <code>Model&lt;T&gt;</code>; the copy constructor copies by <code>other.self_-&gt;clone()</code>" }] },
+      { id: "Concept", name: "Concept", abstract: true, kind: "abstract", role: "<b>The hidden interface</b> (private to <code>Drawable</code>): the erased operation, plus <code>clone()</code> so the wrapper can copy.",
+        methods: [{ sig: "drawTo(out)", abstract: true }, { sig: "clone()", abstract: true }] },
+      { id: "Model", name: "Model<T>", kind: "instance", role: "<b>One class per stored type,</b> generated by the compiler (private to <code>Drawable</code>). It holds the value and forwards each operation to it.",
+        fields: ["value: T"],
+        methods: [{ sig: "drawTo(out)", note: "calls <code>draw(value, out)</code>: overload resolution finds the free function for <code>T</code>" }, "clone()"] },
+      { id: "Circle", name: "Circle", kind: "concrete", role: "<b>An erased type.</b> A plain struct with a free function <code>draw(const Circle&amp;, ostream&amp;)</code>. No base class; it has never heard of <code>Drawable</code>.", fields: ["radius: int"] },
+      { id: "Label", name: "Label", kind: "concrete", role: "<b>Another erased type,</b> unrelated to <code>Circle</code>, with its own free <code>draw</code>.", fields: ["text: string"] },
+      { id: "int", name: "int", kind: "plumbing", external: true, role: "<b>Even a built-in type:</b> <code>draw(int, ostream&amp;)</code> exists, so <code>42</code> can be a <code>Drawable</code>." },
+    ],
+    relations: [
+      { from: "Scene", to: "Drawable", type: "composes", label: "items", many: true },
+      { from: "Drawable", to: "Concept", type: "composes", label: "self_" },
+      { from: "Model", to: "Concept", type: "inherits" },
+      { from: "Model", to: "Circle", type: "composes", label: "value" },
+    ],
+    frames: [{ id: "erased", label: "T: any type with a free draw()", classes: ["int", "Label", "Circle"], kind: "instance", compact: { label: "T: has a draw()" } }],
+    layout: { rows: [["Scene", "Drawable", "Concept"], [null, null, "Model"], ["int", "Label", "Circle"]], grid: true, gapX: 50 },
+    compact: [["Scene"], ["Drawable"], ["Concept"], ["Model"], ["Label", "Circle"], ["int"]],
+    callouts: [{ on: "Drawable", n: 1 }, { on: "Concept", n: 2 }, { on: "Model", n: 3 }, { on: "Circle", n: 4 }, { on: "Scene", n: 5 }],
+    steps: [
+      { title: "① The wrapper", text: "<code>Drawable</code> is an ordinary value: you can copy it, move it and put it in a vector. Its type doesn't name what it holds.", highlight: ["Drawable"] },
+      { title: "② The Concept", text: "One abstract interface, owned through a <code>unique_ptr</code> (filled diamond). It is declared inside <code>Drawable</code>: no code outside can see it.", highlight: ["Drawable", "Drawable.self_", "Concept"], relations: [1] },
+      { title: "③ The Model", text: "<code>Model&lt;Circle&gt;</code>, <code>Model&lt;Label&gt;</code>, <code>Model&lt;int&gt;</code>: the compiler writes one per type the constructor is called with. Each holds its value and inherits from <code>Concept</code>.", highlight: ["Model", "Concept"], relations: [2] },
+      { title: "④ The erased types", text: "The picture draws <code>T = Circle</code>; <code>Label</code> and <code>int</code> take the same place. None of them inherits from anything; they only need a free <code>draw</code>.", highlight: ["Model", "Model.value", "erased"], relations: [3] },
+      { title: "⑤ The client", text: "The scene owns its drawables by value. Copying the scene copies every held value.", highlight: ["Scene", "Drawable"], relations: [0] },
+      { title: "The whole structure", text: "A template at the edge (the constructor), a virtual interface inside (Concept and Model), a plain value outside." },
+    ],
+  });
+
+  /* ── ① collaborations: the first three lines of examples/07-08/value-erasure (expected.txt) ── */
+  GofLab.lanes($("erasure-lanes"), {
+    id: "erasure-lanes", title: "Collaborations: construct, call, copy", sub: "the first item of the scene in <code>examples/07-08/value-erasure</code>",
+    label: "The scene constructs a Drawable from a Circle of radius 2: the template constructor makes a Model of Circle; draw on the Drawable calls drawTo on the Model through the hidden interface, which calls the free function draw for Circle and prints circle r=2; copying the scene makes the Model clone itself; changing the copy leaves the original unchanged",
+    lanes: [
+      { id: "scene", label: "scene", sub: "main()", kind: "client", icon: "gear" },
+      { id: "d", label: "Drawable", sub: "the wrapper", kind: "concrete", icon: "gift", short: "Draw." },
+      { id: "model", label: "Model", sub: "<Circle>", kind: "object", icon: "box" },
+      { id: "fn", label: "draw()", sub: "(const Circle&, …)", kind: "concrete", icon: "code" },
+      { id: "clone", label: "clone", sub: ": Model<Circle>", kind: "object", icon: "copy" },
+    ],
+    messages: [
+      { from: "scene", to: "d", label: "Drawable(Circle)", note: "T = Circle", text: "<b>Construct.</b> <code>Circle{2}</code> goes into the template constructor. Here, and only here, the type <code>Circle</code> is known." },
+      { from: "d", to: "model", kind: "create", label: "", text: "<code>std::make_unique&lt;Model&lt;Circle&gt;&gt;(std::move(value))</code>. The wrapper stores the result as a <code>unique_ptr&lt;Concept&gt;</code>: from now on it has forgotten <code>Circle</code>." },
+      { from: "scene", to: "d", label: "draw(d, out)", text: "<b>Call.</b> The client uses the wrapper like any drawable thing." },
+      { from: "d", to: "model", label: "drawTo(out)", note: "virtual, via Concept", text: "<code>self_-&gt;drawTo(out)</code>: a virtual call through the hidden interface. It lands in the Model that was built for this value." },
+      { from: "model", to: "fn", label: "draw(value, out)", text: "The Model still knows its <code>T</code>, so this is an ordinary overloaded call: the compiler picked <code>draw(const Circle&amp;, std::ostream&amp;)</code> when it wrote <code>Model&lt;Circle&gt;</code>." },
+      { from: "fn", to: "model", kind: "return", label: "circle r=2", text: "<code>scene: circle r=2 | label \"Start\" | number 42</code>: the label and the number go the same way through <code>Model&lt;Label&gt;</code> and <code>Model&lt;int&gt;</code>." },
+      { from: "scene", to: "d", label: "copy = scene", note: "copy constructor", text: "<b>Copy.</b> Copying the vector copies each <code>Drawable</code>. The wrapper can't copy what it holds by itself: it no longer knows the type." },
+      { from: "d", to: "model", label: "clone()", text: "So it asks the Model, which does know: <code>other.self_-&gt;clone()</code>." },
+      { from: "model", to: "clone", kind: "create", label: "", text: "<code>std::make_unique&lt;Model&gt;(*this)</code>: a second, independent <code>Model&lt;Circle&gt;</code> with its own <code>Circle{2}</code>." },
+      { from: "scene", to: "scene", kind: "self", label: "copy[0] = …", note: "Circle{5}", text: "Change the copy. <code>copy of the scene, first item replaced: circle r=5 | …</code> and <code>original unchanged: circle r=2 | …</code>: values, not shared pointers." },
+    ],
+    groups: [{ from: 1, to: 2, kind: "frame", label: "construct" }, { from: 3, to: 6, kind: "frame", label: "call" }, { from: 7, to: 10, kind: "frame", label: "copy" }],
+    doneTitle: "The three moments",
+    done: "The type is known in ① ② only. A call ④ and a copy ⑧ go through the hidden interface to the Model, which kept the type.",
+  });
+
+  /* ── ① singleton vs subsystems: examples/07-08/subsystems (expected.txt) ── */
+  GofLab.lanes($("subsystem-lanes"), {
+    id: "subsystem-lanes", title: "A global score, and a score that belongs to the session", sub: "<code>examples/07-08/subsystems</code> · the notes are the program's own numbers",
+    label: "With the singleton, session 1 adds 150 points and session 2 starts with those 150. With subsystems, a game session creates and initializes the score subsystem, then the save subsystem; the game adds 150; when the session ends it deinitializes the save subsystem, which saves 150, then the score subsystem; a second session gets fresh subsystems and starts with 0",
+    lanes: [
+      { id: "main", label: "main", sub: "plays 2 sessions", kind: "client", icon: "gear" },
+      { id: "global", label: "GlobalScore", sub: "a static", kind: "abstract", short: "Global" },
+      { id: "session", label: "session", sub: ": GameSession", kind: "concrete", icon: "home", short: "sess." },
+      { id: "score", label: "Score", sub: "Subsystem", kind: "object", icon: "star" },
+      { id: "save", label: "Save", sub: "Subsystem", kind: "object", icon: "file" },
+    ],
+    messages: [
+      { from: "main", to: "global", label: "points += 150", note: "session 1: 0 → 150", text: "<code>session 1 (singleton): starts with score 0, ends with 150</code>. The session ends; the static object doesn't." },
+      { from: "global", to: "main", kind: "return", label: "150", tone: "fail", note: "left over", text: "<code>session 2 (singleton): starts with score 150, ends with 300</code>. The new game inherits the old game's points: a singleton lives until the program exits." },
+      { from: "main", to: "session", label: "GameSession 1", text: "Now with subsystems. The session is the <b>host</b>: its constructor adds one <code>ScoreSubsystem</code> and one <code>SaveSubsystem</code> to its collection." },
+      { from: "session", to: "score", label: "initialize()", text: "<code>initialize ScoreSubsystem</code>: in the order they were added." },
+      { from: "session", to: "save", label: "initialize()", note: "uses ScoreSubsystem", text: "<code>initialize SaveSubsystem (uses ScoreSubsystem)</code>: it finds its dependency through the host, <code>collection.get&lt;ScoreSubsystem&gt;()</code>, which is ready because it was initialized first." },
+      { from: "main", to: "score", label: "points += 150", note: "0 → 150", text: "The game reaches the service by type: <code>game.getSubsystem&lt;ScoreSubsystem&gt;()</code>. <code>starts with score 0, ends with 150</code>." },
+      { from: "main", to: "session", label: "~GameSession()", text: "The session ends: its destructor shuts the subsystems down in <b>reverse</b> order, because later ones may still use earlier ones." },
+      { from: "session", to: "save", label: "deinitialize()", note: "saved score 150", text: "<code>deinitialize SaveSubsystem: saved score 150</code>. The score subsystem is still alive to be read." },
+      { from: "session", to: "score", label: "deinitialize()", text: "<code>deinitialize ScoreSubsystem</code>. Both objects are then destroyed with the session's collection." },
+      { from: "main", to: "session", label: "GameSession 2", note: "fresh: starts with 0", text: "A new session makes new subsystems: <code>session 2 (subsystems): … starts with score 0, ends with 150</code>." },
+    ],
+    groups: [{ from: 1, to: 2, kind: "frame", label: "singleton" }, { from: 3, to: 10, kind: "frame", label: "subsystems" }],
+    doneTitle: "Both designs",
+    done: "The singleton hands session 1's 150 points to session 2 ②. Subsystems start ④ ⑤ and stop ⑧ ⑨ with their session, so session 2 starts at 0 ⑩.",
+  });
+
+  /* ── ④ issue 2: where the held object lives. Every line is examples/07-08/sbo-probe (expected.txt): g++ 16 / libstdc++, implementation-specific ── */
+  GofLab.infographic($("sbo-picture"), {
+    id: "sbo-picture", title: "Inside the wrapper, or on the heap? (measured)", sub: "<code>std::function&lt;void()&gt;</code> is 32 bytes here · g++ 16 with libstdc++ on x86-64: <b>implementation-specific</b>",
+    label: "Measured with g++ 16 and libstdc++: a std::function is 32 bytes; a lambda capturing two pointers, 16 bytes, is stored inside it; a lambda capturing three pointers, 24 bytes, goes to the heap; a lambda capturing a shared_ptr, also 16 bytes, goes to the heap because it cannot be copied as plain bytes",
+    compact: "same",
+    items: [
+      { id: "two", icon: "code", label: "2 pointers", sub: "a 16-byte lambda", tone: "instance", x: 0, y: 0 },
+      { id: "inside", icon: "gift", label: "Inside", sub: "the wrapper's own 32 bytes", tone: "concrete", x: 1, y: 0 },
+      { id: "three", icon: "code", label: "3 pointers", sub: "a 24-byte lambda", tone: "instance", x: 0, y: 1 },
+      { id: "heap", icon: "database", label: "The heap", sub: "one allocation; the wrapper keeps a pointer", tone: "plumbing", x: 1, y: 1 },
+      { id: "sp", icon: "code", label: "A shared_ptr", sub: "a 16-byte lambda", tone: "instance", x: 0, y: 2 },
+    ],
+    arrows: [
+      { from: "two", to: "inside", n: 1, tone: "concrete", note: "<b>Small and plain: inside.</b> <code>lambda capturing two pointers (sizeof 16): inside</code>; so are a lambda with no capture and one with a single pointer. No allocation." },
+      { from: "three", to: "heap", n: 2, tone: "plumbing", note: "<b>Too big: the heap.</b> <code>lambda capturing three pointers (sizeof 24): heap</code>, and a lambda capturing a <code>std::string</code> (sizeof 32) too." },
+      { from: "sp", to: "heap", n: 3, tone: "plumbing", bend: "hv", note: "<b>Small, but not plain bytes: the heap.</b> <code>lambda capturing a shared_ptr (sizeof 16): heap</code>. libstdc++'s <code>std::function</code> keeps a callable inside only if it fits in 16 bytes <b>and</b> can be copied as plain bytes; copying a <code>shared_ptr</code> must update its count." },
+    ],
+    steps: [
+      { title: "16 bytes of plain pointers: inside", text: "The Model is built in a buffer that is part of the 32-byte wrapper.", highlight: ["two", "inside", 1] },
+      { title: "24 bytes: the heap", text: "It doesn't fit the buffer, so the wrapper allocates and keeps a pointer.", highlight: ["three", "heap", 2] },
+      { title: "16 bytes holding a shared_ptr: the heap as well", text: "Size is not the only rule. This is the surprise of the measurement.", highlight: ["sp", "heap", 3] },
+      { title: "The whole measurement", text: "One compiler, one library, one day. <code>std::any</code> (16 bytes here) keeps up to 8 bytes inside; MSVC's library and libc++ choose other limits. Measure before you rely on it." },
+    ],
+  });
+
+  /* ── ④ refactor: both panes are examples/07-08/subsystems/cpp/main.cpp, verbatim ── */
+  GofLab.refactor($("subsystem-refactor"), {
+    id: "subsystem-refactor", lang: "cpp",
+    before: { title: "A singleton: one score until the program exits", code: `
+class GlobalScore {
+public:
+    static GlobalScore& instance() {
+        static GlobalScore theScore;                  // built on first use, destroyed at program exit
+        return theScore;
+    }
+    int points = 0;
+private:
+    GlobalScore() = default;
+};` },
+    after: { title: "A subsystem: one score per session", code: `
+class ScoreSubsystem : public Subsystem {
+public:
+    void initialize(SubsystemCollection&) override { std::cout << "  initialize ScoreSubsystem\\n"; }
+    void deinitialize() override { std::cout << "  deinitialize ScoreSubsystem\\n"; }
+    int points = 0;
+};
+
+class GameSession {
+public:
+    explicit GameSession(std::string name) : name_(std::move(name)) {
+        std::cout << name_ << " (subsystems):\\n";
+        subsystems_.add<ScoreSubsystem>();
+        subsystems_.add<SaveSubsystem>();
+        subsystems_.initializeAll();
+    }
+    ~GameSession() { subsystems_.deinitializeAll(); }` },
+    moved: [
+      { from: [3, 6], to: [12, 14], kind: "creation", label: "Who creates it: a static → the session", text: "A function-local static is built on first use and lives until the program exits, so <code>session 2 (singleton): starts with score 150, ends with 300</code>. After, each session adds its own subsystems and starts them in order." },
+      { from: 7, to: 5, kind: "state", label: "The data is the same", text: "<code>int points</code> moves over unchanged. Only its owner and its lifetime change." },
+      { from: null, to: [3, 4], kind: "instance", label: "Start and shutdown hooks", text: "The score becomes a subsystem: the host calls <code>initialize</code> when it starts and <code>deinitialize</code> when it ends." },
+      { from: [8, 9], to: null, kind: "plumbing", label: "No private constructor", text: "Nothing has to force “only one” any more: each host creates exactly one, and a second host gets its own." },
+      { from: null, to: 16, kind: "message", label: "The session's destructor shuts them down", text: "In reverse order. The next session builds fresh ones: <code>session 2 (subsystems): … starts with score 0</code>." },
+    ],
+    note: "Still one instance per session and easy to reach (<code>getSubsystem&lt;ScoreSubsystem&gt;()</code>), but owned: it starts and ends with its host.",
+  });
+
+  /* ── ④ related patterns ── */
+  const mini = (items, arrows) => ({ compact: "same", items, arrows });
+  GofLab.compare($("related-compare"), {
+    id: "related-compare", title: "Type erasure · Command · Strategy and policies · Singleton and subsystems", cols: 2,
+    cards: [
+      { title: "Type erasure", sub: "this lesson", tone: "concrete", icon: "gift", picked: "This lesson",
+        mini: mini([{ id: "w", label: "Wrapper", tone: "concrete", x: 0, y: 0 }, { id: "c", label: "Concept", tone: "abstract", x: 1, y: 0 }, { id: "m", label: "Model<T>", tone: "instance", x: 1, y: 1 }], [{ from: "w", to: "c" }, { from: "m", to: "c", style: "dashed" }]),
+        rows: [
+          { label: "Purpose", items: ["A run-time choice without a base class for your types"] },
+          { label: "The inheritance", items: ["<b>Hidden inside the wrapper,</b> written by the compiler", "Each <code>Model&lt;T&gt;</code> is an Adapter (04-01): it adapts <code>T</code> to the Concept"] },
+          { label: "Watch out", items: ["An indirect call", "Maybe a heap allocation", "The type is gone"] },
+        ], link: { href: "#structure", label: "Structure" } },
+      { title: "Command", sub: "05-02: a request as an object", tone: "abstract", icon: "undo",
+        mini: mini([{ id: "i", label: "Invoker", tone: "client", x: 0, y: 0 }, { id: "c", label: "Command", tone: "abstract", x: 1, y: 0 }, { id: "k", label: "ConcreteCommand", tone: "concrete", x: 1, y: 1 }], [{ from: "i", to: "c" }, { from: "k", to: "c", style: "dashed" }]),
+        rows: [
+          { label: "Purpose", items: ["Store, queue and undo requests"] },
+          { label: "The inheritance", items: ["<b>Yours:</b> a subclass per action", "A <code>std::function&lt;void()&gt;</code> is a command without undo; with undo, a pair of them"] },
+          { label: "Watch out", items: ["A class per action is still right when a command has state, undo and a name"] },
+        ], link: { href: "../05-behavioral/05-02-command.html", label: "05-02 Command" } },
+      { title: "Strategy and policies", sub: "05-09 · 07-07", tone: "abstract", icon: "branch",
+        mini: mini([{ id: "x", label: "Context", tone: "client", x: 0, y: 0 }, { id: "s", label: "Strategy", tone: "abstract", x: 1, y: 0 }, { id: "c", label: "ConcreteStrategy", tone: "concrete", x: 1, y: 1 }], [{ from: "x", to: "s" }, { from: "c", to: "s", style: "dashed" }]),
+        rows: [
+          { label: "Purpose", items: ["Make an algorithm interchangeable"] },
+          { label: "The inheritance", items: ["Strategy: an object behind <b>your</b> interface, at run time", "Policy: a type, at compile time, no interface", "<code>std::function</code> is the third option: run time, and no base class"] },
+          { label: "Watch out", items: ["Pick by when the choice is made and who must know the type"] },
+        ], link: { href: "07-07-crtp-and-policies.html", label: "07-07 CRTP and policies" } },
+      { title: "Singleton and subsystems", sub: "03-05: one instance", tone: "state", icon: "lock",
+        mini: mini([{ id: "h", label: "Host", tone: "concrete", x: 0, y: 0 }, { id: "s", label: "Subsystem", tone: "instance", x: 1, y: 0 }, { id: "g", label: "Singleton", tone: "abstract", x: 1, y: 1 }], [{ from: "h", to: "s", tone: "state" }]),
+        rows: [
+          { label: "Purpose", items: ["One instance of a service, easy to reach"] },
+          { label: "The inheritance", items: ["Not the point here: the difference is <b>lifetime</b>", "Singleton: global, until the program exits", "Subsystem: one per host, with a start and a shutdown"] },
+          { label: "Watch out", items: ["A singleton's state outlives the session: session 2 starts with 150"] },
+        ], link: { href: "../03-creational/03-05-singleton.html", label: "03-05 Singleton" } },
+    ],
+  });
+
+  /* ── one picture ── */
+  GofLab.onePicture($("one-picture-figure"), "07-08");
+
+  /* ── ③ the quiz ── */
+  /* In the data the right option is written first. PLACES[k] = where question k shows it (0 = A, 1 = B, 2 = C). */
+  const PLACES = [0, 2, 1, 0, 2, 1, 2, 0, 1, 2];
+  const placed = (questions) => { let k = 0; return questions.map((q) => { if (!q.options) return q; const [right, ...rest] = q.options; const at = PLACES[k++ % PLACES.length]; rest.splice(at, 0, right); return { ...q, options: rest }; }); };
+  GofLab.quiz($("erasure-quiz"), placed([
+    { tag: "what", prompt: "What does \"type erasure\" erase?", options: [
+      { text: "The held object's concrete type from the wrapper's type: <code>std::function&lt;void()&gt;</code> is the same type for every callable.", correct: true, explain: "The type is known only inside the Model the constructor built." },
+      { text: "The object's data, to save memory.", explain: "The object is kept whole; only its type disappears from the outside." },
+      { text: "Run-time type information, like compiling with -fno-rtti.", explain: "Unrelated: erasure is a design technique, not a compiler flag." }] },
+    { tag: "what", prompt: "Inside a type-erasing wrapper, what is the Model?", options: [
+      { text: "A template class, one per stored type, that implements the hidden interface by forwarding to the stored value.", correct: true, explain: "Model&lt;Circle&gt; calls draw(const Circle&amp;, ...)." },
+      { text: "The base class every stored type must inherit from.", explain: "That's exactly what erasure avoids; the Model does the inheriting." },
+      { text: "The data model of the game.", explain: "Different 'model' (MVC)." }] },
+    { tag: "why", prompt: "Why can't the book's <code>Command</code> base class hold the lambda <code>[&amp;] { player.x += 1; }</code> directly?", options: [
+      { text: "A lambda has its own compiler-made class, which can't be made to inherit from Command.", correct: true, explain: "So without erasure you'd write a wrapper class per lambda." },
+      { text: "Because lambdas can't be stored in variables.", explain: "They can, in auto variables or in std::function." },
+      { text: "Because Command is abstract.", explain: "Abstractness isn't the issue; inheritance is." }] },
+    { tag: "why", prompt: "In our measurement, why does a lambda capturing a <code>shared_ptr</code> (16 bytes) go to the heap in <code>std::function</code>, while one capturing two pointers (16 bytes) stays inside?", options: [
+      { text: "libstdc++ stores inside only callables that can be copied as plain bytes; a shared_ptr has a real copy constructor.", correct: true, explain: "Implementation-specific: other libraries choose other rules. move_only_function kept it inside." },
+      { text: "Because shared_ptr is bigger than two pointers.", explain: "Both are 16 bytes on this machine." },
+      { text: "Because the standard forbids storing shared_ptr inside.", explain: "The standard doesn't fix SBO rules at all." }] },
+    { tag: "where", prompt: "In Unreal, how do you reach your game-instance subsystem <code>UMyGameSubsystem</code>?", options: [
+      { text: "<code>GameInstance-&gt;GetSubsystem&lt;UMyGameSubsystem&gt;()</code>", correct: true, explain: "Epic's subsystem page lists this form; engine subsystems use GEngine-&gt;GetEngineSubsystem&lt;…&gt;()." },
+      { text: "<code>UMyGameSubsystem::Get()</code>, a static you write yourself.", explain: "That's a hand-written singleton, which subsystems replace." },
+      { text: "<code>NewObject&lt;UMyGameSubsystem&gt;()</code> wherever you need it.", explain: "That makes a new object each time; the engine instances subsystems for you." }] },
+    { tag: "where", prompt: "Which Unreal type would you use for a callback parameter that is only called during the function and never stored?", options: [
+      { text: "<code>TFunctionRef</code>", correct: true, explain: "Non-owning and cheap; it must not outlive the callable it refers to." },
+      { text: "<code>TUniqueFunction</code>", explain: "Owning and move-only: for storing, not for a short call." },
+      { text: "<code>TSharedPtr</code>", explain: "A smart pointer, not a function wrapper." }] },
+    { tag: "how", prompt: "How does the hand-written <code>Drawable</code> copy what it holds?", options: [
+      { text: "Its copy constructor calls <code>clone()</code> on the hidden Concept, which makes a new Model with a copy of the value.", correct: true, explain: "That's why 'copy of the scene' and 'original' differ after the change." },
+      { text: "It copies the <code>unique_ptr</code>.", explain: "A unique_ptr can't be copied, and sharing would not give independent copies." },
+      { text: "It can't be copied, only moved.", explain: "It can: that's what makes it a value." }] },
+    { tag: "how", prompt: "In the subsystem collection, why is shutdown in reverse order of start-up?", options: [
+      { text: "A subsystem that started later may use one that started earlier, so it must stop first.", correct: true, explain: "SaveSubsystem saves the score during its shutdown, so ScoreSubsystem must still be up." },
+      { text: "Because a std::vector can only be walked backwards.", explain: "It can be walked either way." },
+      { text: "It doesn't matter; any order works.", explain: "The save would read a score that already shut down." }] },
+    { tag: "notfor", prompt: "When is <code>std::any</code> the wrong choice?", options: [
+      { text: "When the possible types are a known, fixed list: use <code>std::variant</code> and let the compiler check every case.", correct: true, explain: "Closed set → variant (05-11, D-C5)." },
+      { text: "When plugins may store facts of types the core game never saw.", explain: "That open set is what any is for." },
+      { text: "When you need to store values, not pointers.", explain: "any stores values." }] },
+    { tag: "notfor", prompt: "Which is NOT a benefit of subsystems over a hand-written singleton?", options: [
+      { text: "No code can reach them from anywhere any more.", correct: true, explain: "They are still easy to reach through the host; that part stays. Dependency injection (08-01) addresses it." },
+      { text: "Each game session gets fresh ones.", explain: "A real benefit: the 150 points don't leak." },
+      { text: "Start-up and shutdown happen in a defined order.", explain: "A real benefit." }] },
+    { tag: "scenario", prompt: "A UI button stores <code>std::function&lt;void()&gt; onClick = [this] { inventory_.open(); };</code> inside a menu screen. Players report a crash when clicking a button just after the menu closed. Explain and fix.",
+      hint: "What does the lambda capture, and who outlives whom?",
+      reveal: "<p>The lambda captured <code>this</code> (a raw pointer to the menu screen). The button, or a queued click, outlived the menu; calling the stored function used a destroyed object. Fixes: make the button part of the menu so it can't outlive it (ownership, 07-06); or capture a <code>std::weak_ptr</code> and <code>lock()</code> it in the lambda; or unregister the callback in the menu's destructor through an RAII connection object, which is exactly what scoped connections and Unreal's weak delegate bindings do (07-09).</p>" },
+    { tag: "scenario", prompt: "Your job system stores <code>std::function&lt;void()&gt;</code> jobs; a new job needs to capture a <code>std::unique_ptr&lt;MeshData&gt;</code> and fails to compile. What are your options?",
+      hint: "The table in issue 3.",
+      reveal: "<p><code>std::function</code> needs a copyable callable, and a lambda that owns a <code>unique_ptr</code> is move-only (g++: 'std::function target must be copy-constructible'). Options: switch the queue to <code>std::move_only_function&lt;void()&gt;</code> (C++23; in Unreal <code>TUniqueFunction</code>); or hold the data in a <code>std::shared_ptr</code> so the lambda becomes copyable (shared ownership you don't really need); or keep the data elsewhere and capture an id. The first is the right fix: a job runs once and is never copied.</p>" },
+  ]));
+</script>
+</body>
+</html>

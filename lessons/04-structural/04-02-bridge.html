@@ -1,0 +1,2329 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>04-02 Bridge · GoF Lab</title>
+  <link rel="stylesheet" href="../../assets/style.css">
+  <style>
+    /* page-local: the step badge in a section title, the memory hook (same rules as 04-03) */
+    h2 .step { display: inline-block; margin-right: 8px; padding: 1px 9px; border-radius: 99px; font: 700 12px var(--mono); letter-spacing: .06em;
+      text-transform: uppercase; vertical-align: 3px; color: var(--accent); border: 1px solid var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
+    .hook { margin: 18px 0; padding: 16px 20px; border: 1px solid var(--abstract); border-radius: var(--radius); text-align: center;
+      background: color-mix(in srgb, var(--abstract) 8%, var(--bg-raised)); }
+    .hook b { display: block; font-size: 1.25rem; line-height: 1.35; }
+    .hook span { color: var(--text-dim); font-size: 14.5px; }
+    .cd-roles ul { margin: 4px 0 2px; padding-left: 1.15em; }
+    .fields.plain td:first-child { font-family: var(--sans); font-size: 14px; font-weight: 600; }
+    .issue-n { display: inline-block; min-width: 1.7em; margin-right: 6px; padding: 0 6px; border-radius: 6px; text-align: center; font: 700 13px/1.6 var(--mono);
+      color: var(--on-color); background: var(--plumbing); vertical-align: 1px; }
+    .then-now { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); }
+    .then-now > .card { margin: 0; }
+    .card h4 .chip { margin-left: 6px; vertical-align: 1px; }
+    /* the class-count explainer: one small card per class, a row per kind of window */
+    .xg { display: grid; gap: 6px; margin: 6px 0 10px; }
+    .xg-row { display: flex; flex-wrap: wrap; gap: 6px; }
+    .xg-c { padding: 3px 8px; border-radius: 7px; font: 600 12px/1.5 var(--mono); border: 1px solid var(--c, var(--concrete));
+      background: color-mix(in srgb, var(--c, var(--concrete)) 14%, transparent); }
+    .xg-c.is-new { border-style: dashed; border-width: 2px; padding: 2px 7px; background: color-mix(in srgb, var(--creation) 22%, transparent); border-color: var(--creation); }
+    .xg-c.is-off { visibility: hidden; }
+    .xg-h { margin: 10px 0 2px; font: 700 12px var(--sans); letter-spacing: .04em; text-transform: uppercase; color: var(--text-dim); }
+    .xg-sum { margin: 2px 0 6px; font: 600 14px var(--mono); }
+    .xg-sum.bad b { color: var(--fail); }
+    .xg-sum.ok b { color: var(--concrete); }
+  </style>
+  <link rel="manifest" href="../../manifest.webmanifest">
+  <meta name="theme-color" content="#0f1419">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="GoF Lab">
+  <link rel="icon" type="image/svg+xml" href="../../assets/pwa/icon.svg">
+  <link rel="apple-touch-icon" href="../../assets/pwa/apple-touch-icon.png">
+  <link rel="stylesheet" href="../../assets/pwa/pwa.css">
+  <script defer src="../../assets/pwa/pwa.js"></script>
+</head>
+<body>
+<nav class="topbar">
+  <a class="brand" href="../../index.html">GoF Lab</a>
+  <a href="../../index.html#roadmap">Course map</a>
+  <a href="../glossary.html">Glossary</a>
+  <a href="../../index.html#m04">04 Structural patterns</a>
+  <a href="04-02-bridge.html">04-02 Bridge</a>
+</nav>
+
+<main>
+  <span class="lesson-tag">Module 04 · Lesson 02 · ~60 min</span>
+  <h1>Bridge: two hierarchies joined by one reference</h1>
+  <p class="lede">A window comes in kinds (application, icon, dialog) and runs on window systems (X, Presentation Manager, the next one).
+    Subclass for both and you write every kind once per system. <b>Bridge</b> gives each of the two its own class hierarchy and joins them with
+    <b>one reference</b>, so a new kind or a new system costs one class.</p>
+
+  <div class="grid lesson-head">
+    <div class="card"><h4>Goals</h4><ul>
+      <li>Draw the Bridge structure from memory: two hierarchies, one reference</li>
+      <li>Explain why inheritance alone needs kinds × platforms classes, and a bridge kinds + platforms</li>
+      <li>Write a Bridge in C++, Java and JavaScript, and say who picks the implementor</li>
+      <li>Spot a bridge in a library: a pimpl, a shared body, a driver</li>
+      <li>Choose between Bridge, Adapter and Strategy</li>
+    </ul></div>
+    <div class="card"><h4>Needs</h4><ul>
+      <li><a href="../00-oo-foundations/00-03-class-vs-interface-inheritance.html">00-03</a> interface vs implementation inheritance</li>
+      <li><a href="../00-oo-foundations/00-04-composition-and-delegation.html">00-04</a> composition and delegation</li>
+      <li><a href="../01-introduction/01-04-program-to-an-interface.html">01-04</a> program to an interface</li>
+      <li><a href="../02-lexi/02-05-window-systems.html">02-05</a> Lexi's Window and WindowImp: the first meeting with this pattern</li>
+    </ul></div>
+    <div class="card"><h4>New words</h4><ul>
+      <li><a href="../glossary.html#bridge">Bridge</a>: an abstraction and its implementation in two hierarchies, joined by a reference</li>
+      <li><a href="../glossary.html#abstraction-bridge">abstraction</a>: the side clients use; it holds the reference</li>
+      <li><a href="../glossary.html#implementor">implementor</a>: the interface of the other side: primitive operations</li>
+      <li><a href="../glossary.html#refined-abstraction">refined abstraction</a>: a subclass on the abstraction side</li>
+      <li><a href="../glossary.html#nested-generalization">nested generalization</a>: one hierarchy that subclasses along two dimensions</li>
+      <li><a href="../glossary.html#handle-body">handle/body</a>: the pattern's other name; a small handle object in front of a hidden body</li>
+      <li><a href="../glossary.html#degenerate-bridge">degenerate bridge</a>: a bridge with exactly one implementor class</li>
+      <li><a href="../glossary.html#pimpl">pimpl</a> (Cheshire Cat): a C++ class whose data lives behind a pointer to a hidden class</li>
+      <li><a href="../glossary.html#binary-compatibility">binary compatibility</a>: old compiled clients keep working with a new library build</li>
+    </ul></div>
+  </div>
+
+  <div class="colorkey">
+    <span class="chip c-client">client code: the caller</span>
+    <span class="chip c-abstract">abstract type / interface: Window, WindowImp</span>
+    <span class="chip c-concrete">concrete class: IconWindow, XWindowImp</span>
+    <span class="chip c-message">a call between objects (the bridge is one)</span>
+    <span class="chip c-instance">a live object</span>
+    <span class="chip c-creation">creation; in what-ifs: a class you would have to add</span>
+    <span class="chip c-plumbing">the window system underneath</span>
+    <span class="chip c-fail">what breaks (only in problem steps)</span>
+  </div>
+  <p class="muted small">Replaces the book's Bridge chapter (pages 171–182): every section of it is here, in the order <b>① See it → ② Why → ③ Check it → ④ Do it</b>.
+    Code is in C++, Java and JavaScript: pick a tab once and every listing on the page follows.
+    Lesson <a href="../02-lexi/02-05-window-systems.html">02-05</a> built this design once, for Lexi. It is not repeated here; this lesson is the pattern on its own, and it goes further.</p>
+
+  <!-- ═══════════════════════════════ ① SEE IT -->
+  <h2 id="problem"><span class="step">① See it</span>The problem: kinds × platforms</h2>
+  <p>You write a portable <code>Window</code> for a user-interface toolkit. It must run on two window systems: X (the X Window System) and PM (Presentation Manager, from IBM).
+    The first idea is inheritance: an abstract <code>Window</code>, and one subclass per platform. Then the toolkit needs a second <b>kind</b> of window.</p>
+  <div id="explosion-diagram"></div>
+  <p class="muted small">The book's figure (p. 172) shows only the class tree. The Client with its <code>new XWindow</code> arrow (the book's second drawback, in its text) and the method names are ours.</p>
+  <div class="grid">
+    <div class="card comp c-fail"><h4>Drawback 1: it multiplies</h4><p>An icon window needs <code>XIconWindow</code> <b>and</b> <code>PMIconWindow</code>. Every further kind: two more classes.
+      A third platform: one more class <b>for every kind</b> there is.</p></div>
+    <div class="card comp c-fail"><h4>Drawback 2: the client is tied to a platform</h4><p>To get a window the client writes <code>new XWindow</code>. That line names X.
+      Porting the application now means finding and changing client code, not only window code.</p></div>
+    <div class="card comp c-plumbing"><h4>The root cause</h4><p>Inheritance fixes an implementation to its abstraction <b>for good</b>, at compile time.
+      The two can then not be changed, extended or reused apart from each other.</p></div>
+  </div>
+  <p class="muted small">This hierarchy has a name. Rumbaugh's object-modeling book calls it a <b>nested generalization</b>: one tree that subclasses first by one dimension (kind) and then, under each branch, by another (platform).</p>
+
+  <h2 id="solution"><span class="step">① See it</span>The solution: two hierarchies and a reference</h2>
+  <p>Stop putting both dimensions into one tree. Give each its own tree, and let an object of the first <b>hold</b> an object of the second.</p>
+  <div id="solution-picture"></div>
+  <div class="grid">
+    <div class="card comp c-abstract"><h4>1. The abstraction side</h4><p><code>Window</code> and its kinds. What an application programmer asks for: draw a rectangle, draw text, come to the front.</p></div>
+    <div class="card comp c-concrete"><h4>2. The implementation side</h4><p><code>WindowImp</code> and one subclass per window system. What a device can do, in the device's own terms.</p></div>
+    <div class="card comp c-message"><h4>3. The bridge</h4><p><code>Window</code> holds a <code>WindowImp</code> and writes every operation as calls on it. That one reference is the only link between the trees.</p></div>
+  </div>
+  <p>The gain, as a rule with numbers. Press <b>👁 See it</b>, then try the what-ifs: the picture grows a column or a row.</p>
+  <div class="formula wrap" id="count-formula">
+    <span class="eq">inheritance only: classes = <span class="s-concrete" data-sym="kinds">kinds</span> × <span class="s-plumbing" data-sym="plats">platforms</span></span>
+    <span class="eq">with a bridge: classes = <span class="s-concrete" data-sym="kinds">kinds</span> + <span class="s-plumbing" data-sym="plats">platforms</span></span>
+  </div>
+  <p class="muted small">Counted as in the book's picture: one class per kind and per platform, with the plain <code>Window</code> as the first kind.
+    Not counted: the abstract <code>WindowImp</code> root, and in the first design the abstract kind classes that sit above the platform classes.</p>
+
+  <h2 id="analogy"><span class="step">① See it</span>Real-world analogy: car bodies and powertrains</h2>
+  <p>A car maker sells a sedan and a pickup, each with a petrol engine or an electric motor. Nobody designs four cars. The body has a <b>mount</b>; anything that fits the mount can drive it.</p>
+  <div id="analogy-picture"></div>
+  <div class="table-scroll">
+    <table class="fields plain stack">
+      <tr><th>In the picture</th><th>In the code</th><th>Role</th></tr>
+      <tr><td>The driver: presses one pedal</td><td>code that calls <code>drawRect()</code></td><td><b class="s-client">Client</b></td></tr>
+      <tr><td>"A car": wheel, pedals, seats</td><td><code>Window</code></td><td><b class="s-abstract">Abstraction</b></td></tr>
+      <tr><td>Sedan, pickup</td><td><code>IconWindow</code>, <code>ApplicationWindow</code></td><td><b class="s-concrete">RefinedAbstraction</b></td></tr>
+      <tr><td>The mount: "something that delivers torque"</td><td><code>WindowImp</code></td><td><b class="s-abstract">Implementor</b></td></tr>
+      <tr><td>Petrol engine, electric motor</td><td><code>XWindowImp</code>, <code>PMWindowImp</code></td><td><b class="s-concrete">ConcreteImplementor</b></td></tr>
+    </table>
+  </div>
+  <p class="muted small"><b>Where the analogy stops.</b> A car keeps its engine for life. An object can be handed another implementor while it runs (<a href="#impl-2">issue 2</a>).
+    And the pedal and the mount are deliberately <b>different interfaces</b>: "go faster" on one side, "this much torque" on the other. Keep that in mind for <a href="#participants">Implementor</a>.</p>
+
+  <h2 id="motivation"><span class="step">① See it</span>Watch it run: one window code, two window systems</h2>
+  <p>The same story as a running program. The numbers in the last box are the calls the <a href="#sample-code">sample code</a> prints.
+    <span class="muted">(The book's Motivation, pp. 171–173.)</span></p>
+  <div id="win-scene"></div>
+
+  <h3 id="motivation-classes">The classes behind the scene</h3>
+  <p>The book's second Motivation figure. Left: kinds of window. Right: window systems. Read the lettered notes: every <code>Window</code> operation is written with <code>WindowImp</code> operations, and the kinds build on <code>Window</code>'s.</p>
+  <div id="motivation-diagram"></div>
+  <ul>
+    <li><b>Layering.</b> <code>IconWindow::drawBorder()</code> uses <code>drawRect()</code> and <code>drawText()</code>. <code>drawRect()</code> uses four <code>devDrawLine()</code> calls. No kind of window talks to X or PM.</li>
+    <li><b>Why "bridge".</b> The book names the <code>Window</code> → <code>WindowImp</code> relationship a bridge because it <b>spans</b> the gap between the abstraction and its implementation and lets each side vary by itself.</li>
+  </ul>
+
+  <h2 id="structure"><span class="step">① See it</span>The structure: four roles</h2>
+  <p>Take the windows away and the pattern is left. This is the book's Structure diagram (p. 174). Step through it. The numbers ①–④ are the four roles in the list below.</p>
+  <div id="structure-diagram"></div>
+
+  <h3 id="participants">Participants</h3>
+  <p class="muted small">Point at an entry (or tap it) to find its class in the picture; tap a class to find its entry. In <code>code</code>: who plays the role in the window toolkit.</p>
+  <ol class="cd-roles" data-for="structure">
+    <li><b>Abstraction</b> <code>Window</code>
+      <ul>
+        <li>defines the interface clients use;</li>
+        <li>holds the reference to its <b>Implementor</b> object.</li>
+      </ul></li>
+    <li><b>RefinedAbstraction</b> <code>IconWindow</code>
+      <ul>
+        <li>extends the interface that Abstraction defines.</li>
+      </ul></li>
+    <li><b>Implementor</b> <code>WindowImp</code>
+      <ul>
+        <li>defines the interface for the implementation classes;</li>
+        <li>this interface need <b>not</b> mirror Abstraction's: the two may look quite different. Usually Implementor offers only <b>primitive</b> operations, and Abstraction builds <b>higher-level</b> operations out of them.</li>
+      </ul></li>
+    <li><b>ConcreteImplementor</b> <code>XWindowImp, PMWindowImp</code>
+      <ul>
+        <li>implements the Implementor interface: the concrete implementation.</li>
+      </ul></li>
+  </ol>
+  <p class="muted small"><b>Hollow or filled diamond?</b> The book draws aggregation (hollow). That fits the general case: several abstractions may share one implementor (<a href="#impl-3">issue 3</a>).
+    In this lesson's window code each window <b>owns</b> its <code>WindowImp</code> (a <code>std::unique_ptr</code>), so the <a href="#sample-code">sample diagram</a> shows a filled diamond.</p>
+
+  <h2 id="collaborations"><span class="step">① See it</span>One request crosses the bridge</h2>
+  <p>The book's Collaborations is one sentence: the <b>Abstraction forwards client requests to its Implementor</b> object. Here is that sentence in time, for an application window on X.
+    The coordinates are the ones the sample code prints.</p>
+  <div id="draw-lanes"></div>
+  <div class="grid">
+    <div class="card comp c-message"><h4>The bridge is ④ and ⑦</h4><p>Two <code>Window</code> operations, two <code>WindowImp</code> operations. Note the change of vocabulary: two <code>Point</code>s become four coordinates.</p></div>
+    <div class="card comp c-plumbing"><h4>Swap lane 4</h4><p>Put a <code>PMWindowImp</code> there. ⑤ becomes five path calls (PM has no rectangle call). Messages ①–④ stay exactly as they are.</p></div>
+    <div class="card comp c-client"><h4>The client saw one type</h4><p>It called <code>drawContents()</code> on a <code>Window</code>. It never named X, PM or <code>WindowImp</code>.</p></div>
+  </div>
+
+  <div class="hook" id="hook">
+    <b>Is-a goes down each tree. Has-a goes across.</b>
+    <span>Bridge = inheritance twice, composition once. What it is (the kinds) and how it is done here (the platforms) never meet in one class.</span>
+  </div>
+
+  <!-- ═══════════════════════════════ ② WHY -->
+  <h2 id="intent"><span class="step">② Why</span>Intent, and when to use it</h2>
+  <div class="callout why">
+    <strong>Intent</strong>
+    Separate an <b>abstraction</b> from its <b>implementation</b>, so that each of the two can change <b>without the other</b>.
+  </div>
+  <div class="grid">
+    <div class="card"><h4>The problem before</h4><p>One abstraction, several implementations: the reflex is an abstract class with one subclass per implementation.
+      That works until a <b>second</b> thing starts to vary. Then every combination is a class.</p></div>
+    <div class="card"><h4>Why it was built this way</h4><p>Inheritance is decided when you compile and holds forever. A reference is decided when you run and can be re-pointed.
+      Bridge moves the abstraction-to-implementation link from the first kind to the second.</p></div>
+    <div class="card" id="also-known-as"><h4>Also known as</h4><p><b>Handle/Body.</b> The handle is the object clients hold (the abstraction). The body is the object that does the work (the implementor).
+      The name comes from C++ practice (<a href="#impl-3">issue 3</a>).</p></div>
+  </div>
+  <div class="callout">
+    <strong>"Abstraction" and "implementation" are not "interface" and "class"</strong>
+    The words trip people up. Here both sides are <b>whole class hierarchies</b>, each with its own abstract root. "Abstraction" = the layer clients program against.
+    "Implementation" = the layer that layer is written with. An abstract class with concrete subclasses is plain inheritance, not a Bridge.
+  </div>
+
+  <h3 id="applicability">Use it when</h3>
+  <div class="pair">
+    <div class="card"><h4>✅ Any of these</h4>
+      <ul>
+        <li>You do <b>not</b> want the abstraction tied to one implementation for good. Typical case: the implementation is picked, or swapped, <b>at run time</b>.</li>
+        <li><b>Both</b> the abstractions and the implementations should grow by subclassing. A bridge lets you mix any abstraction with any implementation and extend each side alone.</li>
+        <li>A change inside the implementation must not reach clients: they should <b>not need recompiling</b>.</li>
+        <li><b>(C++)</b> You want to hide an abstraction's implementation from clients completely. A C++ class definition shows its data members to everyone who includes the header.</li>
+        <li>You see the <b>class explosion</b> of <a href="#problem">the first picture</a>: a nested generalization. It is the sign that one object should be split in two.</li>
+        <li>Several objects should <b>share</b> one implementation (perhaps counted by references) and clients should not notice. The book's example is Coplien's <code>String</code>:
+          many string objects, one shared <code>StringRep</code> (<a href="#impl-3">issue 3</a>).</li>
+      </ul></div>
+    <div class="card"><h4 id="not-for">🚫 Not for</h4>
+      <ul>
+        <li><b>One dimension of change.</b> Only the platform varies, and there is one kind of thing: an interface with implementations is enough.</li>
+        <li><b>Fitting a class you cannot change</b> to an interface you need. That is Adapter (<a href="#related">below</a>): a repair after the fact. Bridge is planned.</li>
+        <li><b>Swapping one algorithm</b> inside an object that is otherwise complete. That is Strategy.</li>
+        <li><b>A hot inner loop</b> that cannot afford an indirect call per operation, with the platform known at compile time. Use a template or a build flag (<a href="#impl-4">issue 4</a>).</li>
+      </ul></div>
+  </div>
+
+  <h2 id="known-uses"><span class="step">② Why</span>Where it is used</h2>
+  <h3 id="uses-then">Then: the book's Known Uses (pp. 181–182)</h3>
+  <div class="then-now">
+    <div class="card"><h4>ET++ <span class="chip c-plumbing">UI</span></h4><p>The window example is ET++'s design. There <code>WindowImp</code> is named <code>WindowPort</code>, with subclasses such as <code>XWindowPort</code> and <code>SunWindowPort</code>.
+      A window gets its port from an abstract factory named <code>WindowSystem</code>, which also makes fonts, cursors and bitmaps for the platform.</p>
+      <p><b>A two-way bridge:</b> the <code>WindowPort</code> also points <b>back</b> at its <code>Window</code>, to tell it about platform events: input arriving, a resize.</p></div>
+    <div class="card"><h4>Handle classes <span class="chip c-plumbing">C++</span></h4><p>Coplien and Stroustrup both describe handle classes. Their examples are about <b>memory</b>: sharing one string representation, objects of varying size.
+      The book says its own focus is a different one: extending the abstraction and the implementation independently.</p></div>
+    <div class="card"><h4>libg++ <span class="chip c-plumbing">containers</span></h4><p><code>Set</code> is an abstract class. <code>LinkedSet</code> and <code>HashSet</code> implement it by bridging to the concrete <code>LinkedList</code> and <code>HashTable</code>.
+      The book calls this a <b>degenerate</b> bridge: there is no abstract Implementor class above the two.</p></div>
+    <div class="card"><h4>NeXT AppKit <span class="chip c-plumbing">images</span></h4><p><code>NXImage</code> is the interface for images. <code>NXImageRep</code> is a separate hierarchy of representations: <code>NXEPSImageRep</code>, <code>NXCachedImageRep</code>, <code>NXBitMapImageRep</code>.
+      Which one displays best depends on the device's colors and resolution; without the bridge every application would have to decide that itself.</p>
+      <p><b>A one-to-many bridge:</b> an <code>NXImage</code> can hold <b>several</b> reps at once, picks the best for the current display, and can convert one into another.</p></div>
+  </div>
+
+  <h3 id="uses-today">Today</h3>
+  <div class="book-vs"><b>The book; today</b> ET++, libg++ and NeXT's AppKit are history (drift D-K7). These are the bridges a backend or game programmer meets now.
+    Each card says how close it is to the book's structure, and what was checked.</div>
+  <div class="then-now">
+    <div class="card"><h4>JDBC drivers <span class="chip c-plumbing">Java</span></h4><p>Your code calls <code>DriverManager.getConnection("jdbc:postgresql:…")</code> and gets a <code>Connection</code>.
+      Every database vendor ships a class that implements <code>java.sql.Driver</code>; <code>DriverManager</code> finds the registered drivers (through Java's service-provider loading) and picks one that understands the URL.
+      Change the URL and the jar: no line of your code names PostgreSQL.</p>
+      <p class="muted small"><b>How close?</b> The implementor side is exact: one interface, one implementation per database, chosen at run time. The abstraction side is thin:
+        the interfaces you call (<code>Connection</code>, <code>Statement</code>) are the ones the driver implements. The second hierarchy appears as soon as something sits on top:
+        your repository classes, or a template class over <code>Connection</code>. Checked against the Java 21 API documentation.</p></div>
+    <div class="card"><h4>AWT and its peers <span class="chip c-plumbing">Java</span></h4><p>The book's window design, in the JDK. <code>java.awt.Button</code> is the abstraction; a native <b>peer</b> does the drawing.
+      <code>java.awt.Toolkit</code> is the abstract factory that ties the platform-independent classes to their peers, one <code>Toolkit</code> subclass per platform.</p>
+      <p class="muted small">Checked: the <code>Toolkit</code> class documentation (it calls its methods the "glue" to <code>java.awt.peer</code>). The peer classes are internal to the JDK since Java 9: the <code>java.desktop</code> module contains <code>java.awt.peer</code> but does not export it (checked with <code>java --describe-module java.desktop</code> on Java 25), so you can read about the peer hierarchy but not program against it.</p></div>
+    <div class="card"><h4>Pimpl and d-pointers <span class="chip c-plumbing">C++</span></h4><p>The one-implementor bridge is the standard way to ship a C++ library whose classes can grow without breaking compiled clients.
+      Qt uses it throughout and calls the pointer a <b>d-pointer</b>; its wiki gives the reason: binary compatibility. Code: <a href="#impl-1">issue 1</a>.</p></div>
+    <div class="card"><h4>Render backends <span class="chip c-instance">Unreal</span></h4><p>Game code draws through one rendering interface; Direct3D, Vulkan and Metal each implement it, and the engine picks one at start-up.
+      Unreal names this layer the RHI (Render Hardware Interface). It is <code>WindowImp</code> with a GPU behind it.</p>
+      <p class="muted small">Not verified against Epic's API reference (the page could not be read when this lesson was written).</p></div>
+    <div class="card"><h4>SLF4J <span class="chip c-plumbing">Java</span></h4><p>You log through <code>org.slf4j.Logger</code>; Logback, Log4j or <code>java.util.logging</code> does the writing, picked at deployment time by what is on the class path
+      (since SLF4J 2.0 through <code>ServiceLoader</code>).</p>
+      <p class="muted small"><b>How close?</b> Its own manual says "facade". It shares Bridge's goal (your code and the logging backend vary independently) more than its shape. Checked: the SLF4J manual.</p></div>
+    <div class="card"><h4>Shared bodies <span class="chip c-plumbing">C++ · Java · JS</span></h4><p><code>std::shared_ptr</code> is the book's reference-counted handle as a library type.
+      In Java and JavaScript every object variable already is a handle, and the garbage collector does the counting (<a href="#impl-3">issue 3</a>).</p></div>
+  </div>
+
+  <h2 id="consequences"><span class="step">② Why</span>What you get, and what it costs</h2>
+  <div class="grid">
+    <div class="card comp c-concrete"><h4>✅ 1. Interface and implementation are decoupled</h4>
+      <ul>
+        <li>No implementation is tied to an interface forever. It can be <b>configured at run time</b>; an object can even <b>change</b> its implementation while it lives.</li>
+        <li>No compile-time dependency either: change an implementation class, and neither Abstraction nor its clients need recompiling. Libraries that must stay <b>binary compatible</b> across versions depend on this.</li>
+        <li>It pushes you toward <b>layers</b>: the high-level part of a system needs to know only Abstraction and Implementor.</li>
+      </ul></div>
+    <div class="card comp c-concrete"><h4>✅ 2. Both sides are extensible</h4><p>Add a RefinedAbstraction or a ConcreteImplementor; the other hierarchy does not change. This is kinds + platforms.</p></div>
+    <div class="card comp c-concrete"><h4>✅ 3. Clients do not see implementation details</h4><p>Whether implementors are shared, and how they are counted and freed, stays behind the abstraction.</p></div>
+    <div class="card comp c-fail"><h4>🚫 The price</h4><p>One more object per abstraction and one <b>indirect call</b> per operation. Two hierarchies to design instead of one.
+      And an Implementor interface that has to suit <b>every</b> platform: too small and the abstraction can do little, too large and no platform implements all of it
+      (lesson <a href="../02-lexi/02-05-window-systems.html#window-class">02-05</a>: intersection vs union).</p>
+      <p class="muted small">The book lists no liabilities for Bridge; this card is the course's addition.</p></div>
+  </div>
+
+  <h3 id="overuse">🚫 Over-use</h3>
+  <ul>
+    <li><b>A bridge "in case".</b> One kind, one platform, no ABI promise: you have added an interface, a pointer and a factory to say <code>new Thing</code>. Wait for the second dimension.</li>
+    <li><b>A mirror-image Implementor.</b> If every Implementor operation matches one Abstraction operation by name, the abstraction adds nothing; you built a forwarding wrapper.
+      The two interfaces should differ: high-level operations here, primitives there.</li>
+    <li><b>Reaching around the bridge.</b> A refined abstraction that asks "are you the X implementor?" and calls something X-only. The two hierarchies are welded together again, one <code>if</code> at a time (the lab's break-it).</li>
+    <li><b>Platform leaks in the abstraction's interface.</b> A parameter or return type from one platform (<code>Display*</code>, a vendor's exception) in <code>Window</code>'s signature binds every client to it.</li>
+  </ul>
+
+  <!-- ═══════════════════════════════ ③ CHECK IT -->
+  <h2 id="check"><span class="step">③ Check it</span>Ten questions</h2>
+  <p>Eight to choose, two to think through. No score. Every option explains itself after you choose.</p>
+  <div id="bridge-quiz"></div>
+
+  <!-- ═══════════════════════════════ ④ DO IT -->
+  <h2 id="how-to-implement"><span class="step">④ Do it</span>How to implement it: 7 steps</h2>
+  <p>The order to follow when you apply Bridge to your own code. Each step names where this lesson shows it.</p>
+  <ol class="howto">
+    <li class="c-plumbing"><b>Name the two dimensions</b>
+      <p>What varies, twice over? Kind × platform, message × channel, shape × device. One dimension only: stop, an interface is enough (<a href="#not-for">not for</a>).</p></li>
+    <li class="c-abstract"><b>Write the abstraction's interface for its clients</b>
+      <p>The operations application code wants, in its words: <code>drawRect(p1, p2)</code>, <code>send(user, text)</code>. No platform type in any signature. (<a href="#sample-window">code</a>)</p></li>
+    <li class="c-abstract"><b>Write the implementor's interface for the platforms</b>
+      <p>The <b>primitives</b> every platform can supply, in platform terms: <code>deviceRect(x0, y0, x1, y1)</code>, <code>deliver(user, body)</code>. It should not be a copy of step 2. (<a href="#sample-imp">code</a>)</p></li>
+    <li class="c-message"><b>Give the abstraction a reference to an implementor, and forward</b>
+      <p>Write every abstraction operation with implementor calls only. Decide ownership: one implementor per abstraction (<code>std::unique_ptr</code>) or shared (<code>std::shared_ptr</code>, <a href="#impl-3">issue 3</a>).</p></li>
+    <li class="c-concrete"><b>Write one concrete implementor per platform</b>
+      <p>All platform code lives here and nowhere else. (<a href="#sample-imp">code</a>)</p></li>
+    <li class="c-concrete"><b>Write the refined abstractions</b>
+      <p>One class per kind, using the abstraction's operations. If one needs a platform fact, widen the implementor interface; never cast. (<a href="#sample-kinds">code</a>)</p></li>
+    <li class="c-creation"><b>Decide who picks the implementor</b>
+      <p>The abstraction's constructor, the abstraction later on, or a factory it asks. A factory keeps the abstraction free of every concrete name. (<a href="#impl-2">issue 2</a>, <a href="#sample-factory">code</a>)</p></li>
+  </ol>
+
+  <h2 id="implementation"><span class="step">④ Do it</span>Four implementation questions</h2>
+  <p>The book lists four issues (pp. 175–177). Short answer first, then code for the first three.</p>
+  <div class="table-scroll">
+    <table class="fields plain stack">
+      <tr><th>Issue</th><th>The question</th><th>Short answer</th></tr>
+      <tr><td><a href="#impl-1">1 Only one Implementor</a></td><td>Is a bridge with one implementation worth it?</td><td>Yes, when clients must not be recompiled: the Cheshire Cat, today's pimpl.</td></tr>
+      <tr><td><a href="#impl-2">2 Creating the right Implementor</a></td><td>Who decides which class, and when?</td><td>The constructor, the abstraction later, or a factory.</td></tr>
+      <tr><td><a href="#impl-3">3 Sharing implementors</a></td><td>May several abstractions use one body?</td><td>Yes: Handle/Body with a reference count. Today <code>std::shared_ptr</code>.</td></tr>
+      <tr><td><a href="#impl-4">4 Multiple inheritance</a></td><td>Can C++ inherit both sides instead?</td><td>It compiles, and it is not a Bridge: the binding is static again.</td></tr>
+    </table>
+  </div>
+
+  <h3 id="impl-1"><span class="issue-n">1</span>Only one Implementor</h3>
+  <ul>
+    <li><b>The case:</b> there is one implementation and there will only ever be one. Then an abstract Implementor class is not needed. The book calls this the <b>degenerate</b> case: one abstraction, one implementor, one-to-one.</li>
+    <li><b>Why keep the split anyway:</b> so that a change of the implementation does not touch existing clients. They are <b>relinked, not recompiled</b>.</li>
+    <li><b>The name:</b> Carolan called it the <b>Cheshire Cat</b>: the class's body vanishes and only its grin, the interface, stays visible.</li>
+    <li><b>How, in C++:</b> the implementor's class definition goes into a <b>private header</b> (or a source file) that clients never get. The public header mentions only its name.</li>
+  </ul>
+  <div class="book-vs"><b>The book; today</b> (drift D-C8) The idiom is now called <b>pimpl</b> ("pointer to implementation"), and the pointer is a <code>std::unique_ptr&lt;Impl&gt;</code>.
+    One rule comes with it: the destructor must be <b>defined in the source file</b>, where <code>Impl</code> is a complete type. Default it in the header and the client's build fails
+    (g++ 16: <code>invalid application of 'sizeof' to incomplete type 'Catalog::Impl'</code>; tested with this example). C++20 modules also cut compile dependencies, by another route: not shown here.</div>
+  <p>A catalog of names. The client includes one header and can never learn that a <code>std::set</code> is inside.</p>
+  <div class="code-tabs" data-example="04-02/pimpl">
+<pre data-lang="cpp">// excerpt: src/catalog.hpp (the public header)
+class Catalog {
+public:
+    Catalog();
+    ~Catalog();                                   // declared here, defined in catalog.cpp (see there)
+    Catalog(Catalog&amp;&amp;) noexcept;
+    Catalog&amp; operator=(Catalog&amp;&amp;) noexcept;
+
+    void add(const std::string&amp; name);
+    std::size_t size() const;
+    std::string describe() const;
+
+private:
+    class Impl;                                   // an incomplete type: clients cannot see inside
+    std::unique_ptr&lt;Impl&gt; impl_;                  // the bridge, with exactly one implementor
+};
+
+// excerpt: src/catalog.cpp (the private side)
+class Catalog::Impl {
+public:
+    std::set&lt;std::string&gt; names;                  // sorted. Swap it for a vector tomorrow: catalog.hpp stays as it is
+};
+
+Catalog::Catalog() : impl_(std::make_unique&lt;Impl&gt;()) {}
+
+// The destructor must be defined where Impl is complete: std::unique_ptr has to call delete on a full type.
+Catalog::~Catalog() = default;
+Catalog::Catalog(Catalog&amp;&amp;) noexcept = default;
+Catalog&amp; Catalog::operator=(Catalog&amp;&amp;) noexcept = default;
+
+// excerpt: main.cpp (the client)
+int main() {
+    Catalog patterns;
+    patterns.add("composite");
+    patterns.add("adapter");
+    patterns.add("bridge");
+    std::cout &lt;&lt; "catalog: " &lt;&lt; patterns.describe() &lt;&lt; '\n';
+    std::cout &lt;&lt; "size: " &lt;&lt; patterns.size() &lt;&lt; '\n';
+}</pre>
+<pre data-lang="java">// Bridge, implementation issue 1: only one implementor ("Cheshire Cat", today: pimpl).
+// Java has no header files: a client compiles against Catalog's public methods, never against its
+// private fields. The split below is the same idea made visible: a public handle, a hidden body.
+import java.util.TreeSet;
+
+// The hidden body. In a real library: a non-exported package, or a private nested class.
+final class CatalogImpl {
+    final TreeSet&lt;String&gt; names = new TreeSet&lt;&gt;();   // sorted. Swap it tomorrow: Catalog's clients do not change
+}
+
+// The handle: all a client uses.
+final class Catalog {
+    private final CatalogImpl impl = new CatalogImpl();   // the bridge, with exactly one implementor
+
+    void add(String name) { impl.names.add(name); }
+    int size() { return impl.names.size(); }
+    String describe() { return String.join(", ", impl.names); }
+}
+
+public final class Main {
+    private Main() {}
+
+    public static void main(String[] args) {
+        Catalog patterns = new Catalog();
+        patterns.add("composite");
+        patterns.add("adapter");
+        patterns.add("bridge");
+        System.out.println("catalog: " + patterns.describe());
+        System.out.println("size: " + patterns.size());
+    }
+}</pre>
+<pre data-lang="js">// excerpt: src/catalog.mjs
+class CatalogImpl {
+  names = [];                                     // kept sorted. Swap it tomorrow: importers do not change
+  insert(name) {
+    if (!this.names.includes(name)) this.names.push(name);
+    this.names.sort();
+  }
+}
+
+export class Catalog {
+  #impl = new CatalogImpl();                      // the bridge, with exactly one implementor
+
+  add(name) { this.#impl.insert(name); }
+  get size() { return this.#impl.names.length; }
+  describe() { return this.#impl.names.join(", "); }
+}
+
+// excerpt: main.mjs (the client)
+import { Catalog } from "./src/catalog.mjs";
+
+const patterns = new Catalog();
+patterns.add("composite");
+patterns.add("adapter");
+patterns.add("bridge");
+console.log(`catalog: ${patterns.describe()}`);
+console.log(`size: ${patterns.size}`);</pre>
+  </div>
+  <pre class="out" data-example="04-02/pimpl">catalog: adapter, bridge, composite
+size: 3</pre>
+  <p class="muted small">Only C++ has the problem this solves at full strength: a C++ client's object code depends on the <b>size and layout</b> of every class it uses by value.
+    Java and JavaScript clients never do. Their tabs show what is left of the idea: a body that other code cannot name.</p>
+
+  <h3 id="impl-2"><span class="issue-n">2</span>Creating the right Implementor object</h3>
+  <p>With more than one ConcreteImplementor, somebody chooses: how, when, where? The book gives three answers.</p>
+  <div class="table-scroll">
+    <table class="fields plain stack">
+      <tr><th>Who chooses</th><th>How</th><th>The catch</th></tr>
+      <tr><td>The abstraction's <b>constructor</b></td><td>It knows all ConcreteImplementor classes and picks one from its arguments. The book's example: a collection picks by expected <b>size</b>: a linked list for a small one, a hash table for a large one.</td><td>Abstraction names every implementor class.</td></tr>
+      <tr><td>The abstraction, <b>later</b></td><td>Start with a default, then switch by how the object is used: when the collection grows past a threshold, move to the implementation that suits many items.</td><td>The same, plus the cost of moving the data once.</td></tr>
+      <tr><td><b>Another object</b></td><td>Hand the decision to a factory (Abstract Factory, <a href="../03-creational/03-01-abstract-factory.html">03-01</a>) whose only job is to know the platform. <code>Window</code> asks it for a <code>WindowImp</code> and gets the right kind.</td><td>None for the abstraction: it is coupled to <b>no</b> implementor class. This is the book's choice for windows (<a href="#sample-factory">sample code</a>).</td></tr>
+    </table>
+  </div>
+  <p>The second row as running code: a set that begins as a list and moves itself to a hash table. Watch <code>switchToHashTable</code>: the object changes its implementation while the client keeps using it (consequence 1).</p>
+  <div class="code-tabs" data-example="04-02/adaptive-set">
+<pre data-lang="cpp">// Abstraction: the only class a client sees.
+class IntSet {
+public:
+    static constexpr std::size_t listLimit = 8;       // illustrative: measure before you pick a real limit
+
+    void add(int value) {
+        if (imp_-&gt;contains(value)) return;            // a set holds a value once
+        imp_-&gt;insert(value);
+        ++size_;
+        if (size_ &gt; listLimit &amp;&amp; !hashed_) switchToHashTable();
+    }
+    bool contains(int value) const { return imp_-&gt;contains(value); }
+    std::size_t size() const { return size_; }
+    std::string implementor() const { return imp_-&gt;name(); }
+
+private:
+    // The object changes its implementation while it is in use. No client notices.
+    void switchToHashTable() {
+        auto bigger = std::make_unique&lt;HashSetImp&gt;();
+        for (const int value : imp_-&gt;values()) bigger-&gt;insert(value);
+        imp_ = std::move(bigger);
+        hashed_ = true;
+    }
+
+    std::unique_ptr&lt;SetImp&gt; imp_ = std::make_unique&lt;ListSetImp&gt;();   // the default choice, made in the constructor
+    std::size_t size_ = 0;
+    bool hashed_ = false;
+};
+
+int main() {
+    IntSet numbers;
+    for (int value = 1; value &lt;= 3; ++value) numbers.add(value);
+    std::cout &lt;&lt; numbers.size() &lt;&lt; " items -&gt; implementor: " &lt;&lt; numbers.implementor() &lt;&lt; '\n';
+    std::cout &lt;&lt; "contains 2: " &lt;&lt; yesNo(numbers.contains(2)) &lt;&lt; '\n';
+
+    for (int value = 4; value &lt;= 9; ++value) numbers.add(value);
+    std::cout &lt;&lt; numbers.size() &lt;&lt; " items -&gt; implementor: " &lt;&lt; numbers.implementor() &lt;&lt; '\n';
+    std::cout &lt;&lt; "contains 2: " &lt;&lt; yesNo(numbers.contains(2)) &lt;&lt; ", contains 42: " &lt;&lt; yesNo(numbers.contains(42)) &lt;&lt; '\n';
+    std::cout &lt;&lt; "the client called add() and contains() only\n";
+}</pre>
+<pre data-lang="java">// Abstraction: the only class a client sees.
+final class IntSet {
+    static final int LIST_LIMIT = 8;                  // illustrative: measure before you pick a real limit
+
+    private SetImp imp = new ListSetImp();            // the default choice, made in the constructor
+    private int size;
+    private boolean hashed;
+
+    void add(int value) {
+        if (imp.contains(value)) return;              // a set holds a value once
+        imp.insert(value);
+        size++;
+        if (size &gt; LIST_LIMIT &amp;&amp; !hashed) switchToHashTable();
+    }
+    boolean contains(int value) { return imp.contains(value); }
+    int size() { return size; }
+    String implementor() { return imp.name(); }
+
+    // The object changes its implementation while it is in use. No client notices.
+    private void switchToHashTable() {
+        SetImp bigger = new HashSetImp();
+        for (int value : imp.values()) bigger.insert(value);
+        imp = bigger;
+        hashed = true;
+    }
+}
+
+public final class Main {
+    private Main() {}
+
+    static String yesNo(boolean answer) { return answer ? "yes" : "no"; }
+
+    public static void main(String[] args) {
+        IntSet numbers = new IntSet();
+        for (int value = 1; value &lt;= 3; value++) numbers.add(value);
+        System.out.println(numbers.size() + " items -&gt; implementor: " + numbers.implementor());
+        System.out.println("contains 2: " + yesNo(numbers.contains(2)));
+
+        for (int value = 4; value &lt;= 9; value++) numbers.add(value);
+        System.out.println(numbers.size() + " items -&gt; implementor: " + numbers.implementor());
+        System.out.println("contains 2: " + yesNo(numbers.contains(2)) + ", contains 42: " + yesNo(numbers.contains(42)));
+        System.out.println("the client called add() and contains() only");
+    }
+}</pre>
+<pre data-lang="js">// Abstraction: the only class a client sees.
+class IntSet {
+  static listLimit = 8;                               // illustrative: measure before you pick a real limit
+
+  #imp = new ListSetImp();                            // the default choice, made in the constructor
+  #size = 0;
+  #hashed = false;
+
+  add(value) {
+    if (this.#imp.contains(value)) return;            // a set holds a value once
+    this.#imp.insert(value);
+    this.#size++;
+    if (this.#size &gt; IntSet.listLimit &amp;&amp; !this.#hashed) this.#switchToHashTable();
+  }
+  contains(value) { return this.#imp.contains(value); }
+  get size() { return this.#size; }
+  get implementor() { return this.#imp.name; }
+
+  // The object changes its implementation while it is in use. No client notices.
+  #switchToHashTable() {
+    const bigger = new HashSetImp();
+    for (const value of this.#imp.values()) bigger.insert(value);
+    this.#imp = bigger;
+    this.#hashed = true;
+  }
+}
+
+const numbers = new IntSet();
+for (let value = 1; value &lt;= 3; value++) numbers.add(value);
+console.log(`${numbers.size} items -&gt; implementor: ${numbers.implementor}`);
+console.log(`contains 2: ${yesNo(numbers.contains(2))}`);
+
+for (let value = 4; value &lt;= 9; value++) numbers.add(value);
+console.log(`${numbers.size} items -&gt; implementor: ${numbers.implementor}`);
+console.log(`contains 2: ${yesNo(numbers.contains(2))}, contains 42: ${yesNo(numbers.contains(42))}`);
+console.log("the client called add() and contains() only");</pre>
+  </div>
+  <pre class="out" data-example="04-02/adaptive-set">3 items -&gt; implementor: list (linear scan)
+contains 2: yes
+9 items -&gt; implementor: hash table
+contains 2: yes, contains 42: no
+the client called add() and contains() only</pre>
+  <p class="muted small">The limit of 8 items is <b>illustrative</b>, not measured. The implementor interface and its two classes (<code>SetImp</code>, <code>ListSetImp</code>, <code>HashSetImp</code>) are in the example folder <code>examples/04-02/adaptive-set</code>.</p>
+
+  <h3 id="impl-3"><span class="issue-n">3</span>Sharing implementors</h3>
+  <ul>
+    <li><b>What:</b> several handles point at <b>one body</b>. Copying a handle copies a pointer, not the data. This is Coplien's Handle/Body idiom, the source of the pattern's other name.</li>
+    <li><b>The bookkeeping:</b> the body stores a <b>reference count</b>. The handle class raises it when a handle starts to point there and lowers it when one stops; whoever lowers it to zero deletes the body.</li>
+    <li><b>The delicate spot</b> is assignment, <code>a = b</code>: count the new body <b>up first</b>, then the old one down, delete the old one if nobody is left, then re-point.
+      In that order <code>a = a</code> is harmless. Open the "as in the book" tab to see it.</li>
+  </ul>
+  <div class="book-vs"><b>The book; today</b> (drift D-C1) You no longer write that operator. <code>std::shared_ptr</code> is the counted handle, tested and thread-safe in its counting; the handle class's compiler-made copy and assignment are already right.
+    The count itself is thread-safe, but a <code>use_count()</code> test is not (with several threads the value is only approximate), so the example's copy-on-write in <code>append</code> is for one thread.
+    Java and JavaScript need no count at all: the garbage collector frees a body nobody refers to. What they lack is C++'s copy: <code>b = a</code> there gives the <b>same handle</b> a second name, so the example has an explicit <code>copy()</code>.</div>
+  <div class="code-tabs" data-example="04-02/handle-body">
+<pre data-lang="cpp">// Body: the representation. Clients never see this class.
+class StringRep {
+public:
+    explicit StringRep(std::string chars) : chars(std::move(chars)) { ++created_; }
+    StringRep(const StringRep&amp; other) : chars(other.chars) { ++created_; }
+
+    std::string chars;
+    static int created() { return created_; }
+
+private:
+    static inline int created_ = 0;
+};
+
+// Handle: the class clients use. Copying a handle copies the pointer, not the characters.
+class SharedString {
+public:
+    explicit SharedString(std::string chars) : rep_(std::make_shared&lt;StringRep&gt;(std::move(chars))) {}
+
+    const std::string&amp; chars() const { return rep_-&gt;chars; }
+    bool sharesBodyWith(const SharedString&amp; other) const { return rep_ == other.rep_; }
+
+    void append(const std::string&amp; more) {
+        if (rep_.use_count() &gt; 1) rep_ = std::make_shared&lt;StringRep&gt;(*rep_);   // shared: write to a copy of my own
+        rep_-&gt;chars += more;
+    }
+
+private:
+    std::shared_ptr&lt;StringRep&gt; rep_;      // the reference count lives next to the body
+};
+
+int main() {
+    const SharedString a("bridge");
+    std::cout &lt;&lt; "a = \"" &lt;&lt; a.chars() &lt;&lt; "\"\n";
+
+    SharedString b = a;                   // the compiler-made copy: one more owner of the same body
+    std::cout &lt;&lt; "b = a           -&gt; b shares a's body: " &lt;&lt; yesNo(b.sharesBodyWith(a)) &lt;&lt; '\n';
+
+    b.append("s");
+    std::cout &lt;&lt; "b.append(\"s\")   -&gt; b shares a's body: " &lt;&lt; yesNo(b.sharesBodyWith(a)) &lt;&lt; '\n';
+    std::cout &lt;&lt; "a = \"" &lt;&lt; a.chars() &lt;&lt; "\", b = \"" &lt;&lt; b.chars() &lt;&lt; "\"\n";
+
+    const SharedString c = b;
+    std::cout &lt;&lt; "c = b           -&gt; c shares b's body: " &lt;&lt; yesNo(c.sharesBodyWith(b)) &lt;&lt; '\n';
+    std::cout &lt;&lt; "handles: 3, bodies created: " &lt;&lt; StringRep::created() &lt;&lt; '\n';
+}</pre>
+<pre data-lang="java">// Body: the representation. Clients never see this class. It never changes, so sharing it is always safe.
+final class StringRep {
+    private static int created;
+    final String chars;
+
+    StringRep(String chars) {
+        this.chars = chars;
+        created++;
+    }
+
+    static int created() { return created; }
+}
+
+// Handle: the class clients use. Copying a handle copies the reference, not the characters.
+final class SharedString {
+    private StringRep rep;
+
+    SharedString(String chars) { rep = new StringRep(chars); }
+
+    private SharedString(StringRep shared) { rep = shared; }
+
+    // Java's "b = a" makes b a second name for the SAME handle. A second handle needs an explicit copy.
+    SharedString copy() { return new SharedString(rep); }
+
+    String chars() { return rep.chars; }
+    boolean sharesBodyWith(SharedString other) { return rep == other.rep; }
+
+    void append(String more) { rep = new StringRep(rep.chars + more); }   // never write into a body others may hold
+}
+
+public final class Main {
+    private Main() {}
+
+    static String yesNo(boolean answer) { return answer ? "yes" : "no"; }
+
+    public static void main(String[] args) {
+        SharedString a = new SharedString("bridge");
+        System.out.println("a = \"" + a.chars() + "\"");
+
+        SharedString b = a.copy();
+        System.out.println("b = a           -&gt; b shares a's body: " + yesNo(b.sharesBodyWith(a)));
+
+        b.append("s");
+        System.out.println("b.append(\"s\")   -&gt; b shares a's body: " + yesNo(b.sharesBodyWith(a)));
+        System.out.println("a = \"" + a.chars() + "\", b = \"" + b.chars() + "\"");
+
+        SharedString c = b.copy();
+        System.out.println("c = b           -&gt; c shares b's body: " + yesNo(c.sharesBodyWith(b)));
+        System.out.println("handles: 3, bodies created: " + StringRep.created());
+    }
+}</pre>
+<pre data-lang="js">// Body: the representation. Clients never see this class. It never changes, so sharing it is always safe.
+class StringRep {
+  static created = 0;
+  constructor(chars) {
+    this.chars = chars;
+    StringRep.created++;
+    Object.freeze(this);
+  }
+}
+
+// Handle: the class clients use. Copying a handle copies the reference, not the characters.
+class SharedString {
+  #rep;
+  constructor(chars) { this.#rep = chars instanceof StringRep ? chars : new StringRep(chars); }
+
+  // "b = a" makes b a second name for the SAME handle. A second handle needs an explicit copy.
+  copy() { return new SharedString(this.#rep); }
+
+  get chars() { return this.#rep.chars; }
+  sharesBodyWith(other) { return this.#rep === other.#rep; }
+
+  append(more) { this.#rep = new StringRep(this.#rep.chars + more); }   // never write into a body others may hold
+}
+
+const a = new SharedString("bridge");
+console.log(`a = "${a.chars}"`);
+
+const b = a.copy();
+console.log(`b = a           -&gt; b shares a's body: ${yesNo(b.sharesBodyWith(a))}`);
+
+b.append("s");
+console.log(`b.append("s")   -&gt; b shares a's body: ${yesNo(b.sharesBodyWith(a))}`);
+console.log(`a = "${a.chars}", b = "${b.chars}"`);
+
+const c = b.copy();
+console.log(`c = b           -&gt; c shares b's body: ${yesNo(c.sharesBodyWith(b))}`);
+console.log(`handles: 3, bodies created: ${StringRep.created}`);</pre>
+<pre data-lang="book-cpp" data-label="C++98, as in the book (p. 176)">// ---- the Handle: what clients use ---------------------------------------------
+class String {
+public:
+    String(const char* chars) : _body(new StringRep(chars)) { _body-&gt;Ref(); }
+    String(const String&amp; other) : _body(other._body) { _body-&gt;Ref(); }
+    ~String() { Release(); }
+
+    String&amp; operator=(const String&amp; other);
+
+    const char* Chars() const { return _body-&gt;Chars(); }
+    bool SharesBodyWith(const String&amp; other) const { return _body == other._body; }
+    void Append(const char* more);
+private:
+    void Release() {
+        _body-&gt;Unref();
+        if (_body-&gt;RefCount() == 0) {
+            delete _body;
+        }
+    }
+    StringRep* _body;
+};
+
+// The general form of assigning handles that share bodies.
+// Ref() comes first on purpose: with a = a the count goes 1 -&gt; 2 -&gt; 1 and the body survives.
+String&amp; String::operator=(const String&amp; other) {
+    other._body-&gt;Ref();
+    _body-&gt;Unref();
+
+    if (_body-&gt;RefCount() == 0) {
+        delete _body;
+    }
+    _body = other._body;
+
+    return *this;
+}
+
+void String::Append(const char* more) {
+    StringRep* longer = new StringRep(_body-&gt;Chars(), more);       // a body of my own
+    Release();
+    _body = longer;
+    _body-&gt;Ref();
+}</pre>
+  </div>
+  <pre class="out" data-example="04-02/handle-body">a = "bridge"
+b = a           -&gt; b shares a's body: yes
+b.append("s")   -&gt; b shares a's body: no
+a = "bridge", b = "bridges"
+c = b           -&gt; c shares b's body: yes
+handles: 3, bodies created: 2</pre>
+  <p class="muted small">The modern C++ handle writes into its body in place when it is the only owner (<code>use_count() == 1</code>) and copies first when it is not: <b>copy-on-write</b>.
+    The Java and JavaScript bodies never change, so they need no such test. The "as in the book" tab is this course's code around the one function the book shows; its last output line also mentions the empty body <code>b</code> started with.</p>
+
+  <h3 id="impl-4"><span class="issue-n">4</span>Using multiple inheritance</h3>
+  <ul>
+    <li><b>The idea:</b> C++ can combine an interface with an implementation in one class: make Abstraction a <b>public</b> base class and a ConcreteImplementor a <b>private</b> one (the book credits Martin, 1991).</li>
+    <li><b>Why it is not a Bridge:</b> inheritance is static. The class is bound to that one implementation for good, which is the very thing the pattern removes. The book's verdict: no true Bridge through multiple inheritance, at least in C++.</li>
+    <li><b>What you would write</b> (a sketch, not compiled): one such class per pair, so the class explosion is back.</li>
+  </ul>
+  <pre data-sketch>// sketch, not compiled: public interface + private implementation, welded at compile time
+class XIconWindow : public IconWindow, private XWindowImp { /* … */ };
+class PMIconWindow : public IconWindow, private PMWindowImp { /* … */ };   // and again for every kind</pre>
+  <div class="book-vs"><b>The book; today</b> When the platform really is fixed at compile time and the indirect call costs too much, C++ now has a cleaner static tool than private inheritance:
+    a class template whose parameter is the implementor (policy-based design, lesson <a href="../07-games-and-modern-cpp/07-07-crtp-and-policies.html">07-07</a>). It keeps kinds + platforms in the source; it gives up switching at run time and hiding the implementation.</div>
+
+  <h2 id="sample-code"><span class="step">④ Do it</span>Sample code: windows on X and PM</h2>
+  <p>The book's sample (pp. 177–181) is the Motivation's toolkit. Two kinds of window, two window systems, a factory that knows which system is running.
+    The classes, then the code piece by piece.</p>
+  <div id="sample-diagram"></div>
+  <div class="book-vs"><b>The book; here</b> The "C++98, as in the book" tab is <b>this course's code</b> in the book's style, with the book's class and member names. The book shows declarations and six function bodies; the rest is ours.
+    No X server or Presentation Manager is needed: each device operation <b>prints the call</b> a real program would make. Call names that are not in the book
+    (<code>XRaiseWindow</code>, <code>XPutImage</code>, <code>WinSetWindowPos</code>, <code>GpiCharStringAt</code>, <code>GpiWCBitBlt</code>) are from those systems' APIs as remembered, not checked against their manuals.
+    The modern tabs pass the factory to each window; the book reaches it through a global (<a href="#sample-factory">piece 4</a>).</div>
+
+  <h4 id="sample-window">1. The Abstraction: <code>Window</code></h4>
+  <p>Two groups of operations. Some the window <b>handles itself</b>: <code>DrawContents</code>, and in the book also <code>Open</code>, <code>Close</code>, <code>Iconify</code>, <code>Deiconify</code>.
+    The others are <b>forwarded</b> to the implementation: <code>SetOrigin</code>, <code>SetExtent</code>, <code>Raise</code>, <code>Lower</code>, and the drawing calls <code>DrawLine</code>, <code>DrawRect</code>, <code>DrawPolygon</code>, <code>DrawText</code>.
+    Protected: <code>GetWindowImp</code> and <code>GetView</code>. Private: <code>_imp</code> (the bridge) and <code>_contents</code> (the view shown).
+    The modern tabs keep one of each group; the book tab declares all of them.</p>
+  <p><code>DrawRect</code> shows the forwarding: it takes two <code>Point</code>s, pulls out four coordinates and calls <code>DeviceRect</code>.
+    <code>GetWindowImp</code> shows where the implementor comes from: on first use, from the factory.</p>
+  <div class="code-tabs" data-example="04-02/window-bridge">
+<pre data-lang="cpp">// Abstraction: what an application programmer asks of a window.
+class Window {
+public:
+    explicit Window(const WindowSystemFactory&amp; system) : system_(system) {}
+    virtual ~Window() = default;
+
+    // handled by the window itself: each kind of window draws its own contents
+    virtual void drawContents() = 0;
+
+    // forwarded to the implementation
+    void raise() { windowImp().impTop(); }
+    void drawRect(Point p1, Point p2) { windowImp().deviceRect(p1.x, p1.y, p2.x, p2.y); }
+    void drawText(const std::string&amp; text, Point at) { windowImp().deviceText(text, at.x, at.y); }
+
+protected:
+    // The bridge. Made on first use: the factory picks the class, the window never names one.
+    WindowImp&amp; windowImp() {
+        if (!imp_) imp_ = system_.makeWindowImp();
+        return *imp_;
+    }
+
+private:
+    const WindowSystemFactory&amp; system_;
+    std::unique_ptr&lt;WindowImp&gt; imp_;      // owned: one WindowImp per window
+};</pre>
+<pre data-lang="java">// Abstraction: what an application programmer asks of a window.
+abstract class Window {
+    private final WindowSystemFactory system;
+    private WindowImp imp;
+
+    protected Window(WindowSystemFactory system) { this.system = system; }
+
+    // handled by the window itself: each kind of window draws its own contents
+    abstract void drawContents();
+
+    // forwarded to the implementation
+    void raise() { windowImp().impTop(); }
+    void drawRect(Point p1, Point p2) { windowImp().deviceRect(p1.x(), p1.y(), p2.x(), p2.y()); }
+    void drawText(String text, Point at) { windowImp().deviceText(text, at.x(), at.y()); }
+
+    // The bridge. Made on first use: the factory picks the class, the window never names one.
+    protected WindowImp windowImp() {
+        if (imp == null) imp = system.makeWindowImp();
+        return imp;
+    }
+}</pre>
+<pre data-lang="js">// Abstraction: what an application programmer asks of a window.
+class Window {
+  #system;
+  #imp = null;
+  constructor(system) { this.#system = system; }
+
+  // handled by the window itself: each kind of window draws its own contents
+  drawContents() { throw new Error("a kind of window must define drawContents()"); }
+
+  // forwarded to the implementation
+  raise() { this.windowImp().impTop(); }
+  drawRect(p1, p2) { this.windowImp().deviceRect(p1.x, p1.y, p2.x, p2.y); }
+  drawText(text, at) { this.windowImp().deviceText(text, at.x, at.y); }
+
+  // The bridge. Made on first use: the factory picks the class, the window never names one.
+  windowImp() {
+    this.#imp ??= this.#system.makeWindowImp();
+    return this.#imp;
+  }
+}</pre>
+<pre data-lang="book-cpp" data-label="C++98, as in the book (p. 177)">class Window {
+public:
+    Window(View* contents);
+    virtual ~Window();
+
+    virtual void DrawContents();                 // the window answers these itself
+    virtual void Open();
+    virtual void Close();
+    virtual void Iconify();
+    virtual void Deiconify();
+
+    virtual void SetOrigin(const Point&amp; at);     // these go across the bridge
+    virtual void SetExtent(const Point&amp; extent);
+    virtual void Raise();
+    virtual void Lower();
+
+    virtual void DrawLine(const Point&amp;, const Point&amp;);
+    virtual void DrawRect(const Point&amp;, const Point&amp;);
+    virtual void DrawPolygon(const Point[], int n);
+    virtual void DrawText(const char*, const Point&amp;);
+
+protected:
+    WindowImp* GetWindowImp();
+    View* GetView();
+
+private:
+    WindowImp* _imp;                             // the bridge
+    View* _contents;                             // what the window shows
+};
+
+WindowImp* Window::GetWindowImp() {
+    if (_imp == 0) {
+        _imp = WindowSystemFactory::Instance()-&gt;MakeWindowImp();   // lazily, from the factory
+    }
+    return _imp;
+}
+
+void Window::DrawRect(const Point&amp; p1, const Point&amp; p2) {
+    WindowImp* imp = GetWindowImp();
+    imp-&gt;DeviceRect(p1.X(), p1.Y(), p2.X(), p2.Y());       // two Points become four coordinates
+}</pre>
+  </div>
+
+  <h4 id="sample-imp">2. The Implementor and two ConcreteImplementors</h4>
+  <p><code>WindowImp</code> declares the window system's side: <code>ImpTop</code>, <code>ImpBottom</code>, <code>ImpSetExtent</code>, <code>ImpSetOrigin</code> for window management;
+    <code>DeviceRect</code>, <code>DeviceText</code>, <code>DeviceBitmap</code> for drawing (a real one has many more). All pure virtual. Compare the names with <code>Window</code>'s: <code>Raise</code> here is <code>ImpTop</code> there.</p>
+  <p><code>XWindowImp</code> keeps X's state (<code>_dpy</code>, <code>_winid</code>, <code>_gc</code>); <code>PMWindowImp</code> keeps PM's (<code>_hps</code>).
+    The same <code>DeviceRect</code> request is <b>one call</b> on X, which has a rectangle primitive, and a <b>five-call path</b> on PM, which has none. Lesson <a href="../02-lexi/02-05-window-systems.html#windowimp-subclasses">02-05</a> walks through both bodies line by line.</p>
+  <div class="code-tabs" data-example="04-02/window-bridge">
+<pre data-lang="cpp">// Implementor: what a window system can do, in device terms. Primitive operations only.
+class WindowImp {
+public:
+    virtual ~WindowImp() = default;
+    virtual void impTop() = 0;                                          // bring the window to the front
+    virtual void deviceRect(int x0, int y0, int x1, int y1) = 0;        // any two opposite corners
+    virtual void deviceText(const std::string&amp; text, int x, int y) = 0;
+    virtual void deviceBitmap(const std::string&amp; name, int x, int y) = 0;
+};
+
+// Concrete implementor for the X Window System.
+class XWindowImp : public WindowImp {
+public:
+    void impTop() override { std::cout &lt;&lt; "  XRaiseWindow()\n"; }
+    void deviceRect(int x0, int y0, int x1, int y1) override {
+        const int x = std::min(x0, x1);           // X wants one corner (the upper left: y grows down),
+        const int y = std::min(y0, y1);
+        const int w = std::abs(x0 - x1);          // a width and a height
+        const int h = std::abs(y0 - y1);
+        std::cout &lt;&lt; "  XDrawRectangle(x=" &lt;&lt; x &lt;&lt; ", y=" &lt;&lt; y &lt;&lt; ", w=" &lt;&lt; w &lt;&lt; ", h=" &lt;&lt; h &lt;&lt; ")\n";
+    }
+    void deviceText(const std::string&amp; text, int x, int y) override {
+        std::cout &lt;&lt; "  XDrawString(x=" &lt;&lt; x &lt;&lt; ", y=" &lt;&lt; y &lt;&lt; ", \"" &lt;&lt; text &lt;&lt; "\")\n";
+    }
+    void deviceBitmap(const std::string&amp; name, int x, int y) override {
+        std::cout &lt;&lt; "  XPutImage(\"" &lt;&lt; name &lt;&lt; "\", x=" &lt;&lt; x &lt;&lt; ", y=" &lt;&lt; y &lt;&lt; ")\n";
+    }
+};
+
+// Concrete implementor for IBM's Presentation Manager.
+class PMWindowImp : public WindowImp {
+public:
+    void impTop() override { std::cout &lt;&lt; "  WinSetWindowPos(HWND_TOP)\n"; }
+    void deviceRect(int x0, int y0, int x1, int y1) override {
+        const int left = std::min(x0, x1), right = std::max(x0, x1);
+        const int bottom = std::min(y0, y1), top = std::max(y0, y1);      // PM's y grows up
+        // PM has no rectangle call: stroke a path through the four corners.
+        std::cout &lt;&lt; "  GpiBeginPath()\n"
+                  &lt;&lt; "  GpiSetCurrentPosition(" &lt;&lt; left &lt;&lt; ", " &lt;&lt; bottom &lt;&lt; ")\n"
+                  &lt;&lt; "  GpiPolyLine(4 points: (" &lt;&lt; left &lt;&lt; ", " &lt;&lt; top &lt;&lt; ") (" &lt;&lt; right &lt;&lt; ", " &lt;&lt; top &lt;&lt; ") ("
+                  &lt;&lt; right &lt;&lt; ", " &lt;&lt; bottom &lt;&lt; ") (" &lt;&lt; left &lt;&lt; ", " &lt;&lt; bottom &lt;&lt; "))\n"
+                  &lt;&lt; "  GpiEndPath()\n"
+                  &lt;&lt; "  GpiStrokePath()\n";
+    }
+    void deviceText(const std::string&amp; text, int x, int y) override {
+        std::cout &lt;&lt; "  GpiCharStringAt(x=" &lt;&lt; x &lt;&lt; ", y=" &lt;&lt; y &lt;&lt; ", \"" &lt;&lt; text &lt;&lt; "\")\n";
+    }
+    void deviceBitmap(const std::string&amp; name, int x, int y) override {
+        std::cout &lt;&lt; "  GpiWCBitBlt(\"" &lt;&lt; name &lt;&lt; "\", x=" &lt;&lt; x &lt;&lt; ", y=" &lt;&lt; y &lt;&lt; ")\n";
+    }
+};</pre>
+<pre data-lang="java">// Implementor: what a window system can do, in device terms. Primitive operations only.
+interface WindowImp {
+    void impTop();                                         // bring the window to the front
+    void deviceRect(int x0, int y0, int x1, int y1);       // any two opposite corners
+    void deviceText(String text, int x, int y);
+    void deviceBitmap(String name, int x, int y);
+}
+
+// Concrete implementor for the X Window System.
+final class XWindowImp implements WindowImp {
+    @Override public void impTop() { System.out.println("  XRaiseWindow()"); }
+
+    @Override public void deviceRect(int x0, int y0, int x1, int y1) {
+        int x = Math.min(x0, x1);                 // X wants one corner (the upper left: y grows down),
+        int y = Math.min(y0, y1);
+        int w = Math.abs(x0 - x1);                // a width and a height
+        int h = Math.abs(y0 - y1);
+        System.out.println("  XDrawRectangle(x=" + x + ", y=" + y + ", w=" + w + ", h=" + h + ")");
+    }
+
+    @Override public void deviceText(String text, int x, int y) {
+        System.out.println("  XDrawString(x=" + x + ", y=" + y + ", \"" + text + "\")");
+    }
+
+    @Override public void deviceBitmap(String name, int x, int y) {
+        System.out.println("  XPutImage(\"" + name + "\", x=" + x + ", y=" + y + ")");
+    }
+}
+
+// Concrete implementor for IBM's Presentation Manager.
+final class PMWindowImp implements WindowImp {
+    @Override public void impTop() { System.out.println("  WinSetWindowPos(HWND_TOP)"); }
+
+    @Override public void deviceRect(int x0, int y0, int x1, int y1) {
+        int left = Math.min(x0, x1), right = Math.max(x0, x1);
+        int bottom = Math.min(y0, y1), top = Math.max(y0, y1);            // PM's y grows up
+        // PM has no rectangle call: stroke a path through the four corners.
+        System.out.println("  GpiBeginPath()");
+        System.out.println("  GpiSetCurrentPosition(" + left + ", " + bottom + ")");
+        System.out.println("  GpiPolyLine(4 points: (" + left + ", " + top + ") (" + right + ", " + top + ") ("
+                + right + ", " + bottom + ") (" + left + ", " + bottom + "))");
+        System.out.println("  GpiEndPath()");
+        System.out.println("  GpiStrokePath()");
+    }
+
+    @Override public void deviceText(String text, int x, int y) {
+        System.out.println("  GpiCharStringAt(x=" + x + ", y=" + y + ", \"" + text + "\")");
+    }
+
+    @Override public void deviceBitmap(String name, int x, int y) {
+        System.out.println("  GpiWCBitBlt(\"" + name + "\", x=" + x + ", y=" + y + ")");
+    }
+}</pre>
+<pre data-lang="js">// JavaScript has no interface keyword. A "WindowImp" is any object with impTop, deviceRect,
+// deviceText and deviceBitmap; a "window system factory" is any object with name and makeWindowImp.
+
+// Concrete implementor for the X Window System.
+class XWindowImp {
+  impTop() { console.log("  XRaiseWindow()"); }
+  deviceRect(x0, y0, x1, y1) {
+    const x = Math.min(x0, x1);                 // X wants one corner (the upper left: y grows down),
+    const y = Math.min(y0, y1);
+    const w = Math.abs(x0 - x1);                // a width and a height
+    const h = Math.abs(y0 - y1);
+    console.log(`  XDrawRectangle(x=${x}, y=${y}, w=${w}, h=${h})`);
+  }
+  deviceText(text, x, y) { console.log(`  XDrawString(x=${x}, y=${y}, "${text}")`); }
+  deviceBitmap(name, x, y) { console.log(`  XPutImage("${name}", x=${x}, y=${y})`); }
+}
+
+// Concrete implementor for IBM's Presentation Manager.
+class PMWindowImp {
+  impTop() { console.log("  WinSetWindowPos(HWND_TOP)"); }
+  deviceRect(x0, y0, x1, y1) {
+    const left = Math.min(x0, x1), right = Math.max(x0, x1);
+    const bottom = Math.min(y0, y1), top = Math.max(y0, y1);            // PM's y grows up
+    // PM has no rectangle call: stroke a path through the four corners.
+    console.log("  GpiBeginPath()");
+    console.log(`  GpiSetCurrentPosition(${left}, ${bottom})`);
+    console.log(`  GpiPolyLine(4 points: (${left}, ${top}) (${right}, ${top}) (${right}, ${bottom}) (${left}, ${bottom}))`);
+    console.log("  GpiEndPath()");
+    console.log("  GpiStrokePath()");
+  }
+  deviceText(text, x, y) { console.log(`  GpiCharStringAt(x=${x}, y=${y}, "${text}")`); }
+  deviceBitmap(name, x, y) { console.log(`  GpiWCBitBlt("${name}", x=${x}, y=${y})`); }
+}</pre>
+<pre data-lang="book-cpp" data-label="C++98, as in the book (pp. 178–180)">// ---- the Implementor ---------------------------------------------------------
+class WindowImp {
+public:
+    virtual ~WindowImp() {}
+
+    virtual void ImpTop() = 0;                   // window management, in the system's terms
+    virtual void ImpBottom() = 0;
+    virtual void ImpSetExtent(const Point&amp;) = 0;
+    virtual void ImpSetOrigin(const Point&amp;) = 0;
+
+    virtual void DeviceRect(Coord, Coord, Coord, Coord) = 0;      // drawing, in the system's terms
+    virtual void DeviceText(const char*, Coord, Coord) = 0;
+    virtual void DeviceBitmap(const char*, Coord, Coord) = 0;
+    // a real one declares many more drawing operations
+protected:
+    WindowImp() {}
+};
+
+class XWindowImp : public WindowImp {
+public:
+    XWindowImp() : _dpy(0), _winid(0), _gc(0) {}
+
+    virtual void ImpTop() { XRaiseWindow(_dpy, _winid); }
+    virtual void ImpBottom() {}
+    virtual void ImpSetExtent(const Point&amp;) {}
+    virtual void ImpSetOrigin(const Point&amp;) {}
+
+    virtual void DeviceRect(Coord, Coord, Coord, Coord);
+    virtual void DeviceText(const char* text, Coord x, Coord y) { XDrawString(_dpy, _winid, _gc, round(x), round(y), text); }
+    virtual void DeviceBitmap(const char* name, Coord x, Coord y) { XPutImage(_dpy, _winid, _gc, name, round(x), round(y)); }
+private:
+    Display* _dpy;                               // X-specific state
+    Drawable _winid;                             // window id
+    GC _gc;                                      // window graphic context
+};
+
+void XWindowImp::DeviceRect(Coord x0, Coord y0, Coord x1, Coord y1) {
+    int x = round(min(x0, x1));
+    int y = round(min(y0, y1));
+    int w = round(abs(x0 - x1));
+    int h = round(abs(y0 - y1));
+    XDrawRectangle(_dpy, _winid, _gc, x, y, w, h);
+}
+
+class PMWindowImp : public WindowImp {
+public:
+    PMWindowImp() : _hps(0) {}
+
+    virtual void ImpTop() { WinSetWindowPos(_hps); }
+    virtual void ImpBottom() {}
+    virtual void ImpSetExtent(const Point&amp;) {}
+    virtual void ImpSetOrigin(const Point&amp;) {}
+
+    virtual void DeviceRect(Coord, Coord, Coord, Coord);
+    virtual void DeviceText(const char* text, Coord x, Coord y) { GpiCharStringAt(_hps, round(x), round(y), text); }
+    virtual void DeviceBitmap(const char* name, Coord x, Coord y) { GpiWCBitBlt(_hps, name, round(x), round(y)); }
+private:
+    HPS _hps;                                    // PM-specific state
+};
+
+void PMWindowImp::DeviceRect(Coord x0, Coord y0, Coord x1, Coord y1) {
+    Coord left = min(x0, x1);
+    Coord right = max(x0, x1);
+    Coord bottom = min(y0, y1);
+    Coord top = max(y0, y1);
+
+    POINTL point[4];                             // the book prints PPOINTL here: a slip (that is a pointer type)
+
+    point[0].x = long(left);    point[0].y = long(top);
+    point[1].x = long(right);   point[1].y = long(top);
+    point[2].x = long(right);   point[2].y = long(bottom);
+    point[3].x = long(left);    point[3].y = long(bottom);
+
+    if (
+        (GpiBeginPath(_hps, 1L) == false) ||
+        (GpiSetCurrentPosition(_hps, &amp;point[3]) == false) ||
+        (GpiPolyLine(_hps, 4L, point) == GPI_ERROR) ||
+        (GpiEndPath(_hps) == false)
+    ) {
+        // report error
+    } else {
+        GpiStrokePath(_hps, 1L, 0L);
+    }
+}</pre>
+  </div>
+  <p class="muted small"><b>One book slip</b> in these bodies (S6, noted in lesson 02-05): the PM version's array must be <code>POINTL point[4]</code>; the book prints the pointer type <code>PPOINTL</code>. The X body is right: it computes the <b>upper</b>-left corner that X expects (X's y axis points down). Lexi's prose (p. 69) calls it the lower-left corner: that is slip S5, also in lesson 02-05.</p>
+
+  <h4 id="sample-kinds">3. The RefinedAbstractions: kinds of window</h4>
+  <ul>
+    <li><b><code>ApplicationWindow</code></b> implements <code>DrawContents</code> by asking the <code>View</code> it stores to draw itself on this window: <code>GetView()-&gt;DrawOn(this)</code>.</li>
+    <li><b><code>IconWindow</code></b> keeps a bitmap's name (<code>_bitmapName</code>) and implements <code>DrawContents</code> with one device call: <code>DeviceBitmap</code> at the origin.</li>
+    <li><b>More kinds the book names</b> (not coded): a <code>TransientWindow</code> for dialogs keeps a reference to the window that opened it, to talk to it during the dialog;
+      a <code>PaletteWindow</code> floats above all other windows; an <code>IconDockWindow</code> holds <code>IconWindow</code>s and lays them out neatly.</li>
+  </ul>
+  <p>None of these classes mentions X or PM. That is the point of the lesson, in code.</p>
+  <div class="code-tabs" data-example="04-02/window-bridge">
+<pre data-lang="cpp">// What an application window shows. It draws with Window operations only.
+class View {
+public:
+    explicit View(std::string words) : words_(std::move(words)) {}
+    void drawOn(Window&amp; window) const {
+        window.drawRect({2, 1}, {8, 4});
+        window.drawText(words_, {3, 2});
+    }
+
+private:
+    std::string words_;
+};
+
+// Refined abstractions: kinds of window. Written once, for every window system.
+class ApplicationWindow : public Window {
+public:
+    ApplicationWindow(const WindowSystemFactory&amp; system, View contents) : Window(system), contents_(std::move(contents)) {}
+    void drawContents() override { contents_.drawOn(*this); }
+
+private:
+    View contents_;
+};
+
+class IconWindow : public Window {
+public:
+    IconWindow(const WindowSystemFactory&amp; system, std::string bitmapName) : Window(system), bitmapName_(std::move(bitmapName)) {}
+    void drawContents() override { windowImp().deviceBitmap(bitmapName_, 0, 0); }
+
+private:
+    std::string bitmapName_;
+};</pre>
+<pre data-lang="java">// What an application window shows. It draws with Window operations only.
+record View(String words) {
+    void drawOn(Window window) {
+        window.drawRect(new Point(2, 1), new Point(8, 4));
+        window.drawText(words, new Point(3, 2));
+    }
+}
+
+// Refined abstractions: kinds of window. Written once, for every window system.
+final class ApplicationWindow extends Window {
+    private final View contents;
+
+    ApplicationWindow(WindowSystemFactory system, View contents) {
+        super(system);
+        this.contents = contents;
+    }
+
+    @Override void drawContents() { contents.drawOn(this); }
+}
+
+final class IconWindow extends Window {
+    private final String bitmapName;
+
+    IconWindow(WindowSystemFactory system, String bitmapName) {
+        super(system);
+        this.bitmapName = bitmapName;
+    }
+
+    @Override void drawContents() { windowImp().deviceBitmap(bitmapName, 0, 0); }
+}</pre>
+<pre data-lang="js">// What an application window shows. It draws with Window operations only.
+class View {
+  #words;
+  constructor(words) { this.#words = words; }
+  drawOn(window) {
+    window.drawRect({ x: 2, y: 1 }, { x: 8, y: 4 });
+    window.drawText(this.#words, { x: 3, y: 2 });
+  }
+}
+
+// Refined abstractions: kinds of window. Written once, for every window system.
+class ApplicationWindow extends Window {
+  #contents;
+  constructor(system, contents) {
+    super(system);
+    this.#contents = contents;
+  }
+  drawContents() { this.#contents.drawOn(this); }
+}
+
+class IconWindow extends Window {
+  #bitmapName;
+  constructor(system, bitmapName) {
+    super(system);
+    this.#bitmapName = bitmapName;
+  }
+  drawContents() { this.windowImp().deviceBitmap(this.#bitmapName, 0, 0); }
+}</pre>
+<pre data-lang="book-cpp" data-label="C++98, as in the book (pp. 178–179)">class View {
+public:
+    View(const char* words) : _words(words) {}
+    void DrawOn(Window* window) {
+        window-&gt;DrawRect(Point(2, 1), Point(8, 4));
+        window-&gt;DrawText(_words, Point(3, 2));
+    }
+private:
+    const char* _words;
+};
+
+// ---- RefinedAbstractions -----------------------------------------------------
+class ApplicationWindow : public Window {
+public:
+    ApplicationWindow(View* contents) : Window(contents) {}
+    virtual void DrawContents();
+};
+
+void ApplicationWindow::DrawContents() {
+    GetView()-&gt;DrawOn(this);
+}
+
+class IconWindow : public Window {
+public:
+    IconWindow(const char* bitmapName) : Window(0), _bitmapName(bitmapName) {}
+    virtual void DrawContents();
+private:
+    const char* _bitmapName;
+};
+
+void IconWindow::DrawContents() {
+    WindowImp* imp = GetWindowImp();
+    if (imp != 0) {
+        imp-&gt;DeviceBitmap(_bitmapName, 0.0, 0.0);
+    }
+}</pre>
+  </div>
+
+  <h4 id="sample-factory">4. Who supplies the WindowImp: the factory, and the client</h4>
+  <p>The book lets <code>Window</code> fetch its implementor itself: <code>GetWindowImp</code> (piece 1) asks <code>WindowSystemFactory::Instance()</code> for one the first time it is needed.
+    That factory is an Abstract Factory (<a href="../03-creational/03-01-abstract-factory.html">03-01</a>) for everything that depends on the window system, and the book makes it a Singleton (<a href="../03-creational/03-05-singleton.html">03-05</a>) "for simplicity".</p>
+  <div class="book-vs"><b>The book; here</b> The modern tabs hand the factory to each window's constructor instead of reaching for a global. The lazy fetch is the same; the test for it is easier, and <code>main</code> can show two window systems in one run.
+    The book tab keeps the Singleton and adds <code>Use()</code> to switch it.</div>
+  <div class="code-tabs" data-example="04-02/window-bridge">
+<pre data-lang="cpp">// Abstract Factory (03-01): the one place that knows which window system is in use.
+class WindowSystemFactory {
+public:
+    virtual ~WindowSystemFactory() = default;
+    virtual std::string name() const = 0;
+    virtual std::unique_ptr&lt;WindowImp&gt; makeWindowImp() const = 0;
+};
+
+class XWindowSystemFactory : public WindowSystemFactory {
+public:
+    std::string name() const override { return "X"; }
+    std::unique_ptr&lt;WindowImp&gt; makeWindowImp() const override { return std::make_unique&lt;XWindowImp&gt;(); }
+};
+
+class PMWindowSystemFactory : public WindowSystemFactory {
+public:
+    std::string name() const override { return "PM"; }
+    std::unique_ptr&lt;WindowImp&gt; makeWindowImp() const override { return std::make_unique&lt;PMWindowImp&gt;(); }
+};
+
+// The client: it names kinds of window, never a window system.
+void showDesktop(const WindowSystemFactory&amp; system) {
+    std::cout &lt;&lt; "window system: " &lt;&lt; system.name() &lt;&lt; '\n';
+    ApplicationWindow editor(system, View("Hello"));
+    IconWindow trash(system, "trash");
+
+    std::cout &lt;&lt; "application window:\n";
+    editor.raise();
+    editor.drawContents();
+    std::cout &lt;&lt; "icon window:\n";
+    trash.drawContents();
+}
+
+int main() {
+    const XWindowSystemFactory x;
+    const PMWindowSystemFactory pm;
+    showDesktop(x);
+    showDesktop(pm);
+}</pre>
+<pre data-lang="java">// Abstract Factory (03-01): the one place that knows which window system is in use.
+interface WindowSystemFactory {
+    String name();
+    WindowImp makeWindowImp();
+}
+
+final class XWindowSystemFactory implements WindowSystemFactory {
+    @Override public String name() { return "X"; }
+    @Override public WindowImp makeWindowImp() { return new XWindowImp(); }
+}
+
+final class PMWindowSystemFactory implements WindowSystemFactory {
+    @Override public String name() { return "PM"; }
+    @Override public WindowImp makeWindowImp() { return new PMWindowImp(); }
+}
+
+public final class Main {
+    private Main() {}
+
+    // The client: it names kinds of window, never a window system.
+    static void showDesktop(WindowSystemFactory system) {
+        System.out.println("window system: " + system.name());
+        Window editor = new ApplicationWindow(system, new View("Hello"));
+        Window trash = new IconWindow(system, "trash");
+
+        System.out.println("application window:");
+        editor.raise();
+        editor.drawContents();
+        System.out.println("icon window:");
+        trash.drawContents();
+    }
+
+    public static void main(String[] args) {
+        showDesktop(new XWindowSystemFactory());
+        showDesktop(new PMWindowSystemFactory());
+    }
+}</pre>
+<pre data-lang="js">// Abstract Factory (03-01): the one place that knows which window system is in use.
+const xWindowSystem = { name: "X", makeWindowImp: () =&gt; new XWindowImp() };
+const pmWindowSystem = { name: "PM", makeWindowImp: () =&gt; new PMWindowImp() };
+
+// The client: it names kinds of window, never a window system.
+function showDesktop(system) {
+  console.log(`window system: ${system.name}`);
+  const editor = new ApplicationWindow(system, new View("Hello"));
+  const trash = new IconWindow(system, "trash");
+
+  console.log("application window:");
+  editor.raise();
+  editor.drawContents();
+  console.log("icon window:");
+  trash.drawContents();
+}
+
+showDesktop(xWindowSystem);
+showDesktop(pmWindowSystem);</pre>
+<pre data-lang="book-cpp" data-label="C++98, as in the book (p. 181)">// ---- the Abstract Factory that hands out WindowImps (a Singleton) -------------
+class WindowSystemFactory {
+public:
+    static WindowSystemFactory* Instance() { return _instance; }
+    static void Use(WindowSystemFactory* factory) { _instance = factory; }
+    virtual ~WindowSystemFactory() {}
+    virtual const char* Name() const = 0;
+    virtual WindowImp* MakeWindowImp() = 0;
+private:
+    static WindowSystemFactory* _instance;
+};
+WindowSystemFactory* WindowSystemFactory::_instance = 0;
+
+class XWindowSystemFactory : public WindowSystemFactory {
+public:
+    virtual const char* Name() const { return "X"; }
+    virtual WindowImp* MakeWindowImp() { return new XWindowImp; }
+};
+
+class PMWindowSystemFactory : public WindowSystemFactory {
+public:
+    virtual const char* Name() const { return "PM"; }
+    virtual WindowImp* MakeWindowImp() { return new PMWindowImp; }
+};
+
+// ---- the client --------------------------------------------------------------
+void ShowDesktop() {
+    cout &lt;&lt; "window system: " &lt;&lt; WindowSystemFactory::Instance()-&gt;Name() &lt;&lt; "\n";
+    View hello("Hello");
+    ApplicationWindow editor(&amp;hello);
+    IconWindow trash("trash");
+
+    cout &lt;&lt; "application window:\n";
+    editor.Raise();
+    editor.DrawContents();
+    cout &lt;&lt; "icon window:\n";
+    trash.DrawContents();
+}
+
+int main() {
+    XWindowSystemFactory x;
+    PMWindowSystemFactory pm;
+    WindowSystemFactory::Use(&amp;x);
+    ShowDesktop();
+    WindowSystemFactory::Use(&amp;pm);
+    ShowDesktop();
+    return 0;
+}</pre>
+  </div>
+  <pre class="out" data-example="04-02/window-bridge">window system: X
+application window:
+  XRaiseWindow()
+  XDrawRectangle(x=2, y=1, w=6, h=3)
+  XDrawString(x=3, y=2, "Hello")
+icon window:
+  XPutImage("trash", x=0, y=0)
+window system: PM
+application window:
+  WinSetWindowPos(HWND_TOP)
+  GpiBeginPath()
+  GpiSetCurrentPosition(2, 1)
+  GpiPolyLine(4 points: (2, 4) (8, 4) (8, 1) (2, 1))
+  GpiEndPath()
+  GpiStrokePath()
+  GpiCharStringAt(x=3, y=2, "Hello")
+icon window:
+  GpiWCBitBlt("trash", x=0, y=0)</pre>
+  <p class="muted small">Read the output as a table: 2 kinds × 2 systems = 4 blocks, from 2 + 2 classes. Lines 4 and 11–15 are the same <code>drawRect</code>: one X call, five PM calls. All four tabs print exactly this.</p>
+
+  <h2 id="across-languages"><span class="step">④ Do it</span>🔀 Across languages</h2>
+  <p>The structure is the same in all three. What changes is how much of the pattern's <b>second</b> benefit, hiding and compile-time independence, the language already gives you.</p>
+  <div class="table-scroll">
+    <table class="fields plain stack" style="min-width: 760px">
+      <tr><th>Question</th><th>C++20</th><th>Java 21+</th><th>JavaScript</th></tr>
+      <tr><td>What is Implementor?</td><td>an abstract class: pure <code>virtual</code> functions and a <code>virtual</code> destructor</td><td>an <code>interface</code></td><td>nothing you declare: <b>duck typing</b>. Any object with the right methods fits</td></tr>
+      <tr><td>The bridge reference</td><td><code>std::unique_ptr&lt;Imp&gt;</code> (one owner) or <code>std::shared_ptr&lt;Imp&gt;</code> (shared). Deleting through the base pointer needs the virtual destructor; without it: undefined behavior</td><td>a field of the interface type</td><td>a (private <code>#</code>) field</td></tr>
+      <tr><td>Swap the implementor at run time</td><td>assign the smart pointer</td><td>assign the field</td><td>assign the field</td></tr>
+      <tr><td>Sharing a body</td><td><code>std::shared_ptr</code> counts; the last owner deletes</td><td>the garbage collector; no count</td><td>the same as Java</td></tr>
+      <tr><td>Copying a handle (<code>b = a</code>)</td><td>makes a <b>second handle</b> (copy constructor)</td><td>makes a second <b>name for one handle</b>; write <code>copy()</code> if you need two</td><td>the same as Java</td></tr>
+      <tr><td>Does a client recompile when the implementation's fields change?</td><td><b>yes</b>, if they are in the class it includes. Hence pimpl</td><td>no: clients compile against the public members only</td><td>there is no compile step</td></tr>
+      <tr><td>Hiding the implementation class</td><td>define it in a <code>.cpp</code> (or a private header)</td><td>a non-exported package of a module, or a private nested class</td><td>do not <code>export</code> it from the module</td></tr>
+      <tr><td>Choosing the implementor without naming it</td><td>a factory object, passed in or global</td><td>the same; or <code>ServiceLoader</code> (how JDBC drivers are found)</td><td>a factory, or a dynamic <code>import()</code></td></tr>
+      <tr><td>The static alternative (no run-time switch)</td><td>a template parameter (policy), lesson <a href="../07-games-and-modern-cpp/07-07-crtp-and-policies.html">07-07</a></td><td>none in the language: generics are erased, calls stay virtual</td><td>none</td></tr>
+      <tr><td>Multiple inheritance of both sides (<a href="#impl-4">issue 4</a>)</td><td>possible, and not a Bridge</td><td>not possible: one superclass only</td><td>not possible: one prototype chain</td></tr>
+    </table>
+  </div>
+  <div class="callout">
+    <strong>Heading to Unreal C++?</strong>
+    You will meet both forms. The <b>full</b> bridge at the bottom of the renderer: engine code above, one implementation per graphics API below. And the <b>one-implementor</b> bridge whenever a
+    header must not drag a heavy or platform-specific header into every file that includes it: a forward declaration and a pointer in the header, the real type in the <code>.cpp</code>.
+    <span class="chip c-instance">Unreal</span> <span class="muted small">Module 07 goes there.</span>
+  </div>
+
+  <h2 id="refactor"><span class="step">④ Do it</span>Refactor: one class per pair → a bridge</h2>
+  <p>The smell that asks for Bridge: class <b>names</b> that are two words glued together, one from each dimension (<code>EmailAlert</code>, <code>SmsReminder</code>), and the same line of code in every class that shares a word.
+    A backend example: kinds of notification × delivery channels.</p>
+  <div id="notify-refactor"></div>
+  <p>The whole program, in your language. The last block is the test of the refactor: a third channel is added, and no kind of notification changes.</p>
+  <div class="code-tabs" data-example="04-02/explosion-refactor">
+<pre data-lang="cpp">// BEFORE: the kind and the channel are welded together in every class.
+namespace before {
+
+class Notification {
+public:
+    virtual ~Notification() = default;
+    virtual std::string send(const std::string&amp; user, const std::string&amp; text) const = 0;
+};
+
+class EmailAlert : public Notification {
+public:
+    std::string send(const std::string&amp; user, const std::string&amp; text) const override {
+        return "SMTP to " + user + "@example.com: [ALERT] " + upper(text);
+    }
+};
+
+class SmsAlert : public Notification {
+public:
+    std::string send(const std::string&amp; user, const std::string&amp; text) const override {
+        return "SMS to " + user + ": [ALERT] " + upper(text);
+    }
+};
+
+class EmailReminder : public Notification {
+public:
+    std::string send(const std::string&amp; user, const std::string&amp; text) const override {
+        return "SMTP to " + user + "@example.com: Reminder: " + text;
+    }
+};
+
+class SmsReminder : public Notification {
+public:
+    std::string send(const std::string&amp; user, const std::string&amp; text) const override {
+        return "SMS to " + user + ": Reminder: " + text;
+    }
+};
+
+}  // namespace before
+
+// AFTER: the implementor says HOW a text reaches a user.
+class Channel {
+public:
+    virtual ~Channel() = default;
+    virtual std::string deliver(const std::string&amp; user, const std::string&amp; body) const = 0;
+};
+
+class EmailChannel : public Channel {
+public:
+    std::string deliver(const std::string&amp; user, const std::string&amp; body) const override { return "SMTP to " + user + "@example.com: " + body; }
+};
+
+class SmsChannel : public Channel {
+public:
+    std::string deliver(const std::string&amp; user, const std::string&amp; body) const override { return "SMS to " + user + ": " + body; }
+};
+
+// AFTER: the abstraction says WHAT is sent. It holds a Channel: the bridge.
+class Notification {
+public:
+    explicit Notification(std::shared_ptr&lt;const Channel&gt; channel) : channel_(std::move(channel)) {}
+    virtual ~Notification() = default;
+
+    std::string send(const std::string&amp; user, const std::string&amp; text) const { return channel_-&gt;deliver(user, format(text)); }
+
+protected:
+    virtual std::string format(const std::string&amp; text) const = 0;
+
+private:
+    std::shared_ptr&lt;const Channel&gt; channel_;      // shared: many notifications use one channel
+};
+
+class Alert : public Notification {
+public:
+    using Notification::Notification;
+
+protected:
+    std::string format(const std::string&amp; text) const override { return "[ALERT] " + upper(text); }
+};
+
+class Reminder : public Notification {
+public:
+    using Notification::Notification;
+
+protected:
+    std::string format(const std::string&amp; text) const override { return "Reminder: " + text; }
+};
+
+// Added later: one class, and every kind of notification can use it.
+class PushChannel : public Channel {
+public:
+    std::string deliver(const std::string&amp; user, const std::string&amp; body) const override { return "PUSH to " + user + ": " + body; }
+};</pre>
+<pre data-lang="java">// BEFORE: the kind and the channel are welded together in every class.
+final class Before {
+    private Before() {}
+
+    interface Notification {
+        String send(String user, String text);
+    }
+
+    static final class EmailAlert implements Notification {
+        @Override public String send(String user, String text) {
+            return "SMTP to " + user + "@example.com: [ALERT] " + text.toUpperCase(Locale.ROOT);
+        }
+    }
+
+    static final class SmsAlert implements Notification {
+        @Override public String send(String user, String text) {
+            return "SMS to " + user + ": [ALERT] " + text.toUpperCase(Locale.ROOT);
+        }
+    }
+
+    static final class EmailReminder implements Notification {
+        @Override public String send(String user, String text) {
+            return "SMTP to " + user + "@example.com: Reminder: " + text;
+        }
+    }
+
+    static final class SmsReminder implements Notification {
+        @Override public String send(String user, String text) {
+            return "SMS to " + user + ": Reminder: " + text;
+        }
+    }
+}
+
+// AFTER: the implementor says HOW a text reaches a user.
+interface Channel {
+    String deliver(String user, String body);
+}
+
+final class EmailChannel implements Channel {
+    @Override public String deliver(String user, String body) { return "SMTP to " + user + "@example.com: " + body; }
+}
+
+final class SmsChannel implements Channel {
+    @Override public String deliver(String user, String body) { return "SMS to " + user + ": " + body; }
+}
+
+// AFTER: the abstraction says WHAT is sent. It holds a Channel: the bridge.
+abstract class Notification {
+    private final Channel channel;
+
+    protected Notification(Channel channel) { this.channel = channel; }
+
+    final String send(String user, String text) { return channel.deliver(user, format(text)); }
+
+    protected abstract String format(String text);
+}
+
+final class Alert extends Notification {
+    Alert(Channel channel) { super(channel); }
+    @Override protected String format(String text) { return "[ALERT] " + text.toUpperCase(Locale.ROOT); }
+}
+
+final class Reminder extends Notification {
+    Reminder(Channel channel) { super(channel); }
+    @Override protected String format(String text) { return "Reminder: " + text; }
+}
+
+// Added later: one class, and every kind of notification can use it.
+final class PushChannel implements Channel {
+    @Override public String deliver(String user, String body) { return "PUSH to " + user + ": " + body; }
+}</pre>
+<pre data-lang="js">// BEFORE: the kind and the channel are welded together in every class.
+const before = {
+  EmailAlert: class {
+    send(user, text) { return `SMTP to ${user}@example.com: [ALERT] ${text.toUpperCase()}`; }
+  },
+  SmsAlert: class {
+    send(user, text) { return `SMS to ${user}: [ALERT] ${text.toUpperCase()}`; }
+  },
+  EmailReminder: class {
+    send(user, text) { return `SMTP to ${user}@example.com: Reminder: ${text}`; }
+  },
+  SmsReminder: class {
+    send(user, text) { return `SMS to ${user}: Reminder: ${text}`; }
+  },
+};
+
+// AFTER: the implementor says HOW a text reaches a user. A "Channel" is any object with deliver(user, body).
+class EmailChannel {
+  deliver(user, body) { return `SMTP to ${user}@example.com: ${body}`; }
+}
+
+class SmsChannel {
+  deliver(user, body) { return `SMS to ${user}: ${body}`; }
+}
+
+// AFTER: the abstraction says WHAT is sent. It holds a Channel: the bridge.
+class Notification {
+  #channel;
+  constructor(channel) { this.#channel = channel; }
+
+  send(user, text) { return this.#channel.deliver(user, this.format(text)); }
+
+  format(_text) { throw new Error("a kind of notification must define format()"); }
+}
+
+class Alert extends Notification {
+  format(text) { return `[ALERT] ${text.toUpperCase()}`; }
+}
+
+class Reminder extends Notification {
+  format(text) { return `Reminder: ${text}`; }
+}
+
+// Added later: one class, and every kind of notification can use it.
+class PushChannel {
+  deliver(user, body) { return `PUSH to ${user}: ${body}`; }
+}</pre>
+  </div>
+  <pre class="out" data-example="04-02/explosion-refactor">before: 4 classes for 2 kinds x 2 channels
+  SMTP to ada@example.com: [ALERT] DISK FULL
+  SMS to ada: [ALERT] DISK FULL
+  SMTP to ada@example.com: Reminder: stand-up at 10
+  SMS to ada: Reminder: stand-up at 10
+after: 2 kinds + 2 channels, the same 4 lines: yes
+new channel (push): 1 new class, no kind changed
+  PUSH to ada: [ALERT] DISK FULL
+  PUSH to ada: Reminder: stand-up at 10</pre>
+  <p class="muted small">Line 6 proves the refactor changed no behavior: the four lines are identical. Lines 7–9 are consequence 2. Before the refactor a push channel would have meant two new classes, one per kind.</p>
+
+  <h2 id="related"><span class="step">④ Do it</span>Related patterns</h2>
+  <p>Three patterns draw the same arrow: an object holds another object behind an interface and forwards to it. They differ in <b>why</b> the arrow is there and <b>when</b> it was drawn.
+    Press <b>≠ Highlight the differences</b>.</p>
+  <div id="related-compare"></div>
+
+  <h3 id="related-book">How the book connects them (p. 182)</h3>
+  <div class="grid">
+    <div class="card"><h4>Abstract Factory <span class="muted small"><a href="../03-creational/03-01-abstract-factory.html">03-01</a></span></h4><p>Can create and configure a particular Bridge: it knows which ConcreteImplementor belongs to the platform, so the abstraction need not (<a href="#sample-factory">sample code</a>).</p></div>
+    <div class="card"><h4>Adapter <span class="muted small"><a href="04-01-adapter.html">04-01</a></span></h4><p>Aims at making <b>unrelated</b> classes work together, and is usually applied to a system <b>after</b> it has been designed.
+      Bridge is chosen <b>up front</b>, so that abstractions and implementations can vary independently.</p></div>
+    <div class="card"><h4>Also met in this lesson</h4><p>Singleton (<a href="../03-creational/03-05-singleton.html">03-05</a>): the book's window factory is one. Strategy (<a href="../05-behavioral/05-09-strategy.html">05-09</a>) and State (<a href="../05-behavioral/05-08-state.html">05-08</a>) share Bridge's object structure; the module's discussion lesson, <a href="04-08-structural-discussion.html">04-08</a>, compares the structural patterns once more.</p></div>
+  </div>
+
+  <!-- ═══════════════════════════════ one picture -->
+  <h2 id="one-picture">One picture</h2>
+  <p>The whole lesson on one page. Screenshot it or print it. Each number is a step of the scene <a href="#motivation">Watch it run</a>.</p>
+  <div id="one-picture-figure"></div>
+
+  <div class="recap">
+    <h2>Recap</h2>
+    <ul>
+      <li><b>Bridge</b> = an abstraction and its implementation in <b>two class hierarchies</b>, joined by <b>one reference</b>. Each side changes without the other. Also known as <b>Handle/Body</b>.</li>
+      <li><b>The problem it removes:</b> a nested generalization. Inheritance only: kinds × platforms classes, and clients that name a platform. With a bridge: kinds + platforms.</li>
+      <li><b>Four roles:</b> Abstraction (holds the reference, offers high-level operations), RefinedAbstraction (a kind), Implementor (primitive operations; a <b>different</b> interface), ConcreteImplementor (one per platform).</li>
+      <li><b>One collaboration:</b> the abstraction forwards client requests to its implementor.</li>
+      <li><b>You get:</b> a binding made at run time (and changeable), no recompiling of clients, two sides that extend alone, hidden details. <b>You pay:</b> an indirect call and a second hierarchy to design.</li>
+      <li><b>Four issues:</b> one implementor is still useful (Cheshire Cat → pimpl with <code>std::unique_ptr</code>, destructor in the source file) · who picks the implementor (constructor, later, or a factory) · shared bodies (reference count → <code>std::shared_ptr</code>) · multiple inheritance is not a Bridge.</li>
+      <li><b>Today:</b> JDBC drivers, AWT peers, render backends, pimpl in every C++ library with a stable ABI.</li>
+      <li><b>Not for:</b> one dimension of change (use an interface), a class you must fit after the fact (Adapter), one swappable algorithm (Strategy).</li>
+    </ul>
+  </div>
+
+  <div class="callout">
+    <strong>🧪 Lab: <code>labs/04-02_bridge/</code></strong>
+    You write a small drawing API in C++20: <code>Shape</code>, <code>Box</code> and <code>LabeledBox</code> on one side; an SVG writer and a pen plotter on the other; one <code>std::shared_ptr&lt;Renderer&gt;</code> between them.
+    A rectangle becomes four primitive lines, a device written after your shapes works with all of them, and a shape switches device at run time.
+    Then you reach around the bridge with a <code>dynamic_cast</code> and two tests turn ✗: break it → fix it.
+    Finished Java and JavaScript versions sit next to yours. Check it with <code>node tools/check-code.mjs labs --only 04-02</code>: ⏳ until done, ✓ when right.
+    <p class="muted small lab-private">The labs and the runnable example projects are part of the private course repo and aren't included on this site. Every example's code is on the page.</p>
+  </div>
+
+  <div class="callout book">
+    <strong>The book: Bridge (pages 171–182)</strong>
+    This lesson covers every section: Intent, Also Known As, Motivation, Applicability, Structure, Participants, Collaborations, Consequences, the four Implementation issues, Sample Code, Known Uses and Related Patterns.
+    Lexi's use of the pattern (pp. 66–71) is lesson 02-05.
+    Added here, beyond the book: the problem → solution pictures and the class count as a rule, the car analogy, the how-to steps, a price and an over-use list, pimpl with <code>std::unique_ptr</code>,
+    <code>std::shared_ptr</code> for shared bodies, a set that changes its implementor as running code, today's known uses, the comparison with Adapter and Strategy, Java and JavaScript versions of everything.
+    <p class="small"><b>Sources.</b> Gamma, Helm, Johnson, Vlissides, <i>Design Patterns</i> (1994), pp. 171–182 and 66–71 ·
+      <a href="https://docs.oracle.com/en/java/javase/21/docs/api/java.sql/java/sql/Driver.html">Java 21 API: java.sql.Driver</a> ·
+      <a href="https://docs.oracle.com/en/java/javase/21/docs/api/java.sql/java/sql/DriverManager.html">Java 21 API: java.sql.DriverManager</a> ·
+      <a href="https://docs.oracle.com/en/java/javase/21/docs/api/java.desktop/java/awt/Toolkit.html">Java 21 API: java.awt.Toolkit</a> ·
+      <a href="https://www.slf4j.org/manual.html">SLF4J user manual</a> ·
+      <a href="https://wiki.qt.io/D-Pointer">Qt Wiki: D-Pointer</a> ·
+      <a href="https://en.cppreference.com/w/cpp/language/pimpl">cppreference: PImpl</a> (named for further reading; the rule about the destructor was tested with g++ instead) ·
+      <a href="https://en.cppreference.com/w/cpp/memory/shared_ptr">cppreference: std::shared_ptr</a>.</p>
+    <p class="small">Page numbers follow the electronic edition of the book; printed editions number pages differently.</p>
+  </div>
+  <div class="next-prev">
+    <a href="04-01-adapter.html"><small>◀ Back</small>04-01 · Adapter</a>
+    <a class="next" href="04-03-composite.html"><small>Next ▶</small>04-03 · Composite</a>
+  </div>
+</main>
+
+<script src="../../assets/lab.js"></script>
+<script src="04-02-picture.js"></script>
+<script>
+  GofLab.markCurrentNav();
+  const { $ } = GofLab;
+  const term = (...lines) => lines.join("\n");
+
+  /* ── ① the problem: the book's first Motivation figure (a nested generalization), plus our Client and method names ── */
+  GofLab.classDiagram($("explosion-diagram"), {
+    id: "explosion", label: "Inheritance only: Window with XWindow, PMWindow and IconWindow; IconWindow with XIconWindow and PMIconWindow; a client that creates an XWindow",
+    classes: [
+      { id: "client", name: "Client", kind: "client", role: "<b>Client code.</b> To get a window it must name a concrete class, and every concrete class belongs to one platform." },
+      { id: "window", name: "Window", abstract: true, role: "<b>The abstraction:</b> a window, as an application sees it.", methods: [{ sig: "drawText()", abstract: true }, { sig: "drawRect()", abstract: true }] },
+      { id: "xwindow", name: "XWindow", role: "<code>Window</code>, implemented with X calls.", methods: ["drawText()", "drawRect()"] },
+      { id: "pmwindow", name: "PMWindow", role: "<code>Window</code>, implemented with Presentation Manager calls.", methods: ["drawText()", "drawRect()"] },
+      { id: "iconwindow", name: "IconWindow", abstract: true, role: "<b>A second kind of window.</b> It adds <code>drawBorder()</code>, and it still has no platform.", methods: ["drawBorder()"] },
+      { id: "xicon", name: "XIconWindow", role: "An icon window on X. Its X code is <code>XWindow</code>'s again.", methods: ["drawText()", "drawRect()"] },
+      { id: "pmicon", name: "PMIconWindow", role: "An icon window on PM. Its PM code is <code>PMWindow</code>'s again.", methods: ["drawText()", "drawRect()"] },
+    ],
+    relations: [
+      { from: "xwindow", to: "window", type: "inherits" },
+      { from: "pmwindow", to: "window", type: "inherits" },
+      { from: "iconwindow", to: "window", type: "inherits" },
+      { from: "xicon", to: "iconwindow", type: "inherits" },
+      { from: "pmicon", to: "iconwindow", type: "inherits" },
+      { from: "client", to: "xwindow", type: "creates", label: "new", labelSide: "left" },
+    ],
+    layout: { rows: [["client", "window", null], ["xwindow", "pmwindow", "iconwindow"], [null, "xicon", "pmicon"]], grid: true, gapX: 36 },
+    compact: [["client", "window"], ["xwindow", "pmwindow"], ["iconwindow"], ["xicon", "pmicon"]],
+    steps: [
+      { title: "One abstraction, one subclass per platform", text: "<code>Window</code> is abstract. <code>XWindow</code> and <code>PMWindow</code> implement it for the two window systems. So far this is plain, good inheritance.",
+        highlight: ["window", "xwindow", "pmwindow"], relations: [0, 1] },
+      { title: "A second kind costs two classes", text: "<code>IconWindow</code> specializes <code>Window</code> for icons. To exist on both platforms it needs <code>XIconWindow</code> <b>and</b> <code>PMIconWindow</code>. Every further kind: two more.",
+        highlight: ["window", "iconwindow", "xicon", "pmicon"], relations: [2, 3, 4] },
+      { title: "A third platform costs one class per kind", text: "Port to a third system: a new subclass under <code>Window</code> <b>and</b> one under <code>IconWindow</code>, and under every kind added since.",
+        highlight: ["xwindow", "pmwindow", "xicon", "pmicon"], relations: [] },
+      { title: "The client names a platform", text: "<code>new XWindow</code> is in client code. Creating the object binds the window abstraction to X, and the client with it.",
+        highlight: ["client", "xwindow"], relations: [5] },
+      { title: "The whole problem", text: "One tree, two dimensions: kinds × platforms classes, the same platform code repeated under every kind, and clients that are not portable." },
+    ],
+  });
+
+  /* ── ① the solution ── */
+  GofLab.infographic($("solution-picture"), {
+    id: "solution-picture", title: "The solution: kinds on one side, platforms on the other", sub: "left: what a window is · right: how it is done on this system · one reference joins them",
+    label: "A client uses a hierarchy of windows; the Window class holds a WindowImp; a second hierarchy implements WindowImp once per window system",
+    items: [
+      { id: "client", icon: "laptop", label: "Client", sub: "names no platform", tone: "client", x: 0, y: 1, compact: { x: 0.5, y: 0 } },
+      { id: "window", icon: "window", label: "Window", sub: "drawRect, drawText", tone: "abstract", x: 1.4, y: 0, compact: { x: 0, y: 1.4 } },
+      { id: "icon", label: "IconWindow", sub: "a kind", tone: "concrete", x: 1.4, y: 1, compact: { x: 0, y: 2.4 } },
+      { id: "transient", label: "TransientWindow", sub: "a kind", tone: "concrete", x: 1.4, y: 2, compact: { x: 0, y: 3.4 } },
+      { id: "imp", icon: "plug", label: "WindowImp", sub: "device operations", tone: "abstract", x: 2.9, y: 0, compact: { x: 1, y: 1.4 } },
+      { id: "ximp", label: "XWindowImp", sub: "X", tone: "concrete", x: 2.9, y: 1, compact: { x: 1, y: 2.4 } },
+      { id: "pmimp", label: "PMWindowImp", sub: "PM", tone: "concrete", x: 2.9, y: 2, compact: { x: 1, y: 3.4 } },
+    ],
+    frames: [
+      { id: "abs", label: "Abstractions", tone: "abstract", items: ["window", "icon", "transient"] },
+      { id: "impl", label: "Implementors", tone: "plumbing", items: ["imp", "ximp", "pmimp"] },
+    ],
+    arrows: [
+      { from: "client", to: "abs", n: 1, note: "<b>The client</b> creates and uses kinds of window. No class it names belongs to a platform." },
+      { from: "window", to: "imp", n: 2, label: "imp", style: "fat", note: "<b>The bridge.</b> <code>Window</code> holds a <code>WindowImp</code> and writes every one of its operations as calls on it." },
+    ],
+    badges: [{ on: "client", mark: "ok" }],
+    steps: [
+      { title: "Two hierarchies", text: "Left: <code>Window</code> and its kinds. Right: <code>WindowImp</code> and one subclass per window system. Neither tree knows the other's subclasses.", highlight: ["abs", "impl"] },
+      { title: "One reference", text: "<code>Window</code> <b>has a</b> <code>WindowImp</code>. Every kind inherits that reference, so every kind works on every system.", highlight: ["window", "imp", 2] },
+      { title: "A portable client", text: "The client sees the left side only. Which <code>WindowImp</code> is behind a window is decided elsewhere (<a href=\"#impl-2\">issue 2</a>).", highlight: ["client", "abs", 1] },
+      { title: "The whole solution", text: "A new kind: one class on the left. A new window system: one class on the right. kinds + platforms." },
+    ],
+  });
+
+  /* ── ① the class count, live ── */
+  const KINDS = ["Window", "IconWindow", "TransientWindow", "PaletteWindow"];
+  const PLATFORMS = ["X", "PM", "Mac", "Win"];
+  const BASE = { kinds: 2, plats: 2 };
+  const classChip = (name, isNew, tone) => `<span class="xg-c${isNew ? " is-new" : ""}" style="--c: var(--${tone})">${name}</span>`;
+  GofLab.explain($("count-formula"), {
+    says: "Put two dimensions into one inheritance tree and you write a class for every pair. Give each its own tree and you write a class for every value.",
+    readAloud: [
+      ["inheritance only: classes", "equals", { say: "kinds", key: "kinds" }, "times", { say: "platforms", key: "plats" }],
+      ["with a bridge: classes", "equals", { say: "kinds", key: "kinds" }, "plus", { say: "platforms", key: "plats" }],
+    ],
+    parts: [
+      { key: "kinds", means: "how many kinds of window the toolkit offers (Window, IconWindow, …)", fig: "kinds" },
+      { key: "plats", means: "how many window systems it runs on (X, PM, …)", fig: "plats" },
+    ],
+    figureTitle: "Count the classes",
+    figure: { kind: "html", label: "Classes needed with inheritance only and with a bridge", digits: 0,
+      data: () => ({ ...BASE }),
+      stages: ["grid", "count", "bridge"],
+      render: (S, shown) => {
+        const kinds = KINDS.slice(0, S.kinds), plats = PLATFORMS.slice(0, S.plats);
+        const isNew = (i, j) => i >= BASE.kinds || j >= BASE.plats;
+        const name = (plat, kind) => plat + kind;
+        let html = `<div class="xg-h">Inheritance only: one class per pair</div><div class="xg" data-fig="kinds plats">`;
+        html += kinds.map((kind, i) => `<div class="xg-row">${plats.map((plat, j) => classChip(name(plat, kind), isNew(i, j), "concrete")).join("")}</div>`).join("") + `</div>`;
+        if (shown >= 2) html += `<div class="xg-sum bad">${S.kinds} × ${S.plats} = <b>${S.kinds * S.plats}</b> classes</div>`;
+        if (shown >= 3) {
+          html += `<div class="xg-h">With a bridge: one class per kind, one per platform</div><div class="xg">`;
+          html += `<div class="xg-row" data-fig="kinds">${kinds.map((kind, i) => classChip(kind, i >= BASE.kinds, "concrete")).join("")}</div>`;
+          html += `<div class="xg-row" data-fig="plats">${plats.map((plat, j) => classChip(plat + "WindowImp", j >= BASE.plats, "plumbing")).join("")}</div></div>`;
+          html += `<div class="xg-sum ok">${S.kinds} + ${S.plats} = <b>${S.kinds + S.plats}</b> classes</div>`;
+        }
+        return html;
+      },
+      values: (S, base) => {
+        const was = base || S;
+        return { product: S.kinds * S.plats, sum: S.kinds + S.plats, productWas: was.kinds * was.plats, sumWas: was.kinds + was.plats,
+          addedProduct: S.kinds * S.plats - was.kinds * was.plats, addedSum: S.kinds + S.plats - was.kinds - was.plats };
+      },
+      results: (S, base) => {
+        const welded = { label: "inheritance only", kind: "fail", value: S.kinds * S.plats };
+        const bridged = { label: "with a bridge", kind: "concrete", value: S.kinds + S.plats };
+        if (base) { welded.before = base.kinds * base.plats; bridged.before = base.kinds + base.plats; }
+        return [welded, bridged];
+      } },
+    steps: [
+      { title: "Every kind on every platform", html: "{kinds} kinds of window, {plats} window systems. Each box is a class somebody writes and maintains.", stage: "grid" },
+      { title: "Count them", html: "{kinds} × {plats} = <b>{product}</b> classes. The grid grows in <b>both</b> directions.", stage: "count" },
+      { title: "Split the two", html: "One row of kinds and one row of platforms: {kinds} + {plats} = <b>{sum}</b> classes. Any kind works with any platform through the one reference.", stage: "bridge" },
+    ],
+    start: "last",
+    whatIf: [
+      { label: "Add a third platform (Mac)", set: { plats: 3 }, step: 2,
+        html: "Inheritance only: {productWas} → <b>{product}</b>. A whole new <b>column</b>: {addedProduct} classes, one per kind. With a bridge: {sumWas} → <b>{sum}</b>: one dashed box, <code>MacWindowImp</code>." },
+      { label: "Add a kind (TransientWindow)", set: { kinds: 3 }, step: 2,
+        html: "Inheritance only: {productWas} → <b>{product}</b>. A whole new <b>row</b>: {addedProduct} classes, one per platform. With a bridge: {sumWas} → <b>{sum}</b>: one dashed box, <code>TransientWindow</code>." },
+      { label: "4 kinds on 4 platforms", set: { kinds: 4, plats: 4 }, step: 2,
+        html: "A real toolkit. Inheritance only: <b>{product}</b> classes ({addedProduct} dashed boxes were added to the first four). With a bridge: <b>{sum}</b>." },
+    ],
+    whatIfReset: "Back to 2 kinds on 2 platforms",
+    why: ["A product grows with <b>both</b> numbers; a sum grows with the one you changed.",
+      "At 2 × 2 the two designs cost the same: 4 classes. The bridge pays off from the next kind or platform on, and the client is portable from the first day."],
+    again: [{ href: "../02-lexi/02-05-window-systems.html#alternatives", label: "02-05 Lexi 5", note: "the same count, met in Lexi" }],
+  });
+
+  /* ── ① analogy ── */
+  GofLab.infographic($("analogy-picture"), {
+    id: "analogy-picture", title: "Real-world analogy: two bodies, two powertrains, four cars", sub: "the body has a mount; anything that fits it can move the car",
+    label: "A driver presses the pedal of a sedan or a pickup; the body passes the demand to whatever powertrain is mounted: a petrol engine or an electric motor",
+    items: [
+      { id: "driver", icon: "person", label: "Driver", sub: "one pedal", tone: "client", x: 0, y: 0.5, compact: { x: 0.75, y: 0 } },
+      { id: "sedan", icon: "key", label: "Sedan", sub: "a body", tone: "concrete", x: 1.4, y: 0, compact: { x: 0, y: 1.4 } },
+      { id: "pickup", icon: "truck", label: "Pickup", sub: "a body", tone: "concrete", x: 1.4, y: 1, compact: { x: 0, y: 2.4 } },
+      { id: "petrol", icon: "gear", label: "Petrol engine", sub: "burns fuel", tone: "concrete", x: 2.9, y: 0, compact: { x: 1.5, y: 1.4 } },
+      { id: "electric", icon: "bolt", label: "Electric motor", sub: "draws current", tone: "concrete", x: 2.9, y: 1, compact: { x: 1.5, y: 2.4 } },
+    ],
+    frames: [
+      { id: "bodies", label: "Bodies", tone: "abstract", items: ["sedan", "pickup"] },
+      { id: "trains", label: "Powertrains", tone: "plumbing", items: ["petrol", "electric"] },
+    ],
+    arrows: [
+      { from: "driver", to: "bodies", n: 1, label: "faster!", compact: { label: "" }, note: "The driver uses the <b>car's</b> controls. They are the same in every body, whatever is under the hood." },
+      { from: "bodies", to: "trains", n: 2, label: "torque", style: "fat", note: "<b>The mount.</b> The body turns \"faster\" into \"this much torque, now\" and asks whatever powertrain is bolted in." },
+    ],
+    steps: [
+      { title: "One set of controls", text: "A driver who can drive the sedan can drive the pickup. That is the abstraction's interface.", highlight: ["driver", "bodies", 1] },
+      { title: "One mount", text: "Every body passes the demand to its powertrain through the same mount. The body does not know whether fuel burns or current flows.", highlight: ["bodies", "trains", 2] },
+      { title: "2 + 2 designs, 4 cars", text: "Design two bodies and two powertrains; sell four cars. A third powertrain (hydrogen) is one more design, and it fits both bodies." },
+    ],
+  });
+
+  /* ── ① the Motivation as a running program ── */
+  GofLab.scene($("win-scene"), {
+    id: "win", label: "An application uses two kinds of window; each window forwards to a WindowImp, implemented for X and for Presentation Manager", narrow: "column", labelFit: "wrap",
+    size: { w: 620, h: 500 },
+    nodes: [
+      { id: "app", x: 62, y: 235, type: "client", label: "Application", sub: "client code" },
+      { id: "icon", x: 215, y: 110, type: "object", icon: "window", label: "trash", sub: ": IconWindow" },
+      { id: "appw", x: 215, y: 260, type: "object", icon: "window", label: "editor", sub: ": ApplicationWindow" },
+      { id: "palette", x: 215, y: 410, type: "object", icon: "window", label: "tools", sub: ": PaletteWindow" },
+      { id: "imp", x: 385, y: 185, type: "interface", label: "WindowImp", sub: "device operations" },
+      { id: "ximp", x: 540, y: 110, type: "concrete", label: "XWindowImp", sub: "X Window System" },
+      { id: "pmimp", x: 540, y: 260, type: "concrete", label: "PMWindowImp", sub: "Presentation Manager" },
+      { id: "mac", x: 540, y: 410, type: "concrete", label: "MacWindowImp", sub: "a third system" },
+    ],
+    wires: [
+      { id: "a-i", from: "app", to: "icon", labelAt: 0.38, labelSide: "left" },
+      { id: "a-w", from: "app", to: "appw" },
+      { id: "a-p", from: "app", to: "palette" },
+      { id: "i-imp", from: "icon", to: "imp" },
+      { id: "w-imp", from: "appw", to: "imp", labelAt: 0.36, labelSide: "above" },
+      { id: "p-imp", from: "palette", to: "imp" },
+      { id: "imp-x", from: "imp", to: "ximp" },
+      { id: "imp-pm", from: "imp", to: "pmimp" },
+      { id: "imp-mac", from: "imp", to: "mac" },
+    ],
+    groups: [
+      { id: "abs", label: "Kinds of window", members: ["icon", "appw", "palette"], fit: "shown" },
+      { id: "impl", label: "Window systems", members: ["imp", "ximp", "pmimp", "mac"], fit: "shown" },
+    ],
+    packets: { call: { kind: "message", label: "a call" } },
+    metrics: [
+      { id: "welded", label: "Inheritance only", unit: "classes", digits: 0 },
+      { id: "bridged", label: "With a bridge", unit: "classes", digits: 0 },
+      { id: "calls", label: "Device calls", digits: 0, kind: "message" },
+    ],
+    detailTitle: "What the window system receives", detailClass: "wire",
+    state: { nodes: { palette: { hidden: true }, mac: { hidden: true } } },
+    steps: [
+      { name: "Two kinds", title: "An application with two kinds of window",
+        body: ["The application shows an <b>editor</b> (an application window) and a <b>trash</b> icon (an icon window).", "It should run on X and on Presentation Manager. Where does the platform code go?"],
+        metrics: { welded: "–", bridged: "–", calls: 0 }, changes: [["+", "2 kinds of window"]],
+        detail: term("(nothing drawn yet)"),
+        state: { nodes: { imp: { hidden: true }, ximp: { hidden: true }, pmimp: { hidden: true } } } },
+      { name: "Welded", tag: "problem", title: "Inheritance only: every kind, once per system",
+        body: ["Put the platform into subclasses and each kind exists twice. The X code in <code>XIconWindow</code> repeats <code>XWindow</code>'s.", "And the application must say <code>new XIconWindow</code>: it is an X program now."],
+        tip: "2 × 2 is only 4. The trouble is how the count grows: see steps 7 and 8.",
+        metrics: { welded: { value: 4, tone: "fail" }, bridged: "–", calls: 0 }, changes: [["!", "4 classes for 2 kinds"], ["!", "the client names a platform"]],
+        detail: term('<span class="bad">new XIconWindow(…)   // client code, tied to X</span>'),
+        state: { groups: { abs: { tone: "fail", label: "Kinds × systems" } },
+          nodes: { imp: { hidden: true }, ximp: { hidden: true }, pmimp: { hidden: true },
+            icon: { label: "XIconWindow", sub: "+ PMIconWindow", tone: "fail" }, appw: { label: "XWindow", sub: "+ PMWindow", tone: "fail" } } } },
+      { name: "Split", tag: "fix", title: "Move the platform into its own hierarchy",
+        body: ["<code>WindowImp</code> declares what a window system can do. <code>XWindowImp</code> and <code>PMWindowImp</code> implement it.", "Each window <b>holds</b> a <code>WindowImp</code>. The kinds of window are written once."],
+        metrics: { welded: 4, bridged: 4, calls: 0 }, changes: [["+", "WindowImp and 2 implementations"], ["~", "kinds: no platform code left"]],
+        detail: term("(nothing drawn yet)"),
+        state: { focus: ["icon", "appw", "imp", "ximp", "pmimp"] } },
+      { name: "Draw on X", title: "The editor draws itself, on X",
+        body: ["The application calls <code>drawContents()</code>. The window's view asks for a rectangle and a text.", "<code>Window</code> forwards each as a device operation; <code>XWindowImp</code> turns each into <b>one</b> X call."],
+        metrics: { welded: 4, bridged: 4, calls: 2 }, changes: [["~", "2 device calls reach X"]],
+        detail: term('<span class="sys">XDrawRectangle(x=2, y=1, w=6, h=3)</span>', '<span class="sys">XDrawString(x=3, y=2, "Hello")</span>'),
+        state: { focus: ["app", "appw", "imp", "ximp"], nodes: { ximp: { badge: "2 X calls", badgeTone: "message" } },
+          wires: { "a-w": { label: "drawContents()" }, "w-imp": { label: "deviceRect()" } },
+          flows: [{ path: ["a-w", "w-imp", "imp-x"], packet: "call", once: true, period: 2.4 }], cycle: 5 } },
+      { name: "Same on PM", title: "The same window code, on Presentation Manager",
+        body: ["Nothing on the window side changed: same application, same <code>ApplicationWindow</code>, same <code>deviceRect()</code> request.", "PM has no rectangle call, so <code>PMWindowImp</code> strokes a path: <b>five</b> calls, then one for the text."],
+        metrics: { welded: 4, bridged: 4, calls: 6 }, changes: [["~", "implementor: X → PM"], ["~", "window code: 0 lines changed"]],
+        detail: term('<span class="sys">GpiBeginPath()</span>', '<span class="sys">GpiSetCurrentPosition(2, 1)</span>', '<span class="sys">GpiPolyLine(4 points: (2, 4) (8, 4) (8, 1) (2, 1))</span>',
+          '<span class="sys">GpiEndPath()</span>', '<span class="sys">GpiStrokePath()</span>', '<span class="sys">GpiCharStringAt(x=3, y=2, "Hello")</span>'),
+        state: { focus: ["app", "appw", "imp", "pmimp"], nodes: { pmimp: { badge: "6 PM calls", badgeTone: "message" } },
+          wires: { "a-w": { label: "drawContents()" }, "w-imp": { label: "deviceRect()" } },
+          flows: [{ path: ["a-w", "w-imp", "imp-pm"], packet: "call", once: true, period: 2.4 }], cycle: 5 } },
+      { name: "Icon", title: "The other kind uses the same bridge",
+        body: ["The trash icon draws a bitmap: one <code>deviceBitmap()</code> request.", "<code>IconWindow</code> inherited the reference from <code>Window</code>. It never learned which system it runs on."],
+        metrics: { welded: 4, bridged: 4, calls: 1 }, changes: [["~", "1 device call reaches X"]],
+        detail: term('<span class="sys">XPutImage("trash", x=0, y=0)</span>'),
+        state: { focus: ["app", "icon", "imp", "ximp"], nodes: { ximp: { badge: "1 X call", badgeTone: "message" } },
+          wires: { "a-i": { label: "drawContents()" }, "i-imp": { label: "deviceBitmap()" } },
+          flows: [{ path: ["a-i", "i-imp", "imp-x"], packet: "call", once: true, period: 2.4 }], cycle: 5 } },
+      { name: "New system", title: "A third window system: one class",
+        body: ["Port the toolkit to a third system. Write <code>MacWindowImp</code>.", "Both kinds of window run on it at once. With inheritance only it would have been one new class <b>per kind</b>."],
+        metrics: { welded: { value: 6, tone: "fail" }, bridged: 5, calls: 0 }, changes: [["+", "class MacWindowImp"], ["~", "kinds of window: 0 lines changed"]],
+        detail: term("(nothing drawn yet)"),
+        state: { focus: ["imp", "mac"], nodes: { mac: { hidden: false, badge: "new class", badgeTone: "creation" } } } },
+      { name: "New kind", title: "A third kind of window: one class",
+        body: ["Add a floating tool palette. Write <code>PaletteWindow</code>, using <code>Window</code>'s operations.", "It runs on all three systems at once. The two hierarchies grew by one class each: <b>3 + 3</b>, not 3 × 3."],
+        metrics: { welded: { value: 9, tone: "fail" }, bridged: 6, calls: 0 }, changes: [["+", "class PaletteWindow"], ["~", "window systems: 0 lines changed"]],
+        detail: term("(nothing drawn yet)"),
+        state: { focus: ["palette", "imp"], nodes: { mac: { hidden: false }, palette: { hidden: false, badge: "new class", badgeTone: "creation" } } } },
+    ],
+  });
+
+  /* ── ① the Motivation's classes (the book's second figure) ── */
+  GofLab.classDiagram($("motivation-diagram"), {
+    id: "motivation", label: "Window with IconWindow and TransientWindow; Window holds a WindowImp; XWindowImp and PMWindowImp implement WindowImp",
+    classes: [
+      { id: "window", name: "Window", abstract: true, role: "<b>Abstraction.</b> What applications ask of a window. It holds the <code>WindowImp</code> and writes its own operations with it.",
+        methods: ["drawText()", { sig: "drawRect()", note: "four times <code>imp.devDrawLine()</code>" }] },
+      { id: "iconwindow", name: "IconWindow", role: "<b>RefinedAbstraction.</b> A kind of window, written with <code>Window</code>'s operations only.",
+        methods: [{ sig: "drawBorder()", note: "<code>drawRect()</code>, then <code>drawText()</code>" }] },
+      { id: "transient", name: "TransientWindow", role: "<b>RefinedAbstraction.</b> Another kind (a dialog), also written with <code>Window</code>'s operations only.",
+        methods: [{ sig: "drawCloseBox()", note: "<code>drawRect()</code>" }] },
+      { id: "windowimp", name: "WindowImp", abstract: true, role: "<b>Implementor.</b> What a window system can do: primitive, device-level operations.",
+        methods: [{ sig: "devDrawText()", abstract: true }, { sig: "devDrawLine()", abstract: true }] },
+      { id: "ximp", name: "XWindowImp", role: "<b>ConcreteImplementor.</b> The primitives, written with X calls.",
+        methods: [{ sig: "devDrawText()", note: "<code>XDrawString()</code>" }, { sig: "devDrawLine()", note: "<code>XDrawLine()</code>" }] },
+      { id: "pmimp", name: "PMWindowImp", role: "<b>ConcreteImplementor.</b> The primitives, written with Presentation Manager calls.", methods: ["devDrawLine()", "devDrawText()"] },
+    ],
+    relations: [
+      { from: "iconwindow", to: "window", type: "inherits" },
+      { from: "transient", to: "window", type: "inherits" },
+      { from: "ximp", to: "windowimp", type: "inherits" },
+      { from: "pmimp", to: "windowimp", type: "inherits" },
+      { from: "window", to: "windowimp", type: "aggregates", label: "imp" },
+    ],
+    layout: { rows: [["window", "windowimp"], ["iconwindow", "transient", "ximp", "pmimp"]], gapX: 30 },
+    compact: [["window", "windowimp"], ["iconwindow", "ximp"], ["transient", "pmimp"]],
+  });
+
+  /* ── ① Structure (the book's figure, p. 174), in steps ── */
+  GofLab.classDiagram($("structure-diagram"), {
+    id: "structure", label: "Bridge: Client, Abstraction, RefinedAbstraction, Implementor and two ConcreteImplementors",
+    classes: [
+      { id: "client", name: "Client", kind: "client", role: "<b>Client.</b> Uses the Abstraction. It names no Implementor class." },
+      { id: "abstraction", name: "Abstraction", abstract: true,
+        role: "<b>Abstraction</b> (Window). Defines the interface clients use and keeps a reference to an Implementor.",
+        methods: [{ sig: "operation()", note: "<code>imp.operationImp()</code>" }] },
+      { id: "refined", name: "RefinedAbstraction", role: "<b>RefinedAbstraction</b> (IconWindow). Extends the interface that Abstraction defines." },
+      { id: "implementor", name: "Implementor", abstract: true,
+        role: "<b>Implementor</b> (WindowImp). The interface of the implementation classes. It need not match Abstraction's: usually primitives here, higher-level operations there.",
+        methods: [{ sig: "operationImp()", abstract: true }] },
+      { id: "concA", name: "ConcreteImplementorA", role: "<b>ConcreteImplementor</b> (XWindowImp). Implements the Implementor interface: one concrete implementation.", methods: ["operationImp()"] },
+      { id: "concB", name: "ConcreteImplementorB", role: "<b>ConcreteImplementor</b> (PMWindowImp). Another implementation of the same interface.", methods: ["operationImp()"] },
+    ],
+    relations: [
+      { from: "client", to: "abstraction", type: "associates" },
+      { from: "abstraction", to: "implementor", type: "aggregates", label: "imp" },
+      { from: "refined", to: "abstraction", type: "inherits" },
+      { from: "concA", to: "implementor", type: "inherits" },
+      { from: "concB", to: "implementor", type: "inherits" },
+    ],
+    callouts: [{ on: "abstraction", n: 1 }, { on: "refined", n: 2 }, { on: "implementor", n: 3 }, { on: "concA", n: 4 }, { on: "concB", n: 4 }],
+    layout: { rows: [["client", "abstraction", "implementor"], ["refined", "concA", "concB"]], gapX: 24 },
+    compact: [["client", "abstraction"], ["refined", "implementor"], ["concA"], ["concB"]],
+    steps: [
+      { title: "The client sees the abstraction", text: "<b>Client</b> works with an <b>Abstraction</b>. That is the only side it knows.", highlight: ["client", "abstraction"], relations: [0] },
+      { title: "The abstraction has an implementor", text: "<b>Abstraction</b> keeps a reference, <code>imp</code>, typed as the abstract <b>Implementor</b>. This arrow is the bridge.", highlight: ["abstraction", "implementor"], relations: [1] },
+      { title: "It forwards", text: "<code>operation()</code> is written as calls on <code>imp</code>. The two interfaces differ on purpose: <code>operation()</code> is what clients want, <code>operationImp()</code> is what a platform offers.",
+        highlight: ["abstraction", "implementor", "abstraction.operation", "implementor.operationImp"], relations: [1] },
+      { title: "The left side grows by subclassing", text: "A <b>RefinedAbstraction</b> extends the interface. It inherits <code>imp</code> and uses Abstraction's operations.", highlight: ["abstraction", "refined"], relations: [2] },
+      { title: "The right side grows by subclassing", text: "Each <b>ConcreteImplementor</b> implements <code>operationImp()</code> for one platform. Nothing on the left names them.", highlight: ["implementor", "concA", "concB"], relations: [3, 4] },
+      { title: "The whole pattern", text: "Two inheritance trees and one reference between their roots. Any class on the left works with any class on the right." },
+    ],
+  });
+
+  /* ── ① Collaborations: one request, in the sample code's numbers ── */
+  GofLab.lanes($("draw-lanes"), {
+    id: "draw-lanes", title: "Collaborations: drawContents() on an application window, on X",
+    label: "A client asks an application window to draw its contents; the window's view asks the window for a rectangle and a text; the window forwards each to its XWindowImp, which calls X",
+    lanes: [
+      { id: "client", label: "Client", sub: "client code", kind: "client", icon: "laptop" },
+      { id: "win", label: "editor", sub: "application window", kind: "object", icon: "window" },
+      { id: "view", label: "view", sub: ": View", kind: "object", icon: "file" },
+      { id: "imp", label: "imp", sub: ": XWindowImp", kind: "object", icon: "plug" },
+      { id: "x", label: "X", sub: "window system", kind: "plumbing", icon: "server" },
+    ],
+    messages: [
+      { from: "client", to: "win", label: "drawContents()", text: "The client asks a <b>Window</b> to draw what it shows. It does not know the kind of window, or the window system." },
+      { from: "win", to: "view", label: "drawOn(this)", text: "An application window's contents are a <b>View</b>. The window hands itself over: \"draw on me\"." },
+      { from: "view", to: "win", label: "drawRect(p1, p2)", note: "(2, 1) and (8, 4)", text: "The view draws with <b>Window</b> operations, in application terms: two corner points." },
+      { from: "win", to: "imp", label: "deviceRect(…)", note: "2, 1, 8, 4", text: "<b>The bridge.</b> <code>Window::drawRect</code> takes the four coordinates out of the two points and forwards to its implementor." },
+      { from: "imp", to: "x", label: "1 X call", text: "<code>XWindowImp</code> speaks X: <code>XDrawRectangle(x=2, y=1, w=6, h=3)</code>, a corner, a width and a height. This is the only object that knows X." },
+      { from: "view", to: "win", label: "drawText(…)", note: "\"Hello\" at (3, 2)", text: "The view's second request, again to the window." },
+      { from: "win", to: "imp", label: "deviceText(…)", note: "\"Hello\", 3, 2", text: "The bridge again: every drawing request of a window ends as a device operation." },
+      { from: "imp", to: "x", label: "1 X call", text: "<code>XDrawString(x=3, y=2, \"Hello\")</code>. The picture is on the screen." },
+    ],
+    doneTitle: "The whole exchange",
+    done: "One request from the client, two crossings of the bridge (④ ⑦), two calls to X (⑤ ⑧). These are lines 4 and 5 of the <a href=\"#sample-factory\">sample output</a>.",
+  });
+
+  /* ── ③ the quiz ── */
+  /* In the data the right option is written first. PLACES[k] = where question k shows it (0 = A, 1 = B, 2 = C). */
+  const PLACES = [2, 0, 1, 1, 2, 0, 1, 0];
+  const placed = (questions) => { let k = 0; return questions.map((q) => { if (!q.options) return q; const [right, ...rest] = q.options; const at = PLACES[k++ % PLACES.length]; rest.splice(at, 0, right); return { ...q, options: rest }; }); };
+  GofLab.quiz($("bridge-quiz"), placed([
+    { tag: "what", prompt: "Which sentence describes the Bridge structure?", options: [
+      { text: "Two class hierarchies; the root of one holds a reference to the root of the other.", correct: true, explain: "Abstraction and its refinements on one side, Implementor and its concrete classes on the other, and one reference across." },
+      { text: "One class hierarchy with an abstract root and one concrete subclass per platform.", explain: "That is plain inheritance, the design Bridge starts from. It has one dimension only." },
+      { text: "A class that inherits from the abstraction and, privately, from an implementation.", explain: "That is the multiple-inheritance shortcut of issue 4. The binding is static, so it is not a Bridge." }] },
+    { tag: "what", prompt: "How do the interfaces of <b>Abstraction</b> and <b>Implementor</b> relate?", options: [
+      { text: "They may differ a lot: Implementor offers primitives, Abstraction builds higher-level operations on them.", correct: true, explain: "<code>drawRect(p1, p2)</code> on one side, <code>deviceRect(x0, y0, x1, y1)</code> or four line calls on the other." },
+      { text: "They must be identical, so that the abstraction can forward every call unchanged.", explain: "Identical interfaces make the abstraction a mere forwarding wrapper. The book says they need not correspond at all." },
+      { text: "Implementor must have more operations than Abstraction.", explain: "There is no such rule. What matters is the level: device terms there, application terms here." }] },
+    { tag: "why", prompt: "A toolkit has 3 kinds of window on 2 window systems, built with inheritance only. It is ported to a third system. How many classes are added?", options: [
+      { text: "3: one per kind of window.", correct: true, explain: "Every kind needs its own subclass for the new system: 6 → 9. With a bridge it is one <code>WindowImp</code> subclass: 5 → 6." },
+      { text: "1: the new system's window class.", explain: "That is the count <b>with</b> a bridge. With inheritance only the platform code sits under every kind." },
+      { text: "9: every class is rewritten.", explain: "9 is the new total (3 × 3), not what is added. The 6 existing classes stay." }] },
+    { tag: "why", prompt: "Why can an implementation class change without recompiling the abstraction's clients?", options: [
+      { text: "Clients depend on Abstraction and, at most, on the abstract Implementor; no client code names the implementation class.", correct: true, explain: "The dependency was moved from compile time (a base class) to run time (a reference). In C++ this is what keeps a library binary compatible." },
+      { text: "Because the implementation is loaded from the network.", explain: "Where code comes from is unrelated. What counts is which names client code mentions." },
+      { text: "Because virtual calls are resolved by the linker.", explain: "Virtual calls are resolved at run time, through the object. The linker is not involved in the choice." }] },
+    { tag: "where", prompt: "Your Java service uses <code>java.sql.Connection</code> and must run on PostgreSQL in production and H2 in tests. Which part of that is the Implementor side of a bridge?", options: [
+      { text: "The vendor's driver: its class implementing <code>java.sql.Driver</code>, found and picked at run time.", correct: true, explain: "One interface, one implementation per database, chosen by the URL. Your code names neither database." },
+      { text: "Your repository classes.", explain: "They are on the other side: abstractions written on top of the JDBC interfaces." },
+      { text: "The SQL strings.", explain: "SQL is data passed through the bridge. (And SQL dialects are exactly what leaks through it.)" }] },
+    { tag: "how", prompt: "In the book's window sample, how does a <code>Window</code> get the right <code>WindowImp</code>?", options: [
+      { text: "On first use it asks an abstract factory for one; the factory knows the window system.", correct: true, explain: "<code>GetWindowImp</code> is lazy and asks <code>WindowSystemFactory</code>. So <code>Window</code> names no concrete implementor." },
+      { text: "The client passes an <code>XWindowImp</code> to every window's constructor.", explain: "Then the client would name a platform class again: drawback 2 of the problem." },
+      { text: "<code>Window</code> tests an environment variable and calls <code>new XWindowImp</code> or <code>new PMWindowImp</code>.", explain: "That is the first option of issue 2 (the abstraction knows every implementor). It works, and it couples <code>Window</code> to all of them." }] },
+    { tag: "how", prompt: "A C++ class uses pimpl: <code>std::unique_ptr&lt;Impl&gt; impl_;</code> with <code>Impl</code> only declared in the header. Where must the destructor be defined?", options: [
+      { text: "In the source file, after <code>Impl</code>'s definition.", correct: true, explain: "<code>unique_ptr</code>'s deleter needs the complete type. Declare <code>~Catalog();</code> in the header and write <code>Catalog::~Catalog() = default;</code> in the <code>.cpp</code>." },
+      { text: "Nowhere: the compiler-generated one is always fine.", explain: "It is generated inline in every client, where <code>Impl</code> is incomplete: a compile error (\"incomplete type\")." },
+      { text: "In the header, as <code>~Catalog() = default;</code>.", explain: "The same problem: the header does not know <code>Impl</code>'s size or destructor." }] },
+    { tag: "notfor", prompt: "A payment module must call a bank's existing SDK, whose class has the wrong method names for your <code>PaymentGateway</code> interface. Bridge?", options: [
+      { text: "No. Fitting an existing class to an interface you need is Adapter.", correct: true, explain: "Bridge is designed in before either side exists. Adapter repairs a mismatch afterwards. (If you later support many banks, the adapters become the implementor side of a bridge.)" },
+      { text: "Yes: the SDK is the Implementor and nothing else is needed.", explain: "The SDK does not implement your implementor interface, and you cannot change it. Something has to translate: an adapter." },
+      { text: "Yes, because two classes are involved.", explain: "Nearly every pattern involves two classes. The question is what varies and when the design was made." }] },
+    { tag: "scenario", prompt: "A game has <code>Mesh</code>, <code>Sprite</code> and <code>TextLabel</code>, each with a <code>drawD3D()</code> and a <code>drawVulkan()</code> method. Metal support is requested. Sketch the refactor.",
+      hint: "Which two things vary? What would the implementor interface contain?",
+      reveal: "Two dimensions: <b>what</b> is drawn (3 kinds) and <b>with which graphics API</b> (2, soon 3). Extract an implementor interface with primitives every API has, say <code>submitTriangles(…)</code>, <code>bindTexture(…)</code>. One class per API implements it. " +
+        "<code>Mesh</code>, <code>Sprite</code> and <code>TextLabel</code> get one <code>draw(Renderer&amp;)</code> each (or hold the renderer) written with those primitives. Metal is then <b>one</b> class instead of three new methods; a fourth drawable is one class instead of three methods. " +
+        "Who picks the renderer? A factory at start-up (issue 2)." },
+    { tag: "scenario", prompt: "A colleague proposes a bridge for the <code>ReportExporter</code>: \"an <code>ExporterImp</code> interface, one implementation (PDF), a factory, in case we need more formats\". There is one kind of report. What do you answer?",
+      hint: "Count the dimensions. Is there an ABI to protect?",
+      reveal: "One kind × one format is <b>no</b> dimension of change yet. The honest design today is one class, or at most an interface if tests need a fake. A bridge earns its indirection when a second axis appears (kinds of report <b>and</b> formats), " +
+        "or when compiled clients must survive changes of the implementation (a C++ library: then a one-implementor bridge, pimpl, is right even now). The refactor to a bridge later is mechanical: see the refactor section." },
+  ]));
+
+  /* ── ④ the sample code's classes ── */
+  GofLab.classDiagram($("sample-diagram"), {
+    id: "sample", label: "The sample code: Window with ApplicationWindow and IconWindow; WindowImp with XWindowImp and PMWindowImp; WindowSystemFactory creates WindowImps",
+    classes: [
+      { id: "window", name: "Window", abstract: true, role: "<b>Abstraction.</b> Handles <code>drawContents()</code> itself (each kind overrides it); forwards <code>raise</code>, <code>drawRect</code>, <code>drawText</code>. Gets its <code>WindowImp</code> from the factory on first use.",
+        methods: [{ sig: "drawContents()", abstract: true }, "raise()", "drawRect(p1, p2)", "drawText(text, at)", "windowImp()"] },
+      { id: "appwindow", name: "ApplicationWindow", role: "<b>RefinedAbstraction.</b> Draws the <code>View</code> it stores: <code>contents.drawOn(this)</code>.", methods: ["drawContents()"] },
+      { id: "iconwindow", name: "IconWindow", role: "<b>RefinedAbstraction.</b> Stores a bitmap name and draws it with one <code>deviceBitmap</code> call.", methods: ["drawContents()"] },
+      { id: "windowimp", name: "WindowImp", abstract: true, role: "<b>Implementor.</b> The window system's operations, all abstract.",
+        methods: [{ sig: "impTop()", abstract: true }, { sig: "deviceRect(x0, y0, x1, y1)", abstract: true }, { sig: "deviceText(text, x, y)", abstract: true }, { sig: "deviceBitmap(name, x, y)", abstract: true }] },
+      { id: "ximp", name: "XWindowImp", role: "<b>ConcreteImplementor</b> for X: a rectangle is one call.", methods: ["deviceRect(…)"] },
+      { id: "pmimp", name: "PMWindowImp", role: "<b>ConcreteImplementor</b> for Presentation Manager: a rectangle is a five-call path.", methods: ["deviceRect(…)"] },
+      { id: "factory", name: "WindowSystemFactory", abstract: true, kind: "creation", role: "<b>Abstract Factory</b> (03-01). The one place that knows the window system. A <code>Window</code> asks it for its <code>WindowImp</code>.",
+        methods: [{ sig: "makeWindowImp()", abstract: true }] },
+    ],
+    relations: [
+      { from: "appwindow", to: "window", type: "inherits" },
+      { from: "iconwindow", to: "window", type: "inherits" },
+      { from: "ximp", to: "windowimp", type: "inherits" },
+      { from: "pmimp", to: "windowimp", type: "inherits" },
+      { from: "window", to: "windowimp", type: "composes", label: "imp" },
+      { from: "factory", to: "windowimp", type: "creates" },
+    ],
+    layout: { rows: [["window", "windowimp", "factory"], ["appwindow", "iconwindow", "ximp", "pmimp"]], gapX: 30 },
+    compact: [["window", "windowimp"], ["appwindow", "ximp"], ["iconwindow", "pmimp"], [null, "factory"]],
+    steps: [
+      { title: "The abstraction and its kinds", text: "<code>Window</code> leaves <code>drawContents()</code> to its subclasses and offers them <code>drawRect</code> and <code>drawText</code> to do it with.", highlight: ["window", "appwindow", "iconwindow"], relations: [0, 1] },
+      { title: "The implementor and the two systems", text: "<code>WindowImp</code> is all pure virtual. <code>XWindowImp</code> and <code>PMWindowImp</code> hold the platform's state and code.", highlight: ["windowimp", "ximp", "pmimp"], relations: [2, 3] },
+      { title: "The bridge, owned", text: "Each window owns one <code>WindowImp</code> (a <code>std::unique_ptr</code>): the filled diamond. <code>drawRect</code> forwards to <code>deviceRect</code>.",
+        highlight: ["window", "windowimp", "window.drawRect", "windowimp.deviceRect"], relations: [4] },
+      { title: "The factory supplies it", text: "<code>windowImp()</code> asks the <code>WindowSystemFactory</code> on first use. Its two subclasses (not drawn) each make one kind of <code>WindowImp</code>.",
+        highlight: ["window", "factory", "windowimp", "window.windowImp", "factory.makeWindowImp"], relations: [5] },
+      { title: "The whole sample", text: "Two kinds, two systems, one factory. No class on the left names a class on the right below <code>WindowImp</code>." },
+    ],
+  });
+
+  /* ── ④ refactor: one class per pair → a bridge (the code is examples/04-02/explosion-refactor/java/Main.java) ── */
+  GofLab.refactor($("notify-refactor"), {
+    id: "notify", lang: "java",
+    before: { title: "One class per kind × channel", code: `
+      interface Notification {
+          String send(String user, String text);
+      }
+
+      static final class EmailAlert implements Notification {
+          @Override public String send(String user, String text) {
+              return "SMTP to " + user + "@example.com: [ALERT] " + text.toUpperCase(Locale.ROOT);
+          }
+      }
+
+      static final class SmsAlert implements Notification {
+          @Override public String send(String user, String text) {
+              return "SMS to " + user + ": [ALERT] " + text.toUpperCase(Locale.ROOT);
+          }
+      }
+
+      static final class EmailReminder implements Notification {
+          @Override public String send(String user, String text) {
+              return "SMTP to " + user + "@example.com: Reminder: " + text;
+          }
+      }
+
+      static final class SmsReminder implements Notification {
+          @Override public String send(String user, String text) {
+              return "SMS to " + user + ": Reminder: " + text;
+          }
+      }` },
+    after: { title: "Kinds here, channels there", code: `
+      interface Channel {
+          String deliver(String user, String body);
+      }
+
+      final class EmailChannel implements Channel {
+          @Override public String deliver(String user, String body) { return "SMTP to " + user + "@example.com: " + body; }
+      }
+
+      final class SmsChannel implements Channel {
+          @Override public String deliver(String user, String body) { return "SMS to " + user + ": " + body; }
+      }
+
+      abstract class Notification {
+          private final Channel channel;
+
+          protected Notification(Channel channel) { this.channel = channel; }
+
+          final String send(String user, String text) { return channel.deliver(user, format(text)); }
+
+          protected abstract String format(String text);
+      }
+
+      final class Alert extends Notification {
+          Alert(Channel channel) { super(channel); }
+          @Override protected String format(String text) { return "[ALERT] " + text.toUpperCase(Locale.ROOT); }
+      }
+
+      final class Reminder extends Notification {
+          Reminder(Channel channel) { super(channel); }
+          @Override protected String format(String text) { return "Reminder: " + text; }
+      }` },
+    moved: [
+      { from: null, to: [1, 3], label: "The implementor interface appears", text: "<code>Channel</code> names the one thing a delivery channel does. It is a primitive: it knows nothing about alerts or reminders.", kind: "abstract" },
+      { from: 19, to: [5, 7], label: "The SMTP half moves into a channel", text: "\"SMTP to … @example.com\" stood in <code>EmailAlert</code> <b>and</b> in <code>EmailReminder</code>. Now it stands once.", kind: "instance" },
+      { from: 25, to: [9, 11], label: "…and the SMS half into another", text: "The same for the two SMS classes. All channel code is on this side now.", kind: "state" },
+      { from: null, to: [13, 21], label: "The abstraction holds a Channel", text: "<code>Notification</code> becomes a class with a reference: the bridge. <code>send</code> formats the text (the kind's job) and forwards it (the channel's job).", kind: "message" },
+      { from: [5, 9], to: [23, 26], label: "Two alert classes become one", text: "What made an alert an alert, the prefix and the capitals, is all that is left of <code>EmailAlert</code>.", kind: "creation" },
+      { from: [11, 15], to: null, label: "Its SMS twin is gone", text: "<code>SmsAlert</code> differed from <code>EmailAlert</code> only in the channel half. Nothing of it remains.", kind: "client" },
+      { from: 17, to: [28, 31], label: "…and one Reminder", text: "The same for the two reminder classes: one kind, any channel." },
+    ],
+    note: "4 classes for 2 × 2 became 2 + 2. The example's last lines add a push channel: one class, and both kinds can use it. Before, it would have been two.",
+  });
+
+  /* ── ④ Related patterns: three look-alikes side by side ── */
+  const mini = (items, arrows) => ({ compact: "same", items, arrows });
+  GofLab.compare($("related-compare"), {
+    id: "related-compare", title: "Bridge · Adapter · Strategy",
+    cards: [
+      { title: "Bridge", sub: "this lesson: two hierarchies, planned", tone: "abstract", icon: "layers",
+        mini: mini([{ id: "a", label: "Abstraction", tone: "abstract", x: 0, y: 0 }, { id: "r", label: "Refined", tone: "concrete", x: 0, y: 1 },
+          { id: "i", label: "Implementor", tone: "abstract", x: 1, y: 0 }, { id: "c", label: "Concrete", tone: "concrete", x: 1, y: 1 }], [{ from: "a", to: "i" }]),
+        rows: [
+          { label: "Purpose", items: ["Let an abstraction and its implementation vary independently"] },
+          { label: "The object it holds", items: ["Its <b>implementation</b>: everything it does is written with it", "Behind an interface the holder's designer defined", "Both sides have subclasses"] },
+          { label: "Designed", items: ["<b>Up front</b>, before either side is written"] },
+          { label: "Use when", items: ["Two dimensions vary: kind × platform, message × channel", "Clients must not recompile when the implementation changes"] },
+          { label: "Watch out", items: ["An indirect call per operation", "An implementor interface every platform must fit"] },
+        ], link: { href: "#structure", label: "Structure (this lesson)" } },
+      { title: "Adapter", sub: "04-01: a converter, after the fact", tone: "message", icon: "plug",
+        mini: mini([{ id: "t", label: "Target", tone: "abstract", x: 0, y: 0 }, { id: "a", label: "Adapter", tone: "message", x: 0, y: 1 }, { id: "e", label: "Adaptee", tone: "plumbing", x: 1, y: 1 }], [{ from: "a", to: "e" }]),
+        rows: [
+          { label: "Purpose", items: ["Make an existing class usable through the interface a client expects"] },
+          { label: "The object it holds", items: ["A <b>finished class</b> with the wrong interface", "Behind an interface somebody else defined, long ago", "Usually one adaptee, no second hierarchy"] },
+          { label: "Designed", items: ["<b>Afterwards</b>, when two finished parts do not fit"] },
+          { label: "Use when", items: ["You cannot change the class you need: a library, a legacy system"] },
+          { label: "Watch out", items: ["It hides a mismatch; it does not remove it", "An adapter per adaptee class"] },
+        ], link: { href: "04-01-adapter.html", label: "04-01 Adapter" } },
+      { title: "Strategy", sub: "05-09: one algorithm, swappable", tone: "creation", icon: "branch",
+        mini: mini([{ id: "x", label: "Context", tone: "client", x: 0, y: 0 }, { id: "s", label: "Strategy", tone: "abstract", x: 1, y: 0 }, { id: "c", label: "Concrete", tone: "concrete", x: 1, y: 1 }], [{ from: "x", to: "s" }]),
+        rows: [
+          { label: "Purpose", items: ["Make a family of algorithms interchangeable"] },
+          { label: "The object it holds", items: ["<b>One algorithm</b>: a single step of its work", "Behind an interface the holder's designer defined", "The holder itself is usually not subclassed"] },
+          { label: "Designed", items: ["<b>Up front</b>, or when a second algorithm shows up"] },
+          { label: "Use when", items: ["One behavior varies: sorting, pricing, line breaking, retry policy"] },
+          { label: "Watch out", items: ["Clients must know the strategies to pick one", "Many small strategy objects"] },
+        ], link: { href: "../05-behavioral/05-09-strategy.html", label: "05-09 Strategy" } },
+    ],
+  });
+
+  /* ── one picture ── */
+  GofLab.onePicture($("one-picture-figure"), "04-02");
+</script>
+</body>
+</html>

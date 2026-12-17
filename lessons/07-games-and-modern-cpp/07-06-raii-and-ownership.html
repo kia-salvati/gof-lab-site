@@ -1,0 +1,1844 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>07-06 RAII, ownership and value semantics · GoF Lab</title>
+  <link rel="stylesheet" href="../../assets/style.css">
+  <style>
+    /* page-local: the step badge in a section title, the memory hook, issue numbers, then/now cards, visual slots before the visual pass */
+    h2 .step { display: inline-block; margin-right: 8px; padding: 1px 9px; border-radius: 99px; font: 700 12px var(--mono); letter-spacing: .06em;
+      text-transform: uppercase; vertical-align: 3px; color: var(--accent); border: 1px solid var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
+    .hook { margin: 18px 0; padding: 16px 20px; border: 1px solid var(--abstract); border-radius: var(--radius); text-align: center;
+      background: color-mix(in srgb, var(--abstract) 8%, var(--bg-raised)); }
+    .hook b { display: block; font-size: 1.25rem; line-height: 1.35; }
+    .hook span { color: var(--text-dim); font-size: 14.5px; }
+    .cd-roles ul { margin: 4px 0 2px; padding-left: 1.15em; }
+    .fields.plain td:first-child { font-family: var(--sans); font-size: 14px; font-weight: 600; }
+    .issue-n { display: inline-block; min-width: 1.7em; margin-right: 6px; padding: 0 6px; border-radius: 6px; text-align: center; font: 700 13px/1.6 var(--mono);
+      color: var(--on-color); background: var(--plumbing); vertical-align: 1px; }
+    .then-now { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); }
+    .then-now > .card { margin: 0; }
+    .card h4 .chip { margin-left: 6px; vertical-align: 1px; }
+  </style>
+  <link rel="manifest" href="../../manifest.webmanifest">
+  <meta name="theme-color" content="#0f1419">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="GoF Lab">
+  <link rel="icon" type="image/svg+xml" href="../../assets/pwa/icon.svg">
+  <link rel="apple-touch-icon" href="../../assets/pwa/apple-touch-icon.png">
+  <link rel="stylesheet" href="../../assets/pwa/pwa.css">
+  <script defer src="../../assets/pwa/pwa.js"></script>
+</head>
+<body>
+<nav class="topbar">
+  <a class="brand" href="../../index.html">GoF Lab</a>
+  <a href="../../index.html#roadmap">Course map</a>
+  <a href="../glossary.html">Glossary</a>
+  <a href="../../index.html#m07">07 Games + modern C++</a>
+  <a href="07-06-raii-and-ownership.html">07-06 RAII and ownership</a>
+</nav>
+
+<main>
+  <span class="lesson-tag">Module 07 · Lesson 06 · ~50 min</span>
+  <h1>RAII, ownership and value semantics: the owner is in the type</h1>
+  <p class="lede">Every C++ sample in <i>Design Patterns</i> allocates with <code>new</code> and leaves the matching <code>delete</code> to a comment: "the composite deletes its children", "the client must delete the iterator".
+    A game holds thousands of such things (textures, GPU buffers, sounds, enemies), and every one forgotten is a leak, every one freed twice a crash.
+    Modern C++ writes the owner into the <b>type</b> and lets the compiler write the cleanup calls. This lesson rewrites the book's samples that way and teaches the vocabulary behind it.</p>
+
+  <div class="grid lesson-head">
+    <div class="card"><h4>Goals</h4><ul>
+      <li>Explain RAII and why it frees resources on every way out of a scope, in reverse order</li>
+      <li>Choose an owner for each thing: a value member, <code>unique_ptr</code>, <code>shared_ptr</code>, or a non-owning <code>weak_ptr</code> / reference</li>
+      <li>Spot a reference cycle and break it with a <code>weak_ptr</code></li>
+      <li>Write a class that follows the rule of five, and classes that follow the rule of zero</li>
+      <li>Rewrite a book sample's <code>new</code>/<code>delete</code> in C++20</li>
+    </ul></div>
+    <div class="card"><h4>Needs</h4><ul>
+      <li><a href="../00-oo-foundations/00-01-objects-interfaces-dispatch.html#lifecycle">00-01</a> objects, constructors and destructors</li>
+      <li><a href="../00-oo-foundations/00-04-composition-and-delegation.html">00-04</a> aggregation vs acquaintance (owning vs knowing)</li>
+      <li><a href="../04-structural/04-03-composite.html">04-03</a> Composite (who deletes the children)</li>
+      <li><a href="../04-structural/04-07-proxy.html">04-07</a> Proxy (smart references)</li>
+    </ul></div>
+    <div class="card"><h4>New words</h4><ul>
+      <li><a href="../glossary.html#raii">RAII</a>: an object acquires a resource when it is built and releases it in its destructor</li>
+      <li><a href="../glossary.html#owner-resource">owner</a>: the one object responsible for releasing a resource</li>
+      <li><a href="../glossary.html#unique-shared-and-weak-pointers">unique / shared / weak pointer</a>: one owner · many owners, the last one frees · a watcher that owns nothing</li>
+      <li><a href="../glossary.html#reference-cycle">reference cycle</a>: shared owners that own each other, so no count ever reaches zero</li>
+      <li><a href="../glossary.html#move-ownership">move</a>: hand a resource from one object to another, leaving the source empty but valid</li>
+      <li><a href="../glossary.html#rule-of-zero-rule-of-five">rule of zero / rule of five</a>: write none of the five special members, or think about all five</li>
+      <li><a href="../glossary.html#value-semantics">value semantics</a>: copying an object gives an independent object, as with an <code>int</code></li>
+    </ul></div>
+  </div>
+
+  <div class="colorkey">
+    <span class="chip c-client">code that uses a resource</span>
+    <span class="chip c-abstract">the owner type (its contract: who frees)</span>
+    <span class="chip c-concrete">the guard / owning class</span>
+    <span class="chip c-message">a move: ownership changes hands</span>
+    <span class="chip c-instance">a live resource</span>
+    <span class="chip c-plumbing">the compiler's generated calls, control blocks</span>
+    <span class="chip c-creation">acquisition (open, load, create)</span>
+    <span class="chip c-state">owner counts</span>
+    <span class="chip c-fail">leaks, double frees (only in problem steps)</span>
+  </div>
+  <p class="muted small">Beyond the book: <i>Design Patterns</i> has no lesson on ownership, but its C++ samples depend on it everywhere (drift <b>D-C1</b> in the course's drift list). This lesson follows cppreference and Stroustrup's <i>A Tour of C++</i> (sources at the end), in our own words and examples.
+    Order: <b>① See it → ② Why → ③ Check it → ④ Do it</b>.</p>
+
+  <!-- ═══════════════════════════════ ① SEE IT -->
+  <h2 id="problem"><span class="step">① See it</span>The problem: cleanup is a list of calls at the end</h2>
+  <p>A level loader opens the level file, loads a texture, then a mesh. Written the way the book writes C++, the cleanup is a list of calls at the bottom of the function. That works while nothing goes wrong.
+    When the mesh is missing, the loader throws, and every line after the throw is skipped: the file stays open and the texture stays loaded, for the rest of the game.</p>
+  <div id="problem-picture"></div>
+  <pre class="out" data-example="07-06/scope-cleanup">manual cleanup, all files present:
+  open level.dat
+  load texture hero.png
+  load mesh rock.obj
+  level ready
+  free mesh rock.obj
+  free texture hero.png
+  close level.dat
+  still held: nothing
+manual cleanup, mesh missing:
+  open level.dat
+  load texture hero.png
+  error: missing mesh rock.obj
+  still held: hero.png, level.dat
+RAII, mesh missing:
+  open level.dat
+  load texture hero.png
+  free texture hero.png
+  close level.dat
+  error: missing mesh rock.obj
+  still held: nothing</pre>
+  <div class="grid">
+    <div class="card comp c-fail"><h4>Every exit needs the cleanup</h4><p>A <code>return</code> in the middle, a <code>break</code>, an exception from a function you call: each needs its own copy of the cleanup, in the right order.</p></div>
+    <div class="card comp c-fail"><h4>Ownership is a comment</h4><p>"Composite deletes its children", "the caller deletes the iterator": the book writes these as rules for programmers (pp. 191, 193). The compiler can't check them.</p></div>
+    <div class="card comp c-fail"><h4>Twice is as bad as never</h4><p>Two pointers to one object, both believing they own it, free it twice: a crash, or silent heap damage.</p></div>
+  </div>
+
+  <h2 id="solution"><span class="step">① See it</span>The solution: a guard object per resource</h2>
+  <p>Give each resource to an object. Its <b>constructor acquires</b> the resource; its <b>destructor releases</b> it. C++ runs the destructor of every local object when its scope ends, whichever way it ends (the closing brace, a <code>return</code>, an exception), and it runs them in the <b>reverse order</b> of construction.
+    So the cleanup is written once, in the class, and the compiler inserts the calls on every exit path. This is <a href="../glossary.html#raii">RAII</a>, "resource acquisition is initialization": the name stresses the constructor half, but the destructor half is the point.</p>
+  <div id="solution-picture"></div>
+  <div class="grid">
+    <div class="card comp c-creation"><h4>1. Acquire in the constructor</h4><p>If the constructor finishes, you own the resource. If it throws, there is nothing to release.</p></div>
+    <div class="card comp c-plumbing"><h4>2. Release in the destructor</h4><p>Written once. The compiler calls it at the end of the scope, during unwinding, or when the owner that holds it is destroyed.</p></div>
+    <div class="card comp c-concrete"><h4>3. One owner</h4><p>A guard can't be copied (two guards would release twice). It may be <b>moved</b>: ownership changes hands, the old guard becomes empty.</p></div>
+  </div>
+  <div class="book-vs"><b>The book; today</b> The book already shows the idea once: <code>IteratorPtr</code> (p. 299) is a stack object whose destructor deletes the iterator, so the client can't forget. Today that class is <code>std::unique_ptr</code> (C++11), and the idea is used for every resource, not only iterators (drift D-C1).</div>
+
+  <h2 id="analogy"><span class="step">① See it</span>Real-world analogy: a hotel with automatic checkout</h2>
+  <p>In this hotel the room is released the moment you leave the building, through any door: the front door, the garage, the fire exit. Nobody has to remember to check out. A room has one key card; to give the room to a friend, you hand over the card and keep none.
+    A shared apartment is different: the lease ends when the last tenant moves out. And a visitor at reception only <i>asks</i> whether a guest is still staying: asking doesn't make the visitor a guest.</p>
+  <div id="analogy-picture"></div>
+  <div class="table-scroll">
+    <table class="fields plain stack">
+      <tr><th>At the hotel</th><th>In C++</th><th>Role</th></tr>
+      <tr><td>Checkout at every door</td><td>the destructor, called on every scope exit</td><td><b class="s-plumbing">RAII</b></td></tr>
+      <tr><td>One key card, handed over</td><td><code>std::unique_ptr</code>, <code>std::move</code></td><td><b class="s-concrete">sole owner</b></td></tr>
+      <tr><td>The lease of a shared apartment</td><td><code>std::shared_ptr</code> and its count</td><td><b class="s-state">shared owners</b></td></tr>
+      <tr><td>The visitor at reception</td><td><code>std::weak_ptr</code>, <code>lock()</code></td><td><b class="s-client">non-owning watcher</b></td></tr>
+    </table>
+  </div>
+  <p class="muted small"><b>Where the analogy stops.</b> A hotel releases rooms at a set time too; C++ never releases on a timer, only when the owner's lifetime ends. And a garbage collector is more like a cleaning crew that comes by now and then: Java and JavaScript free memory that way, but not files or GPU buffers (<a href="#across-languages">across languages</a>).</p>
+
+  <h2 id="motivation"><span class="step">① See it</span>The book's samples, rewritten</h2>
+  <p>The book's Composite sample (pp. 191–193) is a typical case: an equipment tree whose composite "deletes its children" in its destructor, and a <code>NetPrice</code> that creates an iterator with <code>new</code> and must <code>delete</code> it (footnote, p. 195: "easy to forget").
+    Our C++98 tab keeps the book's design and already uses <code>IteratorPtr</code> from p. 299. The C++20 tab says the same things in types: <code>std::vector&lt;std::unique_ptr&lt;Equipment&gt;&gt;</code> means "this composite owns its children", <code>add(std::unique_ptr&lt;Equipment&gt;)</code> means "ownership moves in". It writes no destructor, no <code>delete</code> and no iterator class, and prints the same lines.</p>
+  <div id="rewrite-compare"></div>
+  <pre class="out" data-example="07-06/book-rewrite">net price of the cabinet: 950
+equipment alive while the cabinet exists: 4
+equipment alive after the cabinet is gone: 0</pre>
+  <p class="muted small">Both C++ versions print these lines (the code is in <a href="#sample-code">④ Sample code</a>). In the C++98 tab the last line depends on one <code>delete cabinet;</code> that a programmer must remember; in the C++20 tab it follows from the types.</p>
+
+  <h2 id="structure"><span class="step">① See it</span>The structure: four kinds of owner</h2>
+  <p>Every pointer or reference in C++20 code answers one question: <b>does this own the thing it points at?</b> Our diagram (ours) of one game object with each kind. The numbers are the roles below.</p>
+  <div id="structure-diagram"></div>
+
+  <h3 id="participants">Participants</h3>
+  <ol class="cd-roles" data-for="structure">
+    <li><b>Value member</b> <code>Mesh</code> inside <code>Level</code>, <code>GpuBuffer</code> inside <code>Mesh</code>
+      <ul><li>the default: the part is inside the whole and dies with it. No pointer at all.</li></ul></li>
+    <li><b>Sole owner</b> <code>std::unique_ptr&lt;Enemy&gt;</code> (C++11; <code>std::make_unique</code> C++14)
+      <ul><li>one owner, the size of a raw pointer; can be moved, never copied. Use it when you need a pointer (a polymorphic type, a large object, an object that must not move in memory) and there is one owner.</li></ul></li>
+    <li><b>Shared owners</b> <code>std::shared_ptr&lt;const Texture&gt;</code> (C++11)
+      <ul><li>a count of owners lives next to the object (the <b>control block</b>); the last owner to let go frees it. Use it only when there really is no single owner.</li></ul></li>
+    <li><b>Watcher</b> <code>std::weak_ptr&lt;Enemy&gt;</code> (C++11)
+      <ul><li>points at a shared object without owning it; <code>lock()</code> gives a <code>shared_ptr</code> if the object is still there, an empty one if not.</li></ul></li>
+    <li><b>Borrower</b> <code>const Mesh&amp;</code>, <code>Mesh*</code>
+      <ul><li>uses an object for a while and never frees it. In C++20 code a raw pointer or reference means "I don't own this".</li></ul></li>
+  </ol>
+
+  <h2 id="collaborations"><span class="step">① See it</span>Collaborations: counts going up and down</h2>
+  <p>A unique owner hands an enemy to the world; two meshes share a texture; the HUD watches the orc; a squad and its member point at each other. Watch the counts.</p>
+  <div id="ownership-lanes"></div>
+  <div id="watch-lanes"></div>
+  <pre class="out" data-example="07-06/ownership">unique_ptr: spawn queue -&gt; world
+  queue holds goblin; world holds 0 enemies
+  after the move: queue holds nothing; world holds 1 enemy
+  goblin destroyed
+shared_ptr: two meshes share one texture
+  owners of rock.png: 1 (the loader)
+  owners of rock.png: 3 (loader + 2 meshes)
+  loader done, owners: 2
+  mesh A gone, owners: 1
+  mesh B gone:
+  texture rock.png freed
+weak_ptr: the HUD watches the target
+  HUD shows orc
+  owners of orc: 1 (the HUD is not one)
+  orc destroyed
+  HUD shows: target lost
+cycle: squad &lt;-&gt; member, both shared_ptr
+  after the scope the squad still has 1 owner: it leaks
+  break the cycle by hand:
+  squad destroyed
+  member ana destroyed
+fixed: member -&gt; squad is a weak_ptr
+  squad destroyed
+  member ben destroyed</pre>
+  <div id="cycle-picture"></div>
+  <p class="muted small">The last block is the classic mistake with shared owners: the member's back-pointer to its squad is a <code>shared_ptr</code>, so after the outside owner leaves, the squad still has one owner (its own member) and neither is ever freed. Made a <code>weak_ptr</code>, the back-pointer no longer counts, and both are freed.</p>
+
+  <div class="hook" id="hook">
+    <b>Acquire in the constructor, release in the destructor.</b>
+    <span>Write the owner in the type: a value, a <code>unique_ptr</code>, rarely a <code>shared_ptr</code>; everything else only borrows or watches.</span>
+  </div>
+
+  <!-- ═══════════════════════════════ ② WHY -->
+  <h2 id="intent"><span class="step">② Why</span>Intent, and when to use it</h2>
+  <div class="callout why">
+    <strong>Intent (our summary)</strong>
+    Tie every resource to the lifetime of an object that owns it, so that the language itself releases the resource exactly once, on every way out of a scope, newest first; and state in each type whether it owns, shares, or only refers.
+  </div>
+  <div class="grid">
+    <div class="card"><h4>The problem before</h4><p>Manual <code>delete</code> and <code>close</code> on every path; ownership agreed in comments; leaks and double frees found late, often only on the exception path nobody tested.</p></div>
+    <div class="card"><h4>Why it was built this way</h4><p>C++ already guaranteed destructor calls at scope exit, including during exception unwinding. RAII puts the cleanup there, so correctness comes from the language rule instead of from discipline.</p></div>
+    <div class="card"><h4>Also known as</h4><p><b>Scope-Bound Resource Management</b> (SBRM); guards (<code>std::lock_guard</code>); smart pointers. The book's word for a pointer object that adds behavior is a <b>smart reference</b> (Proxy, <a href="../04-structural/04-07-proxy.html">04-07</a>).</p></div>
+  </div>
+
+  <h3 id="applicability">Use it when</h3>
+  <div class="pair">
+    <div class="card"><h4>✅ Always, in C++, for</h4>
+      <ul>
+        <li><b>Memory</b> on the heap: a value member first, else <code>unique_ptr</code>.</li>
+        <li><b>Handles</b> from C APIs: files, sockets, GPU buffers, audio voices, OS mutexes.</li>
+        <li><b>Paired actions</b>: lock/unlock, begin/end a frame, push/pop a render state, start/stop a profiler scope.</li>
+        <li><b>Undo on failure</b>: a guard that rolls back unless told the work succeeded.</li>
+      </ul></div>
+    <div class="card"><h4 id="not-for">🚫 Not for</h4>
+      <ul>
+        <li><b><code>shared_ptr</code> as the default.</b> It hides who really owns, costs an atomic count update per copy, and invites cycles. Most things have one owner.</li>
+        <li><b>Objects another system owns.</b> Unreal's <code>UObject</code>s are owned by the engine's garbage collector; don't wrap them in <code>std</code> or Unreal smart pointers (<a href="#known-uses">today</a>).</li>
+        <li><b>Releasing things that can fail loudly.</b> A destructor should not throw. If closing can fail and the caller must know (flushing a save file), offer an explicit <code>close()</code> that reports, and let the destructor be the safety net.</li>
+        <li><b>Java and JavaScript memory.</b> The garbage collector owns memory there; the RAII idea survives only for other resources (<code>try</code>-with-resources, <code>finally</code>).</li>
+      </ul></div>
+  </div>
+
+  <h2 id="known-uses"><span class="step">② Why</span>Where it is used</h2>
+  <div class="book-vs"><b>No book; today</b> Standard versions tested with g++ 16 (feature-test macros, 2026-12-14); Unreal names checked on Epic's documentation pages the same day.</div>
+  <div class="then-now">
+    <div class="card"><h4>The C++ standard library <span class="chip c-plumbing">C++</span></h4><p>Every container frees its elements; <code>std::fstream</code> closes its file; <code>std::lock_guard</code> (C++11) and <code>std::scoped_lock</code> (C++17) unlock their mutex; <code>std::unique_ptr</code>, <code>std::shared_ptr</code>, <code>std::weak_ptr</code> (C++11), <code>std::make_unique</code> (C++14), <code>std::make_unique_for_overwrite</code> (C++20).</p></div>
+    <div class="card"><h4>Unreal's own smart pointers <span class="chip c-instance">Unreal</span></h4><p><code>TUniquePtr</code>, <code>TSharedPtr</code>, <code>TSharedRef</code> (a shared pointer that can never be null) and <code>TWeakPtr</code>, with <code>MakeShared</code> (object and count in one allocation). The thread mode is a template policy, <code>ESPMode</code>: Epic's UE5 API reference gives <code>ThreadSafe</code> (atomic reference counts) as the default and <code>NotThreadSafe</code> as the faster opt-out; UE4's default was the unsynchronized <code>Fast</code>, and Epic's older <i>Smart Pointers</i> guide still describes that single-threaded default (drift D-K24). The guide also says they are <b>not</b> for <code>UObject</code>s.</p></div>
+    <div class="card"><h4>UObjects: owned by the garbage collector <span class="chip c-instance">Unreal</span></h4><p>Unreal frees <code>UObject</code>s with its own garbage collector. A <code>UPROPERTY()</code> <code>TObjectPtr&lt;T&gt;</code> member is a strong reference that keeps its target alive; a <code>TWeakObjectPtr&lt;T&gt;</code> doesn't, and reads as null once the object is collected; a plain raw pointer is invisible to the collector and is not nulled. Same ownership questions, answered by the engine.</p></div>
+    <div class="card"><h4>Java and JavaScript <span class="chip c-plumbing">Java · JS</span></h4><p>Java's <code>try</code>-with-resources (Java 7) closes <code>AutoCloseable</code> objects in reverse order on every exit, the scoped half of RAII. JavaScript's <code>using</code> declarations do the same with <code>Symbol.dispose</code>; MDN lists them as limited availability (not Baseline), and the Node 22 this course runs on rejects the syntax (tested). Our JS uses <code>try</code>/<code>finally</code>.</p></div>
+  </div>
+
+  <h2 id="consequences"><span class="step">② Why</span>What you get, and what it costs</h2>
+  <div class="grid">
+    <div class="card comp c-concrete"><h4>✅ Exception-safe by default</h4><p>No path can skip a release. Our loader's error path frees everything before the error is printed.</p></div>
+    <div class="card comp c-concrete"><h4>✅ Ownership you can read</h4><p>A function taking <code>std::unique_ptr&lt;T&gt;</code> takes ownership; one taking <code>T&amp;</code> borrows. The compiler rejects copying a sole owner.</p></div>
+    <div class="card comp c-concrete"><h4>✅ No cost for unique ownership</h4><p><code>std::unique_ptr&lt;int&gt;</code> is 8 bytes, the same as a raw pointer, on the course machine (g++ 16, x86-64; implementation-specific).</p></div>
+    <div class="card comp c-fail"><h4>⚠️ Shared ownership costs</h4><p><code>std::shared_ptr</code> is two pointers (16 bytes here), every copy updates a thread-safe count, and the control block is an extra allocation unless you use <code>make_shared</code>.</p></div>
+    <div class="card comp c-fail"><h4>⚠️ Cycles leak</h4><p>Counting can't free owners that own each other. Decide which direction is the owner and make the other a <code>weak_ptr</code> or a plain reference.</p></div>
+    <div class="card comp c-fail"><h4>⚠️ Destruction order matters</h4><p>Members are destroyed in reverse declaration order; a member that uses another must be declared after it. Statics across files have no defined order (the Singleton problem, <a href="../03-creational/03-05-singleton.html#why-not-global">03-05</a>).</p></div>
+  </div>
+
+  <h3 id="overuse">🚫 Over-use and pitfalls</h3>
+  <ul>
+    <li><b><code>shared_ptr</code> everywhere.</b> "Nobody knows who owns this" with extra steps. Reach for a value or a <code>unique_ptr</code> first.</li>
+    <li><b>Using a moved-from object.</b> A moved-from standard object is "valid but unspecified" (a moved-from <code>std::vector</code> is empty, a moved-from <code>std::string</code> need not be). Assign it a new value or let it die.</li>
+    <li><b>Two smart pointers from one raw pointer.</b> <code>std::shared_ptr&lt;T&gt;(raw)</code> twice makes two control blocks, and the object is freed twice. Create with <code>make_shared</code>; inside the class, <code>std::enable_shared_from_this</code>.</li>
+    <li><b>A raw pointer kept after the owner is gone.</b> Borrowing is fine for the length of a call; storing the pointer is a promise you must keep. Store a <code>weak_ptr</code> or a handle (Object Pool, <a href="07-04-object-pool.html">07-04</a>) instead.</li>
+    <li><b>Writing special members you don't need.</b> A class with only self-managing members needs none (rule of zero); writing a destructor by habit silently removes its moves.</li>
+  </ul>
+
+  <!-- ═══════════════════════════════ ③ CHECK IT -->
+  <h2 id="check"><span class="step">③ Check it</span>Twelve questions</h2>
+  <p>Ten to choose, two to think through. No score. Every option explains itself after you choose.</p>
+  <div id="raii-quiz"></div>
+
+  <!-- ═══════════════════════════════ ④ DO IT -->
+  <h2 id="how-to-implement"><span class="step">④ Do it</span>How to implement it: 6 steps</h2>
+  <ol class="howto">
+    <li class="c-abstract"><b>Ask "who frees this?" for every resource</b>
+      <p>One clear owner (most things), several equal owners (rare), or nobody here (the engine, the caller).</p></li>
+    <li class="c-concrete"><b>Prefer a value member</b>
+      <p>A part that lives exactly as long as its whole is a member, not a pointer. Containers of values next.</p></li>
+    <li class="c-message"><b>Need a pointer? <code>unique_ptr</code>, created with <code>make_unique</code></b>
+      <p>Pass it by value to transfer (<code>add(std::unique_ptr&lt;T&gt;)</code>); pass <code>T&amp;</code> to borrow.</p></li>
+    <li class="c-state"><b>Shared only when sharing is real</b>
+      <p><code>make_shared</code>; watchers and back-pointers get <code>weak_ptr</code> (<a href="#impl-3">issue 3</a>).</p></li>
+    <li class="c-plumbing"><b>Wrap raw handles once</b>
+      <p>One small class per C handle with the rule of five (<a href="#impl-1">issue 1</a>); everything above it follows the rule of zero.</p></li>
+    <li class="c-creation"><b>Delete the leftovers</b>
+      <p>No <code>new</code>, no <code>delete</code>, no ownership comments left in the code. A sanitizer run (<code>-fsanitize=address</code>) finds what remains.</p></li>
+  </ol>
+
+  <h2 id="implementation"><span class="step">④ Do it</span>Six design questions</h2>
+
+  <h3 id="impl-1"><span class="issue-n">1</span>Rule of zero, rule of five</h3>
+  <p>Five special members manage an object's lifetime: the destructor, the copy constructor, copy assignment, the move constructor and move assignment (the last two since C++11). The compiler writes them for you, member by member.
+    The C++ Core Guidelines turn this into two rules. <b>C.20, the rule of zero</b>: if every member already manages itself (<code>std::string</code>, <code>std::vector</code>, smart pointers, other RAII classes), write none of them; our <code>Mesh</code> writes none. <b>C.21, the rule of five</b>: if you must write or delete one (because the class holds a raw handle, like <code>GpuBuffer</code>), then decide all five.
+    The trap behind C.21: declaring a destructor, even <code>= default</code>, stops the compiler from generating the moves, so "moves" silently become copies (or, for a non-copyable member, fail to compile). The older <b>rule of three</b> (destructor, copy constructor, copy assignment) is the same rule before C++11 added moves.</p>
+
+  <h3 id="impl-2"><span class="issue-n">2</span>What a move does, and what it leaves behind</h3>
+  <p>Copying a <code>std::vector</code> copies every element. <b>Moving</b> it hands over the buffer: the new vector takes the pointer, the old one is left empty. <code>std::move(x)</code> moves nothing by itself; it only marks <code>x</code> as "you may steal from this" so the move constructor is chosen.
+    A moved-from object must still be safe to destroy and to assign to, which is why <code>GpuBuffer</code>'s move leaves <code>0</code> behind (<code>std::exchange(other.id_, 0)</code>, C++14). Mark moves <code>noexcept</code>: when <code>std::vector</code> grows, it moves its elements only if the move can't throw; otherwise it copies them, so that a throw half-way leaves the old buffer intact. A type that can't be copied is moved anyway (no compile error), and then a throwing move can leave the vector damaged: you lose the strong guarantee, not the growth (tested with g++ 16).
+    <b>Value semantics</b> follows from this: a C++ object behaves like an <code>int</code>, copies are independent, and moves make passing big values cheap. In Java and JavaScript, <code>=</code> on an object shares it; nothing is ever moved.</p>
+
+  <h3 id="impl-3"><span class="issue-n">3</span>Unique, shared or weak?</h3>
+  <p>Start from <b>unique</b>. Switch to <b>shared</b> only when several objects must keep a thing alive and none of them outlives the others by design: a texture used by many meshes, a loaded sound used by many voices. Anything that only needs to <i>know</i> whether the object is still there (a HUD target, a cache, an observer list, a back-pointer to a parent) gets a <b>weak</b> pointer, or a plain reference if its lifetime is shorter than the target's by construction.
+    In a tree, parents own children (<code>unique_ptr</code> down) and children refer back with a raw pointer or reference, which is safe because a child never outlives its parent. That is exactly the book's Composite (<a href="../04-structural/04-03-composite.html#impl-8">04-03, issue 8</a>) with the comments turned into types.</p>
+
+  <h3 id="impl-4"><span class="issue-n">4</span><code>make_unique</code> and <code>make_shared</code></h3>
+  <p>Creating with <code>std::make_unique&lt;T&gt;(args)</code> (C++14) and <code>std::make_shared&lt;T&gt;(args)</code> (C++11) means no <code>new</code> appears in your code and no raw pointer exists even for a moment. <code>make_shared</code> also puts the object and its control block in one allocation.
+    Measured on the course machine (g++ 16.2.1, libstdc++, 2026-12-14, a counting <code>operator new</code>, built without optimization): <code>make_shared&lt;int&gt;</code> allocated once, <code>std::shared_ptr&lt;int&gt;(new int)</code> twice. Implementation-specific; the standard only encourages the single allocation. The cost: with <code>make_shared</code> the object's memory is released only when the last <code>weak_ptr</code> is gone too.</p>
+
+  <h3 id="impl-5"><span class="issue-n">5</span>Destructors must not fail</h3>
+  <p>Destructors are <code>noexcept</code> by default (C++11): if one throws, the program ends (<code>std::terminate</code>). That's why the lab's destructor is given: its <code>todo()</code> stubs throw. For releases that can fail and matter (writing a save file), offer an explicit <code>close()</code> that reports the failure, and let the destructor do a quiet best-effort release if <code>close()</code> was never called.</p>
+
+  <h3 id="impl-6"><span class="issue-n">6</span>The game-engine view</h3>
+  <p>Engines often add one more owner: the <b>engine itself</b>. Unreal's garbage collector owns <code>UObject</code>s and actors (<a href="#known-uses">today</a>); game code holds <code>UPROPERTY()</code> <code>TObjectPtr</code>s (strong) and <code>TWeakObjectPtr</code>s (weak), and uses <code>TUniquePtr</code> / <code>TSharedPtr</code> only for plain C++ objects. Object pools hand out handles instead of pointers (<a href="07-04-object-pool.html">07-04</a>). The question stays the same: who frees this, and who only looks?</p>
+
+  <h2 id="sample-code"><span class="step">④ Do it</span>Sample code</h2>
+  <h3 id="code-scope-cleanup">Cleanup on every exit</h3>
+  <p>The program behind <a href="#problem">the problem</a>. <code>Held</code> is the guard: constructor acquires, destructor releases, copying deleted. Java's <code>try</code>-with-resources and JavaScript's nested <code>finally</code> produce the same order, written by hand in the block structure.</p>
+  <div class="code-tabs" data-example="07-06/scope-cleanup">
+<pre data-lang="cpp">// RAII: every resource is held by an object whose destructor gives it back.
+// Leaving the scope in ANY way (normal end, return, exception) runs those destructors, newest first.
+#include &lt;iostream&gt;
+#include &lt;set&gt;
+#include &lt;stdexcept&gt;
+#include &lt;string&gt;
+#include &lt;utility&gt;
+
+// Stands in for an engine's file system and GPU: it only remembers what is currently held.
+class Resources {
+public:
+    void acquire(const std::string&amp; name, const std::string&amp; verb) {
+        held_.insert(name);
+        std::cout &lt;&lt; "  " &lt;&lt; verb &lt;&lt; ' ' &lt;&lt; name &lt;&lt; '\n';
+    }
+    void release(const std::string&amp; name, const std::string&amp; verb) {
+        held_.erase(name);
+        std::cout &lt;&lt; "  " &lt;&lt; verb &lt;&lt; ' ' &lt;&lt; name &lt;&lt; '\n';
+    }
+    std::string stillHeld() const {
+        std::string list;
+        for (const std::string&amp; name : held_) list += (list.empty() ? "" : ", ") + name;
+        return list.empty() ? "nothing" : list;
+    }
+private:
+    std::set&lt;std::string&gt; held_;
+};
+
+// BEFORE: cleanup is a list of calls at the end. An exception skips all of them.
+void loadLevelManually(Resources&amp; resources, bool meshMissing) {
+    resources.acquire("level.dat", "open");
+    resources.acquire("hero.png", "load texture");
+    if (meshMissing) throw std::runtime_error("missing mesh rock.obj");
+    resources.acquire("rock.obj", "load mesh");
+    std::cout &lt;&lt; "  level ready\n";
+    resources.release("rock.obj", "free mesh");
+    resources.release("hero.png", "free texture");
+    resources.release("level.dat", "close");
+}
+
+// AFTER: a guard object per resource. Acquire in the constructor, release in the destructor.
+class Held {
+public:
+    Held(Resources&amp; resources, std::string name, const std::string&amp; acquireVerb, std::string releaseVerb)
+        : resources_(resources), name_(std::move(name)), releaseVerb_(std::move(releaseVerb)) {
+        resources_.acquire(name_, acquireVerb);
+    }
+    ~Held() { resources_.release(name_, releaseVerb_); }
+    Held(const Held&amp;) = delete;                       // one owner: copying would release twice
+    Held&amp; operator=(const Held&amp;) = delete;
+private:
+    Resources&amp; resources_;
+    std::string name_;
+    std::string releaseVerb_;
+};
+
+void loadLevelWithRaii(Resources&amp; resources, bool meshMissing) {
+    Held level(resources, "level.dat", "open", "close");
+    Held hero(resources, "hero.png", "load texture", "free texture");
+    if (meshMissing) throw std::runtime_error("missing mesh rock.obj");
+    Held rock(resources, "rock.obj", "load mesh", "free mesh");
+    std::cout &lt;&lt; "  level ready\n";
+}                                                     // rock, hero, level: destroyed in reverse order
+
+void run(const std::string&amp; title, void (*load)(Resources&amp;, bool), bool meshMissing) {
+    Resources resources;
+    std::cout &lt;&lt; title &lt;&lt; '\n';
+    try {
+        load(resources, meshMissing);
+    } catch (const std::exception&amp; error) {
+        std::cout &lt;&lt; "  error: " &lt;&lt; error.what() &lt;&lt; '\n';
+    }
+    std::cout &lt;&lt; "  still held: " &lt;&lt; resources.stillHeld() &lt;&lt; '\n';
+}
+
+int main() {
+    run("manual cleanup, all files present:", loadLevelManually, false);
+    run("manual cleanup, mesh missing:", loadLevelManually, true);
+    run("RAII, mesh missing:", loadLevelWithRaii, true);
+}</pre>
+<pre data-lang="java">// RAII has no direct twin in Java: objects have no destructors. try-with-resources is the scoped part of it:
+// close() runs on every way out of the try block, in reverse order of opening.
+import java.util.TreeSet;
+
+public final class Main {
+    // Stands in for an engine's file system and GPU: it only remembers what is currently held.
+    static final class Resources {
+        private final TreeSet&lt;String&gt; held = new TreeSet&lt;&gt;();
+
+        void acquire(String name, String verb) {
+            held.add(name);
+            System.out.println("  " + verb + " " + name);
+        }
+
+        void release(String name, String verb) {
+            held.remove(name);
+            System.out.println("  " + verb + " " + name);
+        }
+
+        String stillHeld() { return held.isEmpty() ? "nothing" : String.join(", ", held); }
+    }
+
+    interface Loader { void load(Resources resources, boolean meshMissing); }
+
+    // BEFORE: cleanup is a list of calls at the end. An exception skips all of them.
+    static void loadLevelManually(Resources resources, boolean meshMissing) {
+        resources.acquire("level.dat", "open");
+        resources.acquire("hero.png", "load texture");
+        if (meshMissing) throw new IllegalStateException("missing mesh rock.obj");
+        resources.acquire("rock.obj", "load mesh");
+        System.out.println("  level ready");
+        resources.release("rock.obj", "free mesh");
+        resources.release("hero.png", "free texture");
+        resources.release("level.dat", "close");
+    }
+
+    // AFTER: a guard object per resource; close() releases it.
+    static final class Held implements AutoCloseable {
+        private final Resources resources;
+        private final String name;
+        private final String releaseVerb;
+
+        Held(Resources resources, String name, String acquireVerb, String releaseVerb) {
+            this.resources = resources;
+            this.name = name;
+            this.releaseVerb = releaseVerb;
+            resources.acquire(name, acquireVerb);
+        }
+
+        @Override public void close() { resources.release(name, releaseVerb); }
+    }
+
+    @SuppressWarnings("try")                           // the guards are never read, only closed: that is their job
+    static void loadLevelWithTryWithResources(Resources resources, boolean meshMissing) {
+        try (Held level = new Held(resources, "level.dat", "open", "close");
+             Held hero = new Held(resources, "hero.png", "load texture", "free texture")) {
+            if (meshMissing) throw new IllegalStateException("missing mesh rock.obj");
+            try (Held rock = new Held(resources, "rock.obj", "load mesh", "free mesh")) {
+                System.out.println("  level ready");
+            }
+        }                                              // hero, then level: closed in reverse order
+    }
+
+    static void run(String title, Loader loader, boolean meshMissing) {
+        Resources resources = new Resources();
+        System.out.println(title);
+        try {
+            loader.load(resources, meshMissing);
+        } catch (IllegalStateException error) {
+            System.out.println("  error: " + error.getMessage());
+        }
+        System.out.println("  still held: " + resources.stillHeld());
+    }
+
+    public static void main(String[] args) {
+        run("manual cleanup, all files present:", Main::loadLevelManually, false);
+        run("manual cleanup, mesh missing:", Main::loadLevelManually, true);
+        run("RAII, mesh missing:", Main::loadLevelWithTryWithResources, true);
+    }
+}</pre>
+<pre data-lang="js">// RAII has no direct twin in JavaScript: objects have no destructors. try/finally is the scoped part of it:
+// the finally block runs on every way out, so nested blocks release in reverse order.
+
+// Stands in for an engine's file system and GPU: it only remembers what is currently held.
+class Resources {
+  #held = new Set();
+  acquire(name, verb) { this.#held.add(name); console.log(`  ${verb} ${name}`); }
+  release(name, verb) { this.#held.delete(name); console.log(`  ${verb} ${name}`); }
+  stillHeld() { return this.#held.size === 0 ? "nothing" : [...this.#held].sort().join(", "); }
+}
+
+// BEFORE: cleanup is a list of calls at the end. An exception skips all of them.
+function loadLevelManually(resources, meshMissing) {
+  resources.acquire("level.dat", "open");
+  resources.acquire("hero.png", "load texture");
+  if (meshMissing) throw new Error("missing mesh rock.obj");
+  resources.acquire("rock.obj", "load mesh");
+  console.log("  level ready");
+  resources.release("rock.obj", "free mesh");
+  resources.release("hero.png", "free texture");
+  resources.release("level.dat", "close");
+}
+
+// AFTER: every acquire is followed by a try whose finally releases it.
+function loadLevelWithFinally(resources, meshMissing) {
+  resources.acquire("level.dat", "open");
+  try {
+    resources.acquire("hero.png", "load texture");
+    try {
+      if (meshMissing) throw new Error("missing mesh rock.obj");
+      resources.acquire("rock.obj", "load mesh");
+      try {
+        console.log("  level ready");
+      } finally { resources.release("rock.obj", "free mesh"); }
+    } finally { resources.release("hero.png", "free texture"); }
+  } finally { resources.release("level.dat", "close"); }
+}
+
+function run(title, load, meshMissing) {
+  const resources = new Resources();
+  console.log(title);
+  try {
+    load(resources, meshMissing);
+  } catch (error) {
+    console.log(`  error: ${error.message}`);
+  }
+  console.log(`  still held: ${resources.stillHeld()}`);
+}
+
+run("manual cleanup, all files present:", loadLevelManually, false);
+run("manual cleanup, mesh missing:", loadLevelManually, true);
+run("RAII, mesh missing:", loadLevelWithFinally, true);</pre>
+</div>
+
+  <h3 id="code-book-rewrite">The book's equipment tree</h3>
+  <p>The program behind <a href="#motivation">the rewrite</a>. The C++98 tab is our own code in the book's style with its class names (<code>Equipment</code>, <code>CompositeEquipment</code>, <code>Chassis</code>, <code>Cabinet</code>, <code>Card</code>, <code>FloppyDisk</code>, <code>NetPrice</code>, <code>CreateIterator</code>, <code>IteratorPtr</code>); ours, not the book's: the <code>alive</code> counter; the prices (<code>int</code> for the book's <code>Currency</code>, and no names passed in: the book writes <code>new Cabinet("PC Cabinet")</code>); <code>VectorIterator</code> in place of the book's <code>ListIterator</code>; <code>Add</code> and <code>CreateIterator</code> only on the composite (the book declares them, with <code>Remove</code>, in <code>Equipment</code> itself, p. 191); and a composite that adds its own price to its children's (the book's <code>NetPrice</code> starts at 0, p. 193), which is why the total is 950. <code>Power</code>, <code>DiscountPrice</code>, <code>Remove</code> and the book's <code>Bus</code> are left out.
+    Java and JavaScript need no owner for memory, so they show the remaining job, closing resources: the composite closes its children.</p>
+  <div class="code-tabs" data-example="07-06/book-rewrite">
+<pre data-lang="book-cpp" data-label="C++98, as in the book (pp. 191–193, 299)">// C++98, as in the book (pp. 191–193, 299): our own code in the book's style, with its class names.
+// Ownership lives in comments and conventions: the composite deletes its children in its destructor,
+// CreateIterator returns a new iterator the caller must delete, and IteratorPtr does that deleting for you.
+#include &lt;iostream&gt;
+#include &lt;string&gt;
+#include &lt;vector&gt;
+
+template &lt;class Item&gt;
+class Iterator {
+public:
+    virtual ~Iterator() {}
+    virtual void First() = 0;
+    virtual void Next() = 0;
+    virtual bool IsDone() const = 0;
+    virtual Item CurrentItem() const = 0;
+};
+
+template &lt;class Item&gt;
+class VectorIterator : public Iterator&lt;Item&gt; {        // the book uses its own List and ListIterator
+public:
+    explicit VectorIterator(const std::vector&lt;Item&gt;* items) : _items(items), _current(0) {}
+    virtual void First() { _current = 0; }
+    virtual void Next() { ++_current; }
+    virtual bool IsDone() const { return _current &gt;= _items-&gt;size(); }
+    virtual Item CurrentItem() const { return (*_items)[_current]; }
+private:
+    const std::vector&lt;Item&gt;* _items;
+    std::size_t _current;
+};
+
+// p. 299: a stack object that deletes the iterator when it goes out of scope.
+template &lt;class Item&gt;
+class IteratorPtr {
+public:
+    explicit IteratorPtr(Iterator&lt;Item&gt;* i) : _i(i) {}
+    ~IteratorPtr() { delete _i; }
+    Iterator&lt;Item&gt;* operator-&gt;() { return _i; }
+    Iterator&lt;Item&gt;&amp; operator*() { return *_i; }
+private:
+    IteratorPtr(const IteratorPtr&amp;);                  // declared, never defined: copying would delete twice
+    IteratorPtr&amp; operator=(const IteratorPtr&amp;);
+    Iterator&lt;Item&gt;* _i;
+};
+
+static int alive = 0;                                 // ours: counts Equipment objects
+
+class Equipment {
+public:
+    virtual ~Equipment() { --alive; }
+    const std::string&amp; Name() const { return _name; }
+    virtual int NetPrice() { return _price; }
+protected:
+    Equipment(const std::string&amp; name, int price) : _name(name), _price(price) { ++alive; }
+private:
+    std::string _name;
+    int _price;
+};
+
+class FloppyDisk : public Equipment {
+public:
+    FloppyDisk() : Equipment("FloppyDisk", 120) {}
+};
+
+class Card : public Equipment {
+public:
+    Card() : Equipment("Card", 280) {}
+};
+
+class CompositeEquipment : public Equipment {
+public:
+    virtual ~CompositeEquipment() {                   // p. 191: the composite deletes its children
+        for (std::size_t i = 0; i &lt; _equipment.size(); ++i) delete _equipment[i];
+    }
+    void Add(Equipment* e) { _equipment.push_back(e); }   // takes ownership: by convention only
+    Iterator&lt;Equipment*&gt;* CreateIterator() { return new VectorIterator&lt;Equipment*&gt;(&amp;_equipment); }
+
+    virtual int NetPrice() {
+        IteratorPtr&lt;Equipment*&gt; i(CreateIterator());  // p. 193 wrote "delete i;" by hand at the end
+        int total = Equipment::NetPrice();
+        for (i-&gt;First(); !i-&gt;IsDone(); i-&gt;Next()) total += i-&gt;CurrentItem()-&gt;NetPrice();
+        return total;
+    }
+protected:
+    CompositeEquipment(const std::string&amp; name, int price) : Equipment(name, price) {}
+private:
+    std::vector&lt;Equipment*&gt; _equipment;
+};
+
+class Chassis : public CompositeEquipment {
+public:
+    Chassis() : CompositeEquipment("Chassis", 400) {}
+};
+
+class Cabinet : public CompositeEquipment {
+public:
+    Cabinet() : CompositeEquipment("Cabinet", 150) {}
+};
+
+int main() {
+    Cabinet* cabinet = new Cabinet;
+    Chassis* chassis = new Chassis;
+    cabinet-&gt;Add(chassis);
+    chassis-&gt;Add(new Card);
+    chassis-&gt;Add(new FloppyDisk);
+    std::cout &lt;&lt; "net price of the cabinet: " &lt;&lt; cabinet-&gt;NetPrice() &lt;&lt; '\n';
+    std::cout &lt;&lt; "equipment alive while the cabinet exists: " &lt;&lt; alive &lt;&lt; '\n';
+    delete cabinet;                                   // forget this line and all four leak
+    std::cout &lt;&lt; "equipment alive after the cabinet is gone: " &lt;&lt; alive &lt;&lt; '\n';
+    return 0;
+}</pre>
+<pre data-lang="cpp">// The same equipment tree in C++20: the owner is written in the TYPE, not in a comment.
+// vector&lt;unique_ptr&lt;Equipment&gt;&gt; = "the composite owns its children"; no destructor, no delete, no IteratorPtr.
+#include &lt;iostream&gt;
+#include &lt;memory&gt;
+#include &lt;string&gt;
+#include &lt;utility&gt;
+#include &lt;vector&gt;
+
+static int alive = 0;                                 // counts Equipment objects
+
+class Equipment {
+public:
+    virtual ~Equipment() { --alive; }
+    Equipment(const Equipment&amp;) = delete;             // a part has one place in the tree
+    Equipment&amp; operator=(const Equipment&amp;) = delete;
+    const std::string&amp; name() const { return name_; }
+    virtual int netPrice() const { return price_; }
+protected:
+    Equipment(std::string name, int price) : name_(std::move(name)), price_(price) { ++alive; }
+private:
+    std::string name_;
+    int price_;
+};
+
+class FloppyDisk : public Equipment {
+public:
+    FloppyDisk() : Equipment("FloppyDisk", 120) {}
+};
+
+class Card : public Equipment {
+public:
+    Card() : Equipment("Card", 280) {}
+};
+
+class CompositeEquipment : public Equipment {
+public:
+    Equipment&amp; add(std::unique_ptr&lt;Equipment&gt; part) {    // the parameter type says: ownership moves in
+        children_.push_back(std::move(part));
+        return *children_.back();
+    }
+    int netPrice() const override {
+        int total = Equipment::netPrice();
+        for (const auto&amp; child : children_) total += child-&gt;netPrice();   // no iterator object to delete
+        return total;
+    }
+protected:
+    using Equipment::Equipment;
+private:
+    std::vector&lt;std::unique_ptr&lt;Equipment&gt;&gt; children_;   // rule of zero: the vector deletes them
+};
+
+class Chassis : public CompositeEquipment {
+public:
+    Chassis() : CompositeEquipment("Chassis", 400) {}
+};
+
+class Cabinet : public CompositeEquipment {
+public:
+    Cabinet() : CompositeEquipment("Cabinet", 150) {}
+};
+
+int main() {
+    {
+        auto cabinet = std::make_unique&lt;Cabinet&gt;();
+        auto&amp; chassis = static_cast&lt;Chassis&amp;&gt;(cabinet-&gt;add(std::make_unique&lt;Chassis&gt;()));
+        chassis.add(std::make_unique&lt;Card&gt;());
+        chassis.add(std::make_unique&lt;FloppyDisk&gt;());
+        std::cout &lt;&lt; "net price of the cabinet: " &lt;&lt; cabinet-&gt;netPrice() &lt;&lt; '\n';
+        std::cout &lt;&lt; "equipment alive while the cabinet exists: " &lt;&lt; alive &lt;&lt; '\n';
+    }                                                 // the cabinet's owner leaves scope: the whole tree goes
+    std::cout &lt;&lt; "equipment alive after the cabinet is gone: " &lt;&lt; alive &lt;&lt; '\n';
+}</pre>
+<pre data-lang="java">// The same equipment tree in Java. Memory needs no owner (the garbage collector frees it), but a part that
+// holds a resource still needs one: here the composite closes its children, and try-with-resources closes the root.
+import java.util.ArrayList;
+import java.util.List;
+
+public final class Main {
+    static int alive = 0;                              // counts Equipment objects that are not closed yet
+
+    abstract static class Equipment implements AutoCloseable {
+        private final String name;
+        private final int price;
+
+        Equipment(String name, int price) { this.name = name; this.price = price; alive++; }
+        String name() { return name; }
+        int netPrice() { return price; }
+        @Override public void close() { alive--; }
+    }
+
+    static final class FloppyDisk extends Equipment { FloppyDisk() { super("FloppyDisk", 120); } }
+    static final class Card extends Equipment { Card() { super("Card", 280); } }
+
+    abstract static class CompositeEquipment extends Equipment {
+        private final List&lt;Equipment&gt; children = new ArrayList&lt;&gt;();
+
+        CompositeEquipment(String name, int price) { super(name, price); }
+        &lt;T extends Equipment&gt; T add(T part) { children.add(part); return part; }
+
+        @Override int netPrice() {
+            int total = super.netPrice();
+            for (Equipment child : children) total += child.netPrice();
+            return total;
+        }
+
+        @Override public void close() {               // the composite closes its children
+            for (Equipment child : children) child.close();
+            super.close();
+        }
+    }
+
+    static final class Chassis extends CompositeEquipment { Chassis() { super("Chassis", 400); } }
+    static final class Cabinet extends CompositeEquipment { Cabinet() { super("Cabinet", 150); } }
+
+    public static void main(String[] args) {
+        try (Cabinet cabinet = new Cabinet()) {
+            Chassis chassis = cabinet.add(new Chassis());
+            chassis.add(new Card());
+            chassis.add(new FloppyDisk());
+            System.out.println("net price of the cabinet: " + cabinet.netPrice());
+            System.out.println("equipment alive while the cabinet exists: " + alive);
+        }
+        System.out.println("equipment alive after the cabinet is gone: " + alive);
+    }
+}</pre>
+<pre data-lang="js">// The same equipment tree in JavaScript. Memory needs no owner (the garbage collector frees it), but a part that
+// holds a resource still needs one: here the composite closes its children, and finally closes the root.
+let alive = 0;                                         // counts Equipment objects that are not closed yet
+
+class Equipment {
+  #price;
+  constructor(name, price) { this.name = name; this.#price = price; alive++; }
+  netPrice() { return this.#price; }
+  close() { alive--; }
+}
+
+class FloppyDisk extends Equipment { constructor() { super("FloppyDisk", 120); } }
+class Card extends Equipment { constructor() { super("Card", 280); } }
+
+class CompositeEquipment extends Equipment {
+  #children = [];
+  add(part) { this.#children.push(part); return part; }
+  netPrice() { return this.#children.reduce((total, child) =&gt; total + child.netPrice(), super.netPrice()); }
+  close() {                                            // the composite closes its children
+    for (const child of this.#children) child.close();
+    super.close();
+  }
+}
+
+class Chassis extends CompositeEquipment { constructor() { super("Chassis", 400); } }
+class Cabinet extends CompositeEquipment { constructor() { super("Cabinet", 150); } }
+
+const cabinet = new Cabinet();
+try {
+  const chassis = cabinet.add(new Chassis());
+  chassis.add(new Card());
+  chassis.add(new FloppyDisk());
+  console.log(`net price of the cabinet: ${cabinet.netPrice()}`);
+  console.log(`equipment alive while the cabinet exists: ${alive}`);
+} finally {
+  cabinet.close();
+}
+console.log(`equipment alive after the cabinet is gone: ${alive}`);</pre>
+</div>
+
+  <h3 id="code-ownership">Unique, shared, weak, and a cycle</h3>
+  <p>The program behind <a href="#collaborations">the counts</a>. Java and JavaScript have no owner types, so their versions count owners by hand (<code>Counted</code>): read them as "what <code>shared_ptr</code> does for you". Their own garbage collectors would collect the squad cycle; a reference count can't.</p>
+  <div class="code-tabs" data-example="07-06/ownership">
+<pre data-lang="cpp">// Who owns what, written in the type:
+//   unique_ptr = exactly one owner (moves, never copies) · shared_ptr = many owners, the last one frees
+//   weak_ptr   = watches a shared object without owning it; lock() says whether it is still there.
+#include &lt;iostream&gt;
+#include &lt;memory&gt;
+#include &lt;string&gt;
+#include &lt;utility&gt;
+#include &lt;vector&gt;
+
+struct Enemy {
+    std::string name;
+    explicit Enemy(std::string enemyName) : name(std::move(enemyName)) {}
+    ~Enemy() { std::cout &lt;&lt; "  " &lt;&lt; name &lt;&lt; " destroyed\n"; }
+};
+
+struct Texture {
+    std::string file;
+    explicit Texture(std::string fileName) : file(std::move(fileName)) {}
+    ~Texture() { std::cout &lt;&lt; "  texture " &lt;&lt; file &lt;&lt; " freed\n"; }
+};
+
+struct Mesh {
+    std::shared_ptr&lt;const Texture&gt; texture;           // a mesh co-owns its texture
+};
+
+std::string holds(const std::unique_ptr&lt;Enemy&gt;&amp; slot) { return slot ? slot-&gt;name : "nothing"; }
+
+void uniqueOwnership() {
+    std::cout &lt;&lt; "unique_ptr: spawn queue -&gt; world\n";
+    std::unique_ptr&lt;Enemy&gt; queued = std::make_unique&lt;Enemy&gt;("goblin");
+    std::vector&lt;std::unique_ptr&lt;Enemy&gt;&gt; world;
+    std::cout &lt;&lt; "  queue holds " &lt;&lt; holds(queued) &lt;&lt; "; world holds " &lt;&lt; world.size() &lt;&lt; " enemies\n";
+    world.push_back(std::move(queued));               // a copy would not compile: one owner only
+    std::cout &lt;&lt; "  after the move: queue holds " &lt;&lt; holds(queued) &lt;&lt; "; world holds " &lt;&lt; world.size() &lt;&lt; " enemy\n";
+    world.clear();
+}
+
+void sharedOwnership() {
+    std::cout &lt;&lt; "shared_ptr: two meshes share one texture\n";
+    auto rock = std::make_shared&lt;const Texture&gt;("rock.png");
+    std::cout &lt;&lt; "  owners of rock.png: " &lt;&lt; rock.use_count() &lt;&lt; " (the loader)\n";
+    auto meshA = std::make_unique&lt;Mesh&gt;(Mesh{rock});
+    auto meshB = std::make_unique&lt;Mesh&gt;(Mesh{rock});
+    std::cout &lt;&lt; "  owners of rock.png: " &lt;&lt; rock.use_count() &lt;&lt; " (loader + 2 meshes)\n";
+    rock.reset();
+    std::cout &lt;&lt; "  loader done, owners: " &lt;&lt; meshA-&gt;texture.use_count() &lt;&lt; '\n';
+    meshA.reset();
+    std::cout &lt;&lt; "  mesh A gone, owners: " &lt;&lt; meshB-&gt;texture.use_count() &lt;&lt; '\n';
+    std::cout &lt;&lt; "  mesh B gone:\n";
+    meshB.reset();
+}
+
+void weakObserver() {
+    std::cout &lt;&lt; "weak_ptr: the HUD watches the target\n";
+    std::vector&lt;std::shared_ptr&lt;Enemy&gt;&gt; enemies{std::make_shared&lt;Enemy&gt;("orc")};
+    std::weak_ptr&lt;Enemy&gt; hudTarget = enemies.front();
+    auto show = [&amp;] {
+        if (std::shared_ptr&lt;Enemy&gt; target = hudTarget.lock()) std::cout &lt;&lt; "  HUD shows " &lt;&lt; target-&gt;name &lt;&lt; '\n';
+        else std::cout &lt;&lt; "  HUD shows: target lost\n";
+    };
+    show();
+    std::cout &lt;&lt; "  owners of orc: " &lt;&lt; hudTarget.use_count() &lt;&lt; " (the HUD is not one)\n";
+    enemies.clear();                                  // the orc is killed
+    show();
+}
+
+struct Squad;
+struct Member {
+    std::string name;
+    std::shared_ptr&lt;Squad&gt; strongSquad;               // BEFORE: the back-pointer owns
+    std::weak_ptr&lt;Squad&gt; squad;                       // AFTER: the back-pointer only watches
+    explicit Member(std::string memberName) : name(std::move(memberName)) {}
+    ~Member() { std::cout &lt;&lt; "  member " &lt;&lt; name &lt;&lt; " destroyed\n"; }
+};
+struct Squad {
+    std::vector&lt;std::shared_ptr&lt;Member&gt;&gt; members;
+    ~Squad() { std::cout &lt;&lt; "  squad destroyed\n"; }
+};
+
+void cycles() {
+    std::cout &lt;&lt; "cycle: squad &lt;-&gt; member, both shared_ptr\n";
+    std::weak_ptr&lt;Squad&gt; watch;
+    {
+        auto squad = std::make_shared&lt;Squad&gt;();
+        squad-&gt;members.push_back(std::make_shared&lt;Member&gt;("ana"));
+        squad-&gt;members.front()-&gt;strongSquad = squad;
+        watch = squad;
+    }                                                 // the last outside owner is gone...
+    std::cout &lt;&lt; "  after the scope the squad still has " &lt;&lt; watch.use_count() &lt;&lt; " owner: it leaks\n";
+    std::cout &lt;&lt; "  break the cycle by hand:\n";
+    watch.lock()-&gt;members.front()-&gt;strongSquad.reset();   // (so the leak checker stays quiet)
+
+    std::cout &lt;&lt; "fixed: member -&gt; squad is a weak_ptr\n";
+    {
+        auto squad = std::make_shared&lt;Squad&gt;();
+        squad-&gt;members.push_back(std::make_shared&lt;Member&gt;("ben"));
+        squad-&gt;members.front()-&gt;squad = squad;
+    }
+}
+
+int main() {
+    uniqueOwnership();
+    sharedOwnership();
+    weakObserver();
+    cycles();
+}</pre>
+<pre data-lang="java">// Java has no owner in its types: the garbage collector frees an object once nothing reaches it, cycles included.
+// To print the same lifetimes as the C++ version, this one counts owners BY HAND (Counted below):
+// that bookkeeping is exactly what C++'s shared_ptr and weak_ptr do for you.
+import java.util.ArrayList;
+import java.util.List;
+import java.util.function.Consumer;
+
+public final class Main {
+    /** A hand-made shared owner count: retain() adds an owner, release() drops one; the last release destroys. */
+    static final class Counted&lt;T&gt; {
+        private T value;
+        private int owners = 1;
+        private final Consumer&lt;T&gt; destroy;
+
+        Counted(T value, Consumer&lt;T&gt; destroy) { this.value = value; this.destroy = destroy; }
+        Counted&lt;T&gt; retain() { owners++; return this; }
+        void release() {
+            if (--owners == 0) { destroy.accept(value); value = null; }
+        }
+        int owners() { return owners; }
+        T lock() { return owners &gt; 0 ? value : null; } // a "weak" holder just keeps the Counted and asks
+    }
+
+    record Enemy(String name) {
+        void destroy() { System.out.println("  " + name + " destroyed"); }
+    }
+
+    static void uniqueOwnership() {
+        System.out.println("unique_ptr: spawn queue -&gt; world");
+        Enemy queued = new Enemy("goblin");
+        List&lt;Enemy&gt; world = new ArrayList&lt;&gt;();
+        System.out.println("  queue holds " + queued.name() + "; world holds " + world.size() + " enemies");
+        world.add(queued);
+        queued = null;                                 // a "move" is a convention here: nothing enforces one owner
+        System.out.println("  after the move: queue holds " + (queued == null ? "nothing" : queued.name())
+                + "; world holds " + world.size() + " enemy");
+        world.forEach(Enemy::destroy);
+        world.clear();
+    }
+
+    static void sharedOwnership() {
+        System.out.println("shared_ptr: two meshes share one texture");
+        Counted&lt;String&gt; rock = new Counted&lt;&gt;("rock.png", file -&gt; System.out.println("  texture " + file + " freed"));
+        System.out.println("  owners of rock.png: " + rock.owners() + " (the loader)");
+        Counted&lt;String&gt; meshA = rock.retain();
+        Counted&lt;String&gt; meshB = rock.retain();
+        System.out.println("  owners of rock.png: " + rock.owners() + " (loader + 2 meshes)");
+        rock.release();
+        System.out.println("  loader done, owners: " + meshA.owners());
+        meshA.release();
+        System.out.println("  mesh A gone, owners: " + meshB.owners());
+        System.out.println("  mesh B gone:");
+        meshB.release();
+    }
+
+    static void weakObserver() {
+        System.out.println("weak_ptr: the HUD watches the target");
+        Counted&lt;Enemy&gt; orc = new Counted&lt;&gt;(new Enemy("orc"), Enemy::destroy);
+        Counted&lt;Enemy&gt; hudTarget = orc;                // watched, not retained
+        Runnable show = () -&gt; {
+            Enemy target = hudTarget.lock();
+            System.out.println(target != null ? "  HUD shows " + target.name() : "  HUD shows: target lost");
+        };
+        show.run();
+        System.out.println("  owners of orc: " + hudTarget.owners() + " (the HUD is not one)");
+        orc.release();                                 // the orc is killed
+        show.run();
+    }
+
+    static final class Squad {
+        final List&lt;Counted&lt;String&gt;&gt; members = new ArrayList&lt;&gt;();
+        void destroy() {
+            System.out.println("  squad destroyed");
+            members.forEach(Counted::release);
+        }
+    }
+
+    static Counted&lt;String&gt; member(String name) {
+        return new Counted&lt;&gt;(name, n -&gt; System.out.println("  member " + n + " destroyed"));
+    }
+
+    static void cycles() {
+        System.out.println("cycle: squad &lt;-&gt; member, both shared_ptr");
+        Counted&lt;Squad&gt; squad = new Counted&lt;&gt;(new Squad(), Squad::destroy);
+        squad.lock().members.add(member("ana"));
+        Counted&lt;Squad&gt; anasStrongSquad = squad.retain();   // the member's back-pointer owns
+        squad.release();                               // the last outside owner is gone...
+        System.out.println("  after the scope the squad still has " + squad.owners() + " owner: it leaks");
+        System.out.println("  break the cycle by hand:");
+        anasStrongSquad.release();
+
+        System.out.println("fixed: member -&gt; squad is a weak_ptr");
+        Counted&lt;Squad&gt; fixed = new Counted&lt;&gt;(new Squad(), Squad::destroy);
+        fixed.lock().members.add(member("ben"));       // ben's back-pointer just keeps "fixed" without retain()
+        fixed.release();
+    }
+
+    public static void main(String[] args) {
+        uniqueOwnership();
+        sharedOwnership();
+        weakObserver();
+        cycles();
+    }
+}</pre>
+<pre data-lang="js">// JavaScript has no owner in its types: the garbage collector frees an object once nothing reaches it, cycles included.
+// To print the same lifetimes as the C++ version, this one counts owners BY HAND (Counted below):
+// that bookkeeping is exactly what C++'s shared_ptr and weak_ptr do for you.
+
+/** A hand-made shared owner count: retain() adds an owner, release() drops one; the last release destroys. */
+class Counted {
+  #value;
+  #owners = 1;
+  #destroy;
+  constructor(value, destroy) { this.#value = value; this.#destroy = destroy; }
+  retain() { this.#owners++; return this; }
+  release() {
+    if (--this.#owners === 0) { this.#destroy(this.#value); this.#value = null; }
+  }
+  get owners() { return this.#owners; }
+  lock() { return this.#owners &gt; 0 ? this.#value : null; }   // a "weak" holder just keeps the Counted and asks
+}
+
+const destroyEnemy = (enemy) =&gt; console.log(`  ${enemy.name} destroyed`);
+
+function uniqueOwnership() {
+  console.log("unique_ptr: spawn queue -&gt; world");
+  let queued = { name: "goblin" };
+  const world = [];
+  console.log(`  queue holds ${queued.name}; world holds ${world.length} enemies`);
+  world.push(queued);
+  queued = null;                                       // a "move" is a convention here: nothing enforces one owner
+  console.log(`  after the move: queue holds ${queued === null ? "nothing" : queued.name}; world holds ${world.length} enemy`);
+  world.forEach(destroyEnemy);
+  world.length = 0;
+}
+
+function sharedOwnership() {
+  console.log("shared_ptr: two meshes share one texture");
+  const rock = new Counted("rock.png", (file) =&gt; console.log(`  texture ${file} freed`));
+  console.log(`  owners of rock.png: ${rock.owners} (the loader)`);
+  const meshA = rock.retain();
+  const meshB = rock.retain();
+  console.log(`  owners of rock.png: ${rock.owners} (loader + 2 meshes)`);
+  rock.release();
+  console.log(`  loader done, owners: ${meshA.owners}`);
+  meshA.release();
+  console.log(`  mesh A gone, owners: ${meshB.owners}`);
+  console.log("  mesh B gone:");
+  meshB.release();
+}
+
+function weakObserver() {
+  console.log("weak_ptr: the HUD watches the target");
+  const orc = new Counted({ name: "orc" }, destroyEnemy);
+  const hudTarget = orc;                               // watched, not retained
+  const show = () =&gt; {
+    const target = hudTarget.lock();
+    console.log(target !== null ? `  HUD shows ${target.name}` : "  HUD shows: target lost");
+  };
+  show();
+  console.log(`  owners of orc: ${hudTarget.owners} (the HUD is not one)`);
+  orc.release();                                       // the orc is killed
+  show();
+}
+
+const member = (name) =&gt; new Counted(name, (n) =&gt; console.log(`  member ${n} destroyed`));
+const newSquad = () =&gt; {
+  const squad = { members: [] };
+  return new Counted(squad, (s) =&gt; {
+    console.log("  squad destroyed");
+    s.members.forEach((m) =&gt; m.release());
+  });
+};
+
+function cycles() {
+  console.log("cycle: squad &lt;-&gt; member, both shared_ptr");
+  const squad = newSquad();
+  squad.lock().members.push(member("ana"));
+  const anasStrongSquad = squad.retain();              // the member's back-pointer owns
+  squad.release();                                     // the last outside owner is gone...
+  console.log(`  after the scope the squad still has ${squad.owners} owner: it leaks`);
+  console.log("  break the cycle by hand:");
+  anasStrongSquad.release();
+
+  console.log("fixed: member -&gt; squad is a weak_ptr");
+  const fixed = newSquad();
+  fixed.lock().members.push(member("ben"));            // ben's back-pointer just keeps "fixed" without retain()
+  fixed.release();
+}
+
+uniqueOwnership();
+sharedOwnership();
+weakObserver();
+cycles();</pre>
+</div>
+
+  <h3 id="code-moves">Rule of five, rule of zero, moves</h3>
+  <p><code>GpuBuffer</code> wraps a raw id and decides all five special members; <code>Mesh</code> holds a string, a vector and a <code>GpuBuffer</code>, and writes none: its generated move moves each member. Copying a <code>Mesh</code> does not compile, because one member can't be copied (g++ says: <code>use of deleted function 'Mesh::Mesh(const Mesh&amp;)'</code>, tested).</p>
+  <div class="code-tabs" data-example="07-06/moves">
+<pre data-lang="cpp">// Value semantics and moves.
+//   GpuBuffer owns a handle from a C-style API: it writes the five special members itself (rule of five).
+//   Mesh only holds members that already manage themselves: it writes none of them (rule of zero).
+#include &lt;iostream&gt;
+#include &lt;string&gt;
+#include &lt;utility&gt;
+#include &lt;vector&gt;
+
+// A pretend GPU driver: hands out numbered buffers and must get each one back exactly once.
+struct Gpu {
+    static inline int created = 0;
+    static inline int destroyed = 0;
+    static int create(std::size_t vertexCount) {
+        std::cout &lt;&lt; "  create gpu buffer " &lt;&lt; created + 1 &lt;&lt; " (" &lt;&lt; vertexCount &lt;&lt; " vertices)\n";
+        return ++created;
+    }
+    static void destroy(int id) { ++destroyed; (void)id; }
+    static void report() {
+        std::cout &lt;&lt; "gpu buffers: created " &lt;&lt; created &lt;&lt; ", destroyed " &lt;&lt; destroyed &lt;&lt; ", live " &lt;&lt; created - destroyed &lt;&lt; '\n';
+    }
+};
+
+class GpuBuffer {                                     // rule of five: it owns a raw handle
+public:
+    explicit GpuBuffer(std::size_t vertexCount) : id_(Gpu::create(vertexCount)) {}
+    ~GpuBuffer() { if (id_ != 0) Gpu::destroy(id_); }
+    GpuBuffer(const GpuBuffer&amp;) = delete;             // two owners of one id would destroy it twice
+    GpuBuffer&amp; operator=(const GpuBuffer&amp;) = delete;
+    GpuBuffer(GpuBuffer&amp;&amp; other) noexcept : id_(std::exchange(other.id_, 0)) {}   // steal, leave 0 behind
+    GpuBuffer&amp; operator=(GpuBuffer&amp;&amp; other) noexcept {
+        if (this != &amp;other) {
+            if (id_ != 0) Gpu::destroy(id_);
+            id_ = std::exchange(other.id_, 0);
+        }
+        return *this;
+    }
+    int id() const { return id_; }
+private:
+    int id_;
+};
+
+struct Mesh {                                         // rule of zero: no destructor, no copy, no move written
+    std::string name;
+    std::vector&lt;float&gt; vertices;
+    GpuBuffer buffer;
+    Mesh(std::string meshName, std::vector&lt;float&gt; points)
+        : name(std::move(meshName)), vertices(std::move(points)), buffer(vertices.size()) {}
+};
+
+struct Transform {                                    // a plain value: copies are independent
+    float x = 0;
+    float y = 0;
+};
+
+int main() {
+    std::cout &lt;&lt; "value semantics: copy a Transform, change the copy\n";
+    Transform original{1, 2};
+    Transform copy = original;
+    copy.x = 5;
+    std::cout &lt;&lt; "  original x " &lt;&lt; original.x &lt;&lt; ", copy x " &lt;&lt; copy.x &lt;&lt; '\n';
+
+    {
+        std::cout &lt;&lt; "make rock:\n";
+        Mesh rock("rock", {0, 1, 2});
+        std::vector&lt;Mesh&gt; meshes;
+        meshes.push_back(std::move(rock));            // Mesh's generated move moves each member
+        std::cout &lt;&lt; "after push_back(std::move(rock)):\n";
+        std::cout &lt;&lt; "  moved-from rock: " &lt;&lt; rock.vertices.size() &lt;&lt; " vertices, buffer " &lt;&lt; rock.buffer.id() &lt;&lt; '\n';
+        std::cout &lt;&lt; "  in the vector: " &lt;&lt; meshes[0].name &lt;&lt; ", " &lt;&lt; meshes[0].vertices.size() &lt;&lt; " vertices, buffer " &lt;&lt; meshes[0].buffer.id() &lt;&lt; '\n';
+        std::cout &lt;&lt; "make tree and add it (the vector grows: rock is moved again, not copied):\n";
+        meshes.emplace_back("tree", std::vector&lt;float&gt;{0, 1, 2, 3});
+        std::cout &lt;&lt; "  in the vector: " &lt;&lt; meshes[0].name &lt;&lt; " buffer " &lt;&lt; meshes[0].buffer.id()
+                  &lt;&lt; ", " &lt;&lt; meshes[1].name &lt;&lt; " buffer " &lt;&lt; meshes[1].buffer.id() &lt;&lt; '\n';
+        Gpu::report();
+        std::cout &lt;&lt; "leaving the scope\n";
+    }
+    Gpu::report();
+}</pre>
+<pre data-lang="java">// Java has values only for primitives (and, without identity, records you copy on purpose); every object variable
+// is a reference, so "=" shares the object instead of copying it, and nothing is ever moved.
+// This version writes out by hand what C++ does by itself: copies, and a move that leaves the source empty.
+import java.util.ArrayList;
+import java.util.List;
+
+public final class Main {
+    // A pretend GPU driver: hands out numbered buffers and must get each one back exactly once.
+    static final class Gpu {
+        static int created = 0;
+        static int destroyed = 0;
+        static int create(int vertexCount) {
+            System.out.println("  create gpu buffer " + (created + 1) + " (" + vertexCount + " vertices)");
+            return ++created;
+        }
+        static void destroy(int id) { destroyed++; }
+        static void report() {
+            System.out.println("gpu buffers: created " + created + ", destroyed " + destroyed + ", live " + (created - destroyed));
+        }
+    }
+
+    static final class GpuBuffer implements AutoCloseable {
+        private int id;
+        GpuBuffer(int vertexCount) { id = Gpu.create(vertexCount); }
+        GpuBuffer(GpuBuffer other) { id = other.id; other.id = 0; }   // a "move" by hand: steal, leave 0 behind
+        int id() { return id; }
+        @Override public void close() { if (id != 0) Gpu.destroy(id); id = 0; }
+    }
+
+    static final class Mesh implements AutoCloseable {
+        final String name;
+        List&lt;Float&gt; vertices;
+        final GpuBuffer buffer;
+        Mesh(String name, List&lt;Float&gt; points) {
+            this.name = name;
+            this.vertices = new ArrayList&lt;&gt;(points);
+            this.buffer = new GpuBuffer(points.size());
+        }
+        Mesh(Mesh other) {                             // the move C++ generates, written out
+            this.name = other.name;
+            this.vertices = other.vertices;
+            other.vertices = new ArrayList&lt;&gt;();
+            this.buffer = new GpuBuffer(other.buffer);
+        }
+        @Override public void close() { buffer.close(); }
+    }
+
+    static final class Transform {
+        float x;
+        float y;
+        Transform(float x, float y) { this.x = x; this.y = y; }
+        Transform(Transform other) { this(other.x, other.y); }   // "Transform copy = original" would share one object
+    }
+
+    static String number(float value) { return value == (int) value ? String.valueOf((int) value) : String.valueOf(value); }
+
+    public static void main(String[] args) {
+        System.out.println("value semantics: copy a Transform, change the copy");
+        Transform original = new Transform(1, 2);
+        Transform copy = new Transform(original);
+        copy.x = 5;
+        System.out.println("  original x " + number(original.x) + ", copy x " + number(copy.x));
+
+        System.out.println("make rock:");
+        Mesh rock = new Mesh("rock", List.of(0f, 1f, 2f));
+        List&lt;Mesh&gt; meshes = new ArrayList&lt;&gt;();
+        meshes.add(new Mesh(rock));
+        System.out.println("after push_back(std::move(rock)):");
+        System.out.println("  moved-from rock: " + rock.vertices.size() + " vertices, buffer " + rock.buffer.id());
+        Mesh first = meshes.get(0);
+        System.out.println("  in the vector: " + first.name + ", " + first.vertices.size() + " vertices, buffer " + first.buffer.id());
+        System.out.println("make tree and add it (the vector grows: rock is moved again, not copied):");
+        meshes.add(new Mesh("tree", List.of(0f, 1f, 2f, 3f)));   // an ArrayList grows by copying references
+        System.out.println("  in the vector: " + meshes.get(0).name + " buffer " + meshes.get(0).buffer.id()
+                + ", " + meshes.get(1).name + " buffer " + meshes.get(1).buffer.id());
+        Gpu.report();
+        System.out.println("leaving the scope");
+        meshes.forEach(Mesh::close);                   // what C++'s destructors do at the closing brace
+        rock.close();                                  // the moved-from mesh holds 0: nothing to destroy
+        Gpu.report();
+    }
+}</pre>
+<pre data-lang="js">// JavaScript has values only for primitives; every object variable is a reference, so "=" shares the object
+// instead of copying it, and nothing is ever moved. This version writes out by hand what C++ does by itself:
+// copies, and a move that leaves the source empty.
+
+// A pretend GPU driver: hands out numbered buffers and must get each one back exactly once.
+const Gpu = {
+  created: 0,
+  destroyed: 0,
+  create(vertexCount) {
+    console.log(`  create gpu buffer ${this.created + 1} (${vertexCount} vertices)`);
+    return ++this.created;
+  },
+  destroy() { this.destroyed++; },
+  report() { console.log(`gpu buffers: created ${this.created}, destroyed ${this.destroyed}, live ${this.created - this.destroyed}`); },
+};
+
+class GpuBuffer {
+  id;
+  constructor(vertexCount) { this.id = Gpu.create(vertexCount); }
+  static moveFrom(other) {                             // a "move" by hand: steal, leave 0 behind
+    const buffer = Object.create(GpuBuffer.prototype);
+    buffer.id = other.id;
+    other.id = 0;
+    return buffer;
+  }
+  close() { if (this.id !== 0) Gpu.destroy(this.id); this.id = 0; }
+}
+
+class Mesh {
+  constructor(name, points, buffer = new GpuBuffer(points.length)) {
+    this.name = name;
+    this.vertices = [...points];
+    this.buffer = buffer;
+  }
+  static moveFrom(other) {                             // the move C++ generates, written out
+    const mesh = new Mesh(other.name, other.vertices, GpuBuffer.moveFrom(other.buffer));
+    other.vertices = [];
+    return mesh;
+  }
+  close() { this.buffer.close(); }
+}
+
+console.log("value semantics: copy a Transform, change the copy");
+const original = { x: 1, y: 2 };
+const copy = { ...original };                          // "const copy = original" would share one object
+copy.x = 5;
+console.log(`  original x ${original.x}, copy x ${copy.x}`);
+
+console.log("make rock:");
+const rock = new Mesh("rock", [0, 1, 2]);
+const meshes = [Mesh.moveFrom(rock)];
+console.log("after push_back(std::move(rock)):");
+console.log(`  moved-from rock: ${rock.vertices.length} vertices, buffer ${rock.buffer.id}`);
+console.log(`  in the vector: ${meshes[0].name}, ${meshes[0].vertices.length} vertices, buffer ${meshes[0].buffer.id}`);
+console.log("make tree and add it (the vector grows: rock is moved again, not copied):");
+meshes.push(new Mesh("tree", [0, 1, 2, 3]));           // an array grows by copying references
+console.log(`  in the vector: ${meshes[0].name} buffer ${meshes[0].buffer.id}, ${meshes[1].name} buffer ${meshes[1].buffer.id}`);
+Gpu.report();
+console.log("leaving the scope");
+meshes.forEach((mesh) =&gt; mesh.close());                // what C++'s destructors do at the closing brace
+rock.close();                                          // the moved-from mesh holds 0: nothing to destroy
+Gpu.report();</pre>
+</div>
+  <pre class="out" data-example="07-06/moves">value semantics: copy a Transform, change the copy
+  original x 1, copy x 5
+make rock:
+  create gpu buffer 1 (3 vertices)
+after push_back(std::move(rock)):
+  moved-from rock: 0 vertices, buffer 0
+  in the vector: rock, 3 vertices, buffer 1
+make tree and add it (the vector grows: rock is moved again, not copied):
+  create gpu buffer 2 (4 vertices)
+  in the vector: rock buffer 1, tree buffer 2
+gpu buffers: created 2, destroyed 0, live 2
+leaving the scope
+gpu buffers: created 2, destroyed 2, live 0</pre>
+
+  <h2 id="across-languages"><span class="step">④ Do it</span>🔀 Across languages</h2>
+  <div class="table-scroll">
+    <table class="fields plain stack" style="min-width: 720px">
+      <tr><th></th><th>C++20</th><th>Java 21+</th><th>JavaScript</th></tr>
+      <tr><td>Who frees memory</td><td>the owner, at a known point (destructor)</td><td>the garbage collector, at some later time</td><td>the garbage collector, at some later time</td></tr>
+      <tr><td>Scoped release of other resources</td><td>any local object's destructor</td><td><code>try</code>-with-resources + <code>AutoCloseable</code></td><td><code>try</code>/<code>finally</code>; <code>using</code> + <code>Symbol.dispose</code> where supported (not Node 22)</td></tr>
+      <tr><td>Ownership in the type</td><td><code>unique_ptr</code> / <code>shared_ptr</code> / <code>weak_ptr</code> / <code>T&amp;</code></td><td>none: every reference is equal</td><td>none</td></tr>
+      <tr><td><code>a = b</code> on an object</td><td>a copy (or a move from a temporary)</td><td>shares the object</td><td>shares the object</td></tr>
+      <tr><td>Reference cycles</td><td>leak with <code>shared_ptr</code></td><td>collected</td><td>collected</td></tr>
+      <tr><td>A weak reference</td><td><code>std::weak_ptr</code>, deterministic</td><td><code>java.lang.ref.WeakReference</code>, cleared when the GC decides</td><td><code>WeakRef</code>; MDN advises avoiding it where possible</td></tr>
+    </table>
+  </div>
+  <p class="muted small">Because Java and JavaScript cannot express owner types, our Java and JavaScript examples write the same lifetimes out by hand (<code>close()</code>, <code>Counted</code>) to print the same lines; the lab is C++ only.</p>
+
+  <h2 id="refactor"><span class="step">④ Do it</span>Refactor: cleanup at the bottom → a guard per resource</h2>
+  <div id="guard-refactor"></div>
+
+  <h2 id="related"><span class="step">④ Do it</span>Related patterns and lessons</h2>
+  <div id="related-compare"></div>
+  <div class="grid">
+    <div class="card"><h4>Proxy <span class="muted small"><a href="../04-structural/04-07-proxy.html">04-07</a></span></h4><p>The book's smart reference counts references and frees the subject (p. 235). <code>shared_ptr</code> is that proxy, standardized; <code>unique_ptr</code> is its single-owner cousin.</p></div>
+    <div class="card"><h4>Composite <span class="muted small"><a href="../04-structural/04-03-composite.html">04-03</a></span></h4><p>"Who should delete components?" (p. 191) is answered by the type <code>std::vector&lt;std::unique_ptr&lt;Component&gt;&gt;</code>.</p></div>
+    <div class="card"><h4>Iterator <span class="muted small"><a href="../05-behavioral/05-04-iterator.html">05-04</a></span></h4><p>The book's <code>IteratorPtr</code> (p. 299) is RAII for one heap iterator; today, iterators are values and range-<code>for</code> needs no object at all.</p></div>
+    <div class="card"><h4>Singleton <span class="muted small"><a href="../03-creational/03-05-singleton.html">03-05</a></span></h4><p>A function-local <code>static</code> is built on first use and destroyed at program exit (drift D-C7). Subsystems with owned lifetimes come in <a href="07-08-type-erasure.html">07-08</a>.</p></div>
+    <div class="card"><h4>Observer and delegates <span class="muted small"><a href="../05-behavioral/05-07-observer.html">05-07</a> · <a href="07-09-delegates-and-signals.html">07-09</a></span></h4><p>Dangling observers (p. 331) are an ownership question: <code>weak_ptr</code> subscriptions and RAII connection objects (<a href="07-09-delegates-and-signals.html">07-09</a>).</p></div>
+  </div>
+
+  <!-- ═══════════════════════════════ one picture -->
+  <h2 id="one-picture">One picture</h2>
+  <div id="one-picture-figure"></div>
+
+  <div class="recap">
+    <h2>Recap</h2>
+    <ul>
+      <li><b>RAII</b> = acquire in the constructor, release in the destructor; the compiler releases on every way out of a scope, newest first.</li>
+      <li><b>Owners in the type:</b> value member first; <code>unique_ptr</code> for one owner; <code>shared_ptr</code> only for real sharing; <code>weak_ptr</code> or a reference to watch or borrow.</li>
+      <li><b>Cycles</b> of <code>shared_ptr</code> leak: make one direction weak.</li>
+      <li><b>Rule of zero</b> for classes built from self-managing members; <b>rule of five</b> for the one class that wraps a raw handle.</li>
+      <li><b>A move</b> hands the resource over and leaves the source empty but valid; mark it <code>noexcept</code>.</li>
+      <li><b>The book's C++</b> keeps ownership in comments (<code>delete i</code>, "deletes its children", <code>IteratorPtr</code>); C++20 says the same in types.</li>
+    </ul>
+  </div>
+
+  <div class="callout">
+    <strong>🧪 Lab: <code>labs/07-06_raii_and_ownership/</code></strong>
+    You finish three owners in C++20: a <code>GpuBuffer</code>'s move constructor and move assignment (rule of five), a <code>TextureCache</code> that hands out <code>shared_ptr</code>s but keeps only <code>weak_ptr</code>s, and a <code>World::remove</code> that hands a <code>unique_ptr</code> to the caller.
+    Break it → fix it: forget to leave 0 behind and one GPU id is destroyed twice; build two <code>unique_ptr</code>s from one address and AddressSanitizer reports a use after free.
+    C++ only (RAII has no Java or JavaScript twin). Check it with <code>node tools/check-code.mjs labs --only 07-06</code>: ⏳ until done, ✓ when right.
+    <p class="muted small lab-private">The labs and the runnable example projects are part of the private course repo and aren't included on this site. Every example's code is on the page.</p>
+  </div>
+
+  <div class="callout book">
+    <strong>Sources: beyond the book</strong>
+    <i>Design Patterns</i> has no chapter on ownership. This lesson rewrites the book's C++ ownership conventions: the composite that deletes its children (p. 191, Composite issue 8), <code>delete i</code> in <code>NetPrice</code> (p. 193, with its footnote on p. 195), <code>IteratorPtr</code> (p. 299, Iterator issue 5), and points to the smart reference (p. 235) and dangling observers (p. 331). Those book rows are taught in 04-03, 04-07, 05-04 and 05-07; this lesson only adds the modern view (drift D-C1, D-C7).
+    Added here: the guard example, the equipment tree in C++98 and C++20, the four owners with real counts, the cycle, rule of zero vs five, the measurements, the quiz and the lab.
+    Page numbers follow the electronic edition of the book; printed editions number pages differently.
+    <p class="small"><b>Sources.</b> cppreference: <a href="https://en.cppreference.com/w/cpp/language/raii">RAII</a>, <a href="https://en.cppreference.com/w/cpp/memory/unique_ptr">std::unique_ptr</a>, <a href="https://en.cppreference.com/w/cpp/memory/shared_ptr">std::shared_ptr</a>, <a href="https://en.cppreference.com/w/cpp/memory/weak_ptr">std::weak_ptr</a>, <a href="https://en.cppreference.com/w/cpp/language/rule_of_three">The rule of three/five/zero</a> (read through search results; the site refused direct fetches; versions tested with g++ 16 feature-test macros, 2026-12-14) ·
+      <a href="https://isocpp.github.io/CppCoreGuidelines/CppCoreGuidelines">C++ Core Guidelines</a>, C.20 and C.21 ·
+      Bjarne Stroustrup, <i>A Tour of C++</i> (3rd ed., 2022), the chapters on resource management ·
+      Epic Games, <a href="https://dev.epicgames.com/documentation/en-us/unreal-engine/smart-pointers-in-unreal-engine">Smart Pointers in Unreal Engine</a> and <a href="https://dev.epicgames.com/documentation/unreal-engine/object-pointers-in-unreal-engine">Object Pointers in Unreal Engine</a> (2026-12-14) ·
+      Oracle, <a href="https://docs.oracle.com/javase/tutorial/essential/exceptions/tryResourceClose.html">The try-with-resources Statement</a> ·
+      MDN, <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Statements/using">using</a>, <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/WeakRef">WeakRef</a>.</p>
+  </div>
+  <div class="next-prev">
+    <a href="07-05-event-queue.html"><small>◀ Back</small>07-05 · Event Queue and double buffering</a>
+    <a class="next" href="07-07-crtp-and-policies.html"><small>Next ▶</small>07-07 · CRTP, static polymorphism and policy-based design</a>
+  </div>
+</main>
+
+<script src="../../assets/lab.js"></script>
+<script src="07-06-picture.js"></script>
+<script>
+  GofLab.markCurrentNav();
+  const { $ } = GofLab;
+
+  /* ── ① the problem: the block "manual cleanup, mesh missing" of examples/07-06/scope-cleanup (expected.txt) ── */
+  GofLab.infographic($("problem-picture"), {
+    id: "problem-picture", title: "The problem: the cleanup is at the bottom, and the throw never gets there", sub: "the block “manual cleanup, mesh missing” of <code>examples/07-06/scope-cleanup</code>",
+    label: "A loader function opens level.dat and loads the texture hero.png; loading the mesh rock.obj throws; the throw leaves the function and skips the cleanup lines at its bottom; the file and the texture stay held",
+    compact: "same",
+    items: [
+      { id: "open", icon: "code", label: "Line 1", sub: "open the level file", tone: "client", x: 0, y: 0 },
+      { id: "file", icon: "file", label: "level.dat", sub: "an open file", tone: "instance", x: 1, y: 0 },
+      { id: "load", icon: "code", label: "Line 2", sub: "load the texture", tone: "client", x: 0, y: 1 },
+      { id: "tex", icon: "picture", label: "hero.png", sub: "a loaded texture", tone: "instance", x: 1, y: 1 },
+      { id: "mesh", icon: "code", label: "Line 3", sub: "load the mesh: missing", tone: "client", x: 0, y: 2 },
+      { id: "caller", icon: "person", label: "The caller", sub: "catches the error", tone: "client", x: 1, y: 2 },
+      { id: "cleanup", icon: "list", label: "Cleanup lines", sub: "free, free, close", tone: "plumbing", x: 0, y: 3 },
+      { id: "out", label: "what the program prints", tone: "plumbing", x: 0, y: 4, span: 2, screen: [
+        "manual cleanup, mesh missing:",
+        "  open level.dat",
+        "  load texture hero.png",
+        "  error: missing mesh rock.obj",
+        ["  still held: ", { text: "hero.png, level.dat", tone: "bad", id: "held" }],
+      ] },
+    ],
+    frames: [{ id: "fn", label: "The loader", tone: "client", items: ["open", "load", "mesh", "cleanup"] }],
+    arrows: [
+      { from: "open", to: "file", n: 1, label: "open", tone: "creation", note: "<b>Line 1 opens the file.</b> From here on, somebody must close it." },
+      { from: "load", to: "tex", n: 2, label: "load", tone: "creation", note: "<b>Line 2 loads the texture.</b> Somebody must free that too." },
+      { from: "mesh", to: "caller", n: 3, label: "throw", tone: "fail", note: "<b>The mesh is missing: line 3 throws.</b> Control leaves the function from the middle and lands in the caller's <code>catch</code>." },
+      { from: "mesh", to: "cleanup", n: 4, style: "blocked", note: "<b>The cleanup lines are never reached.</b> They only run when control arrives at them, and a throw (or an early <code>return</code>) doesn't." },
+    ],
+    badges: [{ on: "file", mark: "warn" }, { on: "tex", mark: "warn" }],
+    steps: [
+      { title: "Open level.dat", text: "The loader acquires its first resource. The matching <code>close</code> is six lines further down.", highlight: ["open", "file", 1, "out.2"], screen: { out: 2 } },
+      { title: "Load texture hero.png", text: "The second resource. Its <code>free</code> is at the bottom too.", highlight: ["load", "tex", 2, "out.3"], screen: { out: 3 } },
+      { title: "Throw: missing mesh rock.obj", text: "The third acquire fails. The exception leaves <code>loadLevelManually</code> at once and goes to the caller.", highlight: ["mesh", "caller", 3, "out.4"], screen: { out: 4 } },
+      { title: "Still held: hero.png, level.dat", text: "The throw jumped over the cleanup lines. The file stays open and the texture stays loaded for the rest of the game: two leaks <b>!</b>.", highlight: ["mesh", "cleanup", 4, "file", "tex", "out.held"] },
+      { title: "The whole problem", text: "Cleanup written at the end of a function runs only if you reach the end. Every other way out needs its own copy." },
+    ],
+  });
+
+  /* ── ① the solution: the block "RAII, mesh missing" of the same program ── */
+  GofLab.infographic($("solution-picture"), {
+    id: "solution-picture", title: "The solution: each resource has a guard, and the compiler destroys the guards", sub: "the block “RAII, mesh missing” of <code>examples/07-06/scope-cleanup</code>",
+    label: "The loader declares a guard object per resource; each guard's constructor acquires; the mesh is missing and the function throws; the scope unwinds and the compiler destroys the guards newest first: the texture is freed, then the file is closed; then the caller prints the error; nothing is held",
+    compact: "same",
+    items: [
+      { id: "level", icon: "shield", label: "Held level", sub: "a guard, built first", tone: "concrete", x: 0, y: 0 },
+      { id: "file", icon: "file", label: "level.dat", sub: "the file", tone: "instance", x: 1, y: 0 },
+      { id: "hero", icon: "shield", label: "Held hero", sub: "a guard, built second", tone: "concrete", x: 0, y: 1 },
+      { id: "tex", icon: "picture", label: "hero.png", sub: "the texture", tone: "instance", x: 1, y: 1 },
+      { id: "rock", icon: "code", label: "The mesh line", sub: "rock.obj is missing", tone: "client", x: 0, y: 2 },
+      { id: "caller", icon: "person", label: "The caller", sub: "catches the error", tone: "client", x: 1, y: 2 },
+      { id: "out", label: "what the program prints", tone: "plumbing", x: 0, y: 3, span: 2, screen: [
+        "RAII, mesh missing:",
+        "  open level.dat",
+        "  load texture hero.png",
+        "  free texture hero.png",
+        "  close level.dat",
+        "  error: missing mesh rock.obj",
+        ["  still held: ", { text: "nothing", tone: "ok", id: "held" }],
+      ] },
+    ],
+    frames: [{ id: "scope", label: "One scope", tone: "client", items: ["level", "hero", "rock"] }],
+    arrows: [
+      { from: "level", to: "file", n: 1, label: "open", tone: "creation", shift: -11, note: "<b>The constructor acquires.</b> <code>Held level(…)</code> opens level.dat." },
+      { from: "hero", to: "tex", n: 2, label: "load", tone: "creation", shift: -11, note: "<b>The second guard</b> loads hero.png in its constructor." },
+      { from: "rock", to: "caller", n: 3, label: "throw", tone: "message", note: "<b>The mesh is missing: the function throws.</b> Not a failure of cleanup this time: the scope is left, so its locals are destroyed (<b>unwinding</b>)." },
+      { from: "hero", to: "tex", n: 4, label: "free", tone: "plumbing", style: "dashed", shift: 11, note: "<b>The compiler calls <code>~Held()</code> on the newest guard first:</b> hero.png is freed." },
+      { from: "level", to: "file", n: 5, label: "close", tone: "plumbing", style: "dashed", shift: 11, note: "<b>Then the older guard:</b> level.dat is closed. Reverse order of construction, always." },
+    ],
+    badges: [{ on: "file", mark: "ok" }, { on: "tex", mark: "ok" }],
+    steps: [
+      { title: "Held level: open level.dat", text: "The guard's constructor acquires the resource. If the constructor finishes, the guard owns it.", highlight: ["level", "file", 1, "out.2"], screen: { out: 2 } },
+      { title: "Held hero: load texture hero.png", text: "A second local object, built after the first.", highlight: ["hero", "tex", 2, "out.3"], screen: { out: 3 } },
+      { title: "Throw: missing mesh", text: "Control leaves the scope. No cleanup line is written here; none can be skipped.", highlight: ["rock", "caller", 3], screen: { out: 3 } },
+      { title: "Unwinding: ~hero frees hero.png", text: "The compiler inserted the destructor calls on this exit path too. The newest guard goes first.", highlight: ["hero", "tex", 4, "out.4"], screen: { out: 4 } },
+      { title: "~level closes level.dat", text: "Then the guard built before it.", highlight: ["level", "file", 5, "out.5"], screen: { out: 5 } },
+      { title: "The catch prints the error; still held: nothing", text: "Both releases ran <b>before</b> the error line was printed: the scope is gone by the time the caller's <code>catch</code> runs.", highlight: ["caller", "out.6", "out.held"] },
+      { title: "The whole solution", text: "Acquire in the constructor, release in the destructor. The compiler calls the destructor on every exit, newest first." },
+    ],
+  });
+
+  /* ── ① analogy ── */
+  GofLab.infographic($("analogy-picture"), {
+    id: "analogy-picture", title: "Real-world analogy: a hotel with automatic checkout", sub: "leave by any door and the room is released",
+    label: "A guest checks in and gets the one key card of a room; leaving through any door releases the room; the guest can hand the card to a friend and keeps none; a shared flat's lease ends when the last tenant leaves; a visitor only asks reception whether a tenant is still there",
+    items: [
+      { id: "friend", icon: "person", label: "A friend", sub: "now has the card", tone: "client", x: 0, y: 0, compact: { x: 0, y: 0 } },
+      { id: "guest", icon: "person", label: "Guest", sub: "checks in", tone: "client", x: 1, y: 0, compact: { x: 0, y: 1 } },
+      { id: "room", icon: "key", label: "Room 12", sub: "one key card", tone: "instance", x: 2, y: 0, compact: { x: 1, y: 1 } },
+      { id: "doors", icon: "home", label: "Any door", sub: "front, garage, fire exit", tone: "plumbing", x: 1, y: 1, compact: { x: 0, y: 2 } },
+      { id: "released", icon: "check", label: "Room released", sub: "nobody had to remember", tone: "plumbing", x: 2, y: 1, compact: { x: 1, y: 2 } },
+      { id: "visitor", icon: "eye", label: "Visitor", sub: "asks at reception", tone: "client", x: 0, y: 2, compact: { x: 0, y: 3 } },
+      { id: "flat", icon: "team", label: "Shared flat", sub: "tenants: 3, 2, 1, 0", tone: "state", x: 1, y: 2, compact: { x: 1, y: 3 } },
+      { id: "ends", icon: "check", label: "Lease ends", sub: "when the last one leaves", tone: "plumbing", x: 2, y: 2, compact: { x: 1, y: 4 } },
+    ],
+    arrows: [
+      { from: "guest", to: "room", n: 1, tone: "creation", note: "<b>Check in = acquire.</b> The guest gets the room and its one key card." },
+      { from: "guest", to: "doors", n: 2, tone: "plumbing", note: "<b>Leave by any door = checkout.</b> Front door, garage or fire exit: the room is released. That's the destructor, called on every exit." },
+      { from: "doors", to: "released", n: 2, tone: "plumbing" },
+      { from: "guest", to: "friend", n: 3, note: "<b>One key card.</b> To give the room away, hand the card over and keep none: a move. That's <code>std::unique_ptr</code>." },
+      { from: "flat", to: "ends", n: 4, tone: "state", note: "<b>A shared flat.</b> Three tenants; the lease ends when the last one moves out, whoever that is: <code>std::shared_ptr</code> and its count." },
+      { from: "visitor", to: "flat", n: 5, style: "dashed", tone: "client", note: "<b>A visitor only asks:</b> “is she still living here?” Asking doesn't make the visitor a tenant, and doesn't keep the lease going: <code>std::weak_ptr</code>." },
+    ],
+    steps: [
+      { title: "Check in = acquire", text: "The room is yours from the moment check-in succeeds.", highlight: ["guest", "room", 1] },
+      { title: "Leave by any door = checkout", text: "All three doors lead to the same result. Nobody has to remember to check out.", highlight: ["guest", "doors", "released", 2] },
+      { title: "One key card: hand it over and keep none", text: "The friend now has the room. The first guest's hand is empty, and that's fine.", highlight: ["guest", "friend", 3] },
+      { title: "A shared flat: the lease ends with the last tenant", text: "3 → 2 → 1 → 0. Nobody is “the” owner; the count decides.", highlight: ["flat", "ends", 4] },
+      { title: "Reception: is the tenant still here?", text: "The visitor holds a question, not a key.", highlight: ["visitor", "flat", 5] },
+      { title: "The whole hotel", text: "Automatic checkout at every door; one card per room, handed over; a shared lease; a visitor who only asks." },
+    ],
+  });
+
+  /* ── ① the book's equipment tree, before and after: examples/07-06/book-rewrite (book-cpp and cpp print the same three lines) ── */
+  const tree = (tone, style) => ({ compact: "same", items: [
+    { id: "cab", label: "Cabinet", tone: "concrete", x: 0.5, y: 0 }, { id: "cha", label: "Chassis", tone: "concrete", x: 0.5, y: 1 },
+    { id: "card", label: "Card", tone: "concrete", x: 0, y: 2 }, { id: "fd", label: "FloppyDisk", tone: "concrete", x: 1, y: 2 } ],
+    arrows: [{ from: "cab", to: "cha", tone, style }, { from: "cha", to: "card", tone, style }, { from: "cha", to: "fd", tone, style }] });
+  GofLab.compare($("rewrite-compare"), {
+    id: "rewrite-compare", title: "One equipment tree, two ways to say who owns it", cols: 2, diff: false,
+    cards: [
+      { title: "C++98, as in the book", sub: "pp. 191–193, 299: raw pointers and rules for programmers", tone: "plumbing", icon: "tree",
+        mini: tree("plumbing", "dashed"),
+        rows: [
+          { label: "The child arrows", items: ["<code>Equipment*</code>: a raw pointer says nothing about owning"] },
+          { label: "Who deletes the children", items: ["A comment: “the composite deletes its children” (p. 191)", "A hand-written destructor that loops and calls <code>delete</code>"] },
+          { label: "The iterator", items: ["<code>CreateIterator()</code> returns a <code>new</code> object; the caller must <code>delete i</code> (p. 193)", "or wrap it in <code>IteratorPtr</code>, which deletes it (p. 299)"] },
+          { label: "The whole tree", items: ["<code>delete cabinet;</code> written by hand: forget this line and all four leak"] },
+          { label: "Prints", items: ["net price 950 · alive 4 · alive after 0"] },
+        ], link: { href: "#code-book-rewrite", label: "The code" } },
+      { title: "C++20", sub: "the same design; the owner is in the type", tone: "concrete", icon: "tree", picked: "Today",
+        mini: tree("concrete", "fat"),
+        rows: [
+          { label: "The child arrows", items: ["<code>unique_ptr&lt;Equipment&gt;</code>: this parent is the one owner"] },
+          { label: "Who deletes the children", items: ["The type: <code>vector&lt;unique_ptr&lt;Equipment&gt;&gt;</code>", "No destructor written (rule of zero)"] },
+          { label: "The iterator", items: ["None: a range-<code>for</code> over the vector", "<code>add(unique_ptr&lt;Equipment&gt;)</code>: ownership moves in"] },
+          { label: "The whole tree", items: ["The cabinet's own <code>unique_ptr</code> leaves scope: the whole tree goes, no <code>delete</code> anywhere"] },
+          { label: "Prints", items: ["net price 950 · alive 4 · alive after 0"] },
+        ], link: { href: "#code-book-rewrite", label: "The code" } },
+    ],
+  });
+
+  /* ── ① the structure (our diagram): Level / Mesh / GpuBuffer of examples/07-06/moves, Texture / Enemy / the HUD's weak_ptr of examples/07-06/ownership ── */
+  GofLab.classDiagram($("structure-diagram"), {
+    id: "structure", label: "A Level owns its Meshes by value and its Enemies through unique_ptr; a Mesh owns a GpuBuffer by value and shares a Texture through shared_ptr; the Hud watches an Enemy through a weak_ptr; the Renderer borrows a Mesh by reference",
+    classes: [
+      { id: "Level", name: "Level", kind: "concrete", role: "<b>An owner of two kinds.</b> Its meshes are inside it (values in a vector); its enemies are polymorphic, so it holds each through a <code>unique_ptr</code>. Destroy the level and both go.",
+        fields: ["meshes: vector<Mesh>", "enemies: vector<unique_ptr<Enemy>>"] },
+      { id: "Mesh", name: "Mesh", kind: "concrete", role: "<b>Rule of zero.</b> Every member manages itself (a string, a vector, a <code>shared_ptr</code>, a <code>GpuBuffer</code>), so <code>Mesh</code> writes no destructor, no copy and no move.",
+        fields: ["name: string", "texture: shared_ptr<const Texture>", "buffer: GpuBuffer"] },
+      { id: "GpuBuffer", name: "GpuBuffer", kind: "concrete", role: "<b>Rule of five.</b> The one class that holds a raw handle (an id from a C-style API). It writes the destructor, deletes both copies and writes both moves.",
+        fields: ["id: int"],
+        methods: ["~GpuBuffer()", { sig: "GpuBuffer(GpuBuffer&&)", note: "the move constructor, <code>noexcept</code>: steals the id and leaves <code>0</code> behind, <code>std::exchange(other.id_, 0)</code>; the destructor releases the id unless it is <code>0</code>" }] },
+      { id: "Enemy", name: "Enemy", kind: "instance", role: "<b>Owned by exactly one <code>unique_ptr</code></b> (in the level) or, in the HUD example, by a <code>shared_ptr</code> that a <code>weak_ptr</code> can watch." },
+      { id: "Texture", name: "Texture", kind: "instance", role: "<b>Really shared:</b> many meshes use one texture and none of them is “the” owner. The last mesh to go frees it." },
+      { id: "Hud", name: "Hud", kind: "client", role: "<b>A watcher.</b> It shows the target while there is one. It must not keep a dead enemy alive, and must not crash when the enemy is gone.",
+        fields: ["target: weak_ptr<Enemy>"] },
+      { id: "Renderer", name: "Renderer", kind: "client", role: "<b>A borrower.</b> It uses a mesh for the length of one call and stores nothing.",
+        methods: ["draw(mesh: const Mesh&)"] },
+    ],
+    relations: [
+      { from: "Level", to: "Mesh", type: "composes", label: "value", many: true },
+      { from: "Level", to: "Enemy", type: "composes", label: "unique_ptr", many: true },
+      { from: "Mesh", to: "GpuBuffer", type: "composes", label: "value" },
+      { from: "Mesh", to: "Texture", type: "aggregates", label: "shared_ptr", compact: { label: "" } },
+      { from: "Hud", to: "Enemy", type: "associates", label: "weak_ptr" },
+      { from: "Renderer", to: "Mesh", type: "uses", label: "const&" },
+    ],
+    layout: { rows: [[null, "Level", "Renderer"], ["Hud", "Enemy", "Mesh"], [null, "Texture", "GpuBuffer"]], grid: true, gapX: 40, maxChars: 26 },
+    compact: [["Hud", "Renderer"], ["Enemy", "Mesh"], ["Level", "GpuBuffer"], ["Texture"]],
+    legend: { composes: "owns (a value member or a unique_ptr)", aggregates: "shares (shared_ptr)", associates: "watches (weak_ptr)", uses: "borrows (a reference)" },
+    callouts: [{ on: "Level.meshes", n: 1 }, { on: "Level.enemies", n: 2 }, { on: "Mesh.texture", n: 3 }, { on: "Hud.target", n: 4 }, { on: "Renderer.draw", n: 5 }],
+    steps: [
+      { title: "① A value member", text: "The default. The meshes are <b>inside</b> the level's vector, the buffer is inside the mesh: no pointer, nothing to free by hand. Filled diamond: the part dies with the whole.", highlight: ["Level", "Level.meshes", "Mesh", "Mesh.buffer", "GpuBuffer"], relations: [0, 2] },
+      { title: "② unique_ptr: one owner, through a pointer", text: "Enemies are polymorphic, so the level holds pointers, but owning ones. Still a filled diamond: one owner, the same lifetime rule. It moves; it never copies.", highlight: ["Level", "Level.enemies", "Enemy"], relations: [1] },
+      { title: "③ shared_ptr: several owners", text: "Hollow diamond: the texture is shared. Each mesh's <code>shared_ptr</code> adds one to a count; the texture is freed when the count reaches 0.", highlight: ["Mesh", "Mesh.texture", "Texture"], relations: [3] },
+      { title: "④ weak_ptr: watches, owns nothing", text: "A plain arrow: the HUD knows the enemy and does not count as an owner. <code>lock()</code> gives it the enemy, or nothing if the enemy is gone. (The enemy must be held by a <code>shared_ptr</code> for a <code>weak_ptr</code> to watch it.)", highlight: ["Hud", "Hud.target", "Enemy"], relations: [4] },
+      { title: "⑤ A reference: borrows for one call", text: "Dashed: the renderer uses the mesh and keeps nothing. In C++20 code a <code>T&amp;</code> or a raw <code>T*</code> means “I don't own this”.", highlight: ["Renderer", "Renderer.draw", "Mesh"], relations: [5] },
+      { title: "The whole structure", text: "Every arrow answers one question: does this end own that end? Two classes show the two rules: <code>Mesh</code> writes no special member (rule of zero); <code>GpuBuffer</code> wraps a raw id and writes all five (rule of five)." },
+    ],
+  });
+
+  /* ── ① collaborations 1: the blocks "unique_ptr" and "shared_ptr" of examples/07-06/ownership (expected.txt) ── */
+  GofLab.lanes($("ownership-lanes"), {
+    id: "ownership-lanes", title: "Collaborations 1: one owner moves, shared owners count", sub: "the first two blocks of <code>examples/07-06/ownership</code> · the notes are the program's own lines",
+    label: "The game moves a goblin from its spawn queue into the world; then it makes a shared texture rock.png with one owner; two meshes copy the shared pointer and the count is three; the loader lets go, two; mesh A is destroyed, one; mesh B is destroyed and, as the last owner, frees the texture",
+    lanes: [
+      { id: "game", label: "game", sub: "queue, loader", kind: "client", icon: "gear" },
+      { id: "world", label: "world", sub: "vector<unique_ptr>", kind: "concrete", icon: "list" },
+      { id: "a", label: "mesh A", sub: ": Mesh", kind: "concrete", icon: "shapes", short: "A" },
+      { id: "b", label: "mesh B", sub: ": Mesh", kind: "concrete", icon: "shapes", short: "B" },
+      { id: "tex", label: "rock.png", sub: ": Texture", kind: "object", icon: "picture", short: "rock" },
+    ],
+    messages: [
+      { from: "game", to: "world", label: "push_back(move)", tone: "message", note: "queue: nothing", text: "<b>A move.</b> <code>world.push_back(std::move(queued))</code>: the one owner changes. <code>after the move: queue holds nothing; world holds 1 enemy</code>. A copy would not compile." },
+      { from: "game", to: "tex", kind: "create", label: "make_shared", note: "owners: 1", text: "The loader creates the texture. <code>owners of rock.png: 1 (the loader)</code>." },
+      { from: "game", to: "a", kind: "create", label: "Mesh{rock}", text: "Mesh A copies the <code>shared_ptr</code>: a second owner." },
+      { from: "game", to: "b", kind: "create", label: "Mesh{rock}", note: "owners: 3", text: "Mesh B copies it too. <code>owners of rock.png: 3 (loader + 2 meshes)</code>." },
+      { from: "game", to: "game", kind: "self", label: "rock.reset()", note: "owners: 2", text: "The loader is done with it and lets go. <code>loader done, owners: 2</code>. The texture lives on: two meshes still own it." },
+      { from: "game", to: "a", kind: "destroy", label: "reset()", note: "owners: 1", text: "<code>mesh A gone, owners: 1</code>." },
+      { from: "game", to: "b", label: "reset()", text: "<code>mesh B gone:</code> its destructor runs, and with it the destructor of its <code>shared_ptr</code> member." },
+      { from: "b", to: "tex", kind: "destroy", label: "frees", note: "owners: 0", text: "Mesh B was the last owner. The count reaches 0, so its <code>shared_ptr</code> frees the object: <code>texture rock.png freed</code>. Nobody called <code>delete</code>." },
+      { from: "b", to: "b", kind: "destroy", label: "gone", text: "Then mesh B itself is gone. Members are destroyed before the object's memory is released." },
+    ],
+    groups: [{ from: 1, to: 1, kind: "frame", label: "unique_ptr" }, { from: 2, to: 9, kind: "frame", label: "shared_ptr" }],
+    doneTitle: "Both stories",
+    done: "A <code>unique_ptr</code> has one owner, and a move ① changes who it is. A <code>shared_ptr</code> counts its owners: 1 ②, 3 ④, 2 ⑤, 1 ⑥, 0 ⑧, and at 0 the texture is freed.",
+  });
+
+  /* ── ① collaborations 2: the block "weak_ptr" ── */
+  GofLab.lanes($("watch-lanes"), {
+    id: "watch-lanes", title: "Collaborations 2: a watcher asks before it looks", sub: "the block “weak_ptr: the HUD watches the target” of <code>examples/07-06/ownership</code>",
+    label: "The game creates an orc held by a shared pointer; the HUD keeps a weak pointer; lock gives the orc while it lives and the owner count stays one; the game kills the orc; the next lock gives nothing and the HUD shows target lost",
+    lanes: [
+      { id: "game", label: "game", sub: "owns the enemies", kind: "client", icon: "gear" },
+      { id: "hud", label: "HUD", sub: "weak_ptr<Enemy>", kind: "client", icon: "eye" },
+      { id: "orc", label: "orc", sub: ": Enemy", kind: "object", icon: "person" },
+    ],
+    messages: [
+      { from: "game", to: "orc", kind: "create", label: "make_shared", note: "owners: 1", text: "The game's list holds the orc through a <code>shared_ptr</code>." },
+      { from: "game", to: "hud", label: "hudTarget = orc", text: "The HUD stores a <code>weak_ptr</code>. It can find the orc; it does not own it." },
+      { from: "hud", to: "orc", label: "lock()", text: "<code>lock()</code> asks: is the object still there? If so, it hands back a temporary <code>shared_ptr</code>, so the orc can't vanish while the HUD draws." },
+      { from: "orc", to: "hud", kind: "return", label: "orc", note: "owners: still 1", text: "<code>HUD shows orc</code>, then <code>owners of orc: 1 (the HUD is not one)</code>." },
+      { from: "game", to: "orc", kind: "destroy", label: "clear()", text: "The orc is killed: its only owner lets go. <code>orc destroyed</code>. The HUD's weak pointer didn't keep it alive." },
+      { from: "hud", to: "hud", kind: "self", label: "lock()", note: "empty", text: "The same question again. This time <code>lock()</code> returns an empty pointer, and the HUD takes the other branch: <code>HUD shows: target lost</code>. No dangling pointer, no crash." },
+    ],
+    doneTitle: "The whole exchange",
+    done: "A <code>weak_ptr</code> never owns ④ and never dangles ⑥: it either gives you a live object or says there is none.",
+  });
+
+  /* ── ① the cycle: the last two blocks of examples/07-06/ownership ── */
+  GofLab.infographic($("cycle-picture"), {
+    id: "cycle-picture", title: "A reference cycle, and the weak pointer that breaks it", sub: "the blocks “cycle” and “fixed” of <code>examples/07-06/ownership</code>",
+    label: "Above: a squad owns its member ana through a shared pointer and ana owns the squad back through a shared pointer; when the outside owner leaves, the squad still has one owner and both leak. Below: member ben points back with a weak pointer; when the outside owner leaves, the squad's count is zero, the squad is destroyed and then ben",
+    compact: "same",
+    items: [
+      { id: "scope1", icon: "code", label: "The scope", sub: "leaves: one owner fewer", tone: "client", x: 0, y: 0 },
+      { id: "squad1", icon: "team", label: "Squad", sub: "owners: 2, then 1", tone: "instance", x: 1, y: 0 },
+      { id: "ana", icon: "person", label: "Member ana", sub: "owners: 1", tone: "instance", x: 1, y: 1 },
+      { id: "leak", icon: "alert", label: "Never 0", sub: "both leak", tone: "fail", x: 0, y: 1 },
+      { id: "scope2", icon: "code", label: "The scope", sub: "leaves: one owner fewer", tone: "client", x: 0, y: 2 },
+      { id: "squad2", icon: "team", label: "Squad", sub: "owners: 1, then 0", tone: "instance", x: 1, y: 2 },
+      { id: "ben", icon: "person", label: "Member ben", sub: "owners: 1, then 0", tone: "instance", x: 1, y: 3 },
+      { id: "freed", icon: "check", label: "Both destroyed", sub: "squad, then ben", tone: "concrete", x: 0, y: 3 },
+    ],
+    frames: [
+      { id: "before", label: "Before: both arrows are shared_ptr", tone: "fail", items: ["scope1", "squad1", "ana", "leak"] },
+      { id: "after", label: "After: the back-pointer is a weak_ptr", tone: "concrete", items: ["scope2", "squad2", "ben", "freed"] },
+    ],
+    arrows: [
+      { from: "scope1", to: "squad1", n: 1, tone: "state", note: "<b>An outside owner</b> (a local <code>shared_ptr</code>) holds the squad." },
+      { from: "squad1", to: "ana", n: 2, tone: "state", shift: -11, note: "<b>The squad owns its member:</b> <code>vector&lt;shared_ptr&lt;Member&gt;&gt;</code>." },
+      { from: "ana", to: "squad1", n: 3, tone: "fail", shift: -11, note: "<b>The member owns the squad back:</b> <code>shared_ptr&lt;Squad&gt; strongSquad</code>. The squad now has 2 owners. When the scope leaves, 1 is left: its own member. <code>after the scope the squad still has 1 owner: it leaks</code>." },
+      { from: "ana", to: "leak", n: 3, tone: "fail", style: "dashed" },
+      { from: "scope2", to: "squad2", n: 4, tone: "state", note: "<b>The same outside owner.</b>" },
+      { from: "squad2", to: "ben", n: 5, tone: "state", shift: -11, note: "<b>Down: still a <code>shared_ptr</code>.</b> The squad owns ben." },
+      { from: "ben", to: "squad2", n: 6, tone: "client", style: "dashed", shift: -11, note: "<b>Back: a <code>weak_ptr&lt;Squad&gt;</code>.</b> It doesn't count. When the scope leaves, the squad's count is 0: <code>squad destroyed</code>, then its vector lets go of ben: <code>member ben destroyed</code>." },
+      { from: "ben", to: "freed", n: 6, tone: "concrete", style: "dashed" },
+    ],
+    steps: [
+      { title: "A squad and its member own each other", text: "Down: the squad's vector of <code>shared_ptr&lt;Member&gt;</code>. Back: the member's <code>shared_ptr&lt;Squad&gt;</code>. Each keeps the other alive.", highlight: ["scope1", "squad1", "ana", 1, 2, 3], hide: ["leak"] },
+      { title: "The outside owner leaves: the count stops at 1", text: "The squad waits for ana to let go; ana is only destroyed when the squad is. Neither count can reach 0. Counting can't free a cycle. (The example then breaks the cycle by hand so the leak checker stays quiet.)", highlight: ["before"] },
+      { title: "Fix: decide which direction owns", text: "The squad owns its members. A member only needs to <b>find</b> its squad: a <code>weak_ptr</code> (or a plain reference, since a member never outlives its squad here).", highlight: ["squad2", "ben", 5, 6], hide: ["freed"] },
+      { title: "The outside owner leaves: 0, and everything goes", text: "<code>squad destroyed</code>, <code>member ben destroyed</code>: in that order, because the squad's destructor runs first and its vector then releases ben.", highlight: ["after"] },
+      { title: "The whole picture", text: "Owners that own each other never reach 0. Make one direction weak, and the count works again." },
+    ],
+  });
+
+  /* ── ④ refactor: both panes are examples/07-06/scope-cleanup/cpp/main.cpp, verbatim ── */
+  GofLab.refactor($("guard-refactor"), {
+    id: "guard-refactor", lang: "cpp",
+    before: { title: "Cleanup at the bottom", code: `
+void loadLevelManually(Resources& resources, bool meshMissing) {
+    resources.acquire("level.dat", "open");
+    resources.acquire("hero.png", "load texture");
+    if (meshMissing) throw std::runtime_error("missing mesh rock.obj");
+    resources.acquire("rock.obj", "load mesh");
+    std::cout << "  level ready\\n";
+    resources.release("rock.obj", "free mesh");
+    resources.release("hero.png", "free texture");
+    resources.release("level.dat", "close");
+}` },
+    after: { title: "A guard per resource", code: `
+class Held {
+public:
+    Held(Resources& resources, std::string name, const std::string& acquireVerb, std::string releaseVerb)
+        : resources_(resources), name_(std::move(name)), releaseVerb_(std::move(releaseVerb)) {
+        resources_.acquire(name_, acquireVerb);
+    }
+    ~Held() { resources_.release(name_, releaseVerb_); }
+    Held(const Held&) = delete;                       // one owner: copying would release twice
+    Held& operator=(const Held&) = delete;
+private:
+    Resources& resources_;
+    std::string name_;
+    std::string releaseVerb_;
+};
+
+void loadLevelWithRaii(Resources& resources, bool meshMissing) {
+    Held level(resources, "level.dat", "open", "close");
+    Held hero(resources, "hero.png", "load texture", "free texture");
+    if (meshMissing) throw std::runtime_error("missing mesh rock.obj");
+    Held rock(resources, "rock.obj", "load mesh", "free mesh");
+    std::cout << "  level ready\\n";
+}                                                     // rock, hero, level: destroyed in reverse order` },
+    moved: [
+      { from: [7, 9], to: 7, kind: "plumbing", label: "The release calls sit at the bottom; they move into one destructor", text: "Three release lines, in the right order, that only run if control reaches them. In the guard, the release is written <b>once</b>: <code>~Held()</code>." },
+      { from: null, to: [3, 6], kind: "creation", label: "The constructor acquires", text: "A guard that exists owns its resource. If the constructor throws, there is no guard and nothing to release." },
+      { from: null, to: [8, 9], kind: "state", label: "One owner: no copies", text: "Two guards for one resource would release it twice, so copying is deleted." },
+      { from: [2, 3], to: [17, 18], kind: "instance", label: "The function only declares guards", text: "Each acquire line becomes a local object. Nothing else changes in the body." },
+      { from: 4, to: 19, kind: "message", label: "The same throw, another ending", text: "Before, the throw skipped the three release lines: <code>still held: hero.png, level.dat</code>. After, leaving the scope destroys <code>hero</code> and <code>level</code>: <code>still held: nothing</code>." },
+      { from: null, to: 22, kind: "client", label: "The closing brace does the cleanup", text: "On the normal path the compiler destroys <code>rock</code>, <code>hero</code>, <code>level</code> here, newest first: the same order the manual version wrote by hand." },
+    ],
+    note: "The cleanup is written once, in the class. The function has no release line left to skip, on any way out.",
+  });
+
+  /* ── ④ related patterns ── */
+  const mini = (items, arrows) => ({ compact: "same", items, arrows });
+  GofLab.compare($("related-compare"), {
+    id: "related-compare", title: "RAII · Proxy's smart reference · Composite · Object Pool", cols: 2,
+    cards: [
+      { title: "RAII", sub: "this lesson: lifetime", tone: "concrete", icon: "shield", picked: "This lesson",
+        mini: mini([{ id: "s", label: "a scope", tone: "client", x: 0, y: 0 }, { id: "g", label: "Guard", tone: "concrete", x: 1, y: 0 }, { id: "r", label: "resource", tone: "instance", x: 1, y: 1 }], [{ from: "s", to: "g" }, { from: "g", to: "r", tone: "creation" }]),
+        rows: [
+          { label: "Purpose", items: ["Release a resource exactly once, on every way out"] },
+          { label: "About", items: ["<b>Lifetime:</b> who frees it, and when"] },
+          { label: "In C++20", items: ["Any class with a destructor: containers, <code>lock_guard</code>, smart pointers"] },
+          { label: "Watch out", items: ["A destructor that throws", "Cycles of <code>shared_ptr</code>"] },
+        ], link: { href: "#structure", label: "Structure" } },
+      { title: "Proxy: smart reference", sub: "04-07: access", tone: "abstract", icon: "shield",
+        mini: mini([{ id: "c", label: "Client", tone: "client", x: 0, y: 0 }, { id: "p", label: "Proxy", tone: "concrete", x: 1, y: 0 }, { id: "r", label: "RealSubject", tone: "instance", x: 1, y: 1 }], [{ from: "c", to: "p" }, { from: "p", to: "r" }]),
+        rows: [
+          { label: "Purpose", items: ["Stand in for an object and do something extra on each access"] },
+          { label: "About", items: ["<b>Access:</b> what happens when you reach the object (the book: count references, load on first use, lock)"] },
+          { label: "In C++20", items: ["<code>shared_ptr</code> is the book's reference-counting smart reference (p. 235), standardized; <code>unique_ptr</code> its single-owner form"] },
+          { label: "Watch out", items: ["A smart pointer is a proxy <b>and</b> a guard: it forwards <code>-&gt;</code> and frees in its destructor"] },
+        ], link: { href: "../04-structural/04-07-proxy.html", label: "04-07 Proxy" } },
+      { title: "Composite", sub: "04-03: a tree that owns its parts", tone: "concrete", icon: "tree",
+        mini: mini([{ id: "c", label: "Composite", tone: "concrete", x: 0.5, y: 0 }, { id: "a", label: "child", tone: "instance", x: 0, y: 1 }, { id: "b", label: "child", tone: "instance", x: 1, y: 1 }], [{ from: "c", to: "a" }, { from: "c", to: "b" }]),
+        rows: [
+          { label: "Purpose", items: ["Treat a part and a whole the same way"] },
+          { label: "About", items: ["<b>Structure:</b> the ownership rule is a side question (issue 8, p. 191)"] },
+          { label: "In C++20", items: ["“The composite deletes its children” = <code>vector&lt;unique_ptr&lt;Component&gt;&gt;</code>"] },
+          { label: "Watch out", items: ["Parent pointers go back up as plain references or raw pointers, never owners"] },
+        ], link: { href: "../04-structural/04-03-composite.html", label: "04-03 Composite" } },
+      { title: "Object Pool", sub: "07-04: reuse instead of free", tone: "concrete", icon: "cabinet",
+        mini: mini([{ id: "c", label: "Client", tone: "client", x: 0, y: 0 }, { id: "p", label: "Pool", tone: "concrete", x: 1, y: 0 }, { id: "s", label: "slots", tone: "instance", x: 1, y: 1 }], [{ from: "c", to: "p" }]),
+        rows: [
+          { label: "Purpose", items: ["Reuse objects from a set allocated once"] },
+          { label: "About", items: ["<b>Reuse:</b> the pool owns every slot for the whole run"] },
+          { label: "In C++20", items: ["Clients keep <b>handles</b> (index + generation), not pointers: a stale handle is refused, like an expired <code>weak_ptr</code>"] },
+          { label: "Watch out", items: ["Old data in a reused slot"] },
+        ], link: { href: "07-04-object-pool.html", label: "07-04 Object Pool" } },
+    ],
+  });
+
+  /* ── one picture ── */
+  GofLab.onePicture($("one-picture-figure"), "07-06");
+
+  /* ── ③ the quiz ── */
+  /* In the data the right option is written first. PLACES[k] = where question k shows it (0 = A, 1 = B, 2 = C). */
+  const PLACES = [2, 0, 1, 1, 0, 2, 0, 2, 1, 0];
+  const placed = (questions) => { let k = 0; return questions.map((q) => { if (!q.options) return q; const [right, ...rest] = q.options; const at = PLACES[k++ % PLACES.length]; rest.splice(at, 0, right); return { ...q, options: rest }; }); };
+  GofLab.quiz($("raii-quiz"), placed([
+    { tag: "what", prompt: "What does RAII guarantee?", options: [
+      { text: "A resource held by a local object is released when the scope ends, on every exit path, newest first.", correct: true, explain: "The destructor runs at the closing brace, on return and during exception unwinding." },
+      { text: "Every heap object is freed by a garbage collector.", explain: "C++ has none; RAII is the deterministic alternative." },
+      { text: "Constructors can never throw.", explain: "They can; if one throws, the object never existed and there is nothing to release." }] },
+    { tag: "what", prompt: "What does <code>std::weak_ptr</code> do?", options: [
+      { text: "It points at a shared object without owning it; <code>lock()</code> tells you whether the object is still alive.", correct: true, explain: "In the example the orc's owner count stays 1 while the HUD watches it." },
+      { text: "It is a <code>shared_ptr</code> that uses less memory.", explain: "It adds no owner at all; that is the point." },
+      { text: "It frees the object when the program runs low on memory.", explain: "That's closer to Java's SoftReference. A weak_ptr never frees anything." }] },
+    { tag: "why", prompt: "In the manual loader, why are <code>hero.png</code> and <code>level.dat</code> still held after the error?", options: [
+      { text: "The exception left the function before the release calls at the bottom ran.", correct: true, explain: "Cleanup at the end only runs if you reach the end." },
+      { text: "Because the files were opened in the wrong order.", explain: "The order is fine; the release calls are never reached." },
+      { text: "Because the catch block forgot to close them.", explain: "The catch can't see the local resources; that's why the cleanup belongs to objects inside the scope." }] },
+    { tag: "why", prompt: "Why must a move constructor leave the source empty (for <code>GpuBuffer</code>: id 0)?", options: [
+      { text: "The source's destructor still runs; it must not release what now belongs to the new object.", correct: true, explain: "Otherwise one GPU id is destroyed twice (the lab's break-it)." },
+      { text: "To save memory.", explain: "The source object still exists with the same size." },
+      { text: "Because C++ forbids reading a moved-from object.", explain: "It doesn't: you may read it, assign to it or destroy it. Its value is whatever the class promises: 0 for <code>GpuBuffer</code> (the moves example prints it), \"valid but unspecified\" for most standard types." }] },
+    { tag: "where", prompt: "Which owner fits a texture used by many meshes, freed when no mesh uses it?", options: [
+      { text: "<code>std::shared_ptr&lt;const Texture&gt;</code> in each mesh.", correct: true, explain: "Real sharing with no single owner: the last mesh frees it." },
+      { text: "<code>std::unique_ptr&lt;Texture&gt;</code> in each mesh.", explain: "Each mesh would own its own copy, or the code would not compile when you try to share one." },
+      { text: "A raw <code>Texture*</code> in each mesh.", explain: "Nobody owns it then: it leaks, or someone deletes it while meshes still use it." }] },
+    { tag: "where", prompt: "In Unreal, how should an actor component keep a reference to another <code>UObject</code> that must stay alive?", options: [
+      { text: "A <code>UPROPERTY()</code> <code>TObjectPtr&lt;T&gt;</code> member: the garbage collector treats it as a strong reference.", correct: true, explain: "UObjects are owned by the engine's GC; TWeakObjectPtr is the non-owning choice." },
+      { text: "A <code>TSharedPtr&lt;T&gt;</code>.", explain: "Epic's smart pointers page says they are not for UObjects." },
+      { text: "A raw pointer without <code>UPROPERTY()</code>.", explain: "Invisible to the collector: it neither keeps the object alive nor gets nulled." }] },
+    { tag: "how", prompt: "A class gets <code>~Mesh() = default;</code> added \"for clarity\". What changes?", options: [
+      { text: "The compiler no longer generates its move operations, so moves fall back to copies or fail to compile.", correct: true, explain: "A user-declared destructor suppresses the implicit moves (rule of five, C.21)." },
+      { text: "Nothing: <code>= default</code> is the same as not writing it.", explain: "For the destructor itself yes, but declaring it changes which other members are generated." },
+      { text: "The destructor becomes virtual.", explain: "Only <code>virtual</code> does that." }] },
+    { tag: "how", prompt: "How do you hand an enemy from the spawn queue to the world with <code>unique_ptr</code>?", options: [
+      { text: "<code>world.push_back(std::move(queued));</code>: the queue's pointer becomes empty.", correct: true, explain: "As in the ownership example: 'queue holds nothing; world holds 1 enemy'." },
+      { text: "<code>world.push_back(queued);</code>", explain: "Copying a unique_ptr does not compile." },
+      { text: "<code>world.push_back(std::unique_ptr&lt;Enemy&gt;(queued.get()));</code>", explain: "Two owners of one enemy: it is deleted twice." }] },
+    { tag: "notfor", prompt: "When is <code>shared_ptr</code> the wrong choice?", options: [
+      { text: "For a level's enemies that only the level owns.", correct: true, explain: "One owner: unique_ptr (or values) say that and cost nothing extra." },
+      { text: "For a sound asset played by several voices at once.", explain: "That's real sharing." },
+      { text: "For an object a cache must be able to watch with a weak_ptr.", explain: "weak_ptr needs a shared_ptr owner, so this is a fair use." }] },
+    { tag: "notfor", prompt: "Which of these is NOT a reason for a <code>weak_ptr</code>?", options: [
+      { text: "To make the object live longer.", correct: true, explain: "A weak_ptr never extends a lifetime; lock() does, only while you hold its result." },
+      { text: "To break a cycle between a parent and its child.", explain: "That's the main reason." },
+      { text: "To let a cache know whether anyone still uses a texture.", explain: "That's the lab's TextureCache." }] },
+    { tag: "scenario", prompt: "A memory profile shows that every enemy squad ever spawned is still in memory, though squads are removed from the level. Each <code>Squad</code> holds <code>std::vector&lt;std::shared_ptr&lt;Member&gt;&gt;</code>. What do you look for, and how do you fix it?",
+      hint: "The cycle block of the ownership example.",
+      reveal: "<p>A back-pointer that owns: <code>Member</code> probably holds <code>std::shared_ptr&lt;Squad&gt;</code>. After the level drops the squad, the squad is still owned by its own members and they by it, so no count reaches zero. Fix: decide that the squad owns its members (it could even hold <code>unique_ptr</code>s or values) and make the member's back-pointer a <code>std::weak_ptr&lt;Squad&gt;</code>, or a plain reference if a member never outlives its squad. The example's 'fixed' block shows both destroyed.</p>" },
+    { tag: "scenario", prompt: "You wrap an audio library's voice handle (<code>int playVoice(...)</code> / <code>void stopVoice(int)</code>) for your game. Sketch the class and the rules it must follow.",
+      hint: "GpuBuffer.",
+      reveal: "<p>One small RAII class, rule of five: the constructor calls <code>playVoice</code> and stores the id; the destructor calls <code>stopVoice</code> if the id isn't 0; copying is deleted (two owners would stop the voice twice); the move constructor and move assignment take the id with <code>std::exchange(other.id_, 0)</code>, the assignment stopping its own voice first and checking for self-move; both moves <code>noexcept</code>. Every class that holds a voice then just has a <code>Voice</code> member and writes no special members (rule of zero).</p>" },
+  ]));
+</script>
+</body>
+</html>

@@ -1,0 +1,1487 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>07-01 Game Loop and fixed time steps · GoF Lab</title>
+  <link rel="stylesheet" href="../../assets/style.css">
+  <style>
+    /* page-local: the step badge in a section title, the memory hook, issue numbers, then/now cards */
+    h2 .step { display: inline-block; margin-right: 8px; padding: 1px 9px; border-radius: 99px; font: 700 12px var(--mono); letter-spacing: .06em;
+      text-transform: uppercase; vertical-align: 3px; color: var(--accent); border: 1px solid var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
+    .hook { margin: 18px 0; padding: 16px 20px; border: 1px solid var(--abstract); border-radius: var(--radius); text-align: center;
+      background: color-mix(in srgb, var(--abstract) 8%, var(--bg-raised)); }
+    .hook b { display: block; font-size: 1.25rem; line-height: 1.35; }
+    .hook span { color: var(--text-dim); font-size: 14.5px; }
+    .cd-roles ul { margin: 4px 0 2px; padding-left: 1.15em; }
+    .fields.plain td:first-child { font-family: var(--sans); font-size: 14px; font-weight: 600; }
+    .issue-n { display: inline-block; min-width: 1.7em; margin-right: 6px; padding: 0 6px; border-radius: 6px; text-align: center; font: 700 13px/1.6 var(--mono);
+      color: var(--on-color); background: var(--plumbing); vertical-align: 1px; }
+    .then-now { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); }
+    .then-now > .card { margin: 0; }
+    .card h4 .chip { margin-left: 6px; vertical-align: 1px; }
+    /* the four-loops table inside a compare card */
+    .fl-t { width: 100%; border-collapse: collapse; font: 12.5px/1.5 var(--mono); }
+    .fl-t th, .fl-t td { padding: 2px 8px; text-align: right; white-space: nowrap; }
+    .fl-t th { font: 700 11.5px var(--sans); color: var(--text-dim); }
+    .fl-t td:first-child, .fl-t th:first-child { text-align: left; font: 600 12px var(--sans); color: var(--text-dim); }
+    .fl-t .bad { color: var(--fail); font-weight: 700; }
+    .fl-t .ok { color: var(--concrete); font-weight: 700; }
+    /* the interpolation explainer: three tracks from 0 to 40 px, one dot per frame */
+    .ip-row { margin: 4px 0 12px; }
+    .ip-name { display: block; font: 700 12px var(--sans); color: var(--text-dim); }
+    .ip-name b { color: var(--c, var(--text)); }
+    .ip-track { position: relative; height: 36px; margin: 0 26px 0 12px; border-bottom: 2px solid var(--line);
+      background: repeating-linear-gradient(to right, var(--line) 0 1px, transparent 1px 25%); }
+    .ip-dot { position: absolute; bottom: 2px; width: 12px; height: 12px; margin-left: -6px; border-radius: 3px; background: var(--c, var(--plumbing)); opacity: .3; }
+    .ip-dot.now { opacity: 1; outline: 2px solid var(--text); outline-offset: 1px; }
+    .ip-dot.bad { background: var(--fail); opacity: .75; }
+    .ip-dot.now.bad { opacity: 1; }
+    .ip-val { position: absolute; bottom: 19px; transform: translateX(-50%); font: 700 11.5px var(--mono); white-space: nowrap; }
+    .ip-wall { position: absolute; top: 0; bottom: -2px; width: 3px; margin-left: 6px; background: var(--text-dim); }
+    .ip-axis { position: relative; height: 16px; margin: -8px 26px 2px 12px; font: 11.5px var(--mono); color: var(--text-dim); }
+    .ip-axis span { position: absolute; transform: translateX(-50%); white-space: nowrap; }
+  </style>
+  <link rel="manifest" href="../../manifest.webmanifest">
+  <meta name="theme-color" content="#0f1419">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="GoF Lab">
+  <link rel="icon" type="image/svg+xml" href="../../assets/pwa/icon.svg">
+  <link rel="apple-touch-icon" href="../../assets/pwa/apple-touch-icon.png">
+  <link rel="stylesheet" href="../../assets/pwa/pwa.css">
+  <script defer src="../../assets/pwa/pwa.js"></script>
+</head>
+<body>
+<nav class="topbar">
+  <a class="brand" href="../../index.html">GoF Lab</a>
+  <a href="../../index.html#roadmap">Course map</a>
+  <a href="../glossary.html">Glossary</a>
+  <a href="../../index.html#m07">07 Games + modern C++</a>
+  <a href="07-01-game-loop.html">07-01 Game Loop</a>
+</nav>
+
+<main>
+  <span class="lesson-tag">Module 07 · Lesson 01 · ~50 min</span>
+  <h1>Game Loop: game time that keeps its own pace</h1>
+  <p class="lede">A spreadsheet waits for you; a game does not. Clouds drift, enemies walk and music plays while you think.
+    The <b>game loop</b> is the small piece of code at the heart of every game that keeps it moving: read input without waiting, advance the world, draw it, again and again.
+    Its real job is time: the same game must run at the same speed, and come out the same, on a fast PC and on an old laptop.</p>
+
+  <div class="grid lesson-head">
+    <div class="card"><h4>Goals</h4><ul>
+      <li>Draw the loop (input → update → render) and say who owns it: you, the engine or the platform</li>
+      <li>Explain why a variable time step makes two machines disagree, and how a fixed step with an accumulator fixes it</li>
+      <li>Spot the "spiral of death" and cap it</li>
+      <li>Write a fixed-step loop in C++ with a cap and interpolation</li>
+      <li>Choose between interpolating and extrapolating when you draw between two steps</li>
+    </ul></div>
+    <div class="card"><h4>Needs</h4><ul>
+      <li><a href="../05-behavioral/05-08-state.html">05-08</a> State (the game's modes in this lesson's example)</li>
+      <li><a href="../05-behavioral/05-10-template-method.html">05-10</a> Template Method (the loop calls your code at fixed points)</li>
+      <li><a href="../01-introduction/01-05-designing-for-change.html">01-05</a> frameworks and inversion of control (who owns the loop)</li>
+    </ul></div>
+    <div class="card"><h4>New words</h4><ul>
+      <li><a href="../glossary.html#game-loop">game loop</a>: the loop that runs input, update and render for as long as the game runs</li>
+      <li><a href="../glossary.html#frame">frame</a>: one turn of the loop; <b>FPS</b> = frames per second</li>
+      <li><a href="../glossary.html#time-step-dt">time step</a> (dt): how much game time one update simulates</li>
+      <li><a href="../glossary.html#fixed-time-step">fixed time step</a>: every update simulates the same amount of game time</li>
+      <li><a href="../glossary.html#variable-time-step">variable time step</a>: each update simulates as much time as the last frame took</li>
+      <li><a href="../glossary.html#accumulator-lag">accumulator</a> (lag): real time that has passed but has not been simulated yet</li>
+      <li><a href="../glossary.html#spiral-of-death">spiral of death</a>: updates that take longer than they simulate, so the loop falls further behind every frame</li>
+      <li><a href="../glossary.html#interpolation">interpolation</a>: drawing a blend of the last two simulated states</li>
+      <li><a href="../glossary.html#deterministic">deterministic</a>: the same inputs always give the same result</li>
+    </ul></div>
+  </div>
+
+  <div class="colorkey">
+    <span class="chip c-client">the loop (it calls everything)</span>
+    <span class="chip c-abstract">interface: what the loop calls</span>
+    <span class="chip c-concrete">the game's code</span>
+    <span class="chip c-message">a call from the loop</span>
+    <span class="chip c-plumbing">the clock, the platform</span>
+    <span class="chip c-state">time: lag, step, alpha</span>
+    <span class="chip c-instance">a live object (the ball, the runner)</span>
+    <span class="chip c-fail">what breaks (only in problem steps)</span>
+  </div>
+  <p class="muted small">Beyond the book: <i>Design Patterns</i> has no game loop. This lesson follows Robert Nystrom's chapter "Game Loop" in <i>Game Programming Patterns</i> and Glenn Fiedler's article "Fix Your Timestep!" (sources at the end), retold in our own words, with our own examples.
+    Order: <b>① See it → ② Why → ③ Check it → ④ Do it</b>. Code is in C++, Java and JavaScript; every clock in the examples is simulated, so the outputs are exact and repeatable.</p>
+
+  <!-- ═══════════════════════════════ ① SEE IT -->
+  <h2 id="problem"><span class="step">① See it</span>The problem: a loop that waits, or a loop that races</h2>
+  <p>Most programs you write at work are either <b>batch</b> (run, print, stop) or <b>event-driven</b> (wait for a request or a click, answer, wait again). A game can be neither: when the player does nothing, the world still moves.
+    So the first loop anyone writes is "as fast as it can": read input, update, draw, repeat. Each update moves the world one fixed amount.</p>
+  <div id="problem-picture"></div>
+  <div class="grid">
+    <div class="card comp c-fail"><h4>Speed depends on the machine</h4><p>One update per frame means game time = frames × step. A fast machine makes more frames, so its game runs faster. Nystrom's chapter tells the story of the old PCs' "turbo" button, which partly existed for games written for one speed.</p></div>
+    <div class="card comp c-fail"><h4>Speed depends on the scene</h4><p>Even on one machine, a busy scene takes longer per frame than an empty one. The game slows down exactly when the action starts.</p></div>
+    <div class="card comp c-fail"><h4>A blocking input call freezes it all</h4><p>"Wait for a key" is fine for a command-line tool. In a game, input must be read <b>without waiting</b>: what was pressed since the last frame?</p></div>
+  </div>
+
+  <h2 id="solution"><span class="step">① See it</span>The solution: measure real time, spend it in fixed steps</h2>
+  <p>Separate the two clocks. <b>Real time</b> is what the wall clock says; <b>game time</b> is how far the simulation has advanced. Every frame, the loop measures how much real time passed and adds it to an <b>accumulator</b> (often called the <b>lag</b>).
+    Then it runs as many <b>fixed</b> updates as fit into the lag, takes each one off, and keeps the rest for the next frame. Rendering happens once per frame, whatever the number of updates.</p>
+  <div id="solution-picture"></div>
+  <div class="grid">
+    <div class="card comp c-client"><h4>1. Input without waiting</h4><p>Collect what happened since the last frame (keys, mouse, network) and hand it to the game. Never block.</p></div>
+    <div class="card comp c-state"><h4>2. Fixed updates from the lag</h4><p>Every update simulates the same step, say 10 ms. A slow frame simply runs more of them. The game's speed no longer depends on the machine, and the same inputs give the same result.</p></div>
+    <div class="card comp c-message"><h4>3. Render what you have</h4><p>Draw once per frame. Optionally pass the renderer how far the lag is into the next step (<b>alpha</b>) so it can draw between two states.</p></div>
+  </div>
+
+  <h2 id="analogy"><span class="step">① See it</span>Real-world analogy: a rain barrel and a bucket</h2>
+  <p>Rain falls into a barrel unevenly: a drizzle one minute, a downpour the next. A gardener empties it with one bucket of fixed size: as long as the barrel holds a full bucket, she scoops one out and waters one plant.
+    Whatever is left stays in the barrel for later. Every plant always gets exactly one bucket, no matter how the rain fell.</p>
+  <div id="analogy-picture"></div>
+  <div class="table-scroll">
+    <table class="fields plain stack">
+      <tr><th>In the garden</th><th>In the loop</th><th>Role</th></tr>
+      <tr><td>Rain, uneven</td><td>the real time each frame took</td><td><b class="s-plumbing">clock</b></td></tr>
+      <tr><td>The barrel</td><td><code>lagMs</code></td><td><b class="s-state">accumulator</b></td></tr>
+      <tr><td>One bucket</td><td><code>update(stepMs)</code></td><td><b class="s-state">fixed time step</b></td></tr>
+      <tr><td>How full the next bucket would be</td><td><code>lagMs / stepMs</code></td><td><b class="s-state">alpha</b></td></tr>
+      <tr><td>Pouring a flood away</td><td>dropping the lag after N updates</td><td><b class="s-client">the cap</b></td></tr>
+    </table>
+  </div>
+  <p class="muted small"><b>Where the analogy stops.</b> The gardener never draws; the loop also renders once per frame, and can use the leftover (alpha) to draw between two updates.</p>
+
+  <h2 id="motivation"><span class="step">① See it</span>Four loops on two machines</h2>
+  <p>Our example throws a ball straight up at 10 m/s with gravity 10 m/s per second, and runs for one second of real time on two simulated machines: a "fast PC" whose frame of work takes 4 ms and an "old laptop" that needs 50 ms.
+    The four loops are the four steps of Nystrom's chapter, in his order (his headings: “Run, run as fast as you can”, “Take a little nap”, “One small step, one giant step”, “Play catch up”); what we add is running each one on the same two simulated machines.
+    The only thing that changes between runs is the loop around <code>update()</code>. After 1 s of game time the exact answer is 5.00 m; our simple integration (one Euler step per update) gives a little less, and that is fine, as long as both machines agree.</p>
+  <pre class="out" data-example="07-01/loop-kinds">one second of real time; a frame of work takes 4 ms on the fast PC, 50 ms on the old laptop
+ball thrown up at 10 m/s; after 1.00 s of game time the exact height is 5.00 m
+1 as fast as it can (one 10 ms step per frame, no clock):
+  fast PC     250 frames  250 updates  game time 2500 ms  height 0.00 m (landed)
+  old laptop   20 frames   20 updates  game time  200 ms  height 1.79 m
+2 take a nap (one 10 ms step, then sleep until 10 ms have passed):
+  fast PC     100 frames  100 updates  game time 1000 ms  height 4.95 m
+  old laptop   20 frames   20 updates  game time  200 ms  height 1.79 m
+3 variable step (one step as long as the last frame):
+  fast PC     250 frames  250 updates  game time 1000 ms  height 4.98 m
+  old laptop   20 frames   20 updates  game time 1000 ms  height 4.75 m
+4 fixed step + accumulator (as many 10 ms steps as real time allows):
+  fast PC     250 frames  100 updates  game time 1000 ms  height 4.95 m
+  old laptop   20 frames  100 updates  game time 1000 ms  height 4.95 m</pre>
+  <div id="four-loops"></div>
+  <ol class="howto">
+    <li class="c-fail"><b>As fast as it can</b><p>One 10 ms step per frame. The fast PC makes 250 frames, so 2.5 s of game pass in one real second and the ball has long landed. The laptop gets 20 frames: 0.2 s.</p></li>
+    <li class="c-fail"><b>Take a nap</b><p>Sleep away the rest of each 10 ms frame. That fixes the fast PC (100 frames). The laptop has no time to sleep and is still 5 times too slow: sleeping can only slow a loop down.</p></li>
+    <li class="c-fail"><b>Variable step</b><p>Pass the frame's real duration to <code>update(dt)</code>. Both machines reach 1000 ms of game time, but the ball ends at 4.98 m on one and 4.75 m on the other. Every update is right; the <b>step size</b> changes the answer.</p></li>
+    <li class="c-concrete"><b>Fixed step + accumulator</b><p>Both machines run exactly 100 updates of 10 ms and end at 4.95 m. The laptop renders 20 frames and runs 5 updates in each; the fast PC renders 250 frames and updates on 100 of them.</p></li>
+  </ol>
+
+  <h2 id="structure"><span class="step">① See it</span>The structure: a loop, a clock and the game</h2>
+  <p>Our class diagram of the pattern (Nystrom draws no diagram; this one is ours). The numbers are the roles in the list below.</p>
+  <div id="structure-diagram"></div>
+
+  <h3 id="participants">Participants</h3>
+  <ol class="cd-roles" data-for="structure">
+    <li><b>GameLoop</b> <code>GameLoop</code> (example) · <code>FixedStepLoop</code> (lab)
+      <ul><li>owns the rhythm: the fixed step, the lag, the cap on updates per frame;</li>
+        <li>calls the game in a fixed order every frame; knows nothing about what the game does.</li></ul></li>
+    <li><b>Clock</b> (ours) <code>std::chrono::steady_clock</code> in a real game · scripted frame times in our examples
+      <ul><li>says how much real time the last frame took. It must be <b>monotonic</b>: never jump back when someone changes the wall clock.</li></ul></li>
+    <li><b>Game</b> (the interface the loop calls) <code>Simulation</code> (lab)
+      <ul><li><code>processInput()</code>, <code>update(stepMs)</code>, <code>render(alpha)</code>. In an engine this role is split over many objects: lesson <a href="07-02-update-method.html">07-02</a> (Update Method) gives each object its own <code>update</code>.</li></ul></li>
+    <li><b>ConcreteGame</b> <code>Game</code> (example) · <code>Ball</code> (lab tests)
+      <ul><li>holds the world and the previous state the renderer blends with.</li></ul></li>
+    <li><b>Mode</b> (ours, State <a href="../05-behavioral/05-08-state.html">05-08</a>) <code>TitleMode</code>, <code>PlayingMode</code>, <code>PausedMode</code>
+      <ul><li>decides what a key means and what one update does. The loop keeps running in every mode; a paused game still renders.</li></ul></li>
+  </ol>
+
+  <h2 id="collaborations"><span class="step">① See it</span>Collaborations: one frame, in order</h2>
+  <p>The loop calls the game; the game never calls the loop. In the run below the frame times and keys are scripted and the step is 20 ms. The lanes show frame 4: it took 40 ms, and 8 ms were left over from frame 3, so it runs two updates and keeps 8 ms.</p>
+  <div id="frame-lanes"></div>
+  <p>And the whole run, frame by frame, on the scripted clock. Watch the <b>lag</b> gauge: every frame pours its real time in, every update takes 20 ms out, and what is left decides the alpha.</p>
+  <div id="loop-scene"></div>
+  <pre class="out" data-example="07-01/game-loop">frame 1  16 ms  key -      title    updates 0  draw x  0.0
+frame 2  16 ms  key start  playing  updates 1  draw x  3.0
+frame 3  16 ms  key -      playing  updates 1  draw x  7.0
+frame 4  40 ms  key -      playing  updates 2  draw x 17.0
+frame 5  16 ms  key pause  paused   updates 1  draw x 20.0
+frame 6  16 ms  key -      paused   updates 1  draw x 20.0
+frame 7  16 ms  key pause  playing  updates 0  draw x 20.0
+frame 8  16 ms  key -      playing  updates 1  draw x 23.0
+frame 9  16 ms  key -      playing  updates 1  draw x 27.0</pre>
+  <p class="muted small">Step 20 ms, a cap of 5 updates, 5 px per update while playing. Frame 5: the key arrives first, so the update in that frame already runs in the paused mode (x stays 20). Frame 7 has 0 updates: only 16 ms were waiting. Lines 5–7: a paused game still renders every frame.</p>
+
+  <div class="hook" id="hook">
+    <b>Real time goes in; game time comes out in equal steps.</b>
+    <span>The loop owns <i>when</i>; the game owns <i>what</i>. Render whatever you have.</span>
+  </div>
+
+  <!-- ═══════════════════════════════ ② WHY -->
+  <h2 id="intent"><span class="step">② Why</span>Intent, and when to use it</h2>
+  <div class="callout why">
+    <strong>Intent (our summary)</strong>
+    Let game time advance on its <b>own schedule</b>: neither waiting for the player's input nor running faster or slower with the speed of the processor.
+  </div>
+  <p class="muted small">Nystrom's chapter states the intent in one sentence about decoupling game time from input and from processor speed; ours keeps both halves in different words.</p>
+  <div class="grid">
+    <div class="card"><h4>The problem before</h4><p>Early games were written for one machine and counted frames as time. On a faster machine they ran faster. Event loops from desktop GUIs wait for input, which a game can't do.</p></div>
+    <div class="card"><h4>Why it was built this way</h4><p>Separating real time from game time lets the loop adapt to any machine, and a <b>fixed</b> step makes the simulation repeatable: the same inputs give the same world, on every machine and on every replay.</p></div>
+    <div class="card"><h4>Also known as</h4><p>The <b>main loop</b>, the <b>tick</b> (one turn; Unreal calls its per-frame callback <code>Tick</code>), the <b>frame loop</b>. The fixed-step variant is Fiedler's "fix your timestep".</p></div>
+  </div>
+
+  <h3 id="applicability">Use it when</h3>
+  <div class="pair">
+    <div class="card"><h4>✅ Any of these is true</h4>
+      <ul>
+        <li>Your program must <b>keep moving without input</b>: a game, a simulation, an animation, a robot controller.</li>
+        <li>It must run at the <b>same speed on different hardware</b>.</li>
+        <li>You want <b>repeatable results</b>: replays, tests, lockstep networking, physics that doesn't explode on a slow frame.</li>
+        <li>You write an engine or a framework, so <b>you own the loop</b> and call everybody else's code from it.</li>
+      </ul></div>
+    <div class="card"><h4 id="not-for">🚫 Not for</h4>
+      <ul>
+        <li><b>Code inside an engine.</b> Unreal, Unity, Godot and the browser already own the loop. You get callbacks (<code>Tick</code>, <code>requestAnimationFrame</code>); you don't write <code>while (true)</code>.</li>
+        <li><b>Purely event-driven programs.</b> A form, a web server, a CLI: waiting for input is right there, and a spinning loop just burns power.</li>
+        <li><b>Turn-based rules alone.</b> Chess logic needs no time step. (The board still animates, so the game around it usually still has a loop.)</li>
+        <li><b>A cure for slow updates.</b> If one update takes longer than the step it simulates, no loop can keep up: make the update cheaper or the step longer (<a href="#consequences">the spiral</a>).</li>
+      </ul></div>
+  </div>
+
+  <h2 id="known-uses"><span class="step">② Why</span>Where it is used</h2>
+  <div class="book-vs"><b>No book; today</b> The book has no Known Uses here. These are today's loops; Epic and MDN pages checked 2026-12-14 unless a card says otherwise.</div>
+  <div class="then-now">
+    <div class="card"><h4>Unreal Engine owns the loop <span class="chip c-instance">Unreal</span></h4><p>You never write the loop. Each frame the engine ticks the world, and every actor and component that has ticking on gets <code>Tick</code> / <code>TickComponent</code>, in <b>tick groups</b> ordered around physics:
+      <code>TG_PrePhysics</code>, <code>TG_DuringPhysics</code>, <code>TG_PostPhysics</code>, <code>TG_PostUpdateWork</code> (Epic, "Actor Ticking"). Lesson <a href="07-02-update-method.html">07-02</a> (Update Method) covers <code>Tick</code>.</p></div>
+    <div class="card"><h4>Unreal physics sub-stepping <span class="chip c-instance">Unreal</span></h4><p>Gameplay ticks with a variable frame time, but physics can split a long frame into <b>sub-steps</b> no longer than <i>Max Substep Delta Time</i>, at most <i>Max Substeps</i> of them; <i>Max Physics Delta Time</i> limits a single step.
+      That is Fiedler's "semi-fixed" step plus a cap: the sub-steps still follow the variable frame time, so it is not a fixed step. Epic's sub-stepping page calls the feature a work in progress (not fully supported by APEX Destruction, not on mobile).
+      For a truly fixed physics step, UE5 has async physics: <i>Tick Physics Async</i> with <i>Async Fixed Time Step Size</i> in the physics project settings, which Epic's settings page marks as experimental.</p></div>
+    <div class="card"><h4>The browser: <code>requestAnimationFrame</code> <span class="chip c-plumbing">JS</span></h4><p>The browser owns the loop and calls your callback before the next repaint, usually at the display's refresh rate, with a high-resolution timestamp. You compute the elapsed time from it and run your own fixed steps inside the callback (MDN, "Window: requestAnimationFrame()").</p></div>
+    <div class="card"><h4>Unity <span class="chip c-plumbing">C#</span></h4><p><code>Update</code> runs once per frame; <code>FixedUpdate</code> runs on a fixed step (<code>Time.fixedDeltaTime</code>), zero or more times per frame: the accumulator loop, built in. <span class="muted small">Named from general knowledge, not re-checked for this lesson.</span></p></div>
+    <div class="card"><h4>Your own loop <span class="chip c-plumbing">C++</span></h4><p>With a library (SDL, GLFW) instead of an engine, <b>you</b> own the loop: poll events without blocking, measure with <code>std::chrono::steady_clock</code>, run fixed steps, present. A library is code you call; an engine calls you (lesson <a href="../01-introduction/01-05-designing-for-change.html">01-05</a>, toolkits vs frameworks).</p></div>
+  </div>
+
+  <h2 id="consequences"><span class="step">② Why</span>What you get, and what it costs</h2>
+  <div class="grid">
+    <div class="card comp c-concrete"><h4>✅ Same speed everywhere</h4><p>Game time follows real time on any machine. Slow machines draw fewer frames, not a slower game.</p></div>
+    <div class="card comp c-concrete"><h4>✅ Repeatable simulation</h4><p>Every update uses the same step, so a replay of the same inputs gives the same world (on the same build; see <a href="#impl-6">issue 6</a> for different platforms).</p></div>
+    <div class="card comp c-message"><h4>↔️ Update rate ≠ frame rate</h4><p>The world may update 100 times a second while the screen shows 250 or 20 frames. Drawing between updates needs <a href="#interpolation">interpolation</a>.</p></div>
+    <div class="card comp c-fail"><h4>⚠️ Updates must be cheaper than their step</h4><p>If an update takes more real time than it simulates, the loop falls behind faster than it catches up: the <b>spiral of death</b>. You need a cap.</p></div>
+    <div class="card comp c-fail"><h4>⚠️ Hot code</h4><p>The loop and everything it calls run every frame. A small waste here is paid 60 or more times a second.</p></div>
+  </div>
+
+  <h3 id="spiral">The spiral of death, and a cap</h3>
+  <p>The fixed-step loop catches up after a slow frame by running more updates. That works only while one update costs less real time than the step it simulates. Below, the step is 10 ms and drawing takes 20 ms.</p>
+  <pre class="out" data-example="07-01/spiral">healthy: an update costs 2 ms (less than the 10 ms it simulates)
+  frame 1: lag  20 ms -&gt;  2 updates, frame took  24 ms
+  frame 2: lag  24 ms -&gt;  2 updates, frame took  24 ms
+  frame 3: lag  28 ms -&gt;  2 updates, frame took  24 ms
+  frame 4: lag  32 ms -&gt;  3 updates, frame took  26 ms
+  frame 5: lag  28 ms -&gt;  2 updates, frame took  24 ms
+  frame 6: lag  32 ms -&gt;  3 updates, frame took  26 ms
+  after 6 frames: real time 148 ms, game time 140 ms
+spiral of death: an update costs 12 ms (more than the 10 ms it simulates)
+  frame 1: lag  20 ms -&gt;  2 updates, frame took  44 ms
+  frame 2: lag  44 ms -&gt;  4 updates, frame took  68 ms
+  frame 3: lag  72 ms -&gt;  7 updates, frame took 104 ms
+  frame 4: lag 106 ms -&gt; 10 updates, frame took 140 ms
+  frame 5: lag 146 ms -&gt; 14 updates, frame took 188 ms
+  frame 6: lag 194 ms -&gt; 19 updates, frame took 248 ms
+  after 6 frames: real time 792 ms, game time 560 ms
+the same machine with a cap of 5 updates per frame
+  frame 1: lag  20 ms -&gt;  2 updates, frame took  44 ms
+  frame 2: lag  44 ms -&gt;  4 updates, frame took  68 ms
+  frame 3: lag  72 ms -&gt;  5 updates, frame took  80 ms
+  frame 4: lag  80 ms -&gt;  5 updates, frame took  80 ms
+  frame 5: lag  80 ms -&gt;  5 updates, frame took  80 ms
+  frame 6: lag  80 ms -&gt;  5 updates, frame took  80 ms
+  after 6 frames: real time 432 ms, game time 260 ms</pre>
+  <p>In the middle run each update costs 12 ms. Every frame needs more updates, which makes it longer, which needs more updates: 44, 68, 104, 140, 188, 248 ms. The game would freeze.
+    With a <b>cap</b> of 5 updates per frame the loop gives up the rest of the lag: frames settle at 80 ms and the game runs slower than real time (260 ms of game in 432 ms), but it keeps responding.
+    Fiedler clamps the measured frame time to 0.25 s instead, which has the same effect. Either way, the real fix is headroom: updates must normally cost well under their step.</p>
+
+  <h3 id="interpolation">Drawing between two steps: interpolation</h3>
+  <p>After the updates, some lag is left: less than one step. If the renderer draws the last state, objects move in jumps whenever the frame rate and the update rate don't divide evenly.
+    The fix: keep the <b>previous</b> state too, and draw a blend at <code>alpha = lag / step</code>.</p>
+  <pre class="out" data-example="07-01/interpolation">physics step 50 ms, a frame every 20 ms; the box really moves 0.2 px per ms
+  t= 20 ms  true x  4.0  alpha 0.40  draw last state  0 px  draw blended  0.0 px
+  t= 40 ms  true x  8.0  alpha 0.80  draw last state  0 px  draw blended  0.0 px
+  t= 60 ms  true x 12.0  alpha 0.20  draw last state 10 px  draw blended  2.0 px
+  t= 80 ms  true x 16.0  alpha 0.60  draw last state 10 px  draw blended  6.0 px
+  t=100 ms  true x 20.0  alpha 0.00  draw last state 20 px  draw blended 10.0 px
+  t=120 ms  true x 24.0  alpha 0.40  draw last state 20 px  draw blended 14.0 px
+  t=140 ms  true x 28.0  alpha 0.80  draw last state 20 px  draw blended 18.0 px
+  t=160 ms  true x 32.0  alpha 0.20  draw last state 30 px  draw blended 22.0 px
+  t=180 ms  true x 36.0  alpha 0.60  draw last state 30 px  draw blended 26.0 px
+  t=200 ms  true x 40.0  alpha 0.00  draw last state 40 px  draw blended 30.0 px</pre>
+  <p>The rule, with the run above as a picture. Press <b>👁 See it</b> and step through the frames; the what-ifs change the dots.</p>
+  <div class="formula wrap" id="interpolation-explain">
+    <span class="eq"><span class="s-state" data-sym="alpha">alpha</span> = <span class="s-state" data-sym="lag">lag</span> ÷ <span class="s-state" data-sym="step">step</span></span>
+    <span class="eq"><span class="s-instance" data-sym="drawn">drawn</span> = <span class="s-concrete" data-sym="prev">previous</span> + (<span class="s-concrete" data-sym="cur">current</span> − <span class="s-concrete" data-sym="prev">previous</span>) × <span class="s-state" data-sym="alpha">alpha</span></span>
+  </div>
+  <p>Look at the "draw last state" column: the box stays put for two or three frames, then jumps 10 px. The blended column moves an even 4 px per frame from t = 100 on, at the cost of drawing one step (here 10 px, 50 ms) <b>behind</b>.
+    The other choice is to <b>extrapolate</b>: draw the current state pushed forward by its velocity times <code>alpha × step</code>. That has no delay but is a guess, and the guess is wrong when the object turns or hits something. Nystrom's chapter extrapolates; Fiedler's article interpolates; with a small step either works.</p>
+
+  <h3 id="overuse">🚫 Over-use and pitfalls</h3>
+  <ul>
+    <li><b>Writing a loop inside an engine.</b> A <code>while</code> loop inside <code>Tick</code> freezes the engine's loop. Spread the work over frames instead (lesson <a href="07-02-update-method.html">07-02</a>).</li>
+    <li><b>Passing the frame time to physics.</b> The variable step is tempting because it's one line. It makes physics depend on the frame rate (our 4.98 m vs 4.75 m).</li>
+    <li><b>No cap.</b> One debugger pause or a loading hitch adds seconds to the lag, and the loop tries to simulate them all at once.</li>
+    <li><b>Busy-waiting.</b> A loop that spins when it has nothing to do drains batteries. Wait for the display (vertical sync) or sleep when a frame finishes early.</li>
+    <li><b>Forgetting the previous state.</b> Interpolation needs both states. A paused game must copy current into previous, or the renderer keeps blending toward the last move (our <code>holdStill()</code>).</li>
+  </ul>
+
+  <!-- ═══════════════════════════════ ③ CHECK IT -->
+  <h2 id="check"><span class="step">③ Check it</span>Twelve questions</h2>
+  <p>Ten to choose, two to think through. No score. Every option explains itself after you choose.</p>
+  <div id="loop-quiz"></div>
+
+  <!-- ═══════════════════════════════ ④ DO IT -->
+  <h2 id="how-to-implement"><span class="step">④ Do it</span>How to implement it: 6 steps</h2>
+  <ol class="howto">
+    <li class="c-plumbing"><b>Decide who owns the loop</b>
+      <p>In an engine: nobody here, use its callbacks. With a library or on your own: you. (<a href="#impl-1">issue 1</a>)</p></li>
+    <li class="c-client"><b>Read input without waiting</b>
+      <p>Poll the events that arrived since the last frame and hand them to the game. Never block. (<a href="#problem">the problem</a>)</p></li>
+    <li class="c-state"><b>Measure real time with a monotonic clock</b>
+      <p><code>std::chrono::steady_clock</code>, <code>System.nanoTime()</code>, the <code>requestAnimationFrame</code> timestamp. Add the frame's duration to the lag.</p></li>
+    <li class="c-concrete"><b>Spend the lag in fixed steps</b>
+      <p><code>while (lag &gt;= step) { update(step); lag -= step; }</code>. Choose the step (<a href="#impl-2">issue 2</a>).</p></li>
+    <li class="c-fail"><b>Cap the catch-up</b>
+      <p>At most N updates per frame, or clamp the measured time; drop the rest. (<a href="#impl-3">issue 3</a>)</p></li>
+    <li class="c-message"><b>Render once, between states</b>
+      <p>Pass <code>alpha = lag / step</code>; blend the previous and current state, or extrapolate. (<a href="#impl-4">issue 4</a>)</p></li>
+  </ol>
+
+  <h2 id="implementation"><span class="step">④ Do it</span>Six design questions</h2>
+  <p>Questions 1 (who owns the loop) and 5 (power) are design decisions from the end of Nystrom's chapter; 2 and 3 (the step and the cap) come from Fiedler's article; 4 sets the two sources side by side; 6 is ours.</p>
+
+  <h3 id="impl-1"><span class="issue-n">1</span>Who owns the loop?</h3>
+  <div class="grid">
+    <div class="card"><h4>The platform's event loop</h4><p>Simple, plays well with the OS, but you control little: GUI event loops are built for forms, not for 60 smooth frames. The browser is the exception that works: <code>requestAnimationFrame</code> is built for this.</p></div>
+    <div class="card"><h4>The engine's loop</h4><p>Unreal and Unity give you callbacks. Less to write and debug; less control when your needs differ (then you look for engine settings: tick groups, fixed physics steps).</p></div>
+    <div class="card"><h4>Your own loop</h4><p>Full control. You must still let the platform breathe: process its window messages every frame without blocking, or the OS will consider your program hung.</p></div>
+  </div>
+
+  <h3 id="impl-2"><span class="issue-n">2</span>How long is a step?</h3>
+  <p>Short steps are more accurate (our Euler ball: 10 ms steps give 4.95 m, 50 ms steps 4.75 m, the exact 5.00 m needs infinitely many) and cost more updates per second.
+    The step must be long enough that one update fits into it on the slowest machine you support, with room to spare. Common choices are 1/60 s (≈ 16.7 ms), 1/50 s or 1/120 s; Fiedler's examples use 1/60 s and 0.01 s.
+    In integer milliseconds, 1/60 s does not divide evenly: either count in microseconds or nanoseconds, or keep the lag as <code>std::chrono::duration</code>, so rounding does not drift.</p>
+
+  <h3 id="impl-3"><span class="issue-n">3</span>How to cap?</h3>
+  <p>Two common forms: count updates per frame and stop at N (our lab), or clamp the measured frame time before adding it (Fiedler: 0.25 s). Both decide to <b>drop real time</b>: the game slows down for a moment instead of freezing.
+    After a long pause (a debugger breakpoint, a minimized window), dropping is exactly right: nobody wants two minutes of game simulated in one frame.</p>
+
+  <h3 id="impl-4"><span class="issue-n">4</span>Interpolate or extrapolate?</h3>
+  <p><b>Interpolate</b> (blend previous and current): always correct, one step behind. <b>Extrapolate</b> (current + velocity × time into the step): no delay, but a guess. With a 10 ms step a delay of one step is invisible; with a 50 ms server tick it is not, which is why networked games often mix both.
+    For rotations stored as quaternions the blend is a spherical one (slerp) rather than a straight line (Fiedler).</p>
+
+  <h3 id="impl-5"><span class="issue-n">5</span>Power: run flat out, or cap the frame rate?</h3>
+  <p>Rendering 250 frames a second on a 60 Hz screen wastes power and heat. Mobile games usually cap at 30 or 60 FPS. Wait for the display (vertical sync) or sleep the rest of the frame when it finishes early: that is "take a nap", used for power, not for timing.</p>
+
+  <h3 id="impl-6"><span class="issue-n">6</span>Is a fixed step enough for determinism?</h3>
+  <p>On one build and one machine, yes: our two simulated machines agree to the last bit. Across compilers and CPUs, floating-point results can still differ (instruction choice, fused multiply-add, <code>-ffast-math</code>). Games that send only inputs over the network (lockstep) also control those, or use fixed-point math.
+    <span class="muted small">General background, not measured for this lesson.</span></p>
+
+  <h2 id="sample-code"><span class="step">④ Do it</span>Sample code</h2>
+  <h3 id="code-loop-kinds">The four loops</h3>
+  <p>The program behind the <a href="#motivation">four-loops output</a>. A <code>Machine</code> is only a frame duration; the clock is a counter, so nothing sleeps for real.</p>
+  <div class="code-tabs" data-example="07-01/loop-kinds">
+<pre data-lang="cpp">// Four game loops on two simulated machines. The clock is simulated (no real waiting), so the output is the same on every run.
+// The same ball is thrown up in every run; only the loop around update() changes.
+#include &lt;cstdio&gt;
+#include &lt;string&gt;
+#include &lt;vector&gt;
+
+struct Machine {
+    std::string name;
+    int workMs;                 // real time one frame of work takes on this machine
+};
+
+struct Ball {
+    double height = 0.0;        // meters
+    double speed = 10.0;        // meters per second, upward
+
+    void update(double dtSeconds) {                 // one simulation step (semi-implicit Euler)
+        speed -= 10.0 * dtSeconds;                  // gravity: 10 m/s per second
+        height += speed * dtSeconds;
+        if (height &lt; 0.0) { height = 0.0; speed = 0.0; }   // landed
+    }
+};
+
+struct Result {
+    int frames = 0;
+    int updates = 0;
+    int gameMs = 0;
+    Ball ball;
+};
+
+constexpr int kRealMs = 1000;     // every run lasts one second of real (simulated) time
+constexpr int kStepMs = 10;       // the fixed step used by loops 1, 2 and 4
+
+// 1 As fast as it can: every frame advances the game by one fixed step, whatever time it took.
+Result asFastAsItCan(const Machine&amp; machine) {
+    Result r;
+    for (int clock = 0; clock &lt; kRealMs; clock += machine.workMs) {
+        r.ball.update(kStepMs / 1000.0);
+        r.gameMs += kStepMs;
+        ++r.updates;
+        ++r.frames;
+    }
+    return r;
+}
+
+// 2 Take a nap: like 1, but sleep away the rest of each 10 ms frame. Too-slow frames get no help.
+Result takeANap(const Machine&amp; machine) {
+    Result r;
+    for (int clock = 0; clock &lt; kRealMs;) {
+        r.ball.update(kStepMs / 1000.0);
+        r.gameMs += kStepMs;
+        ++r.updates;
+        ++r.frames;
+        const int napMs = machine.workMs &lt; kStepMs ? kStepMs - machine.workMs : 0;
+        clock += machine.workMs + napMs;
+    }
+    return r;
+}
+
+// 3 Variable step: one update per frame, as long as the last frame took.
+Result variableStep(const Machine&amp; machine) {
+    Result r;
+    for (int clock = 0; clock &lt; kRealMs; clock += machine.workMs) {
+        const int elapsedMs = machine.workMs;          // measured time of the last frame
+        r.ball.update(elapsedMs / 1000.0);
+        r.gameMs += elapsedMs;
+        ++r.updates;
+        ++r.frames;
+    }
+    return r;
+}
+
+// 4 Fixed step with an accumulator: collect real time, spend it in fixed steps, render once per frame.
+Result fixedStep(const Machine&amp; machine) {
+    Result r;
+    int lagMs = 0;                                     // real time not yet simulated
+    for (int clock = 0; clock &lt; kRealMs; clock += machine.workMs) {
+        lagMs += machine.workMs;
+        while (lagMs &gt;= kStepMs) {
+            r.ball.update(kStepMs / 1000.0);
+            r.gameMs += kStepMs;
+            ++r.updates;
+            lagMs -= kStepMs;
+        }
+        ++r.frames;                                    // render(lagMs / kStepMs) would go here
+    }
+    return r;
+}
+
+void print(const Machine&amp; machine, const Result&amp; r) {
+    std::printf("  %-10s %4d frames %4d updates  game time %4d ms  height %.2f m%s\n", machine.name.c_str(), r.frames,
+                r.updates, r.gameMs, r.ball.height, r.ball.height == 0.0 ? " (landed)" : "");
+}
+
+int main() {
+    const std::vector&lt;Machine&gt; machines{{"fast PC", 4}, {"old laptop", 50}};
+    std::printf("one second of real time; a frame of work takes 4 ms on the fast PC, 50 ms on the old laptop\n");
+    std::printf("ball thrown up at 10 m/s; after 1.00 s of game time the exact height is 5.00 m\n");
+
+    std::printf("1 as fast as it can (one 10 ms step per frame, no clock):\n");
+    for (const Machine&amp; m : machines) print(m, asFastAsItCan(m));
+    std::printf("2 take a nap (one 10 ms step, then sleep until 10 ms have passed):\n");
+    for (const Machine&amp; m : machines) print(m, takeANap(m));
+    std::printf("3 variable step (one step as long as the last frame):\n");
+    for (const Machine&amp; m : machines) print(m, variableStep(m));
+    std::printf("4 fixed step + accumulator (as many 10 ms steps as real time allows):\n");
+    for (const Machine&amp; m : machines) print(m, fixedStep(m));
+}</pre>
+<pre data-lang="java">// Four game loops on two simulated machines. The clock is simulated (no real waiting), so the output is the same on every run.
+// The same ball is thrown up in every run; only the loop around update() changes.
+import java.util.List;
+
+public final class Main {
+    record Machine(String name, int workMs) {}         // workMs: real time one frame of work takes on this machine
+
+    static final class Ball {
+        double height = 0.0;                           // meters
+        double speed = 10.0;                           // meters per second, upward
+
+        void update(double dtSeconds) {                // one simulation step (semi-implicit Euler)
+            speed -= 10.0 * dtSeconds;                 // gravity: 10 m/s per second
+            height += speed * dtSeconds;
+            if (height &lt; 0.0) { height = 0.0; speed = 0.0; }   // landed
+        }
+    }
+
+    static final class Result {
+        int frames;
+        int updates;
+        int gameMs;
+        final Ball ball = new Ball();
+    }
+
+    static final int REAL_MS = 1000;                   // every run lasts one second of real (simulated) time
+    static final int STEP_MS = 10;                     // the fixed step used by loops 1, 2 and 4
+
+    // 1 As fast as it can: every frame advances the game by one fixed step, whatever time it took.
+    static Result asFastAsItCan(Machine machine) {
+        Result r = new Result();
+        for (int clock = 0; clock &lt; REAL_MS; clock += machine.workMs()) {
+            r.ball.update(STEP_MS / 1000.0);
+            r.gameMs += STEP_MS;
+            r.updates++;
+            r.frames++;
+        }
+        return r;
+    }
+
+    // 2 Take a nap: like 1, but sleep away the rest of each 10 ms frame. Too-slow frames get no help.
+    static Result takeANap(Machine machine) {
+        Result r = new Result();
+        for (int clock = 0; clock &lt; REAL_MS;) {
+            r.ball.update(STEP_MS / 1000.0);
+            r.gameMs += STEP_MS;
+            r.updates++;
+            r.frames++;
+            int napMs = machine.workMs() &lt; STEP_MS ? STEP_MS - machine.workMs() : 0;
+            clock += machine.workMs() + napMs;
+        }
+        return r;
+    }
+
+    // 3 Variable step: one update per frame, as long as the last frame took.
+    static Result variableStep(Machine machine) {
+        Result r = new Result();
+        for (int clock = 0; clock &lt; REAL_MS; clock += machine.workMs()) {
+            int elapsedMs = machine.workMs();          // measured time of the last frame
+            r.ball.update(elapsedMs / 1000.0);
+            r.gameMs += elapsedMs;
+            r.updates++;
+            r.frames++;
+        }
+        return r;
+    }
+
+    // 4 Fixed step with an accumulator: collect real time, spend it in fixed steps, render once per frame.
+    static Result fixedStep(Machine machine) {
+        Result r = new Result();
+        int lagMs = 0;                                 // real time not yet simulated
+        for (int clock = 0; clock &lt; REAL_MS; clock += machine.workMs()) {
+            lagMs += machine.workMs();
+            while (lagMs &gt;= STEP_MS) {
+                r.ball.update(STEP_MS / 1000.0);
+                r.gameMs += STEP_MS;
+                r.updates++;
+                lagMs -= STEP_MS;
+            }
+            r.frames++;                                // render(lagMs / STEP_MS) would go here
+        }
+        return r;
+    }
+
+    static void print(Machine machine, Result r) {
+        System.out.printf("  %-10s %4d frames %4d updates  game time %4d ms  height %.2f m%s%n", machine.name(), r.frames,
+                r.updates, r.gameMs, r.ball.height, r.ball.height == 0.0 ? " (landed)" : "");
+    }
+
+    public static void main(String[] args) {
+        List&lt;Machine&gt; machines = List.of(new Machine("fast PC", 4), new Machine("old laptop", 50));
+        System.out.println("one second of real time; a frame of work takes 4 ms on the fast PC, 50 ms on the old laptop");
+        System.out.println("ball thrown up at 10 m/s; after 1.00 s of game time the exact height is 5.00 m");
+
+        System.out.println("1 as fast as it can (one 10 ms step per frame, no clock):");
+        for (Machine m : machines) print(m, asFastAsItCan(m));
+        System.out.println("2 take a nap (one 10 ms step, then sleep until 10 ms have passed):");
+        for (Machine m : machines) print(m, takeANap(m));
+        System.out.println("3 variable step (one step as long as the last frame):");
+        for (Machine m : machines) print(m, variableStep(m));
+        System.out.println("4 fixed step + accumulator (as many 10 ms steps as real time allows):");
+        for (Machine m : machines) print(m, fixedStep(m));
+    }
+}</pre>
+<pre data-lang="js">// Four game loops on two simulated machines. The clock is simulated (no real waiting), so the output is the same on every run.
+// The same ball is thrown up in every run; only the loop around update() changes.
+
+class Ball {
+  height = 0.0;                                        // meters
+  speed = 10.0;                                        // meters per second, upward
+
+  update(dtSeconds) {                                  // one simulation step (semi-implicit Euler)
+    this.speed -= 10.0 * dtSeconds;                    // gravity: 10 m/s per second
+    this.height += this.speed * dtSeconds;
+    if (this.height &lt; 0.0) { this.height = 0.0; this.speed = 0.0; }   // landed
+  }
+}
+
+const newResult = () =&gt; ({ frames: 0, updates: 0, gameMs: 0, ball: new Ball() });
+
+const REAL_MS = 1000;                                  // every run lasts one second of real (simulated) time
+const STEP_MS = 10;                                    // the fixed step used by loops 1, 2 and 4
+
+// 1 As fast as it can: every frame advances the game by one fixed step, whatever time it took.
+function asFastAsItCan(machine) {
+  const r = newResult();
+  for (let clock = 0; clock &lt; REAL_MS; clock += machine.workMs) {
+    r.ball.update(STEP_MS / 1000.0);
+    r.gameMs += STEP_MS;
+    r.updates++;
+    r.frames++;
+  }
+  return r;
+}
+
+// 2 Take a nap: like 1, but sleep away the rest of each 10 ms frame. Too-slow frames get no help.
+function takeANap(machine) {
+  const r = newResult();
+  for (let clock = 0; clock &lt; REAL_MS;) {
+    r.ball.update(STEP_MS / 1000.0);
+    r.gameMs += STEP_MS;
+    r.updates++;
+    r.frames++;
+    const napMs = machine.workMs &lt; STEP_MS ? STEP_MS - machine.workMs : 0;
+    clock += machine.workMs + napMs;
+  }
+  return r;
+}
+
+// 3 Variable step: one update per frame, as long as the last frame took.
+function variableStep(machine) {
+  const r = newResult();
+  for (let clock = 0; clock &lt; REAL_MS; clock += machine.workMs) {
+    const elapsedMs = machine.workMs;                  // measured time of the last frame
+    r.ball.update(elapsedMs / 1000.0);
+    r.gameMs += elapsedMs;
+    r.updates++;
+    r.frames++;
+  }
+  return r;
+}
+
+// 4 Fixed step with an accumulator: collect real time, spend it in fixed steps, render once per frame.
+function fixedStep(machine) {
+  const r = newResult();
+  let lagMs = 0;                                       // real time not yet simulated
+  for (let clock = 0; clock &lt; REAL_MS; clock += machine.workMs) {
+    lagMs += machine.workMs;
+    while (lagMs &gt;= STEP_MS) {
+      r.ball.update(STEP_MS / 1000.0);
+      r.gameMs += STEP_MS;
+      r.updates++;
+      lagMs -= STEP_MS;
+    }
+    r.frames++;                                        // render(lagMs / STEP_MS) would go here
+  }
+  return r;
+}
+
+function print(machine, r) {
+  const n = (value) =&gt; String(value).padStart(4);
+  console.log(`  ${machine.name.padEnd(10)} ${n(r.frames)} frames ${n(r.updates)} updates  game time ${n(r.gameMs)} ms  ` +
+    `height ${r.ball.height.toFixed(2)} m${r.ball.height === 0.0 ? " (landed)" : ""}`);
+}
+
+const machines = [{ name: "fast PC", workMs: 4 }, { name: "old laptop", workMs: 50 }];
+console.log("one second of real time; a frame of work takes 4 ms on the fast PC, 50 ms on the old laptop");
+console.log("ball thrown up at 10 m/s; after 1.00 s of game time the exact height is 5.00 m");
+
+console.log("1 as fast as it can (one 10 ms step per frame, no clock):");
+for (const m of machines) print(m, asFastAsItCan(m));
+console.log("2 take a nap (one 10 ms step, then sleep until 10 ms have passed):");
+for (const m of machines) print(m, takeANap(m));
+console.log("3 variable step (one step as long as the last frame):");
+for (const m of machines) print(m, variableStep(m));
+console.log("4 fixed step + accumulator (as many 10 ms steps as real time allows):");
+for (const m of machines) print(m, fixedStep(m));</pre>
+</div>
+
+  <h3 id="code-game-loop">A whole loop with game modes</h3>
+  <p>The program behind the <a href="#collaborations">collaborations output</a>: <code>GameLoop</code> owns the step, the lag and the cap; <code>Game</code> forwards input and updates to its current <code>Mode</code> (State, <a href="../05-behavioral/05-08-state.html">05-08</a>). In JavaScript the modes are plain objects: stateless State objects need no class.</p>
+  <div class="code-tabs" data-example="07-01/game-loop">
+<pre data-lang="cpp">// A whole game loop: input -&gt; fixed-step updates -&gt; render, with the game's modes as State objects (lesson 05-08).
+// The frame times and key presses are scripted (a simulated clock), so the output is the same on every run.
+#include &lt;cstdio&gt;
+#include &lt;string&gt;
+#include &lt;vector&gt;
+
+class Game;
+
+// State (05-08): each mode decides what a key means and what one update does.
+class Mode {
+public:
+    virtual ~Mode() = default;
+    virtual const char* name() const = 0;
+    virtual void handleInput(Game&amp; game, const std::string&amp; key) = 0;
+    virtual void update(Game&amp; game, int stepMs) = 0;
+};
+
+class TitleMode : public Mode {
+public:
+    const char* name() const override { return "title"; }
+    void handleInput(Game&amp; game, const std::string&amp; key) override;
+    void update(Game&amp; game, int stepMs) override;
+};
+
+class PlayingMode : public Mode {
+public:
+    const char* name() const override { return "playing"; }
+    void handleInput(Game&amp; game, const std::string&amp; key) override;
+    void update(Game&amp; game, int stepMs) override;
+};
+
+class PausedMode : public Mode {
+public:
+    const char* name() const override { return "paused"; }
+    void handleInput(Game&amp; game, const std::string&amp; key) override;
+    void update(Game&amp; game, int stepMs) override;
+};
+
+// The game: the loop calls processInput, update and render; the current mode does the real work.
+class Game {
+public:
+    void processInput(const std::string&amp; key) { if (!key.empty()) mode_-&gt;handleInput(*this, key); }
+    void update(int stepMs) { mode_-&gt;update(*this, stepMs); }
+    double drawX(double alpha) const { return previousX_ + (x_ - previousX_) * alpha; }   // blend the last two states
+    const char* modeName() const { return mode_-&gt;name(); }
+
+    void goToPlaying() { mode_ = &amp;playing_; }
+    void goToPaused() { mode_ = &amp;paused_; }
+    void moveRunner(int stepMs) { previousX_ = x_; x_ += stepMs / 4; }   // 5 px per 20 ms step
+    void holdStill() { previousX_ = x_; }                               // nothing moved: both states agree
+
+private:
+    TitleMode title_;
+    PlayingMode playing_;
+    PausedMode paused_;
+    Mode* mode_ = &amp;title_;                             // the modes are members; mode_ only points at one
+    int previousX_ = 0;
+    int x_ = 0;
+};
+
+void TitleMode::handleInput(Game&amp; game, const std::string&amp; key) { if (key == "start") game.goToPlaying(); }
+void TitleMode::update(Game&amp; game, int) { game.holdStill(); }
+void PlayingMode::handleInput(Game&amp; game, const std::string&amp; key) { if (key == "pause") game.goToPaused(); }
+void PlayingMode::update(Game&amp; game, int stepMs) { game.moveRunner(stepMs); }
+void PausedMode::handleInput(Game&amp; game, const std::string&amp; key) { if (key == "pause") game.goToPlaying(); }
+void PausedMode::update(Game&amp; game, int) { game.holdStill(); }
+
+// The loop: owns the rhythm (fixed step, accumulator, cap), knows nothing about modes.
+class GameLoop {
+public:
+    GameLoop(int stepMs, int maxUpdatesPerFrame) : stepMs_(stepMs), maxUpdates_(maxUpdatesPerFrame) {}
+
+    void runFrame(Game&amp; game, int frame, int elapsedMs, const std::string&amp; key) {
+        game.processInput(key);                        // 1 input: never waits for a key
+        lagMs_ += elapsedMs;
+        int updates = 0;
+        while (lagMs_ &gt;= stepMs_) {                    // 2 update: as many fixed steps as real time allows
+            if (updates == maxUpdates_) { lagMs_ = 0; break; }
+            game.update(stepMs_);
+            lagMs_ -= stepMs_;
+            ++updates;
+        }
+        const double alpha = static_cast&lt;double&gt;(lagMs_) / stepMs_;
+        std::printf("frame %d  %2d ms  key %-5s  %-7s  updates %d  draw x %4.1f\n", frame, elapsedMs,   // 3 render
+                    key.empty() ? "-" : key.c_str(), game.modeName(), updates, game.drawX(alpha));
+    }
+
+private:
+    int stepMs_;
+    int maxUpdates_;
+    int lagMs_ = 0;
+};
+
+struct ScriptedFrame {
+    int elapsedMs;
+    std::string key;
+};
+
+int main() {
+    const std::vector&lt;ScriptedFrame&gt; script{{16, ""}, {16, "start"}, {16, ""}, {40, ""}, {16, "pause"},
+                                            {16, ""}, {16, "pause"}, {16, ""}, {16, ""}};
+    Game game;
+    GameLoop loop(20, 5);
+    int frame = 0;
+    for (const ScriptedFrame&amp; f : script) loop.runFrame(game, ++frame, f.elapsedMs, f.key);
+}</pre>
+<pre data-lang="java">// A whole game loop: input -&gt; fixed-step updates -&gt; render, with the game's modes as State objects (lesson 05-08).
+// The frame times and key presses are scripted (a simulated clock), so the output is the same on every run.
+import java.util.List;
+
+public final class Main {
+    // State (05-08): each mode decides what a key means and what one update does.
+    interface Mode {
+        String name();
+        void handleInput(Game game, String key);
+        void update(Game game, int stepMs);
+    }
+
+    static final class TitleMode implements Mode {
+        public String name() { return "title"; }
+        public void handleInput(Game game, String key) { if (key.equals("start")) game.goToPlaying(); }
+        public void update(Game game, int stepMs) { game.holdStill(); }
+    }
+
+    static final class PlayingMode implements Mode {
+        public String name() { return "playing"; }
+        public void handleInput(Game game, String key) { if (key.equals("pause")) game.goToPaused(); }
+        public void update(Game game, int stepMs) { game.moveRunner(stepMs); }
+    }
+
+    static final class PausedMode implements Mode {
+        public String name() { return "paused"; }
+        public void handleInput(Game game, String key) { if (key.equals("pause")) game.goToPlaying(); }
+        public void update(Game game, int stepMs) { game.holdStill(); }
+    }
+
+    // The game: the loop calls processInput, update and render; the current mode does the real work.
+    static final class Game {
+        private final Mode title = new TitleMode();
+        private final Mode playing = new PlayingMode();
+        private final Mode paused = new PausedMode();
+        private Mode mode = title;
+        private int previousX = 0;
+        private int x = 0;
+
+        void processInput(String key) { if (!key.isEmpty()) mode.handleInput(this, key); }
+        void update(int stepMs) { mode.update(this, stepMs); }
+        double drawX(double alpha) { return previousX + (x - previousX) * alpha; }   // blend the last two states
+        String modeName() { return mode.name(); }
+
+        void goToPlaying() { mode = playing; }
+        void goToPaused() { mode = paused; }
+        void moveRunner(int stepMs) { previousX = x; x += stepMs / 4; }   // 5 px per 20 ms step
+        void holdStill() { previousX = x; }                             // nothing moved: both states agree
+    }
+
+    // The loop: owns the rhythm (fixed step, accumulator, cap), knows nothing about modes.
+    static final class GameLoop {
+        private final int stepMs;
+        private final int maxUpdates;
+        private int lagMs = 0;
+
+        GameLoop(int stepMs, int maxUpdatesPerFrame) { this.stepMs = stepMs; this.maxUpdates = maxUpdatesPerFrame; }
+
+        void runFrame(Game game, int frame, int elapsedMs, String key) {
+            game.processInput(key);                    // 1 input: never waits for a key
+            lagMs += elapsedMs;
+            int updates = 0;
+            while (lagMs &gt;= stepMs) {                  // 2 update: as many fixed steps as real time allows
+                if (updates == maxUpdates) { lagMs = 0; break; }
+                game.update(stepMs);
+                lagMs -= stepMs;
+                updates++;
+            }
+            double alpha = (double) lagMs / stepMs;
+            System.out.printf("frame %d  %2d ms  key %-5s  %-7s  updates %d  draw x %4.1f%n", frame, elapsedMs,   // 3 render
+                    key.isEmpty() ? "-" : key, game.modeName(), updates, game.drawX(alpha));
+        }
+    }
+
+    record ScriptedFrame(int elapsedMs, String key) {}
+
+    public static void main(String[] args) {
+        List&lt;ScriptedFrame&gt; script = List.of(new ScriptedFrame(16, ""), new ScriptedFrame(16, "start"), new ScriptedFrame(16, ""),
+                new ScriptedFrame(40, ""), new ScriptedFrame(16, "pause"), new ScriptedFrame(16, ""),
+                new ScriptedFrame(16, "pause"), new ScriptedFrame(16, ""), new ScriptedFrame(16, ""));
+        Game game = new Game();
+        GameLoop loop = new GameLoop(20, 5);
+        int frame = 0;
+        for (ScriptedFrame f : script) loop.runFrame(game, ++frame, f.elapsedMs(), f.key());
+    }
+}</pre>
+<pre data-lang="js">// A whole game loop: input -&gt; fixed-step updates -&gt; render, with the game's modes as State objects (lesson 05-08).
+// The frame times and key presses are scripted (a simulated clock), so the output is the same on every run.
+
+// State (05-08): each mode decides what a key means and what one update does.
+const titleMode = {
+  name: "title",
+  handleInput(game, key) { if (key === "start") game.goToPlaying(); },
+  update(game) { game.holdStill(); },
+};
+const playingMode = {
+  name: "playing",
+  handleInput(game, key) { if (key === "pause") game.goToPaused(); },
+  update(game, stepMs) { game.moveRunner(stepMs); },
+};
+const pausedMode = {
+  name: "paused",
+  handleInput(game, key) { if (key === "pause") game.goToPlaying(); },
+  update(game) { game.holdStill(); },
+};
+
+// The game: the loop calls processInput, update and render; the current mode does the real work.
+class Game {
+  #mode = titleMode;
+  #previousX = 0;
+  #x = 0;
+
+  processInput(key) { if (key !== "") this.#mode.handleInput(this, key); }
+  update(stepMs) { this.#mode.update(this, stepMs); }
+  drawX(alpha) { return this.#previousX + (this.#x - this.#previousX) * alpha; }   // blend the last two states
+  get modeName() { return this.#mode.name; }
+
+  goToPlaying() { this.#mode = playingMode; }
+  goToPaused() { this.#mode = pausedMode; }
+  moveRunner(stepMs) { this.#previousX = this.#x; this.#x += Math.trunc(stepMs / 4); }   // 5 px per 20 ms step
+  holdStill() { this.#previousX = this.#x; }                                           // nothing moved: both states agree
+}
+
+// The loop: owns the rhythm (fixed step, accumulator, cap), knows nothing about modes.
+class GameLoop {
+  #lagMs = 0;
+
+  constructor(stepMs, maxUpdatesPerFrame) { this.stepMs = stepMs; this.maxUpdates = maxUpdatesPerFrame; }
+
+  runFrame(game, frame, elapsedMs, key) {
+    game.processInput(key);                            // 1 input: never waits for a key
+    this.#lagMs += elapsedMs;
+    let updates = 0;
+    while (this.#lagMs &gt;= this.stepMs) {               // 2 update: as many fixed steps as real time allows
+      if (updates === this.maxUpdates) { this.#lagMs = 0; break; }
+      game.update(this.stepMs);
+      this.#lagMs -= this.stepMs;
+      updates++;
+    }
+    const alpha = this.#lagMs / this.stepMs;
+    console.log(`frame ${frame}  ${String(elapsedMs).padStart(2)} ms  key ${(key || "-").padEnd(5)}  ` +   // 3 render
+      `${game.modeName.padEnd(7)}  updates ${updates}  draw x ${game.drawX(alpha).toFixed(1).padStart(4)}`);
+  }
+}
+
+const script = [[16, ""], [16, "start"], [16, ""], [40, ""], [16, "pause"], [16, ""], [16, "pause"], [16, ""], [16, ""]];
+const game = new Game();
+const loop = new GameLoop(20, 5);
+let frame = 0;
+for (const [elapsedMs, key] of script) loop.runFrame(game, ++frame, elapsedMs, key);</pre>
+</div>
+  <p class="muted small">The other two outputs on this page come from <code>examples/07-01/spiral</code> and <code>examples/07-01/interpolation</code>, written the same way in all three languages.</p>
+
+  <h2 id="across-languages"><span class="step">④ Do it</span>🔀 Across languages</h2>
+  <div class="table-scroll">
+    <table class="fields plain stack" style="min-width: 720px">
+      <tr><th></th><th>C++20</th><th>Java 21+</th><th>JavaScript</th></tr>
+      <tr><td>Who owns the loop</td><td>you (with SDL/GLFW), or the engine (Unreal)</td><td>you (LWJGL, libGDX's backends)</td><td>the browser: <code>requestAnimationFrame(callback)</code>; Node: no frame loop at all</td></tr>
+      <tr><td>Monotonic clock</td><td><code>std::chrono::steady_clock::now()</code></td><td><code>System.nanoTime()</code></td><td><code>performance.now()</code>, or the timestamp passed to the callback</td></tr>
+      <tr><td>Lag without rounding drift</td><td><code>std::chrono::nanoseconds</code> arithmetic</td><td><code>long</code> nanoseconds</td><td>milliseconds as a <code>double</code> (fine for hours)</td></tr>
+      <tr><td>Don't block on input</td><td>poll the library's event queue (e.g. <code>SDL_PollEvent</code>)</td><td>poll, or a listener that only records</td><td>event listeners record keys; the frame callback reads them</td></tr>
+    </table>
+  </div>
+  <p class="muted small">Library calls in this table are named from their public documentation's common usage, not re-checked one by one for this lesson. The clock rows are checked: cppreference (<code>steady_clock</code> is monotonic), the Java API (<code>nanoTime</code> measures elapsed time only), MDN (<code>performance.now</code>).</p>
+
+  <h2 id="refactor"><span class="step">④ Do it</span>Refactor: a variable step → a fixed step with an accumulator</h2>
+  <div id="step-refactor"></div>
+  <p class="muted small">The outputs are in <a href="#motivation">the four loops</a> (parts 3 and 4). In the lab you add the cap and the alpha to this loop.</p>
+
+  <h2 id="related"><span class="step">④ Do it</span>Related patterns</h2>
+  <div id="related-compare"></div>
+  <div class="grid">
+    <div class="card"><h4>State <span class="muted small"><a href="../05-behavioral/05-08-state.html">05-08</a></span></h4><p>A game's modes (title, playing, paused, game over) are a state machine. The loop runs in every mode; the mode decides what input and update mean. Our example's <code>Mode</code> classes.</p></div>
+    <div class="card"><h4>Update Method <span class="muted small"><a href="07-02-update-method.html">07-02</a></span></h4><p>The loop's single <code>update(step)</code> becomes "update every object in the world". Next lesson.</p></div>
+    <div class="card"><h4>Template Method <span class="muted small"><a href="../05-behavioral/05-10-template-method.html">05-10</a></span></h4><p>An engine's loop is a template method at the largest scale: the order is fixed, your code fills in the steps (<code>BeginPlay</code>, <code>Tick</code>). The Hollywood principle: the engine calls you.</p></div>
+    <div class="card"><h4>Command <span class="muted small"><a href="../05-behavioral/05-02-command.html">05-02</a></span></h4><p>Turning each frame's input into command objects lets you record them. With a fixed step, replaying the commands replays the game.</p></div>
+    <div class="card"><h4>Event Queue and Double Buffer <span class="muted small"><a href="07-05-event-queue.html">07-05</a></span></h4><p>Input arrives as a queue of events; a double buffer lets the renderer read a finished state while the next one is being built.</p></div>
+  </div>
+
+  <!-- ═══════════════════════════════ one picture -->
+  <h2 id="one-picture">One picture</h2>
+  <div id="one-picture-figure"></div>
+
+  <div class="recap">
+    <h2>Recap</h2>
+    <ul>
+      <li><b>Game Loop</b> = input (never waiting) → update → render, for as long as the game runs; its intent is to let game time follow its own schedule, independent of input and of processor speed.</li>
+      <li><b>Four loops:</b> as fast as it can (speed = machine), take a nap (fixes only too fast), variable step (right speed, different results: 4.98 vs 4.75 m), fixed step with an accumulator (same speed and same result: 4.95 m on both).</li>
+      <li><b>Accumulator:</b> add each frame's real time to the lag; while it holds a step, update and subtract; the rest waits.</li>
+      <li><b>Spiral of death:</b> updates that cost more than they simulate; cap the updates per frame or clamp the frame time, and keep headroom.</li>
+      <li><b>Between steps:</b> interpolate (blend previous and current, one step behind) or extrapolate (a guess, no delay).</li>
+      <li><b>Who owns it:</b> engines (Unreal: <code>Tick</code>, tick groups, physics sub-steps) and browsers (<code>requestAnimationFrame</code>) own the loop; with a library you do.</li>
+    </ul>
+  </div>
+
+  <div class="callout">
+    <strong>🧪 Lab: <code>labs/07-01_game_loop/</code></strong>
+    You write a fixed-step loop in C++20: <code>runFrame</code> (input, fixed updates from the lag, one render), the cap that drops a hiccup, <code>alpha</code>, and <code>blend</code>.
+    A test throws the same ball on a 4 ms machine and a 50 ms machine and compares the heights with <code>==</code>. Break it → fix it: an <code>if</code> instead of the <code>while</code> turns your loop back into "as fast as it can".
+    Finished Java and JavaScript versions sit next to yours. Check it with <code>node tools/check-code.mjs labs --only 07-01</code>: ⏳ until done, ✓ when right.
+    <p class="muted small lab-private">The labs and the runnable example projects are part of the private course repo and aren't included on this site. Every example's code is on the page.</p>
+  </div>
+
+  <div class="callout book">
+    <strong>Sources: beyond the book</strong>
+    <i>Design Patterns</i> has no game loop; Module 07 goes beyond the book. This lesson retells the ideas of the sources below in our own words, with our own examples and code. The sequence of four loops, the turbo-button story and design questions 1 and 5 are Nystrom's and are credited where they appear.
+    Added here: running the four loops on two simulated machines (the ball and its numbers), the spiral-of-death run, the interpolation table, the game modes as State, the quiz and the lab.
+    <p class="small"><b>Sources.</b> Robert Nystrom, <i>Game Programming Patterns</i> (2014), chapter "Game Loop", <a href="https://gameprogrammingpatterns.com/game-loop.html">gameprogrammingpatterns.com/game-loop.html</a> (read 2026-12-14) ·
+      Glenn Fiedler, <a href="https://gafferongames.com/post/fix_your_timestep/">"Fix Your Timestep!"</a> (Gaffer On Games, 2004) ·
+      Epic Games, <a href="https://dev.epicgames.com/documentation/en-us/unreal-engine/actor-ticking-in-unreal-engine">Actor Ticking</a> (tick groups) and <a href="https://dev.epicgames.com/documentation/en-us/unreal-engine/physics-sub-stepping-in-unreal-engine">Physics Sub-Stepping</a>, <a href="https://dev.epicgames.com/documentation/en-us/unreal-engine/physics-settings-in-the-unreal-engine-project-settings">Physics Settings</a> (async physics; through Epic's search results) ·
+      MDN, <a href="https://developer.mozilla.org/en-US/docs/Web/API/Window/requestAnimationFrame">Window: requestAnimationFrame()</a>, <a href="https://developer.mozilla.org/en-US/docs/Web/API/Performance/now">Performance: now()</a> ·
+      cppreference, <a href="https://en.cppreference.com/w/cpp/chrono/steady_clock">std::chrono::steady_clock</a> ·
+      Oracle, <a href="https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/System.html#nanoTime()">System.nanoTime()</a>.</p>
+  </div>
+  <div class="next-prev">
+    <a href="../06-conclusion/06-03-overuse-and-language-features.html"><small>◀ Back</small>06-03 · Over-use, anti-patterns and language features</a>
+    <a class="next" href="07-02-update-method.html"><small>Next ▶</small>07-02 · Update Method and lifecycle hooks</a>
+  </div>
+</main>
+
+<script src="../../assets/lab.js"></script>
+<script src="07-01-picture.js"></script>
+<script>
+  GofLab.markCurrentNav();
+  const { $ } = GofLab;
+
+  /* ── ① the problem: a loop that waits, a loop that races, a loop that crawls. Numbers: examples/07-01/loop-kinds, part 1 ── */
+  GofLab.infographic($("problem-picture"), {
+    id: "problem-picture", title: "The problem: game time is tied to the machine", sub: "one real second, three loops · numbers from <code>examples/07-01/loop-kinds</code>, part 1",
+    label: "An event loop that waits for a key freezes the world; a loop that spins runs 2500 ms of game time in one second on a fast PC and 200 ms on an old laptop",
+    items: [
+      { id: "gui", icon: "window", label: "Event loop", sub: "waits for a key", tone: "plumbing", x: 0, y: 0 },
+      { id: "frozen", icon: "cloud", label: "Nothing moves", sub: "no key, no update", tone: "fail", x: 0, y: 1 },
+      { id: "fast", icon: "server", label: "Fast PC", sub: "4 ms per frame", tone: "concrete", x: 1, y: 0 },
+      { id: "fastR", icon: "clock", label: "2500 ms of game", sub: "250 frames · ball landed", tone: "fail", x: 1, y: 1 },
+      { id: "slow", icon: "laptop", label: "Old laptop", sub: "50 ms per frame", tone: "concrete", x: 2, y: 0 },
+      { id: "slowR", icon: "clock", label: "200 ms of game", sub: "20 frames · ball at 1.79 m", tone: "fail", x: 2, y: 1 },
+    ],
+    frames: [
+      { id: "waits", label: "It waits", tone: "plumbing", items: ["gui", "frozen"] },
+      { id: "races", label: "It races", tone: "plumbing", items: ["fast", "fastR"] },
+      { id: "crawls", label: "It crawls", tone: "plumbing", items: ["slow", "slowR"] },
+    ],
+    arrows: [
+      { from: "gui", to: "frozen", n: 1, style: "blocked", note: "<b>A loop that waits.</b> A desktop program sleeps until an event arrives. In a game the clouds, the enemies and the music would stop with it." },
+      { from: "fast", to: "fastR", n: 2, tone: "fail", note: "<b>As fast as it can, fast PC.</b> 250 frames × one 10 ms update each = 2500 ms of game time in one real second: 2.5 times too fast. The ball has long landed (0.00 m)." },
+      { from: "slow", to: "slowR", n: 3, tone: "fail", note: "<b>The same loop, old laptop.</b> 20 frames × 10 ms = 200 ms of game time: 5 times too slow. The ball is still on its way up, at 1.79 m." },
+    ],
+    steps: [
+      { title: "A loop that waits", text: "Event-driven programs block until something happens. Right for a form; in a game, no key means no update, and the world freezes.", highlight: ["waits", 1] },
+      { title: "The fast PC runs the game 2.5 times too fast", text: "No waiting: input, one 10 ms update, render, again. A frame takes 4 ms here, so one real second holds 250 updates = <b>2500 ms</b> of game time.", highlight: ["races", 2] },
+      { title: "The laptop runs it 5 times too slow", text: "Same code, 50 ms per frame: 20 updates = <b>200 ms</b> of game time in one real second.", highlight: ["crawls", 3] },
+      { title: "The whole problem", text: "Game time = frames × step, and the number of frames belongs to the machine. The loop must neither wait for input nor count frames as time." },
+    ],
+  });
+
+  /* ── ① the solution: the clock fills the lag, the loop spends it in fixed steps. Numbers: loop-kinds, part 4 ── */
+  GofLab.infographic($("solution-picture"), {
+    id: "solution-picture", title: "The solution: real time goes in, fixed steps come out", sub: "step = 10 ms · numbers from <code>examples/07-01/loop-kinds</code>, part 4",
+    label: "A clock reports each frame's real time; it is added to the lag; the loop reads input, runs one fixed 10 ms update for every 10 ms in the lag, and renders once per frame; both machines end with 100 updates and the ball at 4.95 m",
+    items: [
+      { id: "clock", icon: "clock", label: "Clock", sub: "how long the frame took", tone: "plumbing", x: 0, y: 1, compact: { x: 0, y: 0 } },
+      { id: "lag", icon: "database", label: "Lag", sub: "real time not simulated yet", tone: "state", x: 1, y: 1, compact: { x: 0, y: 1 } },
+      { id: "input", label: "processInput()", sub: "never waits", tone: "client", x: 2.2, y: 0, compact: { x: 1, y: 0 } },
+      { id: "update", label: "update(10 ms)", sub: "while lag ≥ 10 ms", tone: "concrete", x: 2.2, y: 1, compact: { x: 1, y: 1 } },
+      { id: "render", label: "render(alpha)", sub: "once per frame", tone: "message", x: 2.2, y: 2, compact: { x: 1, y: 2 } },
+      { id: "both", icon: "check", label: "Both machines", sub: "100 updates · 4.95 m", tone: "concrete", x: 3.4, y: 1, compact: { x: 0, y: 2 } },
+    ],
+    frames: [{ id: "loop", label: "One frame", tone: "client", items: ["input", "update", "render"] }],
+    arrows: [
+      { from: "clock", to: "lag", n: 1, label: "+ ms", compact: { label: "" }, note: "<b>Measure, then add.</b> The clock says how long the last frame took (4 ms on the fast PC, 50 ms on the laptop). That real time goes into the lag." },
+      { from: "lag", to: "update", n: 2, label: "− 10", style: "fat", compact: { label: "" }, note: "<b>Spend it in fixed steps.</b> While the lag holds 10 ms: <code>update(10 ms)</code>, lag −= 10. The fast PC runs 0 or 1 update per frame, the laptop 5." },
+      { from: "loop", to: "both", n: 3, note: "<b>Same game on both.</b> After one real second: 100 updates, 1000 ms of game time, the ball at 4.95 m, on the fast PC (250 frames) and on the laptop (20 frames)." },
+    ],
+    badges: [{ on: "both", mark: "ok" }],
+    steps: [
+      { title: "The clock says how long the last frame took", text: "4 ms on the fast PC, 50 ms on the old laptop. This is the only place where the machine's speed enters the loop.", highlight: ["clock"] },
+      { title: "Add it to the lag", text: "The lag (the accumulator) holds real time that has passed but is not simulated yet. It outlives the frame.", highlight: ["clock", "lag", 1] },
+      { title: "While the lag holds a step: update", text: "<code>while (lag &gt;= 10) { update(10); lag -= 10; }</code>. Every update simulates the same 10 ms. A slow frame runs more of them; a fast frame may run none.", highlight: ["lag", "update", 2] },
+      { title: "Render once; the rest waits", text: "One <code>render</code> per frame, whatever the number of updates. The lag left over (less than one step) stays for the next frame; <code>alpha = lag / step</code> tells the renderer how far it is into the next step.", highlight: ["lag", "render"] },
+      { title: "The whole loop", text: "Input, fixed updates, one render. Both machines: <b>100 updates · game time 1000 ms · height 4.95 m</b>." },
+    ],
+  });
+
+  /* ── ① analogy: a rain barrel and a bucket. The amounts are ours (illustrative), with the lesson's step of 10 ms and cap of 5 ── */
+  GofLab.infographic($("analogy-picture"), {
+    id: "analogy-picture", title: "Real-world analogy: a rain barrel and a bucket", sub: "rain = real time · one bucket = one fixed step (10 ms) · illustrative amounts",
+    label: "Uneven rain fills a barrel; a gardener scoops fixed buckets out of it, one per plant; what is less than a bucket stays in the barrel; after a flood she waters five plants and pours the rest away",
+    items: [
+      { id: "cloud", icon: "cloud", label: "Rain", sub: "uneven: the clock", tone: "plumbing", x: 1, y: 0, compact: { x: 0, y: 0 } },
+      { id: "gardener", icon: "person", label: "Gardener", sub: "the loop", tone: "client", x: 2, y: 0, compact: { x: 1, y: 0 } },
+      { id: "barrel", icon: "database", label: "Barrel", sub: "the lag", tone: "state", x: 1, y: 1, compact: { x: 0, y: 1 } },
+      { id: "bucket", icon: "box", label: "One bucket", sub: "a fixed step", tone: "message", x: 2, y: 1, compact: { x: 1, y: 1 } },
+      { id: "plants", icon: "tree", label: "Plants", sub: "one bucket each: updates", tone: "concrete", x: 3, y: 1, compact: { x: 1, y: 2 } },
+      { id: "left", label: "Leftover", sub: "part of a bucket: alpha", tone: "state", x: 0, y: 1, compact: { x: 0, y: 2 } },
+      { id: "drain", label: "Poured away", sub: "a flood: the cap", tone: "plumbing", x: 0, y: 2, compact: { x: 0, y: 3 } },
+    ],
+    arrows: [
+      { from: "cloud", to: "barrel", n: 1, note: "<b>Rain falls unevenly.</b> A drizzle of 6 ms, then a downpour of 29 ms: frames take as long as they take." },
+      { from: "gardener", to: "bucket" },
+      { from: "barrel", to: "bucket", n: 2, style: "fat", note: "<b>A full bucket or nothing.</b> 6 ms in the barrel: not a bucket yet, no plant watered. 35 ms: three buckets." },
+      { from: "bucket", to: "plants", n: 3, note: "<b>One bucket per plant.</b> Every update gets exactly 10 ms, however the rain fell." },
+      { from: "barrel", to: "left", n: 4, style: "dashed", note: "<b>The rest waits.</b> 35 − 30 = 5 ms stay in the barrel for the next rain: half a bucket, alpha 0.5." },
+      { from: "left", to: "drain", n: 5, style: "dashed", tone: "plumbing", note: "<b>A flood.</b> 300 ms more: she waters at most five plants and pours the other 255 ms away. The garden falls behind the weather, but she is not stuck at the barrel all day." },
+    ],
+    steps: [
+      { title: "A drizzle: not a full bucket yet", text: "A 6 ms frame. The barrel holds 6 ms: less than one 10 ms bucket, so <b>0 updates</b>. The frame still renders.", highlight: ["cloud", "barrel", 1] },
+      { title: "A downpour: three buckets", text: "29 ms more: 35 ms in the barrel. She scoops three times: <b>3 updates</b> of 10 ms each.", highlight: ["barrel", "gardener", "bucket", "plants", 2, 3] },
+      { title: "The leftover waits for the next rain", text: "5 ms stay behind. It is not lost and not rounded away; the next frame's time is added on top.", highlight: ["barrel", "left", 4] },
+      { title: "A flood: five plants, the rest poured away", text: "A 300 ms hiccup: 305 ms in the barrel. With a cap of 5 she does <b>5 updates</b> and drops the remaining 255 ms.", highlight: ["barrel", "bucket", "plants", "left", "drain", 2, 3, 5] },
+      { title: "The whole garden", text: "Uneven rain in, equal buckets out, a leftover that carries over, and a limit on how much she will catch up at once." },
+    ],
+  });
+
+  /* ── ① four loops on two machines: every number is a cell of the output above (examples/07-01/loop-kinds) ── */
+  const loopTable = (fast, slow, tones) => {
+    const row = (name, k, unit) => `<tr><td>${name}</td><td class="${tones[k] ? tones[k][0] : ""}">${fast[k]}${unit}</td><td class="${tones[k] ? tones[k][1] : ""}">${slow[k]}${unit}</td></tr>`;
+    return `<table class="fl-t"><tr><th></th><th>fast PC</th><th>old laptop</th></tr>${row("frames", 0, "")}${row("updates", 1, "")}${row("game time", 2, " ms")}${row("height", 3, " m")}</table>`;
+  };
+  GofLab.compare($("four-loops"), {
+    id: "four-loops", title: "Four loops, one real second, two machines", cols: 2, diff: false,
+    cards: [
+      { title: "1 · As fast as it can", sub: "one 10 ms step per frame, no clock", tone: "fail", icon: "bolt",
+        mini: { html: loopTable([250, 250, 2500, "0.00"], [20, 20, 200, "1.79"], { 2: ["bad", "bad"] }) },
+        rows: [{ label: "Good for", items: ["The simplest loop there is"] }, { label: "Watch out", items: ["Speed = machine: 2.5× too fast, or 5× too slow"] }] },
+      { title: "2 · Take a nap", sub: "one step, then sleep until 10 ms have passed", tone: "fail", icon: "clock",
+        mini: { html: loopTable([100, 100, 1000, "4.95"], [20, 20, 200, "1.79"], { 2: ["ok", "bad"] }) },
+        rows: [{ label: "Good for", items: ["Saves power on a fast machine"] }, { label: "Watch out", items: ["Fixes only “too fast”: a nap can't make a slow frame faster"] }] },
+      { title: "3 · Variable step", sub: "one step as long as the last frame", tone: "fail", icon: "branch",
+        mini: { html: loopTable([250, 250, 1000, "4.98"], [20, 20, 1000, "4.75"], { 2: ["ok", "ok"], 3: ["bad", "bad"] }) },
+        rows: [{ label: "Good for", items: ["The right speed on every machine"] }, { label: "Watch out", items: ["The machines disagree: the step size changes the answer", "Not repeatable; physics turns unstable on a slow frame"] }] },
+      { title: "4 · Fixed step + accumulator", sub: "as many 10 ms steps as real time allows", tone: "concrete", icon: "check", picked: "The one to keep",
+        mini: { html: loopTable([250, 100, 1000, "4.95"], [20, 100, 1000, "4.95"], { 1: ["ok", "ok"], 2: ["ok", "ok"], 3: ["ok", "ok"] }) },
+        rows: [{ label: "Good for", items: ["The right speed <b>and</b> the same result everywhere"] }, { label: "Watch out", items: ["More code; needs a cap (the spiral of death)", "Frames ≠ updates: 250 or 20 frames for 100 updates"] }] },
+    ],
+  });
+
+  /* ── ① the structure (our diagram; the roles list below is numbered like it) ── */
+  GofLab.classDiagram($("structure-diagram"), {
+    id: "structure", label: "GameLoop asks a Clock and calls a Game; ConcreteGame implements Game and owns three Mode objects: TitleMode, PlayingMode, PausedMode",
+    classes: [
+      { id: "GameLoop", name: "GameLoop", kind: "client", role: "<b>The loop.</b> Owns the rhythm: the fixed step, the lag and the cap. It calls the game and knows nothing about what the game does.",
+        fields: ["stepMs: int", "maxUpdatesPerFrame: int", "lagMs: int"], methods: ["runFrame(game, elapsedMs)", "alpha(): double"] },
+      { id: "Clock", name: "Clock", abstract: true, kind: "plumbing", role: "<b>The clock (ours).</b> Says how much real time the last frame took. It must be monotonic.",
+        methods: [{ sig: "elapsedMs(): int", abstract: true }] },
+      { id: "SteadyClock", name: "SteadyClock", kind: "plumbing", external: true, role: "A real game's clock: <code>std::chrono::steady_clock</code>. Not in the examples." },
+      { id: "ScriptedClock", name: "ScriptedClock", kind: "plumbing", role: "Fixed frame times: the examples (<code>ScriptedFrame</code>) and the lab's tests. Nothing sleeps for real." },
+      { id: "Game", name: "Game", abstract: true, stereotype: "interface", kind: "abstract", role: "<b>What the loop calls.</b> Three operations, always in this order.",
+        methods: [{ sig: "processInput()", abstract: true }, { sig: "update(stepMs)", abstract: true }, { sig: "render(alpha)", abstract: true }] },
+      { id: "ConcreteGame", name: "ConcreteGame", role: "<b>The game.</b> <code>Game</code> in <code>examples/07-01/game-loop</code>: the world, and the previous state the renderer blends with.",
+        fields: ["previousX, x: int", "mode: Mode*"] },
+      { id: "Mode", name: "Mode", abstract: true, kind: "abstract", role: "<b>State (05-08), ours.</b> The current mode decides what a key means and what one update does.",
+        methods: [{ sig: "handleInput(game, key)", abstract: true }, { sig: "update(game, stepMs)", abstract: true }] },
+      { id: "TitleMode", name: "TitleMode", role: "Waits for <code>start</code>; an update holds still." },
+      { id: "PlayingMode", name: "PlayingMode", role: "An update moves the runner 5 px; <code>pause</code> goes to paused." },
+      { id: "PausedMode", name: "PausedMode", role: "An update holds still; <code>pause</code> goes back to playing. The loop keeps rendering." },
+    ],
+    relations: [
+      { from: "GameLoop", to: "Clock", type: "associates", label: "asks" },
+      { from: "GameLoop", to: "Game", type: "associates", label: "calls" },
+      { from: "SteadyClock", to: "Clock", type: "inherits" },
+      { from: "ScriptedClock", to: "Clock", type: "inherits" },
+      { from: "ConcreteGame", to: "Game", type: "implements" },
+      { from: "ConcreteGame", to: "Mode", type: "composes", label: "modes", many: "3" },
+      { from: "TitleMode", to: "Mode", type: "inherits" },
+      { from: "PlayingMode", to: "Mode", type: "inherits" },
+      { from: "PausedMode", to: "Mode", type: "inherits" },
+    ],
+    layout: { rows: [["Clock", "GameLoop", "Game"], ["SteadyClock", "ScriptedClock", "ConcreteGame", "Mode"], [null, "TitleMode", "PlayingMode", "PausedMode"]], gapX: 30 },
+    compact: [["GameLoop"], ["Clock"], ["SteadyClock", "ScriptedClock"], ["Game"], ["ConcreteGame", "Mode"], ["TitleMode", "PlayingMode"], ["PausedMode"]],
+    callouts: [{ on: "GameLoop", n: 1 }, { on: "Clock", n: 2 }, { on: "Game", n: 3 }, { on: "ConcreteGame", n: 4 }, { on: "Mode", n: 5 }],
+    steps: [
+      { title: "The loop and its time fields", text: "<code>GameLoop</code> keeps three numbers: the fixed step, the lag, and the most updates it will run in one frame.", highlight: ["GameLoop"] },
+      { title: "The clock", text: "Each frame the loop learns how much real time passed. A real game asks <code>steady_clock</code>; our examples script the frame times, so every run prints the same lines.", highlight: ["GameLoop", "Clock", "SteadyClock", "ScriptedClock"] },
+      { title: "Three calls", text: "<code>processInput()</code>, zero or more <code>update(stepMs)</code>, one <code>render(alpha)</code>. The interface is all the loop knows of the game.", highlight: ["GameLoop", "Game"] },
+      { title: "The game", text: "The concrete game holds the world. It keeps <code>previousX</code> next to <code>x</code>, so <code>render(alpha)</code> can draw between the two.", highlight: ["Game", "ConcreteGame"] },
+      { title: "The modes are State objects", text: "Title, playing, paused: the game forwards input and updates to its current <code>Mode</code> (lesson <a href=\"../05-behavioral/05-08-state.html\">05-08</a>). The loop runs the same in every mode.", highlight: ["ConcreteGame", "Mode", "TitleMode", "PlayingMode", "PausedMode"] },
+      { title: "The whole structure", text: "The loop owns <i>when</i>; the game owns <i>what</i>. Every arrow into the game starts at the loop." },
+    ],
+  });
+
+  /* ── ① collaborations: frame 4 of examples/07-01/game-loop (40 ms, no key, playing, 2 updates, draw x 17.0) ── */
+  GofLab.lanes($("frame-lanes"), {
+    id: "frame-lanes", title: "Collaborations: frame 4 (40 ms, two updates)", sub: "step 20 ms · 8 ms were left over from frame 3 · <code>examples/07-01/game-loop</code>",
+    label: "The scripted clock hands the loop a 40 ms frame; the loop reads input, adds 40 ms to the lag, runs two 20 ms updates through the game and its playing mode, computes alpha 0.40 and draws the runner at 17.0 px",
+    lanes: [
+      { id: "clock", label: "clock", sub: "scripted", kind: "plumbing", icon: "clock" },
+      { id: "loop", label: "loop", sub: ": GameLoop", kind: "client", icon: "gear" },
+      { id: "game", label: "game", sub: ": Game", kind: "object", icon: "box" },
+      { id: "mode", label: "playing", sub: ": PlayingMode", kind: "object", icon: "branch", short: "mode" },
+      { id: "screen", label: "screen", sub: "the output", kind: "plumbing", icon: "window" },
+    ],
+    messages: [
+      { from: "clock", to: "loop", label: "runFrame(40 ms)", text: "Frame 4 took <b>40 ms</b> of real time (the others take 16). The example's <code>main()</code> plays the clock: it hands each scripted frame time to <code>runFrame</code>." },
+      { from: "loop", to: "game", label: "processInput(\"\")", note: "no key", text: "Input first, and without waiting. No key arrived in this frame, so the game does nothing." },
+      { from: "loop", to: "loop", kind: "self", label: "lag += 40", note: "8 + 40 = 48 ms", text: "8 ms were left over from frame 3. With this frame's 40 ms the lag holds <b>48 ms</b>: two whole steps." },
+      { from: "loop", to: "game", label: "update(20)", text: "The first fixed step. The loop passes the step, never the frame time." },
+      { from: "game", to: "mode", label: "update(game, 20)", note: "x 10 → 15", text: "The game forwards to its current mode. <code>PlayingMode</code> moves the runner 5 px: previous 10, current <b>15</b>. The loop takes 20 ms off the lag: 28 left." },
+      { from: "loop", to: "game", label: "update(20)", text: "28 ms ≥ 20 ms: a second step in the same frame. This is how the loop catches up after a slow frame." },
+      { from: "game", to: "mode", label: "update(game, 20)", note: "x 15 → 20", text: "Previous 15, current <b>20</b>. Lag 28 − 20 = <b>8 ms</b>: less than a step, so the <code>while</code> ends." },
+      { from: "loop", to: "loop", kind: "self", label: "alpha = 0.40", note: "8 / 20", text: "The leftover as a share of one step: <code>alpha = lag / step</code> = 8 / 20 = <b>0.40</b>." },
+      { from: "loop", to: "game", label: "drawX(0.40)", note: "15 + 5 × 0.40", text: "Render, once. The game blends its last two states: 15 + (20 − 15) × 0.40 = <b>17.0</b>." },
+      { from: "loop", to: "screen", label: "draw x 17.0", text: "Line 4 of the output: <code>frame 4  40 ms  key -  playing  updates 2  draw x 17.0</code>." },
+    ],
+    groups: [{ from: 4, to: 7, kind: "loop", label: "while lag ≥ 20 ms" }],
+    doneTitle: "The whole frame",
+    done: "Input ②, lag ③, two fixed updates ④–⑦, one render ⑨ ⑩. Every arrow into the game starts at the loop: the game never calls the loop.",
+  });
+
+  /* ── ① the loop ticking on its scripted clock: the nine frames of examples/07-01/game-loop (every number is from expected.txt or follows from the code) ── */
+  const TICK_FRAMES = [   /* frame time, key, mode, updates, lag left, draw x, title, text */
+    [16, "-", "title", 0, 16, "0.0", "16 ms is not a step yet", "The lag holds 16 ms, less than the 20 ms step: <b>0 updates</b>. The frame still renders: the title screen."],
+    [16, "start", "playing", 1, 12, "3.0", "A key, and the first update", "Input comes first: <code>start</code> switches the game to playing. Lag 16 + 16 = 32 ms: <b>one update</b> (x 0 → 5), 12 ms left. Alpha 0.60 draws 0 + 5 × 0.60 = 3.0."],
+    [16, "-", "playing", 1, 8, "7.0", "One update, 8 ms left", "Lag 12 + 16 = 28 ms: one update (x 5 → 10), 8 ms left. Alpha 0.40 draws 5 + 5 × 0.40 = 7.0."],
+    [40, "-", "playing", 2, 8, "17.0", "A slow frame: two updates", "This frame took 40 ms. Lag 8 + 40 = 48 ms: <b>two updates</b> (x 10 → 15 → 20), 8 ms left. The game did not slow down; the loop caught up."],
+    [16, "pause", "paused", 1, 4, "20.0", "Pause: the loop keeps turning", "The key arrives first, so this frame's update already runs in the paused mode: the runner holds still. Lag 8 + 16 = 24 ms: one update, 4 ms left."],
+    [16, "-", "paused", 1, 0, "20.0", "Paused, and still rendering", "Lag 4 + 16 = 20 ms: exactly one step, nothing left, alpha 0.00. A paused game still updates (its mode does nothing) and still draws."],
+    [16, "pause", "playing", 0, 16, "20.0", "Back to playing, no update yet", "Lag 0 + 16 = 16 ms: not a step. <b>0 updates</b>, and the frame renders what it has."],
+    [16, "-", "playing", 1, 12, "23.0", "Running again", "Lag 16 + 16 = 32 ms: one update (x 20 → 25), 12 ms left. Alpha 0.60 draws 20 + 5 × 0.60 = 23.0."],
+    [16, "-", "playing", 1, 8, "27.0", "Nine frames, eight updates", "Lag 12 + 16 = 28 ms: one update (x 25 → 30), 8 ms left. In total: 168 ms of real time = 8 updates × 20 ms + 8 ms still in the lag."],
+  ];
+  GofLab.scene($("loop-scene"), {
+    id: "tick", label: "A scripted clock feeds frame times into the game loop's lag; the loop calls update on the game once per 20 milliseconds of lag and the game draws once per frame", narrow: "column", labelFit: "wrap",
+    size: { w: 620, h: 300 },
+    nodes: [
+      { id: "clock", x: 80, y: 120, kind: "plumbing", icon: "clock", label: "Clock", sub: "scripted frame times" },
+      { id: "loop", x: 240, y: 120, type: "client", icon: "loop", label: "GameLoop", sub: "step 20 ms, cap 5", bar: { label: "lag left", kind: "state", w: 100 } },
+      { id: "game", x: 400, y: 120, type: "object", label: "Game", sub: "a runner, three modes" },
+      { id: "screen", x: 550, y: 120, kind: "plumbing", icon: "window", label: "Screen", sub: "one draw per frame" },
+    ],
+    wires: [{ id: "k-l", from: "clock", to: "loop" }, { id: "l-g", from: "loop", to: "game" }, { id: "g-s", from: "game", to: "screen" }],
+    packets: { time: { kind: "state", label: "the real time the last frame took" }, key: { kind: "client", label: "a key press (processInput)" }, upd: { kind: "message", label: "one update(20 ms)" }, draw: { kind: "instance", label: "render(alpha)" } },
+    legend: [{ kind: "state", label: "lag left over (alpha = lag ÷ 20 ms)", shape: "bar" }],
+    metrics: [
+      { id: "took", label: "Frame took", unit: "ms", digits: 0 },
+      { id: "updates", label: "Updates", digits: 0, kind: "message" },
+      { id: "lag", label: "Lag left", unit: "ms", digits: 0, kind: "state" },
+      { id: "alpha", label: "Alpha", digits: 2, fixed: true, kind: "state" },
+      { id: "x", label: "Draw x", unit: "px" },
+    ],
+    detailTitle: "The program prints", detailClass: "wire",
+    steps: TICK_FRAMES.map(([took, key, mode, updates, lag, x, title, text], i) => ({
+      name: `Frame ${i + 1}`, title: `Frame ${i + 1}: ${title}`, body: text,
+      changes: [["~", `lag: + ${took} ms, − ${updates * 20} ms = ${lag} ms left`], ["~", `drawn at x ${x}`]],
+      metrics: { took, updates, lag, alpha: lag / 20, x },
+      detail: `frame ${i + 1}  ${took} ms  key ${key.padEnd(5)}  ${mode.padEnd(7)}  updates ${updates}  draw x ${x.padStart(4)}`,
+      state: { nodes: { loop: { bar: lag / 20, barText: `${lag} of 20 ms` }, game: { badge: mode }, screen: { badge: `x ${x}` } },
+        wires: { "k-l": { label: `${took} ms` }, "l-g": { label: updates ? `update × ${updates}` : "no update", narrow: { label: "" } } },
+        flows: [{ wire: "k-l", packet: "time", once: true, period: 1 },
+          ...(key === "-" ? [] : [{ wire: "l-g", packet: "key", once: true, delay: 0.6, period: 0.8 }]),
+          ...(updates ? [{ wire: "l-g", packet: "upd", count: updates, once: true, delay: 1.4, period: 1, spread: 0.5 }] : []),
+          { wire: "g-s", packet: "draw", once: true, delay: 2.4, period: 0.9 }], cycle: 5 },
+    })),
+  });
+
+  /* ── ② interpolation, frame by frame: examples/07-01/interpolation (step 50 ms, a frame every 20 ms, 0.2 px per ms) ── */
+  const IP = { step: 50, frame: 20, speed: 0.2, frames: 10 };
+  /* the state of the picture at frame k (1 …): S.div = what the lag is divided by (the step; a bug: the frame time),
+     S.extra = 1 draws current + velocity × lag (extrapolation), S.wall = a wall the box stops at (0 = none; not in the example program) */
+  const ipFrame = (S, k) => {
+    const t = k * IP.frame, steps = Math.floor(t / IP.step), lag = t % IP.step, limit = S.wall || Infinity;
+    const state = (n) => Math.min(Math.max(n, 0) * IP.step * IP.speed, limit);
+    const cur = state(steps), prev = state(steps - 1), truth = Math.min(t * IP.speed, limit), alpha = lag / S.div;
+    const drawn = S.extra ? cur + (cur < limit ? IP.speed * lag : 0) : prev + (cur - prev) * alpha;
+    return { t, lag, cur, prev, truth, alpha, drawn, bad: S.extra ? drawn > limit : alpha > 1 };
+  };
+  const ipAll = (S) => Array.from({ length: IP.frames }, (_, i) => ipFrame(S, i + 1));
+  const ipPx = (x) => `${(x / 40) * 100}%`;
+  const ipRow = (fig, tone, name, frames, value, digits, isBad) => {
+    const now = frames.length - 1;
+    const dots = frames.map((f, i) => `<span class="ip-dot${i === now ? " now" : ""}${isBad && isBad(f) ? " bad" : ""}" style="left: ${ipPx(value(f))}"></span>`).join("");
+    const label = frames.length ? `<span class="ip-val" style="left: ${ipPx(value(frames[now]))}">${GofLab.fmt(value(frames[now]), digits)}</span>` : "";
+    return `<div class="ip-row" data-fig="${fig}" style="--c: var(--${tone})"><span class="ip-name"><b>■</b> ${name}</span><div class="ip-track">${dots}${label}</div></div>`;
+  };
+  GofLab.explain($("interpolation-explain"), {
+    says: "Draw the box between its last two simulated states, as far along as the leftover lag is into the next step.",
+    readAloud: [
+      [{ say: "alpha", key: "alpha" }, "equals", { say: "the lag left over", key: "lag" }, "divided by", { say: "the step", key: "step" }],
+      [{ say: "the drawn position", key: "drawn" }, "equals", { say: "the previous state", key: "prev" }, "plus", { say: "the last move", key: "cur" }, "times", { say: "alpha", key: "alpha" }],
+    ],
+    parts: [
+      { key: "lag", means: "real time not simulated yet: always less than one step after the updates", fig: "true" },
+      { key: "step", means: "the fixed time step: 50 ms in this run (large on purpose, so the jumps show)", fig: "last" },
+      { key: "alpha", means: "0 = exactly on the previous state, 1 would be the current one; never 1 or more", fig: "drawn" },
+      { key: "prev", means: "the state before the last update", fig: "last" },
+      { key: "cur", means: "the state after the last update: what “draw last state” shows", fig: "last" },
+      { key: "drawn", means: "where the box is put on the screen in this frame", fig: "drawn" },
+    ],
+    figureTitle: "Ten frames on a simulated clock",
+    figure: { kind: "html", label: "Three tracks from 0 to 40 px: the true position, the last simulated state, and the drawn position, one dot per frame", digits: 0,
+      data: () => ({ div: IP.step, extra: 0, wall: 0 }),
+      stages: Array.from({ length: IP.frames }, (_, i) => `f${i + 1}`),
+      render: (S, shown) => {
+        const frames = ipAll(S).slice(0, shown);
+        const wall = S.wall ? `<span class="ip-wall" style="left: ${ipPx(S.wall)}"></span>` : "";
+        const withWall = (html) => html.replace(`<div class="ip-track">`, `<div class="ip-track">${wall}`);
+        return withWall(ipRow("true", "plumbing", "true position (what a perfect screen would show)", frames, (f) => f.truth, 1)) +
+          withWall(ipRow("last", "concrete", "draw last state", frames, (f) => f.cur, 0)) +
+          withWall(ipRow("drawn", "instance", S.extra ? "draw extrapolated: current + velocity × lag" : "draw blended: previous + (current − previous) × alpha", frames, (f) => f.drawn, 1, (f) => f.bad)) +
+          `<div class="ip-axis">${[0, 10, 20, 30, 40].map((x) => `<span style="left: ${ipPx(x)}">${x}${x === 40 ? " px" : ""}</span>`).join("")}</div>`;
+      },
+      calc: (S, shown) => {
+        if (!shown) return "";
+        const f = ipFrame(S, shown), n = GofLab.fmt;
+        return S.extra ? `t = ${f.t} ms · lag ${f.lag} ms · drawn = ${n(f.cur, 0)} + ${f.cur < (S.wall || Infinity) ? "0.2" : "0"} × ${f.lag} = <b>${n(f.drawn, 1)} px</b>`
+          : `t = ${f.t} ms · alpha = ${f.lag} / ${S.div} = ${n(f.alpha, 2)} · drawn = ${n(f.prev, 0)} + (${n(f.cur, 0)} − ${n(f.prev, 0)}) × ${n(f.alpha, 2)} = <b>${n(f.drawn, 1)} px</b>`;
+      },
+      values: (S, base) => {
+        const frames = ipAll(S), was = ipAll(base || S), out = {};
+        out.amaxWas = GofLab.fmt(Math.max(...was.map((f) => f.alpha)), 2);
+        out.behindWas = GofLab.num(was[9].truth - was[9].drawn, 1);
+        frames.forEach((f, i) => { out[`a${i + 1}`] = GofLab.fmt(f.alpha, 2); out[`b${i + 1}`] = GofLab.fmt(f.drawn, 1); out[`x${i + 1}`] = GofLab.fmt(f.truth, 1); out[`c${i + 1}`] = GofLab.fmt(f.cur, 0); });
+        out.amax = GofLab.fmt(Math.max(...frames.map((f) => f.alpha)), 2);
+        out.behind = GofLab.num(frames[9].truth - frames[9].drawn, 1);
+        out.verdict = frames.some((f) => f.bad) ? "the red dots are drawn where the box never was" : S.extra ? "it lies on the true position in every frame: no delay, as long as the guess holds" : "from t = 100 ms on it moves an even 4 px per frame, one step (10 px) behind the true position";
+        return out;
+      },
+      results: (S, base) => {
+        const of = (T) => { const frames = ipAll(T); return [Math.max(...frames.map((f) => f.alpha)), frames[9].truth - frames[9].drawn, frames.filter((f) => f.bad).length]; };
+        const now = of(S), was = base ? of(base) : null;
+        const out = [{ label: "largest alpha", kind: "state", value: now[0], digits: 2 }, { label: "px behind at t = 200 ms", kind: "instance", value: now[1], digits: 0 },
+          { label: "frames drawn wrong", kind: now[2] ? "fail" : "concrete", value: now[2], digits: 0 }];
+        if (was) out.forEach((r, i) => { r.before = was[i]; });
+        return out;
+      } },
+    steps: [
+      { title: "t = 20 and 40 ms: no step yet", html: "Two frames have passed, but the lag (40 ms) is still under one 50 ms step: nothing is simulated. Both rows draw 0 px while the true box is at {x2} px.", stage: "f2" },
+      { title: "t = 60 ms: one step done, 10 ms left", html: "The state jumps to {c3} px, and 10 ms of lag are left: alpha {a3}. The box is drawn at <b>{b3} px</b>.", stage: "f3" },
+      { title: "t = 80 ms: same states, more lag", html: "No new update, so “last state” stands still at {c4} px. The lag grew to 30 ms, alpha {a4}: the box is drawn at <b>{b4} px</b>.", stage: "f4" },
+      { title: "t = 100 ms: the second step", html: "The lag is used up, alpha is {a5}. Last state: {c5} px. Drawn: <b>{b5} px</b>.", stage: "f5" },
+      { title: "All ten frames", html: "<b>Last state</b> stands for two or three frames, then jumps a whole step. <b>Drawn:</b> {verdict}.", stage: "f10" },
+    ],
+    start: "last",
+    whatIf: [
+      { label: "Bug: alpha = lag ÷ frame time", set: { div: IP.frame }, step: 4,
+        html: "Dividing by the 20 ms frame instead of the 50 ms step gives alphas up to <b>{amax}</b> (before: {amaxWas}). At t = 80 ms the box is drawn at {b4} px, past the current state ({c4} px), and at t = 100 ms it snaps back to {b5} px: the red dots." },
+      { label: "Extrapolate instead", set: { extra: 1 }, step: 4,
+        html: "Draw <code>current + velocity × lag</code>. The box moves at a constant 0.2 px per ms, so the guess is right in every frame: <b>{behind} px</b> behind at t = 200 ms (before: {behindWas} px)." },
+      { label: "Extrapolate, and the box hits a wall at 25 px", set: { extra: 1, wall: 25 }, step: 4,
+        html: "At t = 140 ms the last state is 20 px and still moving, so the guess draws <b>{b7} px</b>: inside the wall (red). The step at t = 150 ms stops the box, and at t = 160 ms it is drawn back at {b8} px. <span class=\"muted\">The wall is ours, not in the example program.</span>" },
+      { label: "Interpolate, same wall", set: { wall: 25 }, step: 4,
+        html: "A blend never leaves the range between two real states: t = 140 ms draws {b7} px, t = 160 ms {b8} px, and the box arrives at the wall one step late, never inside it. <span class=\"muted\">The wall is ours, not in the example program.</span>" },
+    ],
+    whatIfReset: "Back to the example's run",
+    why: ["The frame rate and the update rate rarely divide evenly, so some frames see a new state and some do not: the box stutters.",
+      "A blend is always between two states that really happened; the price is one step of delay. A smaller step makes that delay smaller."],
+  });
+
+  /* ── ④ refactor: both panes are examples/07-01/loop-kinds/cpp/main.cpp, verbatim ── */
+  GofLab.refactor($("step-refactor"), {
+    id: "step-refactor", lang: "cpp",
+    before: { title: "Variable step: the frame decides the step", code: `
+      // 3 Variable step: one update per frame, as long as the last frame took.
+      Result variableStep(const Machine& machine) {
+          Result r;
+          for (int clock = 0; clock < kRealMs; clock += machine.workMs) {
+              const int elapsedMs = machine.workMs;          // measured time of the last frame
+              r.ball.update(elapsedMs / 1000.0);
+              r.gameMs += elapsedMs;
+              ++r.updates;
+              ++r.frames;
+          }
+          return r;
+      }` },
+    after: { title: "Fixed step: the lag decides how many", code: `
+      // 4 Fixed step with an accumulator: collect real time, spend it in fixed steps, render once per frame.
+      Result fixedStep(const Machine& machine) {
+          Result r;
+          int lagMs = 0;                                     // real time not yet simulated
+          for (int clock = 0; clock < kRealMs; clock += machine.workMs) {
+              lagMs += machine.workMs;
+              while (lagMs >= kStepMs) {
+                  r.ball.update(kStepMs / 1000.0);
+                  r.gameMs += kStepMs;
+                  ++r.updates;
+                  lagMs -= kStepMs;
+              }
+              ++r.frames;                                    // render(lagMs / kStepMs) would go here
+          }
+          return r;
+      }` },
+    moved: [
+      { from: 6, to: 8, kind: "creation", label: "The update gets a fixed step", text: "Before, the step was whatever the frame took: 4 ms on one machine, 50 ms on the other, and the ball ended at <b>4.98 m vs 4.75 m</b>. After, every update simulates <code>kStepMs</code>." },
+      { from: null, to: 4, kind: "state", label: "A lag that outlives the frame", text: "One new variable, declared <b>outside</b> the frame loop: real time that has passed but is not simulated yet." },
+      { from: 5, to: 6, kind: "state", label: "Real time goes into the lag", text: "The measured frame time is no longer handed to the game. It is added to the lag." },
+      { from: null, to: 7, kind: "message", label: "Spend it in fixed 10 ms steps", text: "<code>while</code>, not <code>if</code>: a 50 ms frame runs five updates, a 4 ms frame often none." },
+      { from: [7, 8], to: [9, 10], kind: "instance", label: "The bookkeeping moves into the loop", text: "Game time and the update count now grow per update, not per frame." },
+      { from: null, to: 11, kind: "message", label: "Each update takes one step off", text: "What is left when the <code>while</code> ends is less than a step. It waits for the next frame." },
+      { from: 9, to: 13, kind: "client", label: "Render once per frame", text: "Frames are still counted once per turn: 250 on the fast PC, 20 on the laptop. <code>lagMs / kStepMs</code> is the alpha a renderer would get." },
+    ],
+    note: "The step size stops depending on the machine. Both machines now run <b>100 updates</b> and the ball ends at <b>4.95 m</b> on both (parts 3 and 4 of <a href=\"#motivation\">the four loops</a>).",
+  });
+
+  /* ── ④ related patterns ── */
+  const mini = (items, arrows) => ({ compact: "same", items, arrows });
+  GofLab.compare($("related-compare"), {
+    id: "related-compare", title: "Game Loop · Update Method · State · Template Method", cols: 2,
+    cards: [
+      { title: "Game Loop", sub: "this lesson: the rhythm of time", tone: "client", icon: "clock", picked: "This lesson",
+        mini: mini([{ id: "l", label: "GameLoop", tone: "client", x: 0, y: 0 }, { id: "g", label: "Game", tone: "abstract", x: 1, y: 0 }], [{ from: "l", to: "g" }]),
+        rows: [
+          { label: "Purpose", items: ["Let game time advance on its own schedule: input → update(step) → render(alpha)"] },
+          { label: "Use when", items: ["The world moves without input"] },
+          { label: "With the loop", items: ["It <b>is</b> the loop: it owns when things happen"] },
+          { label: "Watch out", items: ["The spiral of death", "Variable steps"] },
+        ], link: { href: "#structure", label: "Structure" } },
+      { title: "Update Method", sub: "07-02: each object, one step", tone: "concrete", icon: "list",
+        mini: mini([{ id: "w", label: "World", tone: "client", x: 0, y: 0 }, { id: "e", label: "Entity", tone: "abstract", x: 1, y: 0 }], [{ from: "w", to: "e" }]),
+        rows: [
+          { label: "Purpose", items: ["Each object advances itself by one step"] },
+          { label: "Use when", items: ["Many objects, each with its own behavior over time"] },
+          { label: "With the loop", items: ["It is what the loop's <code>update(step)</code> calls: the world updates every object"] },
+          { label: "Watch out", items: ["Objects added or removed during the pass"] },
+        ], link: { href: "07-02-update-method.html", label: "07-02 Update Method" } },
+      { title: "State", sub: "05-08: the game's modes", tone: "abstract", icon: "branch",
+        mini: mini([{ id: "g", label: "Game", tone: "concrete", x: 0, y: 0 }, { id: "m", label: "Mode", tone: "abstract", x: 1, y: 0 }, { id: "p", label: "PausedMode", tone: "concrete", x: 1, y: 1 }], [{ from: "g", to: "m" }]),
+        rows: [
+          { label: "Purpose", items: ["An object changes its behavior when its state changes"] },
+          { label: "Use when", items: ["Title, playing, paused, game over: a state machine"] },
+          { label: "With the loop", items: ["The loop keeps running in every mode; the mode decides what input and update mean"] },
+          { label: "Watch out", items: ["A paused game must still render"] },
+        ], link: { href: "../05-behavioral/05-08-state.html", label: "05-08 State" } },
+      { title: "Template Method", sub: "05-10: fixed order, your steps", tone: "message", icon: "layers",
+        mini: mini([{ id: "e", label: "Engine loop", tone: "client", x: 0, y: 0 }, { id: "t", label: "Tick()", tone: "abstract", x: 1, y: 0 }, { id: "y", label: "your Tick", tone: "concrete", x: 1, y: 1 }], [{ from: "e", to: "t" }]),
+        rows: [
+          { label: "Purpose", items: ["Fix an algorithm's order; subclasses fill in steps"] },
+          { label: "Use when", items: ["A framework calls your code at fixed points"] },
+          { label: "With the loop", items: ["An engine's loop is a template method at the largest scale; Unreal's <code>Tick</code> is a hook"] },
+          { label: "Watch out", items: ["A hook that loops freezes the engine"] },
+        ], link: { href: "../05-behavioral/05-10-template-method.html", label: "05-10 Template Method" } },
+    ],
+  });
+
+  /* ── one picture ── */
+  GofLab.onePicture($("one-picture-figure"), "07-01");
+
+  /* ── ③ the quiz ── */
+  /* In the data the right option is written first. PLACES[k] = where question k shows it (0 = A, 1 = B, 2 = C). */
+  const PLACES = [1, 2, 0, 2, 0, 1, 2, 1, 0, 1];
+  const placed = (questions) => { let k = 0; return questions.map((q) => { if (!q.options) return q; const [right, ...rest] = q.options; const at = PLACES[k++ % PLACES.length]; rest.splice(at, 0, right); return { ...q, options: rest }; }); };
+  GofLab.quiz($("loop-quiz"), placed([
+    { tag: "what", prompt: "What does the accumulator (the lag) hold?", options: [
+      { text: "Real time that has passed but has not been simulated yet.", correct: true, explain: "Each frame adds its duration; each fixed update takes one step off; the rest waits." },
+      { text: "The number of frames rendered so far.", explain: "Frames are not time: the fast PC renders 250 frames for 100 updates." },
+      { text: "The time the last update took to compute.", explain: "That is the cost of an update; it matters for the spiral of death, but the lag is simulated-vs-real time." }] },
+    { tag: "what", prompt: "In the four-loops run, the variable-step loop reaches 1000 ms of game time on both machines. What is still wrong?", options: [
+      { text: "The ball ends at different heights (4.98 m vs 4.75 m): the result depends on the step size.", correct: true, explain: "Each update is correct, but integration with a 4 ms step and a 50 ms step gives different answers." },
+      { text: "The game runs too fast on the fast PC.", explain: "That was loop 1. The variable step gets the speed right." },
+      { text: "Nothing: both machines agree.", explain: "They agree on time, not on the world." }] },
+    { tag: "why", prompt: "Why does \"take a nap\" not help the old laptop?", options: [
+      { text: "Sleeping can only make a frame longer; the laptop's frames are already too long.", correct: true, explain: "Its 50 ms frames leave nothing to sleep away, so it still makes 20 frames and 200 ms of game time per second." },
+      { text: "Because the laptop's clock is wrong.", explain: "The clock is fine; the loop gives one step per frame." },
+      { text: "Because sleeping is not allowed in games.", explain: "It is used, for power saving: it just cannot fix slowness." }] },
+    { tag: "why", prompt: "Why does the fixed-step loop need a cap on updates per frame?", options: [
+      { text: "If an update costs more real time than it simulates, catching up makes frames longer and longer: the spiral of death.", correct: true, explain: "Our run: 44, 68, 104, 140, 188, 248 ms. With a cap of 5 the frames settle at 80 ms." },
+      { text: "Because more than five updates per frame is a compile error.", explain: "Five is our choice, not a rule." },
+      { text: "To make the game deterministic.", explain: "The fixed step does that; the cap even drops time, which is the opposite of exact." }] },
+    { tag: "where", prompt: "You write gameplay code in Unreal. Where does your per-frame code go?", options: [
+      { text: "In an actor's or component's <code>Tick</code> / <code>TickComponent</code>; the engine owns the loop.", correct: true, explain: "Ticking must be enabled (PrimaryActorTick / PrimaryComponentTick), and tick groups order it around physics." },
+      { text: "In a <code>while (true)</code> loop started from <code>BeginPlay</code>.", explain: "That would block the engine's own loop: nothing else would ever run." },
+      { text: "In a second thread that sleeps 16 ms between updates.", explain: "Gameplay objects are not thread-safe; the engine's tick is the place." }] },
+    { tag: "where", prompt: "Which program does NOT need its own game loop?", options: [
+      { text: "A REST service that answers requests.", correct: true, explain: "Waiting for the next request is exactly right; a spinning loop would only burn power." },
+      { text: "A physics simulation that must run at the same speed on any machine.", explain: "That is the loop's purpose." },
+      { text: "A chess game with animated pieces and a clock.", explain: "The rules are turn-based, but animation and the clock keep moving." }] },
+    { tag: "how", prompt: "A frame took 35 ms; the step is 10 ms and 0 ms were waiting. What happens?", options: [
+      { text: "Three updates of 10 ms; 5 ms stay in the lag.", correct: true, explain: "The while loop runs while lag ≥ 10: 35 → 25 → 15 → 5." },
+      { text: "One update of 35 ms.", explain: "That is the variable step." },
+      { text: "Four updates, the last one of 5 ms.", explain: "That is the semi-fixed step (Fiedler's middle version): the last step is shorter, so results depend on frame times again." }] },
+    { tag: "how", prompt: "The step is 50 ms and 20 ms are left in the lag after the updates. Previous x = 10, current x = 20. What does interpolation draw?", options: [
+      { text: "14 (alpha = 20 / 50 = 0.4; 10 + 10 × 0.4).", correct: true, explain: "The same row appears in the interpolation output at t = 120 ms." },
+      { text: "20, the current state.", explain: "That is drawing the last state: it jumps." },
+      { text: "24: current plus the leftover movement.", explain: "That would be extrapolation: a guess ahead of the simulation." }] },
+    { tag: "notfor", prompt: "Which claim about a fixed time step is NOT true?", options: [
+      { text: "It guarantees identical results on any compiler and CPU.", correct: true, explain: "It is necessary, not sufficient: floating-point code can differ across platforms and compiler flags." },
+      { text: "It makes the result independent of the frame rate.", explain: "True: our two machines both end at 4.95 m." },
+      { text: "It lets the update rate differ from the frame rate.", explain: "True: 100 updates against 250 or 20 frames." }] },
+    { tag: "notfor", prompt: "Your update takes 15 ms for a 10 ms step on the target phone. What does NOT fix it?", options: [
+      { text: "Raising the cap from 5 to 50 updates per frame.", correct: true, explain: "More catch-up makes the spiral worse. The cap only decides how the game fails." },
+      { text: "Making the update cheaper.", explain: "That restores the headroom." },
+      { text: "A longer step, such as 20 ms.", explain: "A 15 ms update fits into a 20 ms step, at the cost of accuracy." }] },
+    { tag: "scenario", prompt: "A tester reports: \"On my 144 Hz monitor the character jumps higher than on my 60 Hz laptop.\" What is the likely cause, and the fix?",
+      hint: "Which loop gives different results for different frame times?",
+      reveal: "<p>The jump is integrated with a <b>variable step</b>: <code>update(frameTime)</code>. Different frame times give different integration errors (our ball: 4.98 m vs 4.75 m), and often different collision results too. Fix: run gameplay physics on a <b>fixed step</b> with an accumulator (and a cap), and draw with interpolation so the 144 Hz screen still looks smooth. In an engine, use its physics settings instead of writing a loop (Unreal: sub-stepping, which is semi-fixed, or async physics with a fixed step size; Unity: <code>FixedUpdate</code>).</p>" },
+    { tag: "scenario", prompt: "You want to record a play session and replay it exactly for a bug report. What must the loop do, and what else must you store?",
+      hint: "Think of 07-01's fixed step and 05-02's commands.",
+      reveal: "<p>Run the simulation on a <b>fixed step</b>, so the world depends only on the inputs and the number of steps, not on frame times. Record the <b>input of every step</b> (as command objects, lesson 05-02) together with the step number, and the starting state (seed of any random generator). On replay, feed the same commands at the same step numbers; rendering may run at any frame rate. Keep the build and platform the same, or control floating-point differences (issue 6).</p>" },
+  ]));
+</script>
+</body>
+</html>

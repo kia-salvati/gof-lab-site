@@ -1,0 +1,2009 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>05-01 Chain of Responsibility · GoF Lab</title>
+  <link rel="stylesheet" href="../../assets/style.css">
+  <style>
+    /* page-local: the step badge in a section title, the memory hook, issue numbers, then/now cards, visual slots before the visual pass */
+    h2 .step { display: inline-block; margin-right: 8px; padding: 1px 9px; border-radius: 99px; font: 700 12px var(--mono); letter-spacing: .06em;
+      text-transform: uppercase; vertical-align: 3px; color: var(--accent); border: 1px solid var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
+    .hook { margin: 18px 0; padding: 16px 20px; border: 1px solid var(--abstract); border-radius: var(--radius); text-align: center;
+      background: color-mix(in srgb, var(--abstract) 8%, var(--bg-raised)); }
+    .hook b { display: block; font-size: 1.25rem; line-height: 1.35; }
+    .hook span { color: var(--text-dim); font-size: 14.5px; }
+    .cd-roles ul { margin: 4px 0 2px; padding-left: 1.15em; }
+    .fields.plain td:first-child { font-family: var(--sans); font-size: 14px; font-weight: 600; }
+    .issue-n { display: inline-block; min-width: 1.7em; margin-right: 6px; padding: 0 6px; border-radius: 6px; text-align: center; font: 700 13px/1.6 var(--mono);
+      color: var(--on-color); background: var(--plumbing); vertical-align: 1px; }
+    .then-now { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); }
+    .then-now > .card { margin: 0; }
+    .card h4 .chip { margin-left: 6px; vertical-align: 1px; }
+  </style>
+  <link rel="manifest" href="../../manifest.webmanifest">
+  <meta name="theme-color" content="#0f1419">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="GoF Lab">
+  <link rel="icon" type="image/svg+xml" href="../../assets/pwa/icon.svg">
+  <link rel="apple-touch-icon" href="../../assets/pwa/apple-touch-icon.png">
+  <link rel="stylesheet" href="../../assets/pwa/pwa.css">
+  <script defer src="../../assets/pwa/pwa.js"></script>
+</head>
+<body>
+<nav class="topbar">
+  <a class="brand" href="../../index.html">GoF Lab</a>
+  <a href="../../index.html#roadmap">Course map</a>
+  <a href="../glossary.html">Glossary</a>
+  <a href="../../index.html#m05">05 Behavioral patterns</a>
+  <a href="05-01-chain-of-responsibility.html">05-01 Chain of Responsibility</a>
+</nav>
+
+<main>
+  <span class="lesson-tag">Module 05 · Lesson 01 · ~60 min</span>
+  <h1>Chain of Responsibility: pass the request along until someone takes it</h1>
+  <p class="lede">You click "help" on a button. The button may know the answer; if not, its dialog may; if not, the application will.
+    A web request passes a logger, an auth check and a router. A click bubbles from a button up to the page.
+    <b>Chain of Responsibility</b> lines up the objects that <b>might</b> handle a request and hands it from one to the next, so the sender never has to know who answers.</p>
+
+  <div class="grid lesson-head">
+    <div class="card"><h4>Goals</h4><ul>
+      <li>Explain what makes a pattern "behavioral", and sort the eleven behavioral patterns into class and object patterns</li>
+      <li>Draw the Chain of Responsibility structure and trace one request along a chain</li>
+      <li>Write a handler base class that forwards by default, and concrete handlers that take only their own requests</li>
+      <li>Choose how to represent requests: one operation each, a request code, or request objects</li>
+      <li>Spot today's chains (middleware, servlet filters, DOM event bubbling, input priorities) and what each changes</li>
+    </ul></div>
+    <div class="card"><h4>Needs</h4><ul>
+      <li><a href="../00-oo-foundations/00-04-composition-and-delegation.html">00-04</a> composition and delegation</li>
+      <li><a href="../01-introduction/01-03-template-and-catalog.html">01-03</a> the pattern template and the catalog's purposes</li>
+      <li><a href="../04-structural/04-03-composite.html">04-03</a> Composite, and its parent references</li>
+    </ul></div>
+    <div class="card"><h4>New words</h4><ul>
+      <li><a href="../glossary.html#behavioral-pattern">behavioral pattern</a>: about algorithms, who is responsible for what, and how objects talk</li>
+      <li><a href="../glossary.html#chain-of-responsibility">Chain of Responsibility</a>: candidates linked in a row; a request moves along until one handles it</li>
+      <li><a href="../glossary.html#successor">successor</a>: the next handler on the chain, the only one a handler knows</li>
+      <li><a href="../glossary.html#implicit-receiver">implicit receiver</a>: the sender does not know which object will end up handling its request</li>
+      <li><a href="../glossary.html#request-object">request object</a>: a request packed into an object of its own kind, carrying its parameters</li>
+      <li><a href="../glossary.html#middleware">middleware</a>: a function in a server's request pipeline that may answer, or call the next one</li>
+      <li><a href="../glossary.html#event-bubbling">event bubbling</a>: the browser runs an event's listeners on the clicked element, then on each ancestor</li>
+    </ul></div>
+  </div>
+
+  <div class="colorkey">
+    <span class="chip c-client">client code: the sender</span>
+    <span class="chip c-abstract">abstract type: Handler</span>
+    <span class="chip c-concrete">concrete class: ConcreteHandler</span>
+    <span class="chip c-message">a forwarded request</span>
+    <span class="chip c-instance">a live handler object</span>
+    <span class="chip c-state">data: a help topic, a request's parameters</span>
+    <span class="chip c-plumbing">the framework's plumbing</span>
+    <span class="chip c-fail">what breaks (only in problem steps)</span>
+  </div>
+  <p class="muted small">Replaces the book's introduction to the behavioral patterns (page 249) and its Chain of Responsibility chapter (pages 251–262): every section is here,
+    in the order <b>① See it → ② Why → ③ Check it → ④ Do it</b>. Code is in C++, Java and JavaScript: pick a tab once and every listing on the page follows.</p>
+
+  <!-- ═══════════════════════════════ chapter intro -->
+  <h2 id="behavioral">Before the pattern: what "behavioral" means</h2>
+  <p>Creational patterns (Module 03) are about making objects; structural ones (Module 04) about putting them together. <b>Behavioral patterns</b> are about
+    <b>algorithms</b> and about <b>which object is responsible for what</b>. They describe objects and classes, and also the way those objects <b>talk to each other</b>.
+    That talk can make the control flow at run time hard to follow. These patterns let you stop tracing the flow and think about <b>how the objects are connected</b> instead.</p>
+  <div id="behavioral-map"></div>
+  <div class="grid">
+    <div class="card comp c-abstract"><h4>Class patterns: inheritance</h4><p>Behavior is split between a class and its subclasses. <b>Template Method</b> (<a href="05-10-template-method.html">05-10</a>), the simpler and more common one, writes an algorithm as steps;
+      each step calls an abstract or a primitive operation, and a subclass fills in the abstract ones. <b>Interpreter</b> (<a href="05-03-interpreter.html">05-03</a>) turns a grammar into a class hierarchy and interpreting into an operation on its instances.</p></div>
+    <div class="card comp c-message"><h4>Object patterns: peers</h4><p>Some tasks need several peer objects. The key question: how do the peers know each other? Direct references raise coupling; in the worst case everyone knows everyone.
+      <b>Mediator</b> (<a href="05-05-mediator.html">05-05</a>) puts one object in the middle. <b>Chain of Responsibility</b> is looser still: the request goes to a chain of candidates, <b>implicitly</b>; whichever candidate fits the situation at run time may take it;
+      there is no fixed count of candidates, and which ones take part is chosen at run time. <b>Observer</b> (<a href="05-07-observer.html">05-07</a>) keeps a dependency: in Smalltalk MVC every view is told when the model changes.</p></div>
+    <div class="card comp c-concrete"><h4>Object patterns: behavior as an object</h4><p>Put a behavior in an object and delegate to it. <b>Strategy</b> (<a href="05-09-strategy.html">05-09</a>): an algorithm, easy to specify and to swap. <b>Command</b> (<a href="05-02-command.html">05-02</a>): a request, passed as a parameter, kept on a history list, or handled in other ways.
+      <b>State</b> (<a href="05-08-state.html">05-08</a>): an object's states, so its behavior changes with its state object. <b>Visitor</b> (<a href="05-11-visitor.html">05-11</a>): behavior that would otherwise be spread over many classes. <b>Iterator</b> (<a href="05-04-iterator.html">05-04</a>): how you reach and walk the objects of an aggregate.</p></div>
+  </div>
+  <p class="muted small">Lesson <a href="05-12-behavioral-discussion.html">05-12</a> compares these patterns after you have met them all. This lesson starts with the loosest coupling of the peer group.</p>
+
+  <!-- ═══════════════════════════════ ① SEE IT -->
+  <h2 id="problem"><span class="step">① See it</span>The problem: who answers "help" on this button?</h2>
+  <p>An application has <b>context-sensitive help</b>: click any part of the interface and you get help on that part. The answer depends on the part <b>and its context</b>:
+    a button in a dialog may need other help than the same button in the main window. If there is nothing specific for the part, the user should get the more general help of its
+    surroundings, for example the whole dialog.</p>
+  <div id="problem-picture"></div>
+  <p>So help is naturally ordered from the <b>most specific</b> to the <b>most general</b>, and which object answers depends on the context and on how specific the help is.
+    The trouble: the object that ends up giving the help is not known to the object that started the request (the button). We need to <b>decouple</b> the button from every object that might answer.</p>
+
+  <h2 id="solution"><span class="step">① See it</span>The solution: a chain of candidates</h2>
+  <p>Give <b>several objects a chance</b> at the request. Link them in a row, from specific to general. The first one either handles the request or passes it to the next, which does the same.
+    The sender talks only to the first link and never learns who answered: the request has an <b>implicit receiver</b>.</p>
+  <div id="solution-picture"></div>
+  <div class="grid">
+    <div class="card comp c-abstract"><h4>1. One interface</h4><p>Every object on the chain can <b>take</b> the request and can <b>reach its successor</b>. The sender only needs that interface.</p></div>
+    <div class="card comp c-message"><h4>2. Forward by default</h4><p>A handler that does not take the request passes it on. Only handlers with something to say need code.</p></div>
+    <div class="card comp c-concrete"><h4>3. The chain is data</h4><p>Which objects are on the chain, and in what order, is set when the objects are linked, and can change at run time.</p></div>
+  </div>
+
+  <h2 id="analogy"><span class="step">① See it</span>Real-world analogy: a support hotline</h2>
+  <p>You call a support line. The first-line agent solves what she can. A harder case goes to a specialist, and an unusual one to the team lead. You dialed one number; you never chose who would solve it.</p>
+  <div id="analogy-picture"></div>
+  <div class="table-scroll">
+    <table class="fields plain stack">
+      <tr><th>In the picture</th><th>In the code</th><th>Role</th></tr>
+      <tr><td>The caller</td><td>the button that starts a help request</td><td><b class="s-client">Client</b></td></tr>
+      <tr><td>"Somebody at the support line"</td><td><code>HelpHandler</code> with <code>handleHelp()</code> and a successor</td><td><b class="s-abstract">Handler</b></td></tr>
+      <tr><td>First line, specialist, team lead</td><td><code>Button</code>, <code>Dialog</code>, <code>Application</code></td><td><b class="s-concrete">ConcreteHandler</b></td></tr>
+      <tr><td>Passing the call on</td><td><code>successor-&gt;handleHelp()</code></td><td>forwarding</td></tr>
+    </table>
+  </div>
+  <p class="muted small"><b>Where the analogy stops.</b> At a real hotline someone usually tells you when nobody can help. A chain does not: a request can drop off the end silently, unless you put a catch-all at the end
+    (<a href="#consequences">consequence 3</a>). And on a chain each link knows only the <b>next</b> one, not the whole escalation path.</p>
+
+  <h2 id="motivation"><span class="step">① See it</span>Watch it run: the help chain</h2>
+  <p>The book's Motivation (pp. 251–253): a Print button sits in a <code>PrintDialog</code>, which knows the application it belongs to. The user asks for help on the button. Neither the button nor the dialog
+    has help for it, so the request ends at the application, which can deal with it or drop it. The sender never held a reference to whoever answered.</p>
+  <div id="help-lanes"></div>
+  <div id="help-objects"></div>
+  <p>To forward the request and keep the receiver implicit, every object on the chain shares <b>one interface</b> for handling requests and reaching its successor. The help system defines a class <code>HelpHandler</code>
+    with an operation <code>HandleHelp</code>. <code>HelpHandler</code> can be the parent class of the candidate classes, or a <b>mixin</b> class they add. Its <code>HandleHelp</code> forwards to the successor by default;
+    a subclass overrides it to give help when it can, and otherwise falls back on the default.</p>
+  <div id="help-diagram"></div>
+  <p class="muted small">① and ② are the roles Handler and ConcreteHandler of the <a href="#participants">Participants</a> list below.</p>
+  <p>The handler and one concrete handler, in each language. The full program, with <code>Dialog</code>, <code>Application</code> and the wiring, is in <a href="#sample-code">Sample code</a>.</p>
+  <div class="code-tabs" data-example="05-01/help-chain">
+<pre data-lang="cpp">// Handler: the request interface (handleHelp) and the successor link.
+class HelpHandler {
+public:
+    explicit HelpHandler(HelpHandler* successor = nullptr, Topic topic = noHelpTopic)
+        : successor_(successor), topic_(topic) {}
+    virtual ~HelpHandler() = default;
+
+    bool hasHelp() const { return topic_ != noHelpTopic; }
+    void setHandler(HelpHandler* successor, Topic topic) {
+        successor_ = successor;
+        topic_ = topic;
+    }
+    // Default: forward to the successor, if there is one.
+    virtual void handleHelp() const {
+        if (successor_ != nullptr) {
+            successor_-&gt;handleHelp();
+        } else {
+            std::cout &lt;&lt; "  (end of the chain: nobody handled it)\n";
+        }
+    }
+
+protected:
+    Topic topic() const { return topic_; }
+
+private:
+    HelpHandler* successor_;   // not owned: the chain only knows its next link
+    Topic topic_;
+};
+// …
+// ConcreteHandler: handles the request if it has a topic, else forwards.
+class Button : public Widget {
+public:
+    Button(Widget* dialog, std::string name, Topic topic = noHelpTopic) : Widget(dialog, std::move(name), topic) {}
+    void handleHelp() const override {
+        if (hasHelp()) {
+            std::cout &lt;&lt; "  Button \"" &lt;&lt; name() &lt;&lt; "\": has topic " &lt;&lt; topic() &lt;&lt; " -&gt; shows help: " &lt;&lt; topicTitle(topic()) &lt;&lt; '\n';
+        } else {
+            std::cout &lt;&lt; "  Button \"" &lt;&lt; name() &lt;&lt; "\": no topic, forwards\n";
+            HelpHandler::handleHelp();
+        }
+    }
+};</pre>
+<pre data-lang="java">/** Handler: the request interface (handleHelp) and the successor link. */
+class HelpHandler {
+    private HelpHandler successor;
+    private int topic;
+
+    HelpHandler(HelpHandler successor, int topic) {
+        this.successor = successor;
+        this.topic = topic;
+    }
+
+    boolean hasHelp() { return topic != Topics.NO_HELP_TOPIC; }
+    int topic() { return topic; }
+
+    void setHandler(HelpHandler successor, int topic) {
+        this.successor = successor;
+        this.topic = topic;
+    }
+
+    /** Default: forward to the successor, if there is one. */
+    void handleHelp() {
+        if (successor != null) {
+            successor.handleHelp();
+        } else {
+            System.out.println("  (end of the chain: nobody handled it)");
+        }
+    }
+}
+// …
+/** ConcreteHandler: handles the request if it has a topic, else forwards. */
+final class Button extends Widget {
+    Button(Widget dialog, String name, int topic) { super(dialog, name, topic); }
+    Button(Widget dialog, String name) { this(dialog, name, Topics.NO_HELP_TOPIC); }
+
+    @Override
+    void handleHelp() {
+        if (hasHelp()) {
+            System.out.println("  Button \"" + name() + "\": has topic " + topic() + " -&gt; shows help: " + Topics.title(topic()));
+        } else {
+            System.out.println("  Button \"" + name() + "\": no topic, forwards");
+            super.handleHelp();
+        }
+    }
+}</pre>
+<pre data-lang="js">/** Handler: the request interface (handleHelp) and the successor link. */
+class HelpHandler {
+  #successor;
+  #topic;
+  constructor(successor = null, topic = NO_HELP_TOPIC) {
+    this.#successor = successor;
+    this.#topic = topic;
+  }
+  hasHelp() { return this.#topic !== NO_HELP_TOPIC; }
+  get topic() { return this.#topic; }
+  setHandler(successor, topic) {
+    this.#successor = successor;
+    this.#topic = topic;
+  }
+  /** Default: forward to the successor, if there is one. */
+  handleHelp() {
+    if (this.#successor) {
+      this.#successor.handleHelp();
+    } else {
+      console.log("  (end of the chain: nobody handled it)");
+    }
+  }
+}
+// …
+/** ConcreteHandler: handles the request if it has a topic, else forwards. */
+class Button extends Widget {
+  handleHelp() {
+    if (this.hasHelp()) {
+      console.log(`  Button "${this.name}": has topic ${this.topic} -&gt; shows help: ${TITLES[this.topic]}`);
+    } else {
+      console.log(`  Button "${this.name}": no topic, forwards`);
+      super.handleHelp();
+    }
+  }
+}</pre>
+  </div>
+  <pre class="out" data-example="05-01/help-chain">Help on the Paper orientation button:
+  Button "Paper orientation": has topic 2 -&gt; shows help: Paper orientation
+Help on the Print button:
+  Button "Print": no topic, forwards
+  Dialog "Print": has topic 1 -&gt; shows help: Printing
+Help on the OK button:
+  Button "OK": no topic, forwards
+  Dialog "Save": no topic, forwards
+  Application: shows the list of help topics (general topic 3: Application overview)
+(the Save dialog's successor is now the help desk)
+Help on the OK button:
+  Button "OK": no topic, forwards
+  Dialog "Save": no topic, forwards
+  HelpDesk: has topic 4 -&gt; shows help: Online support</pre>
+
+  <h2 id="structure"><span class="step">① See it</span>The structure: one handler type, one successor link</h2>
+  <p>The book's Structure (p. 253), then a typical chain of objects at run time. The numbers are the roles in the list below.</p>
+  <div id="structure-diagram"></div>
+  <div id="structure-objects"></div>
+
+  <h3 id="participants">Participants</h3>
+  <p class="muted small">In <code>code</code>: who plays the role in the help system.</p>
+  <ol class="cd-roles" data-for="structure">
+    <li><b>Handler</b> <code>HelpHandler</code>
+      <ul><li>declares the interface for handling requests;</li><li>may also hold the successor link (optional: the link can live in the concrete classes, or come from an existing structure).</li></ul></li>
+    <li><b>ConcreteHandler</b> <code>Button</code>, <code>Dialog</code> (the book's <code>PrintButton</code>, <code>PrintDialog</code>)
+      <ul><li>handles the requests it is responsible for;</li><li>can reach its successor;</li><li>takes the request if it can, and otherwise hands it to the successor.</li></ul></li>
+    <li><b>Client</b> <code>the code that calls handleHelp</code>
+      <ul><li>sends the request to some ConcreteHandler on the chain (usually the first, but any link works).</li></ul></li>
+  </ol>
+
+  <h2 id="collaborations"><span class="step">① See it</span>Collaborations: the request travels until somebody takes it</h2>
+  <p>One rule: once a client issues a request, it moves along the chain until a ConcreteHandler <b>takes responsibility</b> for it. Each hop is the same call on the next object.
+    Where the request stops depends only on the objects and their data, never on the client.</p>
+  <div id="request-lanes"></div>
+
+  <div class="hook" id="hook">
+    <b>Don't ask who can. Pass it on.</b>
+    <span>Each handler knows one thing: what it handles, and who comes next.</span>
+  </div>
+
+  <!-- ═══════════════════════════════ ② WHY -->
+  <h2 id="intent"><span class="step">② Why</span>Intent, and when to use it</h2>
+  <div class="callout why">
+    <strong>Intent</strong>
+    Let several objects get a chance at a request, so that whoever <b>sends</b> it is not tied to whoever <b>handles</b> it. To do that, link the possible receivers into a <b>chain</b>
+    and hand the request from one to the next <b>until one of them deals with it</b>.
+  </div>
+  <div class="grid">
+    <div class="card"><h4>The problem before</h4><p>The sender held references to every candidate and knew the order to ask them: help lookups, event dispatch and access checks all hard-coded who comes after whom.</p></div>
+    <div class="card"><h4>Why it was built this way</h4><p>With one handler interface and one successor link, each object decides only for itself. New handlers and new orders need no change in the sender.</p></div>
+    <div class="card"><h4>Also known as</h4><p>The book gives no other name. Today: <b>pipeline</b>, <b>middleware</b>, <b>filter chain</b>, <b>interceptor chain</b>, <b>responder chain</b> (Apple), and <b>event bubbling</b> for the DOM variant.</p></div>
+  </div>
+
+  <h3 id="applicability">Use it when</h3>
+  <div class="grid">
+    <div class="card comp c-message"><h4>1. The handler is not known in advance</h4><p>Several objects could take a request, nobody knows beforehand which, and the right one should be found <b>automatically</b>, at run time.</p></div>
+    <div class="card comp c-client"><h4>2. The sender should not name the receiver</h4><p>You want to send a request to <b>one of several</b> objects without saying which.</p></div>
+    <div class="card comp c-concrete"><h4>3. The set of handlers changes</h4><p>Which objects can handle a request should be set up <b>dynamically</b>: plug-ins, configuration, a user's settings.</p></div>
+  </div>
+
+  <div class="pair">
+    <div class="card"><h4 id="not-for">🚫 Not for</h4>
+      <ul>
+        <li><b>A request that must be handled</b>, with no catch-all at the end: the chain gives no guarantee (consequence 3).</li>
+        <li><b>A fixed choice</b> between a few known options decided by one value: a map from key to handler, or a plain <code>switch</code>, is clearer and faster.</li>
+        <li><b>Broadcasting</b> to every interested object: that is Observer (<a href="05-07-observer.html">05-07</a>); a classic chain stops at the first taker.</li>
+        <li><b>Long chains on a hot path</b>: every request may walk every link.</li>
+        <li><b>Hidden order dependencies</b>: if handler B only works after A ran, write that order down and test it (the lab's break-it).</li>
+      </ul></div>
+    <div class="card"><h4>A sign you need one</h4>
+      <ul>
+        <li>An <code>if / else if</code> ladder that asks object after object "can you?", repeated in several places.</li>
+        <li>A request that should be answered "as locally as possible", falling back to something more general.</li>
+        <li>Cross-cutting steps (logging, auth, limits) in front of every request handler.</li>
+      </ul></div>
+  </div>
+
+  <h2 id="known-uses"><span class="step">② Why</span>Where it is used</h2>
+  <h3 id="uses-then">Then: the book's Known Uses (p. 261)</h3>
+  <div class="then-now">
+    <div class="card"><h4>User events <span class="chip c-plumbing">class libraries</span></h4><p>Several libraries pass mouse clicks and key presses along a chain. Same idea, different names for the Handler class:
+      <b>EventHandler</b> in MacApp and ET++, <b>Bureaucrat</b> in Symantec's TCL library, <b>Responder</b> in NeXT's AppKit.</p></div>
+    <div class="card"><h4>Unidraw commands <span class="chip c-plumbing">graphical editors</span></h4><p>Unidraw's Command objects are requests to components and component views, which may interpret them: the "request objects" of <a href="#impl-3">issue 3</a>.
+      Components and views form a hierarchy, and a component may pass interpretation to its parent, and that one to its parent: a chain of responsibility.</p></div>
+    <div class="card"><h4>ET++ graphical update <span class="chip c-plumbing">ET++</span></h4><p>A graphical object calls <code>InvalidateRect</code> when part of it must be redrawn. It cannot handle that alone: it may sit inside Scrollers or Zoomers that change its coordinates.
+      So the default <code>InvalidateRect</code> forwards to the enclosing container. The last link is a <code>Window</code>; by then the rectangle has been transformed correctly, and the window asks the window system for an update.</p></div>
+  </div>
+
+  <h3 id="uses-today">Today</h3>
+  <div class="book-vs"><b>The book; today</b> Drift D-K13. Checked against the official documentation on 2026-12-13, except where a card says otherwise.</div>
+  <div class="then-now">
+    <div class="card"><h4>DOM event bubbling <span class="chip c-plumbing">browsers</span></h4><p>MDN: an event "bubbles up" from the innermost element; a click on a button runs the button's listeners, then its parent's, then the next ancestor's.
+      <code>event.target</code> stays the clicked element, <code>currentTarget</code> changes on the way. <code>stopPropagation()</code> ends the walk. A variant: <b>every</b> link gets the event, not only the first taker (<a href="#impl-1">issue 1</a>).</p></div>
+    <div class="card"><h4>Express and Koa middleware <span class="chip c-plumbing">Node.js</span></h4><p>Express docs: a middleware gets the request, the response and <code>next</code>; if it does not end the cycle it must call <code>next()</code>, "otherwise the request will be left hanging".
+      Koa's <code>await next()</code> runs the rest and then resumes, so each link works on the way in and on the way back. Running code below.</p></div>
+    <div class="card"><h4>Servlet filters <span class="chip c-plumbing">Java</span></h4><p>Jakarta Servlet: a filter calls <code>chain.doFilter(request, response)</code> to invoke the next filter, or, if it is the last one, the resource at the end of the chain. Not calling it blocks the request.
+      Spring's interceptors and its security filter chain follow the same idea <span class="muted small">(Spring not checked on 2026-12-13)</span>. Lesson <a href="../08-backend/08-05-middleware-pipelines.html">08-05</a> goes deeper.</p></div>
+    <div class="card"><h4>Input priorities <span class="chip c-instance">Unreal</span></h4><p>Unreal's Enhanced Input applies input mapping contexts by <b>priority</b>: the API reference says higher-priority mappings are applied first and, if they consume the input, block lower-priority ones.
+      A pause menu's context can take "Escape" before gameplay sees it. <span class="muted small">Checked in Epic's API reference via search on 2026-12-13; the per-action "consume" details come from forum threads and are unverified.</span></p></div>
+    <div class="card"><h4>Responder chain <span class="chip c-plumbing">Apple</span></h4><p>The NeXT AppKit's Responder lives on as <code>NSResponder</code> / <code>UIResponder</code>: unhandled events go to the next responder.
+      <span class="muted small">Not checked against Apple's documentation on 2026-12-13.</span></p></div>
+    <div class="card"><h4>Exceptions <span class="chip c-plumbing">every language</span></h4><p>An analogy, not the pattern: a thrown exception travels up the call stack until a <code>catch</code> that matches takes it, and an uncaught one "falls off the end" and stops the program.</p></div>
+  </div>
+  <h3 id="middleware-code">A middleware pipeline, running</h3>
+  <p>The modern shape: links are functions <code>(request, next)</code> instead of objects with a successor field. The pipeline is built from the back, so each link's <code>next</code> is "the rest of the chain".
+    The logger works before <b>and</b> after the rest; auth may answer itself (401) and never call <code>next</code>; the last handler answers 404, so nothing falls off.</p>
+  <div class="code-tabs" data-example="05-01/middleware">
+<pre data-lang="cpp">struct Request {
+    std::string path;
+    bool hasToken;
+};
+struct Response {
+    int status;
+    std::string body;
+};
+
+using Next = std::function&lt;Response(const Request&amp;)&gt;;
+using Middleware = std::function&lt;Response(const Request&amp;, const Next&amp;)&gt;;
+
+// Builds the chain from the back: each link's `next` is the chain after it; the end is `last`.
+Next buildPipeline(const std::vector&lt;Middleware&gt;&amp; links, Next last) {
+    Next chain = std::move(last);
+    for (auto link = links.rbegin(); link != links.rend(); ++link) {
+        chain = [middleware = *link, rest = chain](const Request&amp; request) { return middleware(request, rest); };
+    }
+    return chain;
+}
+
+Response logger(const Request&amp; request, const Next&amp; next) {
+    std::cout &lt;&lt; "  log: -&gt; " &lt;&lt; request.path &lt;&lt; '\n';
+    Response response = next(request);   // the rest of the chain runs here
+    std::cout &lt;&lt; "  log: &lt;- " &lt;&lt; response.status &lt;&lt; '\n';
+    return response;
+}
+
+Response auth(const Request&amp; request, const Next&amp; next) {
+    if (!request.hasToken) {
+        std::cout &lt;&lt; "  auth: no token, answers itself\n";
+        return {401, "Unauthorized"};   // next is never called: the chain stops here
+    }
+    std::cout &lt;&lt; "  auth: ok\n";
+    return next(request);
+}
+
+Response router(const Request&amp; request, const Next&amp; next) {
+    if (request.path == "/hello") {
+        std::cout &lt;&lt; "  router: handles /hello\n";
+        return {200, "Hello"};
+    }
+    std::cout &lt;&lt; "  router: no route, calls next\n";
+    return next(request);
+}
+
+Response notFound(const Request&amp;) {
+    std::cout &lt;&lt; "  notFound: end of the chain\n";
+    return {404, "Not Found"};
+}
+
+int main() {
+    const Next app = buildPipeline({logger, auth, router}, notFound);
+    const std::vector&lt;Request&gt; requests = {{"/hello", true}, {"/admin", false}, {"/nope", true}};
+    for (const Request&amp; request : requests) {
+        std::cout &lt;&lt; "GET " &lt;&lt; request.path &lt;&lt; (request.hasToken ? " (token)" : " (no token)") &lt;&lt; '\n';
+        const Response response = app(request);
+        std::cout &lt;&lt; "  response: " &lt;&lt; response.status &lt;&lt; ' ' &lt;&lt; response.body &lt;&lt; '\n';
+    }
+}</pre>
+<pre data-lang="java">record Request(String path, boolean hasToken) {}
+record Response(int status, String body) {}
+
+@FunctionalInterface
+interface Middleware {
+    Response handle(Request request, Function&lt;Request, Response&gt; next);
+}
+
+public final class Main {
+    private Main() {}
+
+    /** Builds the chain from the back: each link's `next` is the chain after it; the end is `last`. */
+    static Function&lt;Request, Response&gt; buildPipeline(List&lt;Middleware&gt; links, Function&lt;Request, Response&gt; last) {
+        Function&lt;Request, Response&gt; chain = last;
+        for (int i = links.size() - 1; i &gt;= 0; i--) {
+            Middleware middleware = links.get(i);
+            Function&lt;Request, Response&gt; rest = chain;
+            chain = request -&gt; middleware.handle(request, rest);
+        }
+        return chain;
+    }
+
+    static Response logger(Request request, Function&lt;Request, Response&gt; next) {
+        System.out.println("  log: -&gt; " + request.path());
+        Response response = next.apply(request);   // the rest of the chain runs here
+        System.out.println("  log: &lt;- " + response.status());
+        return response;
+    }
+
+    static Response auth(Request request, Function&lt;Request, Response&gt; next) {
+        if (!request.hasToken()) {
+            System.out.println("  auth: no token, answers itself");
+            return new Response(401, "Unauthorized");   // next is never called: the chain stops here
+        }
+        System.out.println("  auth: ok");
+        return next.apply(request);
+    }
+
+    static Response router(Request request, Function&lt;Request, Response&gt; next) {
+        if (request.path().equals("/hello")) {
+            System.out.println("  router: handles /hello");
+            return new Response(200, "Hello");
+        }
+        System.out.println("  router: no route, calls next");
+        return next.apply(request);
+    }
+
+    static Response notFound(Request request) {
+        System.out.println("  notFound: end of the chain");
+        return new Response(404, "Not Found");
+    }
+
+    public static void main(String[] args) {
+        Function&lt;Request, Response&gt; app = buildPipeline(List.of(Main::logger, Main::auth, Main::router), Main::notFound);
+        List&lt;Request&gt; requests = List.of(new Request("/hello", true), new Request("/admin", false), new Request("/nope", true));
+        for (Request request : requests) {
+            System.out.println("GET " + request.path() + (request.hasToken() ? " (token)" : " (no token)"));
+            Response response = app.apply(request);
+            System.out.println("  response: " + response.status() + " " + response.body());
+        }
+    }
+}</pre>
+<pre data-lang="js">/** Builds the chain from the back: each link's `next` is the chain after it; the end is `last`. */
+function buildPipeline(links, last) {
+  return links.reduceRight((rest, middleware) =&gt; (request) =&gt; middleware(request, rest), last);
+}
+
+function logger(request, next) {
+  console.log(`  log: -&gt; ${request.path}`);
+  const response = next(request);   // the rest of the chain runs here
+  console.log(`  log: &lt;- ${response.status}`);
+  return response;
+}
+
+function auth(request, next) {
+  if (!request.hasToken) {
+    console.log("  auth: no token, answers itself");
+    return { status: 401, body: "Unauthorized" };   // next is never called: the chain stops here
+  }
+  console.log("  auth: ok");
+  return next(request);
+}
+
+function router(request, next) {
+  if (request.path === "/hello") {
+    console.log("  router: handles /hello");
+    return { status: 200, body: "Hello" };
+  }
+  console.log("  router: no route, calls next");
+  return next(request);
+}
+
+function notFound() {
+  console.log("  notFound: end of the chain");
+  return { status: 404, body: "Not Found" };
+}
+
+const app = buildPipeline([logger, auth, router], notFound);
+const requests = [{ path: "/hello", hasToken: true }, { path: "/admin", hasToken: false }, { path: "/nope", hasToken: true }];
+for (const request of requests) {
+  console.log(`GET ${request.path}${request.hasToken ? " (token)" : " (no token)"}`);
+  const response = app(request);
+  console.log(`  response: ${response.status} ${response.body}`);
+}</pre>
+  </div>
+  <pre class="out" data-example="05-01/middleware">GET /hello (token)
+  log: -&gt; /hello
+  auth: ok
+  router: handles /hello
+  log: &lt;- 200
+  response: 200 Hello
+GET /admin (no token)
+  log: -&gt; /admin
+  auth: no token, answers itself
+  log: &lt;- 401
+  response: 401 Unauthorized
+GET /nope (token)
+  log: -&gt; /nope
+  auth: ok
+  router: no route, calls next
+  notFound: end of the chain
+  log: &lt;- 404
+  response: 404 Not Found</pre>
+  <p class="muted small">This is a synchronous model. Express and Koa run middleware asynchronously (callbacks, <code>async</code> functions), but the chain is the same: each link holds the rest of the chain and decides whether to call it.</p>
+
+  <h2 id="consequences"><span class="step">② Why</span>What you get, and what it costs</h2>
+  <div class="grid">
+    <div class="card comp c-concrete"><h4>✅ 1. Less coupling</h4><p>An object no longer has to know <b>which</b> other object handles a request, only that it will be dealt with "appropriately". Sender and receiver know nothing of each other,
+      and a link need not know the shape of the chain. Each object keeps <b>one</b> reference, to its successor, instead of references to every candidate.</p></div>
+    <div class="card comp c-concrete"><h4>✅ 2. Flexible responsibilities</h4><p>Add a handler or change who handles what by changing the chain, even at run time. Subclassing still works next to it, for handlers specialized at compile time.</p></div>
+    <div class="card comp c-fail"><h4>🚫 3. Receipt is not guaranteed</h4><p>No explicit receiver means no promise: a request can fall off the end unhandled, or go unhandled because the chain is configured wrong
+      (the fax request in <a href="#collaborations">Collaborations</a>; the lab's wrong order). The usual fix: a catch-all last link that always answers (Application, a 404 handler).</p></div>
+  </div>
+
+  <h3 id="overuse">🚫 Over-use</h3>
+  <ul>
+    <li><b>Debugging by walking.</b> "Who answered this?" can only be found by following the links; log the name of the handler that took a request (the lab records it in <code>answeredBy</code>).</li>
+    <li><b>A chain for one handler.</b> If only one object can ever answer, call it.</li>
+    <li><b>Order as a secret.</b> Middleware order bugs are common (auth after the router, a body parser after the handler that needs it). Build the chain in one place, in an order you can read.</li>
+    <li><b>Hiding failures.</b> A link that swallows a request without answering (forgets <code>next()</code>) leaves it hanging; Express warns about exactly this.</li>
+  </ul>
+
+  <!-- ═══════════════════════════════ ③ CHECK IT -->
+  <h2 id="check"><span class="step">③ Check it</span>Twelve questions</h2>
+  <p>Ten to choose, two to think through. No score. Every option explains itself after you choose.</p>
+  <div id="chain-quiz"></div>
+
+  <!-- ═══════════════════════════════ ④ DO IT -->
+  <h2 id="how-to-implement"><span class="step">④ Do it</span>How to implement it: 7 steps</h2>
+  <ol class="howto">
+    <li class="c-abstract"><b>Declare the handler interface</b>
+      <p>One operation per request (<code>handleHelp</code>), or one entry point for request objects (<code>handleRequest</code>). (<a href="#impl-3">issue 3</a>)</p></li>
+    <li class="c-state"><b>Decide where the successor comes from</b>
+      <p>A new link in the Handler, or an existing one such as a widget's parent. (<a href="#impl-1">issue 1</a>)</p></li>
+    <li class="c-message"><b>Forward by default</b>
+      <p>The base class passes the request to the successor if there is one. Subclasses that don't care write nothing. (<a href="#impl-2">issue 2</a>)</p></li>
+    <li class="c-concrete"><b>Write each concrete handler</b>
+      <p>Take what you are responsible for; otherwise call the inherited forwarding.</p></li>
+    <li class="c-fail"><b>Decide what "unhandled" means</b>
+      <p>A catch-all last link, a return value (<code>bool</code>, a 404), or an error. Never a silent drop. (<a href="#consequences">consequence 3</a>)</p></li>
+    <li class="c-client"><b>Build the chain in one place</b>
+      <p>The client or a configuration wires the links, in an order you can read and test. (the lab)</p></li>
+    <li class="c-plumbing"><b>Make the handler visible</b>
+      <p>Log or return which link answered; it is the first question when something goes wrong.</p></li>
+  </ol>
+
+  <h2 id="implementation"><span class="step">④ Do it</span>Four implementation questions</h2>
+
+  <h3 id="impl-1"><span class="issue-n">1</span>Implementing the successor chain: new links or existing links?</h3>
+  <p>Two ways. <b>Define new links</b>, usually in the Handler (concrete handlers could define them instead), or <b>use links that already exist</b>.
+    The examples so far add new links, but often an existing object reference can serve as the successor. In a part-whole hierarchy, a part's <b>parent</b> can be its successor;
+    a widget tree may already have those links (Composite, <a href="../04-structural/04-03-composite.html#impl-1">04-03 issue 1</a>, discusses parent references).</p>
+  <p>Reusing links works well when they give the chain you need: you define nothing extra and save space. If the structure does not match the chain your application needs, you must add <b>redundant</b> links anyway.
+    The DOM is the big example of existing links: the event's chain is the element tree's parent links. Here is a small model of it.</p>
+  <div class="code-tabs" data-example="05-01/bubbling">
+<pre data-lang="cpp">struct Event {
+    std::string type;
+    const Element* target = nullptr;          // where the event started; stays the same
+    const Element* currentTarget = nullptr;   // whose listener runs now; changes on the way up
+    bool stopped = false;
+    void stopPropagation() { stopped = true; }
+};
+
+struct Element {
+    explicit Element(std::string elementName, Element* parentElement = nullptr)
+        : name(std::move(elementName)), parent(parentElement) {}
+
+    std::string name;
+    Element* parent;   // the existing link that doubles as the successor
+    std::vector&lt;std::function&lt;void(Event&amp;)&gt;&gt; listeners;
+
+    void addEventListener(std::function&lt;void(Event&amp;)&gt; listener) { listeners.push_back(std::move(listener)); }
+};
+
+// Bubbling: run the listeners on the target, then on its parent, and so on up to the root.
+void dispatch(Element&amp; target, const std::string&amp; type) {
+    Event event{type, &amp;target};
+    std::cout &lt;&lt; type &lt;&lt; " on " &lt;&lt; target.name &lt;&lt; ":\n";
+    for (const Element* element = &amp;target; element != nullptr &amp;&amp; !event.stopped; element = element-&gt;parent) {
+        event.currentTarget = element;
+        for (const auto&amp; listener : element-&gt;listeners) listener(event);   // all listeners of one element run
+    }
+}
+
+void logIt(Event&amp; event) {
+    std::cout &lt;&lt; "  " &lt;&lt; event.currentTarget-&gt;name &lt;&lt; " sees it (target " &lt;&lt; event.target-&gt;name &lt;&lt; ")\n";
+}
+
+int main() {
+    Element body{"body"};
+    Element form{"form#login", &amp;body};
+    Element button{"button#send", &amp;form};
+    Element input{"input#name", &amp;form};
+
+    button.addEventListener(logIt);
+    form.addEventListener(logIt);
+    body.addEventListener(logIt);
+
+    dispatch(button, "click");
+    dispatch(input, "click");   // input has no listener of its own: its ancestors still get the event
+
+    form.addEventListener([](Event&amp; event) {
+        std::cout &lt;&lt; "  " &lt;&lt; event.currentTarget-&gt;name &lt;&lt; " calls stopPropagation()\n";
+        event.stopPropagation();
+    });
+    dispatch(button, "click");
+}</pre>
+<pre data-lang="java">final class Event {
+    final String type;
+    final Element target;      // where the event started; stays the same
+    Element currentTarget;     // whose listener runs now; changes on the way up
+    boolean stopped;
+
+    Event(String type, Element target) {
+        this.type = type;
+        this.target = target;
+    }
+
+    void stopPropagation() { stopped = true; }
+}
+
+final class Element {
+    final String name;
+    final Element parent;   // the existing link that doubles as the successor
+    final List&lt;Consumer&lt;Event&gt;&gt; listeners = new ArrayList&lt;&gt;();
+
+    Element(String name, Element parent) {
+        this.name = name;
+        this.parent = parent;
+    }
+
+    void addEventListener(Consumer&lt;Event&gt; listener) { listeners.add(listener); }
+}
+
+public final class Main {
+    private Main() {}
+
+    /** Bubbling: run the listeners on the target, then on its parent, and so on up to the root. */
+    static void dispatch(Element target, String type) {
+        Event event = new Event(type, target);
+        System.out.println(type + " on " + target.name + ":");
+        for (Element element = target; element != null &amp;&amp; !event.stopped; element = element.parent) {
+            event.currentTarget = element;
+            for (Consumer&lt;Event&gt; listener : element.listeners) listener.accept(event);   // all listeners of one element run
+        }
+    }
+
+    static void logIt(Event event) {
+        System.out.println("  " + event.currentTarget.name + " sees it (target " + event.target.name + ")");
+    }
+
+    public static void main(String[] args) {
+        Element body = new Element("body", null);
+        Element form = new Element("form#login", body);
+        Element button = new Element("button#send", form);
+        Element input = new Element("input#name", form);
+
+        button.addEventListener(Main::logIt);
+        form.addEventListener(Main::logIt);
+        body.addEventListener(Main::logIt);
+
+        dispatch(button, "click");
+        dispatch(input, "click");   // input has no listener of its own: its ancestors still get the event
+
+        form.addEventListener(event -&gt; {
+            System.out.println("  " + event.currentTarget.name + " calls stopPropagation()");
+            event.stopPropagation();
+        });
+        dispatch(button, "click");
+    }
+}</pre>
+<pre data-lang="js">class Element {
+  constructor(name, parent = null) {
+    this.name = name;
+    this.parent = parent;   // the existing link that doubles as the successor
+    this.listeners = [];
+  }
+  addEventListener(listener) { this.listeners.push(listener); }
+}
+
+/** Bubbling: run the listeners on the target, then on its parent, and so on up to the root. */
+function dispatch(target, type) {
+  const event = { type, target, currentTarget: null, stopped: false, stopPropagation() { this.stopped = true; } };
+  console.log(`${type} on ${target.name}:`);
+  for (let element = target; element &amp;&amp; !event.stopped; element = element.parent) {
+    event.currentTarget = element;
+    for (const listener of element.listeners) listener(event);   // all listeners of one element run
+  }
+}
+
+const logIt = (event) =&gt; console.log(`  ${event.currentTarget.name} sees it (target ${event.target.name})`);
+
+const body = new Element("body");
+const form = new Element("form#login", body);
+const button = new Element("button#send", form);
+const input = new Element("input#name", form);
+
+button.addEventListener(logIt);
+form.addEventListener(logIt);
+body.addEventListener(logIt);
+
+dispatch(button, "click");
+dispatch(input, "click");   // input has no listener of its own: its ancestors still get the event
+
+form.addEventListener((event) =&gt; {
+  console.log(`  ${event.currentTarget.name} calls stopPropagation()`);
+  event.stopPropagation();
+});
+dispatch(button, "click");</pre>
+  </div>
+  <pre class="out" data-example="05-01/bubbling">click on button#send:
+  button#send sees it (target button#send)
+  form#login sees it (target button#send)
+  body sees it (target button#send)
+click on input#name:
+  form#login sees it (target input#name)
+  body sees it (target input#name)
+click on button#send:
+  button#send sees it (target button#send)
+  form#login sees it (target button#send)
+  form#login calls stopPropagation()</pre>
+  <div class="book-vs"><b>The book; today</b> The book's chain stops at the <b>first</b> handler that takes the request. DOM bubbling gives <b>every</b> ancestor a turn until a listener calls <code>stopPropagation()</code>;
+    MDN adds that it does not stop the other listeners of the same element and does not prevent the default action (that is <code>preventDefault()</code>). Browsers also run a <b>capture</b> phase from the root down first,
+    off by default (<code>{ capture: true }</code>). In a browser you never write <code>dispatch</code>: <code>addEventListener</code> and the browser do it. The model is ours, to show the links.</div>
+
+  <h3 id="impl-2"><span class="issue-n">2</span>Connecting successors</h3>
+  <p>When no existing references can form the chain, you add them yourself. Then the Handler usually does two jobs: it declares the request interface <b>and</b> keeps the successor.
+    That lets it give <code>HandleRequest</code> a default that forwards to the successor, if any. A ConcreteHandler that is not interested in a request does not override anything: the inherited version forwards unconditionally.
+    The <code>HelpHandler</code> in <a href="#sample-handler">Sample code</a> is exactly this: a constructor that takes the successor, and a <code>HandleHelp</code> whose whole body is "if there is a successor, call it".</p>
+
+  <h3 id="impl-3"><span class="issue-n">3</span>Representing requests</h3>
+  <div class="grid">
+    <div class="card comp c-concrete"><h4>Hard-coded operations</h4><p>One operation per request, like <code>HandleHelp</code>. Convenient and type-safe, but the chain can carry <b>only</b> the requests the Handler class declares.</p></div>
+    <div class="card comp c-state"><h4>Request codes</h4><p>One handler function that takes a code (an integer, a string). The set of requests is open; sender and receiver only have to agree on the encoding.
+      But dispatch needs conditionals, and there is no type-safe way to pass parameters: they are packed and unpacked by hand, which is less safe than calling an operation.</p></div>
+    <div class="card comp c-abstract"><h4>Request objects</h4><p>A <code>Request</code> class bundles the parameters; each new kind is a subclass with its own parameters. A handler must know the kind to read them: <code>Request</code> offers an accessor that names its class (the book's <code>GetKind</code>), or the receiver uses run-time type information.</p></div>
+  </div>
+  <p>The book sketches a <code>Handler::HandleRequest</code> that switches on <code>theRequest-&gt;GetKind()</code>: a Help request is cast to <code>HelpRequest*</code> and passed to <code>HandleHelp</code>, a Print request to <code>HandlePrint</code>,
+    anything else falls into a default branch. A subclass <code>ExtendedHandler</code> then overrides <code>HandleRequest</code> to take one new kind (<code>Preview</code>) and calls <code>Handler::HandleRequest</code> for everything else.
+    It <b>extends</b> the dispatch instead of replacing it. Our version keeps both ideas and drops the casts:</p>
+  <div class="code-tabs" data-example="05-01/request-objects">
+<pre data-lang="cpp">struct HelpRequest { std::string topic; };
+struct PrintRequest { int copies; };
+struct PreviewRequest { int page; };
+struct FaxRequest { std::string number; };
+using Request = std::variant&lt;HelpRequest, PrintRequest, PreviewRequest, FaxRequest&gt;;
+
+template &lt;class... Lambdas&gt; struct overloaded : Lambdas... { using Lambdas::operator()...; };
+
+std::string kindOf(const Request&amp; request) {
+    return std::visit(overloaded{
+        [](const HelpRequest&amp;) { return std::string("help"); },
+        [](const PrintRequest&amp;) { return std::string("print"); },
+        [](const PreviewRequest&amp;) { return std::string("preview"); },
+        [](const FaxRequest&amp;) { return std::string("fax"); }}, request);
+}
+
+// Handler: one entry point; it dispatches on the kind of request and forwards what it does not handle.
+class Handler {
+public:
+    explicit Handler(std::string name, Handler* successor = nullptr) : name_(std::move(name)), successor_(successor) {}
+    virtual ~Handler() = default;
+
+    virtual bool handleRequest(const Request&amp; request) {
+        return std::visit(overloaded{
+            [this](const HelpRequest&amp; help) { return handleHelp(help); },
+            [this](const PrintRequest&amp; print) { return handlePrint(print); },
+            [this, &amp;request](const auto&amp;) { return forward(request); }}, request);
+    }
+
+protected:
+    virtual bool handleHelp(const HelpRequest&amp; help) { return forward(help); }
+    virtual bool handlePrint(const PrintRequest&amp; print) { return forward(print); }
+
+    bool forward(const Request&amp; request) {
+        std::cout &lt;&lt; "  " &lt;&lt; name_ &lt;&lt; ": not mine, passes the " &lt;&lt; kindOf(request) &lt;&lt; " request on\n";
+        if (successor_ == nullptr) {
+            std::cout &lt;&lt; "  end of the chain: nobody took it\n";
+            return false;
+        }
+        return successor_-&gt;handleRequest(request);
+    }
+    const std::string&amp; name() const { return name_; }
+
+private:
+    std::string name_;
+    Handler* successor_;   // not owned
+};
+// …
+// The book's ExtendedHandler: handles one new kind and lets the base class dispatch the rest (extend, not override).
+class PreviewWindow : public Handler {
+public:
+    using Handler::Handler;
+    bool handleRequest(const Request&amp; request) override {
+        if (const auto* preview = std::get_if&lt;PreviewRequest&gt;(&amp;request)) {
+            std::cout &lt;&lt; "  " &lt;&lt; name() &lt;&lt; ": shows page " &lt;&lt; preview-&gt;page &lt;&lt; '\n';
+            return true;
+        }
+        return Handler::handleRequest(request);
+    }
+};</pre>
+<pre data-lang="java">sealed interface Request permits HelpRequest, PrintRequest, PreviewRequest, FaxRequest {
+    static String kindOf(Request request) {
+        return switch (request) {
+            case HelpRequest help -&gt; "help";
+            case PrintRequest print -&gt; "print";
+            case PreviewRequest preview -&gt; "preview";
+            case FaxRequest fax -&gt; "fax";
+        };
+    }
+}
+record HelpRequest(String topic) implements Request {}
+record PrintRequest(int copies) implements Request {}
+record PreviewRequest(int page) implements Request {}
+record FaxRequest(String number) implements Request {}
+
+/** Handler: one entry point; it dispatches on the kind of request and forwards what it does not handle. */
+abstract class Handler {
+    private final String name;
+    private final Handler successor;   // may be null: the end of the chain
+
+    Handler(String name, Handler successor) {
+        this.name = name;
+        this.successor = successor;
+    }
+
+    boolean handleRequest(Request request) {
+        return switch (request) {
+            case HelpRequest help -&gt; handleHelp(help);
+            case PrintRequest print -&gt; handlePrint(print);
+            default -&gt; forward(request);
+        };
+    }
+
+    protected boolean handleHelp(HelpRequest help) { return forward(help); }
+    protected boolean handlePrint(PrintRequest print) { return forward(print); }
+
+    protected final boolean forward(Request request) {
+        System.out.println("  " + name + ": not mine, passes the " + Request.kindOf(request) + " request on");
+        if (successor == null) {
+            System.out.println("  end of the chain: nobody took it");
+            return false;
+        }
+        return successor.handleRequest(request);
+    }
+
+    protected String name() { return name; }
+}
+// …
+/** The book's ExtendedHandler: handles one new kind and lets the base class dispatch the rest (extend, not override). */
+final class PreviewWindow extends Handler {
+    PreviewWindow(String name, Handler successor) { super(name, successor); }
+
+    @Override
+    boolean handleRequest(Request request) {
+        if (request instanceof PreviewRequest preview) {
+            System.out.println("  " + name() + ": shows page " + preview.page());
+            return true;
+        }
+        return super.handleRequest(request);
+    }
+}</pre>
+<pre data-lang="js">/** Handler: one entry point; it dispatches on the kind of request and forwards what it does not handle. */
+class Handler {
+  #successor;
+  constructor(name, successor = null) {
+    this.name = name;
+    this.#successor = successor;
+  }
+  handleRequest(request) {
+    switch (request.kind) {
+      case "help": return this.handleHelp(request);
+      case "print": return this.handlePrint(request);
+      default: return this.forward(request);
+    }
+  }
+  handleHelp(request) { return this.forward(request); }
+  handlePrint(request) { return this.forward(request); }
+  forward(request) {
+    console.log(`  ${this.name}: not mine, passes the ${request.kind} request on`);
+    if (!this.#successor) {
+      console.log("  end of the chain: nobody took it");
+      return false;
+    }
+    return this.#successor.handleRequest(request);
+  }
+}
+// …
+/** The book's ExtendedHandler: handles one new kind and lets the base class dispatch the rest (extend, not override). */
+class PreviewWindow extends Handler {
+  handleRequest(request) {
+    if (request.kind === "preview") {
+      console.log(`  ${this.name}: shows page ${request.page}`);
+      return true;
+    }
+    return super.handleRequest(request);
+  }
+}</pre>
+  </div>
+  <pre class="out" data-example="05-01/request-objects">preview request:
+  PreviewWindow: shows page 3
+  -&gt; handled
+print request:
+  PreviewWindow: not mine, passes the print request on
+  PrintSpooler: queues 2 copies
+  -&gt; handled
+help request:
+  PreviewWindow: not mine, passes the help request on
+  PrintSpooler: not mine, passes the help request on
+  HelpCenter: shows help on "margins"
+  -&gt; handled
+fax request:
+  PreviewWindow: not mine, passes the fax request on
+  PrintSpooler: not mine, passes the fax request on
+  HelpCenter: not mine, passes the fax request on
+  end of the chain: nobody took it
+  -&gt; NOT handled (receipt is not guaranteed)</pre>
+  <div class="book-vs"><b>The book; today</b> Drift D-C5. The book's C-style casts <code>(HelpRequest*) theRequest</code> trust the kind code; a wrong code is undefined behavior.
+    C++17's <code>std::variant</code> + <code>std::visit</code> and Java 21's pattern-matching <code>switch</code> over a <b>sealed</b> interface (Java 17) give the same dispatch with no cast, and the compiler checks that every kind is covered.
+    The price: the set of kinds is <b>closed</b> in the type, so adding a kind means editing the variant or the <code>permits</code> list. The book's open-ended codes trade that safety for openness. JavaScript has neither; a <code>kind</code> string is the request code.</div>
+
+  <h3 id="impl-4"><span class="issue-n">4</span>Automatic forwarding in Smalltalk</h3>
+  <p>In Smalltalk you can forward with <code>doesNotUnderstand</code>: a message the receiver has no method for is trapped there, and an override can pass the message on to the successor.
+    Then you write no forwarding at all; a class handles only the requests it cares about and lets <code>doesNotUnderstand</code> forward the rest.</p>
+  <div class="book-vs"><b>The book; today</b> The same hook makes a generic Proxy (<a href="../04-structural/04-07-proxy.html#impl-2">04-07 issue 2</a>). Today: a JavaScript <code>Proxy</code> with a <code>get</code> trap can send unknown property reads to a successor,
+    and Java's <code>java.lang.reflect.Proxy</code> can forward any interface call; C++ has no such hook, so forwarding is written by hand (or by a base class, as in issue 2). Most code today uses the explicit base-class forward: it is easier to read and to debug.</div>
+
+  <h2 id="sample-code"><span class="step">④ Do it</span>Sample code: the help system</h2>
+  <p>The book's sample (pp. 258–261) builds the help system of the Motivation. The request is an explicit operation (<code>HandleHelp</code>). Widgets use their <b>existing parent links</b> as the chain;
+    a link in the Handler connects non-widgets (a dialog to the application).</p>
+  <div class="book-vs"><b>The book; here</b> The "C++98, as in the book" tab is <b>this course's code</b> in the book's style, with the book's names (<code>Topic</code>, <code>NO_HELP_TOPIC</code>, <code>HelpHandler</code>, <code>HasHelp</code>, <code>SetHandler</code>, <code>HandleHelp</code>, <code>Widget</code>, <code>Button</code>, <code>Dialog</code>, <code>Application</code>).
+    <b>Ours, not the book's:</b> a virtual destructor in <code>HelpHandler</code> (the book declares none; ours is only a safety net, since every <code>delete</code> below goes through a concrete pointer), the body of <code>SetHandler</code> (the book declares it but never defines it), a protected <code>GetTopic</code>, the output lines (the book has only comments like "offer help on the button"), a second button without a topic, and the <code>delete</code>s at the end.
+    Book slip S44 (p. 258): <code>HelpHandler::HandleHelp</code> calls <code>successor-&gt;HandleHelp()</code>, without the underscore; the member is <code>_successor</code>, and the tab uses it.</div>
+
+  <h4 id="sample-handler">1. The Handler: <code>HelpHandler</code></h4>
+  <p>A help <b>topic</b> is an <code>int</code>; <code>NO_HELP_TOPIC</code> (−1) means "none". <code>HelpHandler</code> keeps a topic (none by default) and a reference to its successor. Subclasses override <code>HandleHelp</code>, the operation that matters;
+    <code>HasHelp</code> is a small helper that tells whether a topic is set. <code>SetHandler</code> sets the successor and topic after construction.</p>
+  <div class="code-tabs" data-example="05-01/help-chain">
+<pre data-lang="cpp">using Topic = int;
+constexpr Topic noHelpTopic = -1;
+constexpr Topic printTopic = 1;
+constexpr Topic paperOrientationTopic = 2;
+constexpr Topic applicationTopic = 3;
+constexpr Topic onlineSupportTopic = 4;
+// …
+// Handler: the request interface (handleHelp) and the successor link.
+class HelpHandler {
+public:
+    explicit HelpHandler(HelpHandler* successor = nullptr, Topic topic = noHelpTopic)
+        : successor_(successor), topic_(topic) {}
+    virtual ~HelpHandler() = default;
+
+    bool hasHelp() const { return topic_ != noHelpTopic; }
+    void setHandler(HelpHandler* successor, Topic topic) {
+        successor_ = successor;
+        topic_ = topic;
+    }
+    // Default: forward to the successor, if there is one.
+    virtual void handleHelp() const {
+        if (successor_ != nullptr) {
+            successor_-&gt;handleHelp();
+        } else {
+            std::cout &lt;&lt; "  (end of the chain: nobody handled it)\n";
+        }
+    }
+
+protected:
+    Topic topic() const { return topic_; }
+
+private:
+    HelpHandler* successor_;   // not owned: the chain only knows its next link
+    Topic topic_;
+};</pre>
+<pre data-lang="java">final class Topics {
+    private Topics() {}
+    static final int NO_HELP_TOPIC = -1;
+    static final int PRINT_TOPIC = 1;
+    static final int PAPER_ORIENTATION_TOPIC = 2;
+    static final int APPLICATION_TOPIC = 3;
+    static final int ONLINE_SUPPORT_TOPIC = 4;
+
+    static String title(int topic) {
+        return switch (topic) {
+            case PRINT_TOPIC -&gt; "Printing";
+            case PAPER_ORIENTATION_TOPIC -&gt; "Paper orientation";
+            case APPLICATION_TOPIC -&gt; "Application overview";
+            case ONLINE_SUPPORT_TOPIC -&gt; "Online support";
+            default -&gt; "?";
+        };
+    }
+}
+
+/** Handler: the request interface (handleHelp) and the successor link. */
+class HelpHandler {
+    private HelpHandler successor;
+    private int topic;
+
+    HelpHandler(HelpHandler successor, int topic) {
+        this.successor = successor;
+        this.topic = topic;
+    }
+
+    boolean hasHelp() { return topic != Topics.NO_HELP_TOPIC; }
+    int topic() { return topic; }
+
+    void setHandler(HelpHandler successor, int topic) {
+        this.successor = successor;
+        this.topic = topic;
+    }
+
+    /** Default: forward to the successor, if there is one. */
+    void handleHelp() {
+        if (successor != null) {
+            successor.handleHelp();
+        } else {
+            System.out.println("  (end of the chain: nobody handled it)");
+        }
+    }
+}</pre>
+<pre data-lang="js">const NO_HELP_TOPIC = -1;
+const PRINT_TOPIC = 1;
+const PAPER_ORIENTATION_TOPIC = 2;
+const APPLICATION_TOPIC = 3;
+const ONLINE_SUPPORT_TOPIC = 4;
+const TITLES = { [PRINT_TOPIC]: "Printing", [PAPER_ORIENTATION_TOPIC]: "Paper orientation",
+  [APPLICATION_TOPIC]: "Application overview", [ONLINE_SUPPORT_TOPIC]: "Online support" };
+
+/** Handler: the request interface (handleHelp) and the successor link. */
+class HelpHandler {
+  #successor;
+  #topic;
+  constructor(successor = null, topic = NO_HELP_TOPIC) {
+    this.#successor = successor;
+    this.#topic = topic;
+  }
+  hasHelp() { return this.#topic !== NO_HELP_TOPIC; }
+  get topic() { return this.#topic; }
+  setHandler(successor, topic) {
+    this.#successor = successor;
+    this.#topic = topic;
+  }
+  /** Default: forward to the successor, if there is one. */
+  handleHelp() {
+    if (this.#successor) {
+      this.#successor.handleHelp();
+    } else {
+      console.log("  (end of the chain: nobody handled it)");
+    }
+  }
+}</pre>
+<pre data-lang="book-cpp" data-label="C++98, as in the book (p. 258)">
+typedef int Topic;
+const Topic NO_HELP_TOPIC = -1;
+
+class HelpHandler {
+public:
+    HelpHandler(HelpHandler* = 0, Topic = NO_HELP_TOPIC);
+    virtual ~HelpHandler() {}   // ours: the book declares no destructor
+    virtual bool HasHelp();
+    virtual void SetHandler(HelpHandler*, Topic);
+    virtual void HandleHelp();
+protected:
+    Topic GetTopic() { return _topic; }   // ours: lets the output name the topic
+private:
+    HelpHandler* _successor;
+    Topic _topic;
+};
+
+HelpHandler::HelpHandler (
+    HelpHandler* h, Topic t
+) : _successor(h), _topic(t) { }
+
+bool HelpHandler::HasHelp () {
+    return _topic != NO_HELP_TOPIC;
+}
+
+void HelpHandler::SetHandler (HelpHandler* h, Topic t) {
+    _successor = h;
+    _topic = t;
+}
+
+void HelpHandler::HandleHelp () {
+    if (_successor != 0) {
+        _successor-&gt;HandleHelp();   // book slip S44 (p. 258): the book prints "successor-&gt;", without the underscore
+    }
+}</pre>
+  </div>
+
+  <h4 id="sample-widget">2. <code>Widget</code> and <code>Button</code></h4>
+  <p>All user interface elements can have help, so the abstract <code>Widget</code> is a subclass of <code>HelpHandler</code> (a mixin would do as well). Its protected constructor takes the parent widget and hands it to <code>HelpHandler</code> as the successor:
+    the parent link <b>is</b> the chain. In this example the chain starts at a <code>Button</code>; its constructor takes the enclosing widget and a topic.
+    <code>Button::HandleHelp</code> shows its help if it has a topic; otherwise it calls <code>HelpHandler::HandleHelp</code>, which forwards. When the button shows help, the search ends.</p>
+  <div class="code-tabs" data-example="05-01/help-chain">
+<pre data-lang="cpp">// Every widget can have help, so Widget is a HelpHandler. Its parent is also its successor.
+class Widget : public HelpHandler {
+protected:
+    Widget(Widget* parent, std::string name, Topic topic = noHelpTopic)
+        : HelpHandler(parent, topic), parent_(parent), name_(std::move(name)) {}
+    const std::string&amp; name() const { return name_; }
+    // The book keeps the parent for the widget tree's own work (layout, drawing); help just reuses the link.
+    Widget* parent() const { return parent_; }
+
+private:
+    Widget* parent_;
+    std::string name_;
+};
+
+// ConcreteHandler: handles the request if it has a topic, else forwards.
+class Button : public Widget {
+public:
+    Button(Widget* dialog, std::string name, Topic topic = noHelpTopic) : Widget(dialog, std::move(name), topic) {}
+    void handleHelp() const override {
+        if (hasHelp()) {
+            std::cout &lt;&lt; "  Button \"" &lt;&lt; name() &lt;&lt; "\": has topic " &lt;&lt; topic() &lt;&lt; " -&gt; shows help: " &lt;&lt; topicTitle(topic()) &lt;&lt; '\n';
+        } else {
+            std::cout &lt;&lt; "  Button \"" &lt;&lt; name() &lt;&lt; "\": no topic, forwards\n";
+            HelpHandler::handleHelp();
+        }
+    }
+};</pre>
+<pre data-lang="java">/** Every widget can have help, so Widget is a HelpHandler. Its parent is also its successor. */
+abstract class Widget extends HelpHandler {
+    private final Widget parent;   // the widget tree's own link; help reuses it
+    private final String name;
+
+    protected Widget(Widget parent, String name, int topic) {
+        super(parent, topic);
+        this.parent = parent;
+        this.name = name;
+    }
+
+    String name() { return name; }
+    Widget parent() { return parent; }
+}
+
+/** ConcreteHandler: handles the request if it has a topic, else forwards. */
+final class Button extends Widget {
+    Button(Widget dialog, String name, int topic) { super(dialog, name, topic); }
+    Button(Widget dialog, String name) { this(dialog, name, Topics.NO_HELP_TOPIC); }
+
+    @Override
+    void handleHelp() {
+        if (hasHelp()) {
+            System.out.println("  Button \"" + name() + "\": has topic " + topic() + " -&gt; shows help: " + Topics.title(topic()));
+        } else {
+            System.out.println("  Button \"" + name() + "\": no topic, forwards");
+            super.handleHelp();
+        }
+    }
+}</pre>
+<pre data-lang="js">/** Every widget can have help, so Widget is a HelpHandler. Its parent is also its successor. */
+class Widget extends HelpHandler {
+  constructor(parent, name, topic = NO_HELP_TOPIC) {
+    super(parent, topic);
+    this.parent = parent;   // the widget tree's own link; help reuses it
+    this.name = name;
+  }
+}
+
+/** ConcreteHandler: handles the request if it has a topic, else forwards. */
+class Button extends Widget {
+  handleHelp() {
+    if (this.hasHelp()) {
+      console.log(`  Button "${this.name}": has topic ${this.topic} -&gt; shows help: ${TITLES[this.topic]}`);
+    } else {
+      console.log(`  Button "${this.name}": no topic, forwards`);
+      super.handleHelp();
+    }
+  }
+}</pre>
+<pre data-lang="book-cpp" data-label="C++98, as in the book (p. 259)">class Widget : public HelpHandler {
+protected:
+    Widget(Widget* parent, Topic t = NO_HELP_TOPIC);
+private:
+    Widget* _parent;
+};
+
+Widget::Widget (Widget* w, Topic t) : HelpHandler(w, t) {
+    _parent = w;
+}
+
+class Button : public Widget {
+public:
+    Button(Widget* d, Topic t = NO_HELP_TOPIC);
+    virtual void HandleHelp();
+};
+
+Button::Button (Widget* h, Topic t) : Widget(h, t) { }
+
+void Button::HandleHelp () {
+    if (HasHelp()) {
+        cout &lt;&lt; "Button: help on topic " &lt;&lt; GetTopic() &lt;&lt; endl;   // offer help on the button
+    } else {
+        cout &lt;&lt; "Button: no topic, forwarding" &lt;&lt; endl;
+        HelpHandler::HandleHelp();
+    }
+}</pre>
+  </div>
+
+  <h4 id="sample-dialog">3. <code>Dialog</code> and <code>Application</code></h4>
+  <p><code>Dialog</code> works the same way, but its successor may be <b>any</b> help handler, widget or not: it builds its <code>Widget</code> part with no parent (<code>Widget(0)</code>) and then calls <code>SetHandler</code>.
+    Here that successor is the <code>Application</code>. Since an application is no widget, <code>Application</code> derives from <code>HelpHandler</code> directly; at the end of the chain it can show general help or a list of topics.
+    The modern tabs add a <code>HelpDesk</code>, another non-widget handler (ours), to show a successor changed at run time.</p>
+  <div class="code-tabs" data-example="05-01/help-chain">
+<pre data-lang="cpp">// ConcreteHandler whose successor is any HelpHandler, not necessarily a widget.
+class Dialog : public Widget {
+public:
+    Dialog(HelpHandler* successor, std::string name, Topic topic = noHelpTopic) : Widget(nullptr, std::move(name)) {
+        setHandler(successor, topic);
+    }
+    void handleHelp() const override {
+        if (hasHelp()) {
+            std::cout &lt;&lt; "  Dialog \"" &lt;&lt; name() &lt;&lt; "\": has topic " &lt;&lt; topic() &lt;&lt; " -&gt; shows help: " &lt;&lt; topicTitle(topic()) &lt;&lt; '\n';
+        } else {
+            std::cout &lt;&lt; "  Dialog \"" &lt;&lt; name() &lt;&lt; "\": no topic, forwards\n";
+            HelpHandler::handleHelp();
+        }
+    }
+};
+
+// The end of the chain: not a widget, so it derives from HelpHandler directly.
+class Application : public HelpHandler {
+public:
+    explicit Application(Topic topic) : HelpHandler(nullptr, topic) {}
+    void handleHelp() const override {
+        std::cout &lt;&lt; "  Application: shows the list of help topics (general topic " &lt;&lt; topic() &lt;&lt; ": " &lt;&lt; topicTitle(topic()) &lt;&lt; ")\n";
+    }
+};
+
+// Another non-widget handler, to show that a dialog's successor can be changed at run time.
+class HelpDesk : public HelpHandler {
+public:
+    explicit HelpDesk(Topic topic) : HelpHandler(nullptr, topic) {}
+    void handleHelp() const override {
+        std::cout &lt;&lt; "  HelpDesk: has topic " &lt;&lt; topic() &lt;&lt; " -&gt; shows help: " &lt;&lt; topicTitle(topic()) &lt;&lt; '\n';
+    }
+};</pre>
+<pre data-lang="java">/** ConcreteHandler whose successor is any HelpHandler, not necessarily a widget. */
+final class Dialog extends Widget {
+    Dialog(HelpHandler successor, String name, int topic) {
+        super(null, name, Topics.NO_HELP_TOPIC);
+        setHandler(successor, topic);
+    }
+    Dialog(HelpHandler successor, String name) { this(successor, name, Topics.NO_HELP_TOPIC); }
+
+    @Override
+    void handleHelp() {
+        if (hasHelp()) {
+            System.out.println("  Dialog \"" + name() + "\": has topic " + topic() + " -&gt; shows help: " + Topics.title(topic()));
+        } else {
+            System.out.println("  Dialog \"" + name() + "\": no topic, forwards");
+            super.handleHelp();
+        }
+    }
+}
+
+/** The end of the chain: not a widget, so it extends HelpHandler directly. */
+final class Application extends HelpHandler {
+    Application(int topic) { super(null, topic); }
+
+    @Override
+    void handleHelp() {
+        System.out.println("  Application: shows the list of help topics (general topic " + topic() + ": " + Topics.title(topic()) + ")");
+    }
+}
+
+/** Another non-widget handler, to show that a dialog's successor can be changed at run time. */
+final class HelpDesk extends HelpHandler {
+    HelpDesk(int topic) { super(null, topic); }
+
+    @Override
+    void handleHelp() {
+        System.out.println("  HelpDesk: has topic " + topic() + " -&gt; shows help: " + Topics.title(topic()));
+    }
+}</pre>
+<pre data-lang="js">/** ConcreteHandler whose successor is any HelpHandler, not necessarily a widget. */
+class Dialog extends Widget {
+  constructor(successor, name, topic = NO_HELP_TOPIC) {
+    super(null, name);
+    this.setHandler(successor, topic);
+  }
+  handleHelp() {
+    if (this.hasHelp()) {
+      console.log(`  Dialog "${this.name}": has topic ${this.topic} -&gt; shows help: ${TITLES[this.topic]}`);
+    } else {
+      console.log(`  Dialog "${this.name}": no topic, forwards`);
+      super.handleHelp();
+    }
+  }
+}
+
+/** The end of the chain: not a widget, so it extends HelpHandler directly. */
+class Application extends HelpHandler {
+  constructor(topic) { super(null, topic); }
+  handleHelp() {
+    console.log(`  Application: shows the list of help topics (general topic ${this.topic}: ${TITLES[this.topic]})`);
+  }
+}
+
+/** Another non-widget handler, to show that a dialog's successor can be changed at run time. */
+class HelpDesk extends HelpHandler {
+  constructor(topic) { super(null, topic); }
+  handleHelp() {
+    console.log(`  HelpDesk: has topic ${this.topic} -&gt; shows help: ${TITLES[this.topic]}`);
+  }
+}</pre>
+<pre data-lang="book-cpp" data-label="C++98, as in the book (p. 260)">class Dialog : public Widget {
+public:
+    Dialog(HelpHandler* h, Topic t = NO_HELP_TOPIC);
+    virtual void HandleHelp();
+};
+
+Dialog::Dialog (HelpHandler* h, Topic t) : Widget(0) {
+    SetHandler(h, t);
+}
+
+void Dialog::HandleHelp () {
+    if (HasHelp()) {
+        cout &lt;&lt; "Dialog: help on topic " &lt;&lt; GetTopic() &lt;&lt; endl;   // offer help on the dialog
+    } else {
+        cout &lt;&lt; "Dialog: no topic, forwarding" &lt;&lt; endl;
+        HelpHandler::HandleHelp();
+    }
+}
+
+class Application : public HelpHandler {
+public:
+    Application(Topic t) : HelpHandler(0, t) { }
+    virtual void HandleHelp();
+};
+
+void Application::HandleHelp () {
+    cout &lt;&lt; "Application: list of help topics" &lt;&lt; endl;   // show a list of help topics
+}</pre>
+  </div>
+
+  <h4 id="sample-client">4. The client wires and asks</h4>
+  <p>The book's dialog is about printing, so the objects get printing topics: <code>PRINT_TOPIC</code> (1), <code>PAPER_ORIENTATION_TOPIC</code> (2), <code>APPLICATION_TOPIC</code> (3). It creates the application, a dialog whose successor is the application, and a button in the dialog,
+    then calls <code>button-&gt;HandleHelp()</code>. Any object on the chain could start the search; starting at the button, the button answers at once. Any <code>HelpHandler</code> could be the dialog's successor, and it can change at run time:
+    wherever a dialog is used, its help fits the context.</p>
+  <div class="code-tabs" data-example="05-01/help-chain">
+<pre data-lang="cpp">void clickHelp(const std::string&amp; label, const HelpHandler&amp; clicked) {
+    std::cout &lt;&lt; "Help on " &lt;&lt; label &lt;&lt; ":\n";
+    clicked.handleHelp();   // the client knows only the first link
+}
+
+int main() {
+    Application application(applicationTopic);
+    Dialog printDialog(&amp;application, "Print", printTopic);
+    Button orientationButton(&amp;printDialog, "Paper orientation", paperOrientationTopic);
+    Button printButton(&amp;printDialog, "Print");
+    Dialog saveDialog(&amp;application, "Save");
+    Button okButton(&amp;saveDialog, "OK");
+
+    clickHelp("the Paper orientation button", orientationButton);
+    clickHelp("the Print button", printButton);
+    clickHelp("the OK button", okButton);
+
+    HelpDesk helpDesk(onlineSupportTopic);
+    saveDialog.setHandler(&amp;helpDesk, noHelpTopic);
+    std::cout &lt;&lt; "(the Save dialog's successor is now the help desk)\n";
+    clickHelp("the OK button", okButton);
+}</pre>
+<pre data-lang="java">public final class Main {
+    private Main() {}
+
+    static void clickHelp(String label, HelpHandler clicked) {
+        System.out.println("Help on " + label + ":");
+        clicked.handleHelp();   // the client knows only the first link
+    }
+
+    public static void main(String[] args) {
+        Application application = new Application(Topics.APPLICATION_TOPIC);
+        Dialog printDialog = new Dialog(application, "Print", Topics.PRINT_TOPIC);
+        Button orientationButton = new Button(printDialog, "Paper orientation", Topics.PAPER_ORIENTATION_TOPIC);
+        Button printButton = new Button(printDialog, "Print");
+        Dialog saveDialog = new Dialog(application, "Save");
+        Button okButton = new Button(saveDialog, "OK");
+
+        clickHelp("the Paper orientation button", orientationButton);
+        clickHelp("the Print button", printButton);
+        clickHelp("the OK button", okButton);
+
+        HelpDesk helpDesk = new HelpDesk(Topics.ONLINE_SUPPORT_TOPIC);
+        saveDialog.setHandler(helpDesk, Topics.NO_HELP_TOPIC);
+        System.out.println("(the Save dialog's successor is now the help desk)");
+        clickHelp("the OK button", okButton);
+    }
+}</pre>
+<pre data-lang="js">function clickHelp(label, clicked) {
+  console.log(`Help on ${label}:`);
+  clicked.handleHelp();   // the client knows only the first link
+}
+
+const application = new Application(APPLICATION_TOPIC);
+const printDialog = new Dialog(application, "Print", PRINT_TOPIC);
+const orientationButton = new Button(printDialog, "Paper orientation", PAPER_ORIENTATION_TOPIC);
+const printButton = new Button(printDialog, "Print");
+const saveDialog = new Dialog(application, "Save");
+const okButton = new Button(saveDialog, "OK");
+
+clickHelp("the Paper orientation button", orientationButton);
+clickHelp("the Print button", printButton);
+clickHelp("the OK button", okButton);
+
+const helpDesk = new HelpDesk(ONLINE_SUPPORT_TOPIC);
+saveDialog.setHandler(helpDesk, NO_HELP_TOPIC);
+console.log("(the Save dialog's successor is now the help desk)");
+clickHelp("the OK button", okButton);</pre>
+<pre data-lang="book-cpp" data-label="C++98, as in the book (pp. 260–261)">const Topic PRINT_TOPIC = 1;
+const Topic PAPER_ORIENTATION_TOPIC = 2;
+const Topic APPLICATION_TOPIC = 3;
+
+int main() {
+    Application* application = new Application(APPLICATION_TOPIC);
+    Dialog* dialog = new Dialog(application, PRINT_TOPIC);
+    Button* button = new Button(dialog, PAPER_ORIENTATION_TOPIC);
+
+    button-&gt;HandleHelp();
+
+    Button* plainButton = new Button(dialog);   // ours: a button without a topic
+    plainButton-&gt;HandleHelp();
+
+    delete plainButton;
+    delete button;
+    delete dialog;
+    delete application;
+    return 0;
+}</pre>
+  </div>
+  <p class="muted small" id="book-output"><b>Which tab prints what.</b> The modern tabs print the output in <a href="#motivation">Watch it run</a>. The C++98 tab prints its own three lines:</p>
+  <pre class="out">Button: help on topic 2
+Button: no topic, forwarding
+Dialog: help on topic 1</pre>
+
+  <h2 id="across-languages"><span class="step">④ Do it</span>🔀 Across languages</h2>
+  <div class="table-scroll">
+    <table class="fields plain stack" style="min-width: 760px">
+      <tr><th>Question</th><th>C++20</th><th>Java 21+</th><th>JavaScript</th></tr>
+      <tr><td>The successor link</td><td>a raw, non-owning pointer (<code>Handler*</code>); the handlers are owned elsewhere and must outlive the chain</td><td>a reference field; the GC keeps the chain alive</td><td>a field (here <code>#private</code>); same</td></tr>
+      <tr><td>Default forwarding</td><td>a <code>virtual</code> function in the base; call <code>Base::handle()</code> to forward (a qualified call is not virtual)</td><td><code>super.handle()</code></td><td><code>super.handle()</code>, or any object with a <code>handle</code> method (duck typing)</td></tr>
+      <tr><td>Request objects</td><td><code>std::variant</code> + <code>std::visit</code> (closed set), or a class hierarchy + <code>dynamic_cast</code></td><td>sealed interface + records + pattern <code>switch</code> (closed set)</td><td>objects with a <code>kind</code> string</td></tr>
+      <tr><td>Chain of functions</td><td><code>std::function&lt;Response(const Request&amp;, const Next&amp;)&gt;</code></td><td>a functional interface + method references</td><td>plain functions; <code>reduceRight</code> builds the pipeline</td></tr>
+      <tr><td>Automatic forwarding</td><td>none</td><td><code>java.lang.reflect.Proxy</code> (interfaces only)</td><td><code>Proxy</code> with a <code>get</code> trap</td></tr>
+    </table>
+  </div>
+  <div class="callout">
+    <strong>Heading to Unreal C++?</strong>
+    Input is the chain you will meet first: mapping contexts with priorities, where a higher context can consume a key before gameplay sees it. UI widgets pass input they do not handle on to their parents <span class="muted small">(not checked against Epic's docs on 2026-12-13)</span>.
+    The questions stay the book's: who is first, who consumes, and what happens when nobody does. <span class="chip c-instance">Unreal</span> <span class="muted small">Module 07 returns to engine input and events.</span>
+  </div>
+
+  <h2 id="refactor"><span class="step">④ Do it</span>Refactor: an approval ladder → a chain of approvers</h2>
+  <p>The smell: one function that knows every candidate and the order to ask them in. Each approver becomes an object that knows its own limit and its successor; the client asks only the first one.</p>
+  <div id="approval-refactor"></div>
+  <pre class="out" data-example="05-01/approval-refactor">300: before team lead | after team lead
+4000: before manager | after manager
+25000: before director | after director
+120000: before nobody (goes to the board) | after nobody (goes to the board)
+with a vice president added at run time:
+120000: after vice president</pre>
+
+  <h2 id="related"><span class="step">④ Do it</span>Related patterns</h2>
+  <p>Several patterns pass a request between objects. They differ in <b>who</b> gets it and <b>how many</b> do.</p>
+  <div id="related-compare"></div>
+
+  <h3 id="related-book">How the book connects them (p. 262)</h3>
+  <div class="grid">
+    <div class="card"><h4>Composite <span class="muted small"><a href="../04-structural/04-03-composite.html">04-03</a></span></h4><p>This pattern is often used with Composite: a component's <b>parent</b> can act as its successor, as the widgets do in the sample code.</p></div>
+    <div class="card"><h4>Also met in this lesson</h4><p><b>Decorator</b> (<a href="../04-structural/04-04-decorator.html">04-04</a>): built alike (an object holding the next one), but every decorator runs and passes on; a chain link may stop the request.
+      <b>Command</b> (<a href="05-02-command.html">05-02</a>): THINK's "Tasks" were commands passed along a chain. <b>Mediator</b> (<a href="05-05-mediator.html">05-05</a>) and <b>Observer</b> (<a href="05-07-observer.html">05-07</a>): the other ways peers find each other. <b>Proxy</b> (<a href="../04-structural/04-07-proxy.html">04-07</a>): <code>doesNotUnderstand</code> forwarding.</p></div>
+  </div>
+
+  <!-- ═══════════════════════════════ one picture -->
+  <h2 id="one-picture">One picture</h2>
+  <div id="one-picture-figure"></div>
+
+  <div class="recap">
+    <h2>Recap</h2>
+    <ul>
+      <li><b>Behavioral patterns</b> are about algorithms, responsibilities and communication. Class patterns use inheritance (Template Method, Interpreter); object patterns either connect peers (Mediator, Chain of Responsibility, Observer) or put behavior in an object (Strategy, Command, State, Visitor, Iterator).</li>
+      <li><b>Chain of Responsibility</b>: candidates linked in a row; a request moves along until one takes it. The sender knows only the first link: an <b>implicit receiver</b>.</li>
+      <li><b>Roles:</b> Handler (interface + optional successor link), ConcreteHandler (takes its requests, forwards the rest), Client (starts the request at a link).</li>
+      <li><b>Use it</b> when the handler is not known in advance, the sender should not name it, or the set of handlers changes at run time.</li>
+      <li><b>Consequences:</b> less coupling (one successor reference), flexible responsibilities, but receipt is <b>not guaranteed</b>: put a catch-all at the end.</li>
+      <li><b>Issues:</b> new links or existing ones (parents; DOM bubbling) · forward by default in the Handler · requests as operations, codes or objects (variant / sealed switch today) · <code>doesNotUnderstand</code> forwarding.</li>
+      <li><b>Today:</b> middleware, servlet filters, DOM events, responder chains, Unreal input priorities.</li>
+    </ul>
+  </div>
+
+  <div class="callout">
+    <strong>🧪 Lab: <code>labs/05-01_chain_of_responsibility/</code></strong>
+    You write a request pipeline in C++20: a handler base that forwards by default and reports a request that falls off the end, then an auth handler, a per-user rate limiter and a router.
+    Break it → fix it: the shipped chain puts the router first, and a protected page is served without a token until you fix the order.
+    Finished Java and JavaScript versions sit next to yours. Check it with <code>node tools/check-code.mjs labs --only 05-01</code>: ⏳ until done, ✓ when right.
+    <p class="muted small lab-private">The labs and the runnable example projects are part of the private course repo and aren't included on this site. Every example's code is on the page.</p>
+  </div>
+
+  <div class="callout book">
+    <strong>The book: behavioral patterns introduction (page 249) and Chain of Responsibility (pages 251–262)</strong>
+    This lesson covers every section: the chapter introduction (class vs object behavioral patterns, the three groups), Intent, Motivation (context-sensitive help, the object and interaction diagrams, HelpHandler), Applicability,
+    Structure (class and object diagrams), Participants, Collaborations, the three Consequences, the four Implementation issues (successor links, connecting successors, representing requests with the <code>GetKind</code> dispatch and <code>ExtendedHandler</code>, Smalltalk forwarding),
+    Sample Code (<code>Topic</code>, <code>HelpHandler</code>, <code>Widget</code>, <code>Button</code>, <code>Dialog</code>, <code>Application</code>, the client), Known Uses and Related Patterns.
+    Book slip S44 and drift D-C5 and D-K13 are labeled.
+    Added here, beyond the book: the support-hotline analogy, request objects with <code>std::variant</code> and sealed interfaces, a model of DOM bubbling, a running middleware pipeline, today's known uses, the across-languages table, the refactor, the over-use list.
+    <p class="small"><b>Sources.</b> Gamma, Helm, Johnson, Vlissides, <i>Design Patterns</i> (1994), pp. 249–262 ·
+      <a href="https://developer.mozilla.org/en-US/docs/Learn_web_development/Core/Scripting/Event_bubbling">MDN: Event bubbling</a> ·
+      <a href="https://developer.mozilla.org/en-US/docs/Web/API/Event/stopPropagation">MDN: Event.stopPropagation()</a> ·
+      <a href="https://expressjs.com/en/guide/using-middleware.html">Express: Using middleware</a> ·
+      <a href="https://koajs.com/">Koa</a> ·
+      <a href="https://jakarta.ee/specifications/platform/10/apidocs/jakarta/servlet/FilterChain.html">Jakarta Servlet: FilterChain</a> ·
+      <a href="https://dev.epicgames.com/documentation/unreal-engine/enhanced-input-in-unreal-engine">Unreal Engine: Enhanced Input</a> ·
+      <a href="https://en.cppreference.com/w/cpp/utility/variant/visit">cppreference: std::visit</a>.</p>
+    <p class="small">Page numbers follow the electronic edition of the book; printed editions number pages differently.</p>
+  </div>
+  <div class="next-prev">
+    <a href="../04-structural/04-08-structural-discussion.html"><small>◀ Back</small>04-08 · Discussion of structural patterns</a>
+    <a class="next" href="05-02-command.html"><small>Next ▶</small>05-02 · Command</a>
+  </div>
+</main>
+
+<script src="../../assets/lab.js"></script>
+<script src="05-01-picture.js"></script>
+<script>
+  GofLab.markCurrentNav();
+  const { $ } = GofLab;
+
+  /* ── chapter intro: the eleven behavioral patterns in the book's three groups (p. 249) ── */
+  const mini = (items, arrows) => ({ compact: "same", items, arrows });
+  GofLab.compare($("behavioral-map"), {
+    id: "behavioral-map", title: "Eleven behavioral patterns, three groups", diff: false,
+    cards: [
+      { title: "Class patterns", sub: "inheritance spreads the behavior", tone: "abstract", icon: "tree",
+        mini: mini([{ id: "p", label: "Parent", sub: "the fixed part", tone: "abstract", x: 0.5, y: 0 }, { id: "a", label: "Subclass", tone: "concrete", x: 0, y: 1 }, { id: "b", label: "Subclass", tone: "concrete", x: 1, y: 1 }],
+          [{ from: "a", to: "p", tone: "plumbing" }, { from: "b", to: "p", tone: "plumbing" }]),
+        rows: [
+          { label: "Purpose", items: ["Split a behavior between a class and its subclasses"] },
+          { label: "Patterns", items: [
+            "<b>Template Method</b> (<a href=\"05-10-template-method.html\">05-10</a>): an algorithm as fixed steps; subclasses fill in the abstract ones. The simpler, more common one",
+            "<b>Interpreter</b> (<a href=\"05-03-interpreter.html\">05-03</a>): a grammar as a class hierarchy; interpreting is an operation on its instances"] },
+          { label: "Watch out", items: ["The split is fixed when you compile"] },
+        ], link: { href: "05-10-template-method.html", label: "05-10 Template Method" } },
+      { title: "Object patterns: peers", sub: "several objects cooperate on one task", tone: "message", icon: "team",
+        mini: mini([{ id: "s", label: "sender", tone: "client", x: 0, y: 0 }, { id: "a", label: "peer", tone: "instance", x: 1, y: 0 }, { id: "b", label: "peer", tone: "instance", x: 2, y: 0 }],
+          [{ from: "s", to: "a" }, { from: "a", to: "b" }]),
+        rows: [
+          { label: "Purpose", items: ["Let peers do together what none can do alone"] },
+          { label: "Patterns", items: [
+            "<b>Mediator</b> (<a href=\"05-05-mediator.html\">05-05</a>): peers know one mediator, not each other",
+            "<b>Chain of Responsibility</b> (this lesson): looser still. A request goes to a chain of candidates, implicitly",
+            "<b>Observer</b> (<a href=\"05-07-observer.html\">05-07</a>): a dependency. When the model changes, every view is told"] },
+          { label: "Watch out", items: ["Who knows whom = coupling. The three differ in exactly that"] },
+        ], link: { href: "#problem", label: "Chain of Responsibility" } },
+      { title: "Object patterns: behavior as an object", sub: "put it in an object, delegate to it", tone: "concrete", icon: "box",
+        mini: mini([{ id: "c", label: "Context", tone: "client", x: 0, y: 0 }, { id: "o", label: "Behavior", sub: "an object", tone: "instance", x: 1, y: 0 }],
+          [{ from: "c", to: "o", label: "asks" }]),
+        rows: [
+          { label: "Purpose", items: ["Make one behavior an object you can swap, pass and keep"] },
+          { label: "Patterns", items: [
+            "<b>Strategy</b> (<a href=\"05-09-strategy.html\">05-09</a>): an algorithm",
+            "<b>Command</b> (<a href=\"05-02-command.html\">05-02</a>): a request",
+            "<b>State</b> (<a href=\"05-08-state.html\">05-08</a>): the states of an object",
+            "<b>Visitor</b> (<a href=\"05-11-visitor.html\">05-11</a>): behavior that would be spread over many classes",
+            "<b>Iterator</b> (<a href=\"05-04-iterator.html\">05-04</a>): access and traversal of an aggregate"] },
+          { label: "Watch out", items: ["One more object and one more call per behavior"] },
+        ], link: { href: "05-02-command.html", label: "05-02 Command" } },
+    ],
+  });
+
+  /* ── ① the problem ── */
+  GofLab.infographic($("problem-picture"), {
+    id: "problem-picture", title: "The problem: the button must know every candidate", sub: "and the order to ask them in, which changes with the dialog it sits in",
+    label: "The user clicks help on the Print button. The button has no help text, so it would have to ask the Print dialog and then the application. An OK button in a Save dialog needs other candidates.",
+    items: [
+      { id: "user", icon: "person", label: "User", sub: "clicks help", tone: "client", x: 0, y: 0, compact: { x: 0, y: 0 } },
+      { id: "print", icon: "square", label: "Print button", sub: "the sender", tone: "client", x: 0, y: 1, compact: { x: 0, y: 1.0 } },
+      { id: "text", icon: "text", label: "Its own help", sub: "none", tone: "state", x: 1.6, y: 0, compact: { x: 1, y: 0 } },
+      { id: "pdialog", icon: "window", label: "Print dialog", sub: "more general", tone: "concrete", x: 1.6, y: 1, compact: { x: 1, y: 1.0 } },
+      { id: "app", icon: "home", label: "Application", sub: "most general", tone: "concrete", x: 1.6, y: 2, compact: { x: 1, y: 2.0 } },
+      { id: "sdialog", icon: "window", label: "Save dialog", sub: "another context", tone: "concrete", x: 3.2, y: 1, compact: { x: 1, y: 3.2 } },
+      { id: "ok", icon: "square", label: "OK button", sub: "another sender", tone: "client", x: 3.2, y: 2, compact: { x: 0, y: 3.2 } },
+    ],
+    arrows: [
+      { id: "click", from: "user", to: "print", n: 1, tone: "client", note: "<b>The click.</b> The user asks for help on the Print button." },
+      { id: "a2", from: "print", to: "text", n: 2, tone: "fail", route: "fan", note: "<b>Its own help?</b> This button has none." },
+      { id: "a3", from: "print", to: "pdialog", n: 3, tone: "fail", route: "fan", note: "<b>Then the dialog.</b> The button must hold a reference to it and know it comes second." },
+      { id: "a4", from: "print", to: "app", n: 4, tone: "fail", route: "fan", note: "<b>Then the application.</b> A third thing the button knows, and the order is in the button's code." },
+      { id: "a5", from: "ok", to: "sdialog", n: 5, tone: "fail", note: "<b>Another dialog, another list.</b> The OK button sits in a Save dialog: other candidates, wired again." },
+      { id: "a6", from: "ok", to: "app", n: 5, tone: "fail", compact: { bend: "vh" } },
+    ],
+    badges: [{ on: "text", mark: "no" }],
+    steps: [
+      { title: "The user clicks help on Print", text: "Help should be about the part that was clicked, in its context.", highlight: ["user", "print", 1] },
+      { title: "The button has no help text of its own", text: "Many widgets have nothing specific to say. The user should then get the more general help of the surroundings.", highlight: ["print", "text", 2] },
+      { title: "So it must know who else to ask, and in what order", text: "First the dialog, then the application. Three candidates and their order are written into the button.", highlight: ["print", "text", "pdialog", "app", 2, 3, 4] },
+      { title: "The same button class in another dialog", text: "An OK button in the Save dialog needs the Save dialog, then the application. Every context means new wiring in the sender.", highlight: ["ok", "sdialog", "app", 5] },
+      { title: "The whole problem", text: "The sender is tied to every possible receiver. The object that ends up giving the help should not have to be known to the button at all." },
+    ],
+  });
+
+  /* ── ① the solution: the real run of examples/05-01/help-chain ── */
+  GofLab.infographic($("solution-picture"), {
+    id: "solution-picture", title: "The solution: every candidate knows only the next one", sub: "left: specific · right: general · the numbers are three help requests of the example below",
+    label: "Three buttons point to their dialogs, the dialogs point to the application. A help request moves along these links until an object with a help topic answers. The Save dialog can be rewired to a help desk.",
+    items: [
+      { id: "orient", icon: "square", label: "Paper orientation", sub: "button, topic 2", tone: "instance", x: 0, y: 0, compact: { x: 0, y: 0 } },
+      { id: "print", icon: "square", label: "Print", sub: "button, no topic", tone: "instance", x: 0, y: 1, compact: { x: 0, y: 1 } },
+      { id: "ok", icon: "square", label: "OK", sub: "button, no topic", tone: "instance", x: 0, y: 2, compact: { x: 0, y: 3.4 } },
+      { id: "pdialog", icon: "window", label: "Print dialog", sub: "topic 1: Printing", tone: "instance", x: 1.6, y: 0, compact: { x: 1, y: 0 } },
+      { id: "sdialog", icon: "window", label: "Save dialog", sub: "no topic", tone: "instance", x: 1.6, y: 2, compact: { x: 1, y: 3.4 } },
+      { id: "app", icon: "home", label: "Application", sub: "the topic list", tone: "instance", x: 3.2, y: 1, compact: { x: 1, y: 1.7 } },
+      { id: "desk", icon: "chat", label: "HelpDesk", sub: "topic 4", tone: "creation", x: 1.6, y: 3.2, compact: { x: 1, y: 4.8 } },
+    ],
+    arrows: [
+      { id: "l0", from: "orient", to: "pdialog", style: "dashed", tone: "plumbing" },
+      { id: "l1", from: "print", to: "pdialog", n: 2, bend: "hv", note: "<b>Help on Print.</b> The button has no topic and forwards. The Print dialog has topic 1 and shows help: <i>Printing</i>. Two objects were asked." },
+      { id: "l2", from: "ok", to: "sdialog", n: 3, note: "<b>Help on OK.</b> The button has no topic and forwards to its dialog." },
+      { id: "l3", from: "sdialog", to: "app", n: 3, bend: "hv", compact: { bend: undefined }, note: "The Save dialog has none either and forwards. The application ends the chain: it shows the list of help topics." },
+      { id: "l4", from: "pdialog", to: "app", style: "dashed", tone: "plumbing", bend: "hv", compact: { bend: undefined, shift: 26 } },
+      { id: "l5", from: "sdialog", to: "desk", n: 4, style: "dashed", tone: "creation", note: "<b>Rewired at run time.</b> The Save dialog's successor becomes a help desk. Help on OK now ends there: <i>Online support</i> (topic 4)." },
+    ],
+    badges: [{ on: "orient", mark: "ok" }],
+    steps: [
+      { title: "① Help on Paper orientation: answered at once", text: "This button has topic 2. It shows help: <i>Paper orientation</i>. Nothing is forwarded (the ✓).", highlight: ["orient"], hide: ["desk", "l5"] },
+      { title: "② Help on Print: one hop", text: "<code>Button \"Print\": no topic, forwards</code>, then <code>Dialog \"Print\": has topic 1 -&gt; shows help: Printing</code>.", highlight: ["print", "pdialog", "l1"], hide: ["desk", "l5"] },
+      { title: "③ Help on OK: two hops", text: "Button and Save dialog both forward. The application shows the list of help topics.", highlight: ["ok", "sdialog", "app", "l2", "l3"], hide: ["desk", "l5"] },
+      { title: "④ Rewire the chain", text: "One call gives the Save dialog a new successor. The same click on OK now ends at the help desk. The button's code did not change.", highlight: ["ok", "sdialog", "desk", "l2", "l5"], hide: ["l3"] },
+      { title: "The whole solution", text: "The sender knows only the first link and never learns who answered. Dashed gray: links that are there but were not needed in these runs. Dashed amber: the link set at run time." },
+    ],
+  });
+
+  /* ── ① analogy ── */
+  GofLab.infographic($("analogy-picture"), {
+    id: "analogy-picture", title: "Real-world analogy: one number, several possible answerers", sub: "each desk solves what it can and passes the rest on",
+    label: "A caller dials a support line. The first-line agent, a specialist and the team lead form a chain. A question nobody can answer falls off the end.",
+    items: [
+      { id: "caller", icon: "person", label: "Caller", sub: "dials one number", tone: "client", x: 0, y: 0 },
+      { id: "first", icon: "phone", label: "First line", sub: "password reset", tone: "concrete", x: 1, y: 0 },
+      { id: "spec", icon: "gear", label: "Specialist", sub: "billing error", tone: "concrete", x: 2, y: 0 },
+      { id: "lead", icon: "rank", label: "Team lead", sub: "contract question", tone: "concrete", x: 3, y: 0 },
+      { id: "end", icon: "alert", label: "Nobody left", sub: "\"we can't help\"", tone: "fail", x: 4, y: 0 },
+    ],
+    arrows: [
+      { from: "caller", to: "first", n: 1, tone: "client", note: "<b>A password reset.</b> The first line solves it. The call goes no further." },
+      { from: "first", to: "spec", n: 2, note: "<b>A billing error.</b> The first line passes it on; the specialist solves it." },
+      { from: "spec", to: "lead", n: 3, note: "<b>A contract question.</b> Two hand-offs; the team lead solves it." },
+      { from: "lead", to: "end", n: 4, style: "blocked", note: "<b>A question nobody can answer</b> falls off the end of the line." },
+    ],
+    steps: [
+      { title: "A password reset", text: "The first line solves it: one hop.", highlight: ["caller", "first", 1] },
+      { title: "A billing error", text: "The first line can't; it passes the call on. The specialist solves it.", highlight: ["caller", "first", "spec", 1, 2] },
+      { title: "A contract question", text: "Two hand-offs. The team lead solves it.", highlight: ["caller", "first", "spec", "lead", 1, 2, 3] },
+      { title: "A question nobody can answer", text: "After the team lead there is no one. The request falls off the end.", highlight: ["caller", "first", "spec", "lead", "end", 1, 2, 3, 4] },
+      { title: "The whole picture", text: "One number, many possible answerers. The caller never chose who would solve it." },
+    ],
+  });
+
+  /* ── ① Motivation: the book's interaction diagram (p. 252) as lanes ── */
+  GofLab.lanes($("help-lanes"), {
+    id: "help-lanes", title: "Help on the Print button, in the book's run", sub: "our drawing of the interaction diagram on p. 252; the user lane and the final self-call are ours",
+    label: "The user asks the Print button for help. The button forwards to the Print dialog, the dialog forwards to the application, and the application handles the request.",
+    lanes: [
+      { id: "user", label: "user", sub: "the click (ours)", kind: "client", icon: "person" },
+      { id: "button", label: "aPrintButton", sub: ": Button", kind: "object", icon: "square", short: "button" },
+      { id: "dialog", label: "aPrintDialog", sub: ": Dialog", kind: "object", icon: "window", short: "dialog" },
+      { id: "app", label: "anApplication", sub: ": Application", kind: "object", icon: "home", short: "app" },
+    ],
+    messages: [
+      { from: "user", to: "button", label: "handleHelp()", text: "The click becomes one call on the object that was clicked. That is all the sender does." },
+      { from: "button", to: "dialog", label: "handleHelp()", note: "no topic", text: "The button has no help of its own. It makes the <b>same call</b> on its successor, the dialog that holds it." },
+      { from: "dialog", to: "app", label: "handleHelp()", note: "no topic", text: "In the book's run the dialog has none either. It forwards to its successor, the application." },
+      { from: "app", to: "app", kind: "self", tone: "instance", label: "show topics", note: "or ignore it (ours)", text: "The request stops here: the application can deal with it or drop it. (This self-call is ours; the book's diagram ends at the second <code>HandleHelp()</code>.)" },
+    ],
+    doneTitle: "The whole exchange",
+    done: "Three times the same call. The code that started it never referenced <code>anApplication</code>. In the course example below the Print dialog <b>has</b> a topic, so there message ② is already the last one.",
+  });
+
+  /* ── ① Motivation: the book's object diagram (p. 252) ── */
+  GofLab.infographic($("help-objects"), {
+    id: "help-objects", title: "The objects and their handler links", sub: "our drawing of the object diagram on p. 252",
+    label: "aPrintButton and anOKButton refer to aPrintDialog as their handler. aPrintDialog and aSaveDialog refer to anApplication.",
+    items: [
+      { id: "pb", label: "aPrintButton", sub: "specific", tone: "instance", x: 0, y: 0, compact: { x: 0, y: 0 } },
+      { id: "okb", label: "anOKButton", sub: "specific", tone: "instance", x: 0, y: 1, compact: { x: 1, y: 0 } },
+      { id: "pd", label: "aPrintDialog", sub: "more general", tone: "instance", x: 1.6, y: 0.5, compact: { x: 0.5, y: 1.3 } },
+      { id: "sd", label: "aSaveDialog", sub: "more general", tone: "instance", x: 1.6, y: 1.7, compact: { x: 1.5, y: 1.3 } },
+      { id: "app", label: "anApplication", sub: "most general", tone: "instance", x: 3.2, y: 1.1, compact: { x: 1, y: 2.6 } },
+    ],
+    arrows: [
+      { from: "pb", to: "pd", label: "handler" },
+      { from: "okb", to: "pd", label: "handler", compact: { label: "" } },
+      { from: "pd", to: "app", label: "handler" },
+      { from: "sd", to: "app", label: "handler", compact: { label: "" } },
+    ],
+  });
+
+  /* ── ① Motivation: the book's class diagram (p. 253) ── */
+  GofLab.classDiagram($("help-diagram"), {
+    id: "help-diagram", label: "HelpHandler with handleHelp and a handler link to itself; Application and Widget inherit from HelpHandler; Button and Dialog inherit from Widget",
+    classes: [
+      { id: "HelpHandler", name: "HelpHandler", kind: "abstract", role: "<b>Handler.</b> The one interface every candidate shares: <code>handleHelp()</code>, and the link to the successor. Its <code>handleHelp</code> forwards by default.",
+        methods: [{ sig: "handleHelp()", note: "<code style=\"white-space: nowrap\">handler-&gt;handleHelp()</code>: the default forwards to the successor" }] },
+      { id: "Application", name: "Application", role: "<b>ConcreteHandler.</b> The most general candidate: the end of every chain in this program." },
+      { id: "Widget", name: "Widget", abstract: true, role: "The abstract parent of the interface parts. Being a <code>HelpHandler</code>, every widget can stand on a chain." },
+      { id: "Button", name: "Button", role: "<b>ConcreteHandler.</b> Overrides <code>handleHelp()</code>: gives help when it has some, else uses the inherited forwarding.",
+        methods: [{ sig: "handleHelp()", note: "if it can handle: <code>showHelp()</code>; else <code>HelpHandler::handleHelp()</code>" }, "showHelp()"] },
+      { id: "Dialog", name: "Dialog", role: "<b>ConcreteHandler.</b> A window that holds widgets; a button's usual successor." },
+    ],
+    relations: [
+      { from: "HelpHandler", to: "HelpHandler", type: "associates", label: "handler", labelSide: "right" },
+      { from: "Application", to: "HelpHandler", type: "inherits" },
+      { from: "Widget", to: "HelpHandler", type: "inherits" },
+      { from: "Button", to: "Widget", type: "inherits" },
+      { from: "Dialog", to: "Widget", type: "inherits" },
+    ],
+    callouts: [{ on: "HelpHandler", n: 1 }, { on: "Application", n: 2 }, { on: "Button", n: 2 }, { on: "Dialog", n: 2 }],
+    layout: { rows: [["HelpHandler"], ["Application", "Widget"], ["Button", "Dialog"]] },
+    compact: [["HelpHandler"], ["Application", "Widget"], ["Button", "Dialog"]],
+    steps: [
+      { title: "One interface, one link", text: "<code>HelpHandler</code> declares <code>handleHelp()</code> and refers to one more <code>HelpHandler</code>: the successor. The link is an acquaintance: a handler does not own the next one.",
+        highlight: ["HelpHandler"], relations: [0] },
+      { title: "Forward by default", text: "<code>HelpHandler::handleHelp()</code> calls the same operation on the successor (note ⓐ). A class with nothing to say inherits that and needs no code.", highlight: ["HelpHandler", "HelpHandler.handleHelp"], relations: [0] },
+      { title: "Who can stand on the chain", text: "<code>Application</code> and every <code>Widget</code>: they make <code>HelpHandler</code> their parent (it could also be a mixin).", highlight: ["HelpHandler", "Application", "Widget"], relations: [1, 2] },
+      { title: "Override to answer", text: "<code>Button</code> overrides <code>handleHelp()</code>: with a topic it shows help, without one it falls back on the default (note ⓑ). <code>Dialog</code> does the same.", highlight: ["Widget", "Button", "Dialog", "Button.handleHelp", "Button.showHelp"], relations: [3, 4] },
+      { title: "The whole help system", text: "① is the pattern's Handler, ② its ConcreteHandlers. The third role, the Client, is the code that calls <code>handleHelp()</code>; the book's figure does not draw it." },
+    ],
+  });
+
+  /* ── ① Structure (p. 253) ── */
+  GofLab.classDiagram($("structure-diagram"), {
+    id: "structure", label: "Chain of Responsibility: a Client uses a Handler; Handler has handleRequest and a successor link to a Handler; ConcreteHandler1 and ConcreteHandler2 inherit from Handler",
+    classes: [
+      { id: "Client", name: "Client", kind: "client", role: "<b>Client.</b> Starts the request at some handler on the chain. It names only the Handler type." },
+      { id: "Handler", name: "Handler", abstract: true, role: "<b>Handler</b> (HelpHandler). Declares the interface for handling requests; may also hold the successor link.",
+        methods: [{ sig: "handleRequest()", abstract: true }] },
+      { id: "ConcreteHandler1", name: "ConcreteHandler1", role: "<b>ConcreteHandler</b> (Button). Handles the requests it is responsible for and hands the rest to its successor.", methods: ["handleRequest()"] },
+      { id: "ConcreteHandler2", name: "ConcreteHandler2", role: "<b>ConcreteHandler</b> (Dialog). Another candidate, with its own idea of what it handles.", methods: ["handleRequest()"] },
+    ],
+    relations: [
+      { from: "Client", to: "Handler", type: "associates" },
+      { from: "Handler", to: "Handler", type: "associates", label: "successor", labelSide: "right" },
+      { from: "ConcreteHandler1", to: "Handler", type: "inherits" },
+      { from: "ConcreteHandler2", to: "Handler", type: "inherits" },
+    ],
+    callouts: [{ on: "Handler", n: 1 }, { on: "ConcreteHandler1", n: 2 }, { on: "ConcreteHandler2", n: 2 }, { on: "Client", n: 3 }],
+    layout: { rows: [["Client", "Handler"], ["ConcreteHandler1", "ConcreteHandler2"]] },
+    compact: [["Client"], ["Handler"], ["ConcreteHandler1"], ["ConcreteHandler2"]],
+    steps: [
+      { title: "The client sees one type", text: "<b>Client</b> calls <code>handleRequest()</code> on a <b>Handler</b>. It does not know the concrete class behind it, or how long the chain is.", highlight: ["Client", "Handler"], relations: [0] },
+      { title: "A handler knows the next handler", text: "The <code>successor</code> link goes from Handler back to Handler: any handler can follow any other. It may be empty: the end of the chain.", highlight: ["Handler"], relations: [1] },
+      { title: "Concrete handlers take or pass", text: "Each <b>ConcreteHandler</b> implements <code>handleRequest()</code>: handle what it is responsible for, forward everything else.", highlight: ["Handler", "ConcreteHandler1", "ConcreteHandler2"], relations: [2, 3] },
+      { title: "The whole pattern", text: "One abstract type, one link to itself, any number of concrete handlers. The chain is built from objects at run time (next picture)." },
+    ],
+  });
+
+  GofLab.infographic($("structure-objects"), {
+    id: "structure-objects", title: "A typical chain of objects at run time", sub: "our drawing of the object diagram on p. 254",
+    label: "aClient refers to aConcreteHandler as its handler; that handler refers to another aConcreteHandler as its successor; the last successor link may be empty",
+    items: [
+      { id: "client", label: "aClient", tone: "client", x: 0, y: 0 },
+      { id: "h1", label: "aConcreteHandler", tone: "instance", x: 1.3, y: 0 },
+      { id: "h2", label: "aConcreteHandler", tone: "instance", x: 2.6, y: 0 },
+      { id: "more", label: "…", sub: "the next one, or nothing", tone: "plumbing", x: 3.9, y: 0 },
+    ],
+    arrows: [
+      { from: "client", to: "h1", label: "handler" },
+      { from: "h1", to: "h2", label: "successor" },
+      { from: "h2", to: "more", label: "successor", style: "dashed" },
+    ],
+  });
+
+  /* ── ① Collaborations: the real run of examples/05-01/request-objects ── */
+  GofLab.lanes($("request-lanes"), {
+    id: "request-lanes", title: "Four requests enter the same chain", sub: "every arrow is the same call, <code>handleRequest(request)</code>; its label is the kind of request",
+    label: "A preview request stops at the first handler, a print request at the second, a help request at the third. A fax request passes all three, falls off the end and comes back as not handled.",
+    lanes: [
+      { id: "client", label: "client", sub: "main()", kind: "client", icon: "laptop" },
+      { id: "preview", label: "preview", sub: ": PreviewWindow", kind: "object", icon: "window" },
+      { id: "spooler", label: "spooler", sub: ": PrintSpooler", kind: "object", icon: "list" },
+      { id: "help", label: "helpCenter", sub: ": HelpCenter", kind: "object", icon: "chat", short: "help" },
+    ],
+    messages: [
+      { from: "client", to: "preview", label: "preview", note: "shows page 3", text: "<code>PreviewWindow: shows page 3</code>. The first handler takes it." },
+      { from: "client", to: "preview", label: "print", note: "not mine", text: "<code>PreviewWindow: not mine, passes the print request on</code>." },
+      { from: "preview", to: "spooler", label: "print", note: "queues 2 copies", text: "<code>PrintSpooler: queues 2 copies</code>. Taken at the second handler." },
+      { from: "client", to: "preview", label: "help", note: "not mine", text: "<code>PreviewWindow: not mine, passes the help request on</code>." },
+      { from: "preview", to: "spooler", label: "help", note: "not mine", text: "<code>PrintSpooler: not mine, passes the help request on</code>." },
+      { from: "spooler", to: "help", label: "help", note: "shows help", text: "<code>HelpCenter: shows help on \"margins\"</code>. Taken at the third handler." },
+      { from: "client", to: "preview", label: "fax", note: "not mine", text: "<code>PreviewWindow: not mine, passes the fax request on</code>." },
+      { from: "preview", to: "spooler", label: "fax", note: "not mine", text: "<code>PrintSpooler: not mine, passes the fax request on</code>." },
+      { from: "spooler", to: "help", label: "fax", note: "not mine", text: "<code>HelpCenter: not mine, passes the fax request on</code>. But it has no successor." },
+      { from: "help", to: "client", kind: "return", tone: "fail", label: "false", note: "nobody took it", text: "<code>end of the chain: nobody took it</code>. The call returns <code>false</code> through every link." },
+    ],
+    groups: [
+      { from: 1, to: 1, kind: "frame", label: "preview request" },
+      { from: 2, to: 3, kind: "frame", label: "print request" },
+      { from: 4, to: 6, kind: "frame", label: "help request" },
+      { from: 7, to: 10, kind: "frame", label: "fax request" },
+    ],
+    steps: [
+      { title: "Preview: taken at the first handler", text: "<code>PreviewWindow: shows page 3</code>, then <code>-&gt; handled</code>. Nobody else was asked.", upto: 1 },
+      { title: "Print: taken at the second", text: "<code>PreviewWindow: not mine, passes the print request on</code>. <code>PrintSpooler: queues 2 copies</code>. <code>-&gt; handled</code>.", upto: 3, highlight: [2, 3] },
+      { title: "Help: taken at the third", text: "Two handlers pass it on. <code>HelpCenter: shows help on \"margins\"</code>. <code>-&gt; handled</code>.", upto: 6, highlight: [4, 5, 6] },
+      { title: "Fax: nobody takes it", text: "All three say <i>not mine</i>. The last one has no successor: <code>end of the chain: nobody took it</code>. The client reads <code>-&gt; NOT handled (receipt is not guaranteed)</code>.", upto: 10, highlight: [7, 8, 9, 10] },
+      { all: true, title: "The whole exchange", text: "Same client code, same first link, four different stopping points. Where a request stops depends on the handlers and their data. Only the fax request is red: it was dropped." },
+    ],
+  });
+
+  /* ── ④ refactor: examples/05-01/approval-refactor ── */
+  GofLab.refactor($("approval-refactor"), {
+    id: "approval-refactor", lang: "cpp",
+    before: { title: "One function knows every approver and the order", code: `
+      std::string approveBefore(int amount) {
+          if (amount <= 1000) return "team lead";
+          if (amount <= 10000) return "manager";
+          if (amount <= 50000) return "director";
+          return "nobody (goes to the board)";
+      }` },
+    after: { title: "Each approver knows its limit and its successor", code: `
+      class Approver {
+      public:
+          Approver(std::string role, int limit) : role_(std::move(role)), limit_(limit) {}
+          Approver& setNext(Approver& next) {
+              next_ = &next;
+              return next;   // lets the client write a.setNext(b).setNext(c)
+          }
+          std::string approve(int amount) const {
+              if (amount <= limit_) return role_;
+              if (next_ != nullptr) return next_->approve(amount);
+              return "nobody (goes to the board)";
+          }
+
+      private:
+          std::string role_;
+          int limit_;
+          const Approver* next_ = nullptr;   // not owned
+      };` },
+    moved: [
+      { from: [2, 4], to: 9, label: "Three ifs become one", text: "The ladder asked the same question three times with other numbers. An approver asks it once, with its own limit.", kind: "message" },
+      { from: null, to: [15, 17], label: "The numbers and the order become data", text: "<code>role_</code> and <code>limit_</code> are what the ifs had hard-coded; <code>next_</code> is the order. The link is not owned: a plain pointer.", kind: "state" },
+      { from: null, to: 10, label: "Take it, or pass it on", text: "Not mine? The same call on the successor. This line is the whole pattern.", kind: "instance" },
+      { from: 5, to: 11, label: "The end of the chain answers too", text: "The ladder's last line survives: a request that falls off the end still gets an answer.", kind: "creation" },
+      { from: null, to: [4, 7], label: "The chain is wired from outside", text: "<code>setNext</code> returns its argument, so the client can write <code>teamLead.setNext(manager).setNext(director)</code>, and change it at run time.", kind: "client" },
+    ],
+    note: "The four amounts get the same answer before and after (output below). Then the example adds a vice president to the chain at run time: <code>120000: after vice president</code>. <code>approveBefore</code> would need a new <code>if</code>.",
+  });
+
+  /* ── ④ Related patterns ── */
+  GofLab.compare($("related-compare"), {
+    id: "related-compare", title: "Who gets the request, and how many do?", cols: 3,
+    cards: [
+      { title: "Chain of Responsibility", sub: "this lesson", tone: "message", icon: "list", picked: "This lesson",
+        mini: mini([{ id: "s", label: "sender", tone: "client", x: 0, y: 0 }, { id: "a", label: "h1", tone: "instance", x: 1, y: 0 }, { id: "b", label: "h2", tone: "instance", x: 2, y: 0 }], [{ from: "s", to: "a" }, { from: "a", to: "b", style: "dashed" }]),
+        rows: [
+          { label: "Purpose", items: ["Find a handler for a request without naming it"] },
+          { label: "Who receives", items: ["<b>One</b>: the first link that takes it"] },
+          { label: "Can it stop early", items: ["Yes: that is the point"] },
+          { label: "Remember", items: ["A request may go unhandled", "The order of the links matters"] },
+        ], link: { href: "#structure", label: "Structure" } },
+      { title: "Composite", sub: "04-03: a tree of parts", tone: "concrete", icon: "tree",
+        mini: mini([{ id: "p", label: "parent", tone: "instance", x: 0.5, y: 0 }, { id: "a", label: "child", tone: "instance", x: 0, y: 1 }, { id: "b", label: "child", tone: "instance", x: 1, y: 1 }], [{ from: "a", to: "p" }, { from: "b", to: "p", tone: "plumbing" }]),
+        rows: [
+          { label: "Purpose", items: ["One interface for a part and for a whole"] },
+          { label: "Who receives", items: ["The component, and through it its children"] },
+          { label: "Can it stop early", items: ["Not its concern"] },
+          { label: "Remember", items: ["Often used together: a component's <b>parent</b> is its successor"] },
+        ], link: { href: "../04-structural/04-03-composite.html", label: "04-03 Composite" } },
+      { title: "Decorator", sub: "04-04: layers around a core", tone: "abstract", icon: "layers",
+        mini: mini([{ id: "a", label: "wrapper", tone: "instance", x: 0, y: 0 }, { id: "b", label: "wrapper", tone: "instance", x: 1, y: 0 }, { id: "c", label: "core", tone: "concrete", x: 2, y: 0 }], [{ from: "a", to: "b" }, { from: "b", to: "c" }]),
+        rows: [
+          { label: "Purpose", items: ["Add behavior to an object, layer by layer"] },
+          { label: "Who receives", items: ["<b>Every layer</b>, and always the core"] },
+          { label: "Can it stop early", items: ["No: each layer runs and passes on"] },
+          { label: "Remember", items: ["A middleware stack that always calls next is a decorator stack"] },
+        ], link: { href: "../04-structural/04-04-decorator.html", label: "04-04 Decorator" } },
+      { title: "Observer", sub: "05-07: tell everyone", tone: "instance", icon: "bell",
+        mini: mini([{ id: "s", label: "subject", tone: "instance", x: 0.5, y: 0 }, { id: "a", label: "observer", tone: "concrete", x: 0, y: 1 }, { id: "b", label: "observer", tone: "concrete", x: 1, y: 1 }], [{ from: "s", to: "a" }, { from: "s", to: "b" }]),
+        rows: [
+          { label: "Purpose", items: ["Tell every dependent that something changed"] },
+          { label: "Who receives", items: ["<b>All</b> registered observers"] },
+          { label: "Can it stop early", items: ["No: everyone is told"] },
+          { label: "Remember", items: ["The other way peers find each other: a list, not a chain"] },
+        ], link: { href: "05-07-observer.html", label: "05-07 Observer" } },
+      { title: "Command", sub: "05-02: the request as an object", tone: "creation", icon: "bolt",
+        mini: mini([{ id: "i", label: "invoker", tone: "client", x: 0, y: 0 }, { id: "c", label: "command", tone: "instance", x: 1, y: 0 }, { id: "r", label: "receiver", tone: "concrete", x: 2, y: 0 }], [{ from: "i", to: "c" }, { from: "c", to: "r" }]),
+        rows: [
+          { label: "Purpose", items: ["Make the request itself an object"] },
+          { label: "Who receives", items: ["<b>One</b> receiver, named when the command is made"] },
+          { label: "Can it stop early", items: ["Not its concern"] },
+          { label: "Remember", items: ["Used together: a command object can travel along a chain (THINK's Tasks)"] },
+        ], link: { href: "05-02-command.html", label: "05-02 Command" } },
+    ],
+  });
+
+  /* ── one picture ── */
+  GofLab.onePicture($("one-picture-figure"), "05-01");
+
+  /* ── ③ the quiz ── */
+  /* In the data the right option is written first. PLACES[k] = where question k shows it (0 = A, 1 = B, 2 = C). */
+  const PLACES = [1, 0, 2, 1, 2, 0, 2, 1, 0, 1];
+  const placed = (questions) => { let k = 0; return questions.map((q) => { if (!q.options) return q; const [right, ...rest] = q.options; const at = PLACES[k++ % PLACES.length]; rest.splice(at, 0, right); return { ...q, options: rest }; }); };
+  GofLab.quiz($("chain-quiz"), placed([
+    { tag: "what", prompt: "What does a handler on the chain need to know about the other handlers?", options: [
+      { text: "Only its successor: the next link.", correct: true, explain: "Consequence 1: one reference instead of references to every candidate. It does not know the chain's shape." },
+      { text: "The whole chain, so it can skip links that will not answer.", explain: "That puts the coupling back; the point is that each link decides only for itself." },
+      { text: "Which handler will finally answer.", explain: "Nobody knows that in advance: the receiver is implicit." }] },
+    { tag: "what", prompt: "Which two patterns does the book call behavioral <b>class</b> patterns?", options: [
+      { text: "Template Method and Interpreter: both spread behavior with inheritance.", correct: true, explain: "Template Method defines an algorithm's steps; Interpreter makes a grammar a class hierarchy (p. 249)." },
+      { text: "Strategy and State.", explain: "Both are object patterns: the behavior is an object you delegate to." },
+      { text: "Chain of Responsibility and Mediator.", explain: "Object patterns about how peers know each other." }] },
+    { tag: "why", prompt: "Why does <code>HelpHandler::HandleHelp</code> forward to the successor by default?", options: [
+      { text: "So a handler that has nothing to add needs no code: it inherits the forwarding.", correct: true, explain: "Implementation issue 2. Only handlers that take requests override it." },
+      { text: "So every handler shows its help, one after the other.", explain: "A handler that answers does not forward: the search ends there." },
+      { text: "Because C++ requires every virtual function to have a body.", explain: "Pure virtual functions have none; this is a design choice." }] },
+    { tag: "why", prompt: "Why is \"receipt isn't guaranteed\" a consequence of this pattern in particular?", options: [
+      { text: "The request has no explicit receiver, so nothing promises that any link will take it.", correct: true, explain: "It can fall off the end, or miss because the chain is wired wrong (the lab's break-it)." },
+      { text: "Because handlers run on other threads.", explain: "Nothing in the pattern is concurrent." },
+      { text: "Because the chain may contain cycles.", explain: "A cycle would loop forever, which is a bug of its own; the consequence is about the missing receiver." }] },
+    { tag: "where", prompt: "In Express, a middleware neither sends a response nor calls <code>next()</code>. What happens?", options: [
+      { text: "The request is left hanging: no later link runs and the client waits.", correct: true, explain: "The Express docs say so. A link that swallows the request is consequence 3 in practice." },
+      { text: "Express calls the next middleware automatically.", explain: "Only <code>next()</code> passes control on." },
+      { text: "Express answers 404 at once.", explain: "The 404 comes only when the chain reaches its end, and this request never gets there." }] },
+    { tag: "where", prompt: "Which of these is <b>not</b> a chain of responsibility?", options: [
+      { text: "An Observer subject telling all its observers about a change.", correct: true, explain: "Observer broadcasts to everyone; a chain looks for a taker, link by link." },
+      { text: "Servlet filters calling <code>chain.doFilter</code>.", explain: "That is a chain: each filter calls the next or stops." },
+      { text: "The NeXT AppKit's Responder.", explain: "One of the book's known uses." }] },
+    { tag: "how", prompt: "In the DOM, a click on a button runs the button's listener, then the form's, then the body's. What makes the body's listener not run?", options: [
+      { text: "A listener on the button or the form calls <code>event.stopPropagation()</code>.", correct: true, explain: "The bubbling example shows it. Note that it does not stop the other listeners of the same element." },
+      { text: "The form's listener returns <code>true</code>.", explain: "A return value does not stop bubbling." },
+      { text: "Calling <code>event.preventDefault()</code>.", explain: "That stops the default action (following a link), not propagation." }] },
+    { tag: "how", prompt: "What does the book's <code>ExtendedHandler::HandleRequest</code> do with a request kind it does not know?", options: [
+      { text: "It calls <code>Handler::HandleRequest</code>, so the base class dispatches it as before.", correct: true, explain: "It extends the dispatch instead of replacing it (issue 3)." },
+      { text: "It throws an error.", explain: "Then every old kind would break." },
+      { text: "It forwards it directly to its successor, skipping its own base class.", explain: "That would drop Help and Print, which the base class handles." }] },
+    { tag: "notfor", prompt: "A function maps an HTTP status code to one of five fixed error pages. Is a chain of five handlers a good idea?", options: [
+      { text: "No: one value picks one handler from a fixed set; a map or <code>switch</code> is clearer.", correct: true, explain: "A chain pays off when the handler is not known in advance or the set changes." },
+      { text: "Yes: every <code>switch</code> should become a chain.", explain: "That only adds walking and wiring." },
+      { text: "Yes, because a chain guarantees that one page is chosen.", explain: "It does not; that is consequence 3." }] },
+    { tag: "notfor", prompt: "Every request must be logged, timed and then answered by the router; no link ever stops it. What is this, really?", options: [
+      { text: "A stack of decorators: every layer runs and passes on, around the same interface.", correct: true, explain: "Middleware that always calls next is Decorator (04-04). A chain is about who takes the request." },
+      { text: "A pure Chain of Responsibility.", explain: "No link decides to take or pass; the defining choice is missing." },
+      { text: "An Observer.", explain: "Nobody subscribes to anything." }] },
+    { tag: "scenario", prompt: "Your game has three input layers: a pause menu, an inventory screen and gameplay. Pressing Escape should close the top-most open layer only. Sketch it.",
+      hint: "Which layer is first, what does \"take\" mean, and what happens when nothing is open?",
+      reveal: "<p>Make each layer a handler with <code>handleInput(key)</code> and a successor: pause menu → inventory → gameplay. A layer that is <b>open</b> and gets Escape closes itself and returns \"consumed\"; a closed layer forwards. Gameplay is the catch-all at the end (it opens the pause menu). Opening a layer can move it to the front of the chain. This is the priority-and-consume idea of Unreal's input mapping contexts.</p>" },
+    { tag: "scenario", prompt: "Support tickets go to first line, then billing, then a manager. Tickets sometimes vanish. How do you find and stop that?",
+      hint: "Think of consequence 3, and of what each link should report.",
+      reveal: "<p>Make every link return whether it took the ticket and record its name (like <code>answeredBy</code>). Put a catch-all at the end that always answers (\"queued for review\") and raises an alert. Test the wiring in one place, since a ticket can also go missing because the chain is configured wrong. Then a vanished ticket becomes a visible \"answered by: end of chain\".</p>" },
+  ]));
+</script>
+</body>
+</html>

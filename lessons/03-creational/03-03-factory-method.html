@@ -1,0 +1,2114 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>03-03 Factory Method · GoF Lab</title>
+  <link rel="stylesheet" href="../../assets/style.css">
+  <style>
+    /* page-local: the step badge in a section title, the memory hook, roles, issue numbers, then/now cards */
+    h2 .step { display: inline-block; margin-right: 8px; padding: 1px 9px; border-radius: 99px; font: 700 12px var(--mono); letter-spacing: .06em;
+      text-transform: uppercase; vertical-align: 3px; color: var(--accent); border: 1px solid var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
+    .hook { margin: 18px 0; padding: 16px 20px; border: 1px solid var(--abstract); border-radius: var(--radius); text-align: center;
+      background: color-mix(in srgb, var(--abstract) 8%, var(--bg-raised)); }
+    .hook b { display: block; font-size: 1.25rem; line-height: 1.35; }
+    .hook span { color: var(--text-dim); font-size: 14.5px; }
+    .cd-roles ul { margin: 4px 0 2px; padding-left: 1.15em; }
+    .fields.plain td:first-child { font-family: var(--sans); font-size: 14px; font-weight: 600; }
+    .issue-n { display: inline-block; min-width: 1.7em; margin-right: 6px; padding: 0 6px; border-radius: 6px; text-align: center; font: 700 13px/1.6 var(--mono);
+      color: var(--on-color); background: var(--plumbing); vertical-align: 1px; }
+    .then-now { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); }
+    .then-now > .card { margin: 0; }
+    .card h4 .chip { margin-left: 6px; vertical-align: 1px; }
+  </style>
+  <link rel="manifest" href="../../manifest.webmanifest">
+  <meta name="theme-color" content="#0f1419">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="GoF Lab">
+  <link rel="icon" type="image/svg+xml" href="../../assets/pwa/icon.svg">
+  <link rel="apple-touch-icon" href="../../assets/pwa/apple-touch-icon.png">
+  <link rel="stylesheet" href="../../assets/pwa/pwa.css">
+  <script defer src="../../assets/pwa/pwa.js"></script>
+</head>
+<body>
+<nav class="topbar">
+  <a class="brand" href="../../index.html">GoF Lab</a>
+  <a href="../../index.html#roadmap">Course map</a>
+  <a href="../glossary.html">Glossary</a>
+  <a href="../../index.html#m03">03 Creational patterns</a>
+  <a href="03-03-factory-method.html">03-03 Factory Method</a>
+</nav>
+
+<main>
+  <span class="lesson-tag">Module 03 · Lesson 03 · ~60 min</span>
+  <h1>Factory Method: the class knows when, the subclass knows which</h1>
+  <p class="lede">A framework must create objects whose classes it has never heard of: the application's own documents, the game's own rooms.
+    <b>Factory Method</b> puts the creation in one overridable operation. The base class calls it when it needs a new object; a subclass decides what that object is.</p>
+
+  <div class="grid lesson-head">
+    <div class="card"><h4>Goals</h4><ul>
+      <li>Draw the Factory Method structure and name its four roles</li>
+      <li>Explain why a framework "knows when, not which", and how a virtual function solves it</li>
+      <li>Write factory methods into <code>MazeGame</code> and a subclass that changes two of them</li>
+      <li>Spot the constructor trap in C++, Java and JavaScript, and fix it with lazy creation</li>
+      <li>Choose between a subclass, a parameter, a template or a stored class to pick the product</li>
+    </ul></div>
+    <div class="card"><h4>Needs</h4><ul>
+      <li><a href="03-01-abstract-factory.html#maze">03-01</a> the maze classes and the hard-coded <code>createMaze</code></li>
+      <li><a href="../00-oo-foundations/00-01-objects-interfaces-dispatch.html">00-01</a> virtual functions and dynamic dispatch</li>
+      <li><a href="../01-introduction/01-05-designing-for-change.html">01-05</a> frameworks and designing for change</li>
+    </ul></div>
+    <div class="card"><h4>New words</h4><ul>
+      <li><a href="../glossary.html#factory-method">factory method</a>: an overridable operation whose job is to create and return an object</li>
+      <li><a href="../glossary.html#creator">creator</a>: the class that declares the factory method and calls it</li>
+      <li><a href="../glossary.html#virtual-constructor">virtual constructor</a>: the pattern's other name</li>
+      <li><a href="../glossary.html#parallel-class-hierarchies">parallel class hierarchies</a>: two hierarchies whose classes pair up one to one (figure ↔ manipulator)</li>
+      <li><a href="../glossary.html#lazy-initialization">lazy initialization</a>: creating an object the first time it is asked for</li>
+      <li><a href="../glossary.html#parameterized-factory-method">parameterized factory method</a>: one factory method that creates several kinds, chosen by an argument</li>
+    </ul></div>
+  </div>
+
+  <div class="colorkey">
+    <span class="chip c-client">client code: the framework's caller</span>
+    <span class="chip c-abstract">abstract type: Application, Document, MazeGame's products</span>
+    <span class="chip c-concrete">concrete class: DrawingApplication, BombedMazeGame…</span>
+    <span class="chip c-creation">creation: the factory method call</span>
+    <span class="chip c-message">a call between objects</span>
+    <span class="chip c-instance">a live object</span>
+    <span class="chip c-state">data: a return value</span>
+    <span class="chip c-fail">what breaks (only in problem steps)</span>
+  </div>
+  <p class="muted small">Replaces the book's Factory Method chapter (pages 121–132): every section of it is here, in the order <b>① See it → ② Why → ③ Check it → ④ Do it</b>.
+    Code is in C++, Java and JavaScript: pick a tab once and every listing on the page follows.</p>
+
+  <!-- ═══════════════════════════════ ① SEE IT -->
+  <h2 id="problem"><span class="step">① See it</span>The problem: a framework that must create what it can't name</h2>
+  <p>A framework for applications that show several documents to the user has two key abstract classes: <code>Application</code> and <code>Document</code>.
+    To build a drawing program you subclass both: <code>DrawingApplication</code>, <code>DrawingDocument</code>. The application manages documents and creates one whenever the user picks
+    <b>Open</b> or <b>New</b>.</p>
+  <div id="problem-picture"></div>
+  <ul>
+    <li>Which <code>Document</code> subclass to create depends on the application, so <code>Application</code> can't predict it. It knows <b>when</b> a document is needed, not <b>what kind</b>.</li>
+    <li>The dilemma: the framework has to instantiate classes, yet it only knows abstract classes, and those can't be instantiated.</li>
+    <li>A <code>switch</code> on the application type inside the framework would make the framework depend on every program built on it.</li>
+  </ul>
+
+  <h2 id="solution"><span class="step">① See it</span>The solution: one overridable "create" operation</h2>
+  <p>The framework calls an operation of its own, <code>createDocument()</code>, wherever it needs a document. Each application subclass overrides it to return its own kind.
+    The knowledge of which <code>Document</code> subclass to create moves <b>out</b> of the framework.</p>
+  <div id="solution-picture"></div>
+  <div class="grid">
+    <div class="card comp c-abstract"><h4>1. The base class declares "create"</h4><p><code>Application::createDocument()</code> returns a <code>Document</code>. The framework calls it and never names a subclass.</p></div>
+    <div class="card comp c-concrete"><h4>2. A subclass overrides it</h4><p><code>DrawingApplication::createDocument()</code> returns a new <code>DrawingDocument</code>. One line of knowledge, in the one class that has it.</p></div>
+    <div class="card comp c-creation"><h4>3. It is "manufacturing"</h4><p>The book calls <code>createDocument</code> a <b>factory method</b>: an operation whose job is to make an object.</p></div>
+  </div>
+
+  <h2 id="analogy"><span class="step">① See it</span>Real-world analogy: the chain restaurant's manual</h2>
+  <p>A chain's operations manual says: "when a guest orders the <b>daily special</b>, prepare it, plate it, serve it". The manual fixes the <b>when</b> and the steps around it. Each branch decides <b>what</b> its special is.</p>
+  <div id="analogy-picture"></div>
+  <div class="table-scroll">
+    <table class="fields plain stack">
+      <tr><th>In the picture</th><th>In the code</th><th>Role</th></tr>
+      <tr><td>The manual and its fixed steps</td><td><code>Application</code> with <code>newDocument()</code></td><td><b class="s-abstract">Creator</b></td></tr>
+      <tr><td>The step "prepare the special"</td><td><code>createDocument()</code></td><td>the factory method</td></tr>
+      <tr><td>A branch that defines its special</td><td><code>DrawingApplication</code></td><td><b class="s-concrete">ConcreteCreator</b></td></tr>
+      <tr><td>"A dish", whatever it is</td><td><code>Document</code></td><td><b class="s-abstract">Product</b></td></tr>
+      <tr><td>The sardines on the plate</td><td>a <code>DrawingDocument</code></td><td><b class="s-concrete">ConcreteProduct</b></td></tr>
+    </table>
+  </div>
+  <p class="muted small"><b>Where the analogy stops.</b> A branch can change its special every day. In the classic pattern the choice is fixed by the subclass; to choose at run time you pass a parameter or store a class (<a href="#impl-2">issues 2</a> and <a href="#impl-3">3</a>).</p>
+
+  <h2 id="motivation"><span class="step">① See it</span>Watch it run: File &gt; New in two applications</h2>
+  <p>The book's motivation as a running program: one framework, two applications. <code>newDocument()</code> is written once, in the framework. It also shows the first consequence:
+    <code>Document::createFileDialog()</code> is a factory method with a sensible default, which the text document overrides.</p>
+  <div id="new-document-lanes"></div>
+  <p>The same design as classes: our redraw of the book's Motivation figure, with this lesson's names (the book calls the two lower classes <code>MyApplication</code> and <code>MyDocument</code>).</p>
+  <div id="documents-diagram"></div>
+  <div class="code-tabs" data-example="03-03/documents">
+<pre data-lang="cpp">// Factory Method, the book's Motivation (pp. 121-123) in C++20: a framework creates documents it cannot name.
+#include &lt;iostream&gt;
+#include &lt;memory&gt;
+#include &lt;string&gt;
+#include &lt;utility&gt;
+#include &lt;vector&gt;
+
+// ---- The framework: it knows only the abstract classes ----
+
+class FileDialog {
+public:
+    virtual ~FileDialog() = default;
+    virtual std::string describe() const { return "standard file dialog"; }
+};
+
+// Product
+class Document {
+public:
+    virtual ~Document() = default;
+    virtual std::string kind() const = 0;
+    void open(int number) { std::cout &lt;&lt; "opened " &lt;&lt; kind() &lt;&lt; ' ' &lt;&lt; number &lt;&lt; '\n'; }
+    // A factory method with a reasonable default: a hook for subclasses (consequence 1).
+    virtual std::unique_ptr&lt;FileDialog&gt; createFileDialog() const { return std::make_unique&lt;FileDialog&gt;(); }
+};
+
+// Creator
+class Application {
+public:
+    virtual ~Application() = default;
+
+    // Knows WHEN to create a document (File &gt; New), not WHICH kind. A template method around the factory method.
+    Document&amp; newDocument() {
+        std::unique_ptr&lt;Document&gt; document = createDocument();   // the factory method
+        Document&amp; opened = *document;
+        documents_.push_back(std::move(document));
+        opened.open(static_cast&lt;int&gt;(documents_.size()));
+        return opened;
+    }
+    std::size_t documentCount() const { return documents_.size(); }
+
+protected:
+    virtual std::unique_ptr&lt;Document&gt; createDocument() const = 0;   // subclasses decide the class
+
+private:
+    std::vector&lt;std::unique_ptr&lt;Document&gt;&gt; documents_;
+};
+
+// ---- One application built on the framework ----
+
+class DrawingDocument : public Document {                // ConcreteProduct
+public:
+    std::string kind() const override { return "drawing"; }
+};
+
+class DrawingApplication : public Application {         // ConcreteCreator
+protected:
+    std::unique_ptr&lt;Document&gt; createDocument() const override { return std::make_unique&lt;DrawingDocument&gt;(); }
+};
+
+// ---- Another one, which also overrides the hook ----
+
+class TextFileDialog : public FileDialog {
+public:
+    std::string describe() const override { return "file dialog for .txt files"; }
+};
+
+class TextDocument : public Document {
+public:
+    std::string kind() const override { return "text"; }
+    std::unique_ptr&lt;FileDialog&gt; createFileDialog() const override { return std::make_unique&lt;TextFileDialog&gt;(); }
+};
+
+class TextApplication : public Application {
+protected:
+    std::unique_ptr&lt;Document&gt; createDocument() const override { return std::make_unique&lt;TextDocument&gt;(); }
+};
+
+int main() {
+    DrawingApplication drawings;
+    TextApplication texts;
+    std::cout &lt;&lt; "drawing app, File &gt; New twice:\n";
+    Document&amp; drawing = drawings.newDocument();
+    drawings.newDocument();
+    std::cout &lt;&lt; "text app, File &gt; New:\n";
+    Document&amp; text = texts.newDocument();
+
+    std::cout &lt;&lt; "documents: drawing app " &lt;&lt; drawings.documentCount() &lt;&lt; ", text app " &lt;&lt; texts.documentCount() &lt;&lt; '\n';
+    std::cout &lt;&lt; "drawing's file dialog: " &lt;&lt; drawing.createFileDialog()-&gt;describe() &lt;&lt; '\n';
+    std::cout &lt;&lt; "text's file dialog: " &lt;&lt; text.createFileDialog()-&gt;describe() &lt;&lt; '\n';
+}</pre>
+<pre data-lang="java">// Factory Method, the book's Motivation (pp. 121-123) in Java: a framework creates documents it cannot name.
+import java.util.ArrayList;
+import java.util.List;
+
+// ---- The framework: it knows only the abstract classes ----
+
+class FileDialog {
+    String describe() { return "standard file dialog"; }
+}
+
+/** Product */
+abstract class Document {
+    abstract String kind();
+
+    void open(int number) { System.out.println("opened " + kind() + " " + number); }
+
+    /** A factory method with a reasonable default: a hook for subclasses (consequence 1). */
+    FileDialog createFileDialog() { return new FileDialog(); }
+}
+
+/** Creator */
+abstract class Application {
+    private final List&lt;Document&gt; documents = new ArrayList&lt;&gt;();
+
+    /** Knows WHEN to create a document (File &gt; New), not WHICH kind. A template method around the factory method. */
+    final Document newDocument() {
+        Document document = createDocument();           // the factory method
+        documents.add(document);
+        document.open(documents.size());
+        return document;
+    }
+    int documentCount() { return documents.size(); }
+
+    /** Subclasses decide the class. */
+    protected abstract Document createDocument();
+}
+
+// ---- One application built on the framework ----
+
+class DrawingDocument extends Document {                // ConcreteProduct
+    @Override String kind() { return "drawing"; }
+}
+
+class DrawingApplication extends Application {          // ConcreteCreator
+    @Override protected Document createDocument() { return new DrawingDocument(); }
+}
+
+// ---- Another one, which also overrides the hook ----
+
+class TextFileDialog extends FileDialog {
+    @Override String describe() { return "file dialog for .txt files"; }
+}
+
+class TextDocument extends Document {
+    @Override String kind() { return "text"; }
+    @Override FileDialog createFileDialog() { return new TextFileDialog(); }
+}
+
+class TextApplication extends Application {
+    @Override protected Document createDocument() { return new TextDocument(); }
+}
+
+public class Main {
+    public static void main(String[] args) {
+        DrawingApplication drawings = new DrawingApplication();
+        TextApplication texts = new TextApplication();
+        System.out.println("drawing app, File &gt; New twice:");
+        Document drawing = drawings.newDocument();
+        drawings.newDocument();
+        System.out.println("text app, File &gt; New:");
+        Document text = texts.newDocument();
+
+        System.out.println("documents: drawing app " + drawings.documentCount() + ", text app " + texts.documentCount());
+        System.out.println("drawing's file dialog: " + drawing.createFileDialog().describe());
+        System.out.println("text's file dialog: " + text.createFileDialog().describe());
+    }
+}</pre>
+<pre data-lang="js">// Factory Method, the book's Motivation (pp. 121-123) in JavaScript: a framework creates documents it cannot name.
+
+// ---- The framework: it knows only the abstract classes ----
+
+class FileDialog {
+  describe() { return "standard file dialog"; }
+}
+
+/** Product */
+class Document {
+  kind() { throw new Error(`${this.constructor.name} must implement kind()`); }
+
+  open(number) { console.log(`opened ${this.kind()} ${number}`); }
+
+  /** A factory method with a reasonable default: a hook for subclasses (consequence 1). */
+  createFileDialog() { return new FileDialog(); }
+}
+
+/** Creator */
+class Application {
+  #documents = [];
+
+  /** Knows WHEN to create a document (File &gt; New), not WHICH kind. A template method around the factory method. */
+  newDocument() {
+    const document = this.createDocument();             // the factory method
+    this.#documents.push(document);
+    document.open(this.#documents.length);
+    return document;
+  }
+  documentCount() { return this.#documents.length; }
+
+  /** Subclasses decide the class. */
+  createDocument() { throw new Error(`${this.constructor.name} must implement createDocument()`); }
+}
+
+// ---- One application built on the framework ----
+
+class DrawingDocument extends Document {                // ConcreteProduct
+  kind() { return "drawing"; }
+}
+
+class DrawingApplication extends Application {          // ConcreteCreator
+  createDocument() { return new DrawingDocument(); }
+}
+
+// ---- Another one, which also overrides the hook ----
+
+class TextFileDialog extends FileDialog {
+  describe() { return "file dialog for .txt files"; }
+}
+
+class TextDocument extends Document {
+  kind() { return "text"; }
+  createFileDialog() { return new TextFileDialog(); }
+}
+
+class TextApplication extends Application {
+  createDocument() { return new TextDocument(); }
+}
+
+const drawings = new DrawingApplication();
+const texts = new TextApplication();
+console.log("drawing app, File &gt; New twice:");
+const drawing = drawings.newDocument();
+drawings.newDocument();
+console.log("text app, File &gt; New:");
+const text = texts.newDocument();
+
+console.log(`documents: drawing app ${drawings.documentCount()}, text app ${texts.documentCount()}`);
+console.log(`drawing's file dialog: ${drawing.createFileDialog().describe()}`);
+console.log(`text's file dialog: ${text.createFileDialog().describe()}`);</pre>
+  </div>
+  <pre class="out" data-example="03-03/documents">drawing app, File &gt; New twice:
+opened drawing 1
+opened drawing 2
+text app, File &gt; New:
+opened text 1
+documents: drawing app 2, text app 1
+drawing's file dialog: standard file dialog
+text's file dialog: file dialog for .txt files</pre>
+  <div class="book-vs"><b>The book; here</b> The book's figure names <code>Application::NewDocument</code>, <code>OpenDocument</code>, <code>CreateDocument</code> and <code>Document</code>'s <code>Open</code>, <code>Close</code>, <code>Save</code>, <code>Revert</code>;
+    the code is ours, with only what the demo needs. The <code>TextApplication</code> and the file-dialog classes are ours too, built from the book's <code>CreateFileDialog</code> remark (consequence 1).</div>
+
+  <h2 id="structure"><span class="step">① See it</span>The structure: four roles</h2>
+  <p>This is the book's Structure diagram (p. 122). <code>anOperation()</code> is any Creator code that needs a product, like <code>newDocument()</code>. The numbers ①–④ are the roles below.</p>
+  <div id="structure-diagram"></div>
+
+  <h3 id="participants">Participants</h3>
+  <p class="muted small">In <code>code</code>: who plays the role in the documents example, then in the maze.</p>
+  <ol class="cd-roles" data-for="structure">
+    <li><b>Product</b> <code>Document</code> · <code>Room, Wall, Door</code>
+      <ul><li>the interface of the objects the factory method creates.</li></ul></li>
+    <li><b>ConcreteProduct</b> <code>MyDocument</code> (here <code>DrawingDocument</code>) · <code>RoomWithABomb, BombedWall</code>
+      <ul><li>implements the Product interface.</li></ul></li>
+    <li><b>Creator</b> <code>Application</code> · <code>MazeGame</code>
+      <ul><li>declares the factory method, which returns a Product; it may also give it a default that returns some ConcreteProduct;</li>
+        <li>may call the factory method itself to get a Product.</li></ul></li>
+    <li><b>ConcreteCreator</b> <code>MyApplication</code> (here <code>DrawingApplication</code>) · <code>BombedMazeGame</code>
+      <ul><li>overrides the factory method so it returns a ConcreteProduct.</li></ul></li>
+  </ol>
+
+  <h2 id="collaborations"><span class="step">① See it</span>Collaborations: the Creator leans on its subclass</h2>
+  <p>One rule: the Creator <b>counts on a subclass</b> to supply the factory method, and the subclass makes it answer with the right ConcreteProduct. In the maze: <code>MazeGame::createMaze</code>
+    calls <code>makeRoom</code>, <code>makeWall</code>, <code>makeDoor</code> on itself, and a <code>BombedMazeGame</code> answers two of them.</p>
+  <div id="maze-lanes"></div>
+  <div class="grid">
+    <div class="card comp c-abstract"><h4>The Creator is not a bystander</h4><p>Unlike Abstract Factory's factory object, the Creator does real work (the layout, the document list) and calls the factory method in the middle of it.</p></div>
+    <div class="card comp c-concrete"><h4>The subclass fills one gap</h4><p><code>BombedMazeGame</code> is four lines: two overrides. Everything else is inherited.</p></div>
+    <div class="card comp c-message"><h4>Self-call + dispatch</h4><p>The whole trick is calling a <code>virtual</code> function on <code>this</code>. Lesson <a href="../00-oo-foundations/00-01-objects-interfaces-dispatch.html">00-01</a> showed the mechanism; here it decides a class.</p></div>
+  </div>
+
+  <div class="hook" id="hook">
+    <b>Don't call <code>new</code>. Call your own <code>make…()</code>, and let a subclass answer.</b>
+    <span>The base class knows when; the subclass knows which.</span>
+  </div>
+
+  <!-- ═══════════════════════════════ ② WHY -->
+  <h2 id="intent"><span class="step">② Why</span>Intent, and when to use it</h2>
+  <div class="callout why">
+    <strong>Intent</strong>
+    Declare an operation that <b>makes an object</b>, and leave the <b>choice of its concrete class to subclasses</b>: the class <b>hands the act of instantiation over</b> to them.
+  </div>
+  <div class="grid">
+    <div class="card"><h4>The problem before</h4><p>Framework code had to write <code>new SomeClass</code>, binding itself to application classes it could not know, or giving up and making every application write the creation code.</p></div>
+    <div class="card"><h4>Why it was built this way</h4><p>Frameworks are extended by subclassing anyway. A virtual "create" operation turns that existing extension point into a way to choose classes.</p></div>
+    <div class="card"><h4 id="aka">Also known as</h4><p><b>Virtual Constructor</b>. A constructor can't be virtual in C++, Java or JavaScript; a virtual function that constructs is the next best thing.</p></div>
+  </div>
+
+  <h3 id="applicability">Use it when</h3>
+  <div class="pair">
+    <div class="card"><h4>✅ Any of these is true</h4>
+      <ul>
+        <li>A class <b>can't foresee</b> which class its new objects should have.</li>
+        <li>A class wants its <b>subclasses</b> to choose what it creates.</li>
+        <li>Classes delegate work to a <b>helper</b>, one of several subclasses, and the choice of helper should live <b>in one place</b>.</li>
+      </ul></div>
+    <div class="card"><h4 id="not-for">🚫 Not for</h4>
+      <ul>
+        <li><b>Code with no reason to subclass the Creator.</b> Subclassing only to change a product is a heavy price; pass a function, a class or a factory object instead (issues 2–4, <a href="03-01-abstract-factory.html">03-01</a>).</li>
+        <li><b>Families of products that must match.</b> Several factory methods that must agree are an Abstract Factory waiting to happen (<a href="03-01-abstract-factory.html">03-01</a>).</li>
+        <li><b>A static "factory method" that is not overridable</b> (<code>List.of</code>, <code>valueOf</code>). Useful, but a different idea: named construction, not deferral to subclasses.</li>
+        <li><b>Creation inside a constructor.</b> The pattern can't work there in C++, and misbehaves in Java and JavaScript (<a href="#impl-3">issue 3</a>).</li>
+      </ul></div>
+  </div>
+
+  <h2 id="known-uses"><span class="step">② Why</span>Where it is used</h2>
+  <h3 id="uses-then">Then: the book's Known Uses (p. 131)</h3>
+  <div class="then-now">
+    <div class="card"><h4>MacApp and ET++ <span class="chip c-plumbing">frameworks</span></h4><p>Toolkits and frameworks are full of factory methods. The document example is typical of both; the manipulator example (<a href="#consequences">consequence 2</a>) is from Unidraw.</p></div>
+    <div class="card"><h4>Smalltalk-80 MVC <span class="chip c-plumbing">UI</span></h4><p><code>View</code> has <code>defaultController</code>, which creates a controller and looks like a factory method. But subclasses change the class by overriding
+      <code>defaultControllerClass</code>, which returns the class that <code>defaultController</code> instantiates. So <code>defaultControllerClass</code> is the <b>real</b> factory method (lesson <a href="../01-introduction/01-02-mvc.html">01-02</a>).</p></div>
+    <div class="card"><h4>Smalltalk-80 <code>parserClass</code> <span class="chip c-plumbing">language</span></h4><p><code>Behavior</code>, the superclass of every class object, defines <code>parserClass</code> to return the standard <code>Parser</code>. A class whose source embeds SQL overrides it (as a class method) to return an <code>SQLParser</code>.</p></div>
+    <div class="card"><h4>Orbix ORB <span class="chip c-plumbing">distributed objects</span></h4><p>When an object asks for a reference to a remote object, a factory method makes the right kind of proxy (lesson <a href="../04-structural/04-07-proxy.html">04-07</a>). Replacing the default proxy, say with one that caches on the client, is easy.</p></div>
+  </div>
+  <h3 id="uses-today">Today</h3>
+  <div class="book-vs"><b>The book; today</b> Drift D-K5. Factory methods are everywhere a library lets you plug in a subclass. Claims marked <span class="chip c-instance">Unreal</span> were not verified against official documentation here.</div>
+  <div class="then-now">
+    <div class="card"><h4><code>Iterable.iterator()</code> <span class="chip c-plumbing">Java</span></h4><p>Every collection overrides it to return its own iterator class: <code>ArrayList</code> its own, <code>HashSet</code> another. Consequence 2's parallel hierarchies: collections ↔ iterators (lesson <a href="../05-behavioral/05-04-iterator.html">05-04</a>).</p></div>
+    <div class="card"><h4><code>Symbol.species</code> <span class="chip c-plumbing">JavaScript</span></h4><p><code>Array.prototype.map</code> creates its result through the receiver's constructor (<code>this.constructor[Symbol.species]</code>), so a subclass of <code>Array</code> gets results of its own class. A factory-method hook in the language itself.</p></div>
+    <div class="card"><h4>Frameworks with template methods <span class="chip c-plumbing">backend</span></h4><p>Test frameworks, servlet containers and message-listener base classes call <code>create…()</code> hooks you override: the document framework, today.</p></div>
+    <div class="card"><h4>Game modes <span class="chip c-instance">Unreal</span></h4><p>A game mode stores a default pawn <b>class</b> (the Smalltalk "class variable" variant of issue 3) and spawns from it; subclasses can override the spawning function itself. <code>NewObject</code> and <code>SpawnActor</code> take a <code>UClass</code>: class objects, which C++ alone lacks.</p></div>
+  </div>
+
+  <h2 id="consequences"><span class="step">② Why</span>What you get, and what it costs</h2>
+  <p>With factory methods your code <b>no longer has to name application-specific classes</b>: it deals only with the Product interface, so it works with any ConcreteProduct someone defines later.
+    The <b>potential cost</b>: a client may have to subclass the Creator just to get one particular product. Fine when it subclasses the Creator anyway; otherwise it is one more place where the design must evolve.</p>
+  <div class="grid">
+    <div class="card comp c-concrete"><h4>✅ 1. Hooks for subclasses</h4><p>Making an object inside a class through a factory method beats making it directly, every time: subclasses get a hook to supply an extended version.
+      <code>Document::createFileDialog()</code> has a sensible default, and <code>TextDocument</code> overrides it (<a href="#motivation">the example</a>). Such a factory method is not abstract.</p></div>
+    <div class="card comp c-concrete"><h4>✅ 2. Connects parallel class hierarchies</h4><p>Factory methods need not be called only by Creators. When a class hands some of its work to a separate class, two hierarchies arise that pair up,
+      and a factory method is what connects each class to its partner (below).</p></div>
+    <div class="card comp c-fail"><h4>🚫 A subclass per product</h4><p>To get one different product you write a whole ConcreteCreator. With many products, many small subclasses. Issues 2 and 4 show escapes: a parameter, a template.</p></div>
+  </div>
+
+  <h3 id="parallel">Consequence 2 in detail: figures and manipulators</h3>
+  <p>Figures that the user can stretch, move or rotate with the mouse need extra state <b>while</b> the mouse is down: where the drag started, how far it went. That state matters only during the manipulation,
+    so it does not belong in the figure. And figures react differently: stretching a line moves an end point, stretching text changes its line spacing.</p>
+  <div id="parallel-diagram"></div>
+  <ol class="cd-roles" data-for="parallel">
+    <li><b>The factory method</b>: <code>Figure::createManipulator()</code>.</li>
+    <li><b>A parallel pair</b>: the figure's override names its partner class.</li>
+    <li><b>The inherited default</b>: no override, no manipulator class of its own.</li>
+  </ol>
+  <p>So a separate <code>Manipulator</code> does the interaction and keeps its state, with one subclass per kind of interaction. That hierarchy parallels the figures, at least partly.
+    <code>Figure::createManipulator()</code> is the factory method: each figure returns the manipulator that suits it. A figure that keeps the default needs no manipulator subclass of its own, which is why the
+    hierarchies are only <b>partially</b> parallel. The factory method <b>defines the connection</b> and keeps the knowledge of which classes belong together in one place.</p>
+  <div class="code-tabs" data-example="03-03/manipulators">
+<pre data-lang="cpp">// Factory Method, consequence 2 (pp. 124-125) in C++20: a factory method connects two parallel class hierarchies.
+#include &lt;iostream&gt;
+#include &lt;memory&gt;
+#include &lt;string&gt;
+#include &lt;vector&gt;
+
+struct Offset {
+    int dx = 0;
+    int dy = 0;
+};
+
+// ---- The manipulator hierarchy: interaction state lives here, only while the mouse is down ----
+
+class Manipulator {
+public:
+    virtual ~Manipulator() = default;
+    void drag(Offset step) {                            // called on every mouse move
+        total_.dx += step.dx;
+        total_.dy += step.dy;
+        ++moves_;
+    }
+    void release() {                                    // mouse up: apply the whole drag once
+        std::cout &lt;&lt; "  " &lt;&lt; moves_ &lt;&lt; " moves, total (" &lt;&lt; total_.dx &lt;&lt; ", " &lt;&lt; total_.dy &lt;&lt; "): ";
+        apply(total_);
+    }
+
+protected:
+    virtual void apply(Offset total) = 0;
+
+private:
+    Offset total_;                                      // manipulation-only state: not stored in the figure
+    int moves_ = 0;
+};
+
+// ---- The figure hierarchy ----
+
+class Figure {
+public:
+    virtual ~Figure() = default;
+    virtual std::string name() const = 0;
+    virtual void moveBy(Offset offset) = 0;
+    virtual std::string where() const = 0;
+
+    // The factory method. The default manipulator moves the whole figure; subclasses may pick their own.
+    virtual std::unique_ptr&lt;Manipulator&gt; createManipulator();
+};
+
+class MoveManipulator : public Manipulator {           // the default one
+public:
+    explicit MoveManipulator(Figure&amp; figure) : figure_(figure) {}
+
+protected:
+    void apply(Offset total) override {
+        figure_.moveBy(total);
+        std::cout &lt;&lt; "moved the " &lt;&lt; figure_.name() &lt;&lt; " to " &lt;&lt; figure_.where() &lt;&lt; '\n';
+    }
+
+private:
+    Figure&amp; figure_;
+};
+
+std::unique_ptr&lt;Manipulator&gt; Figure::createManipulator() { return std::make_unique&lt;MoveManipulator&gt;(*this); }
+
+class LineFigure : public Figure {
+public:
+    std::string name() const override { return "line"; }
+    void moveBy(Offset offset) override {
+        startX_ += offset.dx; startY_ += offset.dy;
+        endX_ += offset.dx; endY_ += offset.dy;
+    }
+    void moveEndBy(Offset offset) {
+        endX_ += offset.dx;
+        endY_ += offset.dy;
+    }
+    std::string where() const override {
+        return "(" + std::to_string(startX_) + ", " + std::to_string(startY_) + ")-(" + std::to_string(endX_) + ", " + std::to_string(endY_) + ")";
+    }
+    std::unique_ptr&lt;Manipulator&gt; createManipulator() override;
+
+private:
+    int startX_ = 0, startY_ = 0, endX_ = 20, endY_ = 0;
+};
+
+class LineManipulator : public Manipulator {           // stretching a line moves one end point
+public:
+    explicit LineManipulator(LineFigure&amp; line) : line_(line) {}
+
+protected:
+    void apply(Offset total) override {
+        line_.moveEndBy(total);
+        std::cout &lt;&lt; "stretched the line to " &lt;&lt; line_.where() &lt;&lt; '\n';
+    }
+
+private:
+    LineFigure&amp; line_;                                  // the exact type: no cast needed
+};
+
+std::unique_ptr&lt;Manipulator&gt; LineFigure::createManipulator() { return std::make_unique&lt;LineManipulator&gt;(*this); }
+
+class TextFigure : public Figure {
+public:
+    std::string name() const override { return "text"; }
+    void moveBy(Offset) override {}
+    std::string where() const override { return "line spacing " + std::to_string(lineSpacing_); }
+    void changeLineSpacing(int by) { lineSpacing_ += by; }
+    std::unique_ptr&lt;Manipulator&gt; createManipulator() override;
+
+private:
+    int lineSpacing_ = 10;
+};
+
+class TextManipulator : public Manipulator {           // stretching text changes its line spacing
+public:
+    explicit TextManipulator(TextFigure&amp; text) : text_(text) {}
+
+protected:
+    void apply(Offset total) override {
+        text_.changeLineSpacing(total.dy);
+        std::cout &lt;&lt; "stretched the text: " &lt;&lt; text_.where() &lt;&lt; '\n';
+    }
+
+private:
+    TextFigure&amp; text_;
+};
+
+std::unique_ptr&lt;Manipulator&gt; TextFigure::createManipulator() { return std::make_unique&lt;TextManipulator&gt;(*this); }
+
+class CircleFigure : public Figure {                    // keeps the default: no CircleManipulator exists
+public:
+    std::string name() const override { return "circle"; }
+    void moveBy(Offset offset) override { x_ += offset.dx; y_ += offset.dy; }
+    std::string where() const override { return "(" + std::to_string(x_) + ", " + std::to_string(y_) + ")"; }
+
+private:
+    int x_ = 5, y_ = 5;
+};
+
+int main() {
+    std::vector&lt;std::unique_ptr&lt;Figure&gt;&gt; drawing;
+    drawing.push_back(std::make_unique&lt;LineFigure&gt;());
+    drawing.push_back(std::make_unique&lt;TextFigure&gt;());
+    drawing.push_back(std::make_unique&lt;CircleFigure&gt;());
+
+    for (const auto&amp; figure : drawing) {                // the editor: the same code for every figure
+        std::cout &lt;&lt; "drag the " &lt;&lt; figure-&gt;name() &lt;&lt; ":\n";
+        std::unique_ptr&lt;Manipulator&gt; manipulator = figure-&gt;createManipulator();
+        manipulator-&gt;drag({6, 2});
+        manipulator-&gt;drag({4, 2});
+        manipulator-&gt;release();
+    }
+}</pre>
+<pre data-lang="java">// Factory Method, consequence 2 (pp. 124-125) in Java: a factory method connects two parallel class hierarchies.
+import java.util.List;
+
+record Offset(int dx, int dy) {}
+
+// ---- The manipulator hierarchy: interaction state lives here, only while the mouse is down ----
+
+abstract class Manipulator {
+    private int totalX;                                 // manipulation-only state: not stored in the figure
+    private int totalY;
+    private int moves;
+
+    /** Called on every mouse move. */
+    final void drag(Offset step) {
+        totalX += step.dx();
+        totalY += step.dy();
+        moves++;
+    }
+    /** Mouse up: apply the whole drag once. */
+    final void release() {
+        System.out.print("  " + moves + " moves, total (" + totalX + ", " + totalY + "): ");
+        apply(new Offset(totalX, totalY));
+    }
+
+    protected abstract void apply(Offset total);
+}
+
+// ---- The figure hierarchy ----
+
+abstract class Figure {
+    abstract String name();
+    abstract void moveBy(Offset offset);
+    abstract String where();
+
+    /** The factory method. The default manipulator moves the whole figure; subclasses may pick their own. */
+    Manipulator createManipulator() { return new MoveManipulator(this); }
+}
+
+/** The default one. */
+class MoveManipulator extends Manipulator {
+    private final Figure figure;
+
+    MoveManipulator(Figure figure) { this.figure = figure; }
+
+    @Override protected void apply(Offset total) {
+        figure.moveBy(total);
+        System.out.println("moved the " + figure.name() + " to " + figure.where());
+    }
+}
+
+class LineFigure extends Figure {
+    private int startX = 0, startY = 0, endX = 20, endY = 0;
+
+    @Override String name() { return "line"; }
+    @Override void moveBy(Offset offset) {
+        startX += offset.dx(); startY += offset.dy();
+        endX += offset.dx(); endY += offset.dy();
+    }
+    void moveEndBy(Offset offset) {
+        endX += offset.dx();
+        endY += offset.dy();
+    }
+    @Override String where() { return "(" + startX + ", " + startY + ")-(" + endX + ", " + endY + ")"; }
+    @Override Manipulator createManipulator() { return new LineManipulator(this); }
+}
+
+/** Stretching a line moves one end point. */
+class LineManipulator extends Manipulator {
+    private final LineFigure line;                      // the exact type: no cast needed
+
+    LineManipulator(LineFigure line) { this.line = line; }
+
+    @Override protected void apply(Offset total) {
+        line.moveEndBy(total);
+        System.out.println("stretched the line to " + line.where());
+    }
+}
+
+class TextFigure extends Figure {
+    private int lineSpacing = 10;
+
+    @Override String name() { return "text"; }
+    @Override void moveBy(Offset offset) {}
+    @Override String where() { return "line spacing " + lineSpacing; }
+    void changeLineSpacing(int by) { lineSpacing += by; }
+    @Override Manipulator createManipulator() { return new TextManipulator(this); }
+}
+
+/** Stretching text changes its line spacing. */
+class TextManipulator extends Manipulator {
+    private final TextFigure text;
+
+    TextManipulator(TextFigure text) { this.text = text; }
+
+    @Override protected void apply(Offset total) {
+        text.changeLineSpacing(total.dy());
+        System.out.println("stretched the text: " + text.where());
+    }
+}
+
+/** Keeps the default: no CircleManipulator exists. */
+class CircleFigure extends Figure {
+    private int x = 5, y = 5;
+
+    @Override String name() { return "circle"; }
+    @Override void moveBy(Offset offset) { x += offset.dx(); y += offset.dy(); }
+    @Override String where() { return "(" + x + ", " + y + ")"; }
+}
+
+public class Main {
+    public static void main(String[] args) {
+        List&lt;Figure&gt; drawing = List.of(new LineFigure(), new TextFigure(), new CircleFigure());
+
+        for (Figure figure : drawing) {                 // the editor: the same code for every figure
+            System.out.println("drag the " + figure.name() + ":");
+            Manipulator manipulator = figure.createManipulator();
+            manipulator.drag(new Offset(6, 2));
+            manipulator.drag(new Offset(4, 2));
+            manipulator.release();
+        }
+    }
+}</pre>
+<pre data-lang="js">// Factory Method, consequence 2 (pp. 124-125) in JavaScript: a factory method connects two parallel class hierarchies.
+
+// ---- The manipulator hierarchy: interaction state lives here, only while the mouse is down ----
+
+class Manipulator {
+  #total = { dx: 0, dy: 0 };                            // manipulation-only state: not stored in the figure
+  #moves = 0;
+
+  /** Called on every mouse move. */
+  drag(step) {
+    this.#total.dx += step.dx;
+    this.#total.dy += step.dy;
+    this.#moves++;
+  }
+  /** Mouse up: apply the whole drag once. */
+  release() {
+    process.stdout.write(`  ${this.#moves} moves, total (${this.#total.dx}, ${this.#total.dy}): `);
+    this.apply(this.#total);
+  }
+
+  apply(_total) { throw new Error(`${this.constructor.name} must implement apply()`); }
+}
+
+// ---- The figure hierarchy ----
+
+/** The default manipulator moves the whole figure. */
+class MoveManipulator extends Manipulator {
+  #figure;
+  constructor(figure) {
+    super();
+    this.#figure = figure;
+  }
+  apply(total) {
+    this.#figure.moveBy(total);
+    console.log(`moved the ${this.#figure.name()} to ${this.#figure.where()}`);
+  }
+}
+
+class Figure {
+  /** The factory method. The default manipulator moves the whole figure; subclasses may pick their own. */
+  createManipulator() { return new MoveManipulator(this); }
+}
+
+class LineFigure extends Figure {
+  #start = { x: 0, y: 0 };
+  #end = { x: 20, y: 0 };
+
+  name() { return "line"; }
+  moveBy({ dx, dy }) {
+    this.#start = { x: this.#start.x + dx, y: this.#start.y + dy };
+    this.moveEndBy({ dx, dy });
+  }
+  moveEndBy({ dx, dy }) { this.#end = { x: this.#end.x + dx, y: this.#end.y + dy }; }
+  where() { return `(${this.#start.x}, ${this.#start.y})-(${this.#end.x}, ${this.#end.y})`; }
+  createManipulator() { return new LineManipulator(this); }
+}
+
+/** Stretching a line moves one end point. */
+class LineManipulator extends Manipulator {
+  #line;
+  constructor(line) {
+    super();
+    this.#line = line;
+  }
+  apply(total) {
+    this.#line.moveEndBy(total);
+    console.log(`stretched the line to ${this.#line.where()}`);
+  }
+}
+
+class TextFigure extends Figure {
+  #lineSpacing = 10;
+
+  name() { return "text"; }
+  moveBy(_offset) {}
+  where() { return `line spacing ${this.#lineSpacing}`; }
+  changeLineSpacing(by) { this.#lineSpacing += by; }
+  createManipulator() { return new TextManipulator(this); }
+}
+
+/** Stretching text changes its line spacing. */
+class TextManipulator extends Manipulator {
+  #text;
+  constructor(text) {
+    super();
+    this.#text = text;
+  }
+  apply(total) {
+    this.#text.changeLineSpacing(total.dy);
+    console.log(`stretched the text: ${this.#text.where()}`);
+  }
+}
+
+/** Keeps the default: no CircleManipulator exists. */
+class CircleFigure extends Figure {
+  #x = 5;
+  #y = 5;
+
+  name() { return "circle"; }
+  moveBy({ dx, dy }) {
+    this.#x += dx;
+    this.#y += dy;
+  }
+  where() { return `(${this.#x}, ${this.#y})`; }
+}
+
+const drawing = [new LineFigure(), new TextFigure(), new CircleFigure()];
+
+for (const figure of drawing) {                         // the editor: the same code for every figure
+  console.log(`drag the ${figure.name()}:`);
+  const manipulator = figure.createManipulator();
+  manipulator.drag({ dx: 6, dy: 2 });
+  manipulator.drag({ dx: 4, dy: 2 });
+  manipulator.release();
+}</pre>
+  </div>
+  <pre class="out" data-example="03-03/manipulators">drag the line:
+  2 moves, total (10, 4): stretched the line to (0, 0)-(30, 4)
+drag the text:
+  2 moves, total (10, 4): stretched the text: line spacing 14
+drag the circle:
+  2 moves, total (10, 4): moved the circle to (15, 9)</pre>
+  <p class="muted small">The editor's loop is the same for every figure, and no manipulator casts its figure: <code>LineManipulator</code> was handed a <code>LineFigure</code> by the one class that knew it had one.
+    The figures, numbers and the two-drag protocol are ours; the book names <code>Figure</code>, <code>LineFigure</code>, <code>TextFigure</code>, <code>Manipulator</code>, <code>LineManipulator</code>, <code>TextManipulator</code> and <code>CreateManipulator</code>.</p>
+
+  <h3 id="overuse">🚫 Over-use</h3>
+  <ul>
+    <li><b>Subclass explosion.</b> One <code>Creator</code> subclass per product, each overriding one line. A constructor parameter (a function, a class) does the same with no subclasses.</li>
+    <li><b>Factory methods nobody overrides.</b> If no subclass exists or ever will, <code>makeX()</code> is a <code>new X</code> with an extra hop.</li>
+    <li><b>Hidden construction order.</b> A factory method called from a constructor runs before the subclass is ready (<a href="#impl-3">issue 3</a>).</li>
+    <li><b>"Factory" for everything.</b> Calling every static helper a factory method blurs the word: keep it for creation a subclass can change.</li>
+  </ul>
+
+  <!-- ═══════════════════════════════ ③ CHECK IT -->
+  <h2 id="check"><span class="step">③ Check it</span>Twelve questions</h2>
+  <p>Ten to choose, two to think through. No score. Every option explains itself after you choose.</p>
+  <div id="factory-method-quiz"></div>
+
+  <!-- ═══════════════════════════════ ④ DO IT -->
+  <h2 id="how-to-implement"><span class="step">④ Do it</span>How to implement it: 6 steps</h2>
+  <p>The order to follow when you apply Factory Method to your own code. Each step names where this lesson shows it.</p>
+  <ol class="howto">
+    <li class="c-plumbing"><b>Find the <code>new</code> that varies</b>
+      <p>A creation inside a class whose subclasses would want a different class. If nothing will ever vary, stop (<a href="#not-for">not for</a>).</p></li>
+    <li class="c-abstract"><b>Give the products a common interface</b>
+      <p>The factory method returns that type: <code>Document</code>, <code>Room</code>. (<a href="#structure">structure</a>)</p></li>
+    <li class="c-creation"><b>Move the creation into a virtual <code>make…</code> / <code>create…</code></b>
+      <p>Abstract if there is no sensible default, concrete if there is (<a href="#impl-1">issue 1</a>). Name it so readers spot it (<a href="#impl-5">issue 5</a>).</p></li>
+    <li class="c-message"><b>Call it from the Creator's operations, never from its constructor</b>
+      <p>If the product is needed early, create it on first use (<a href="#impl-3">issue 3</a>, <a href="#sample-code">code</a>).</p></li>
+    <li class="c-concrete"><b>Override it in a subclass</b>
+      <p>Only the factory methods that differ: <code>BombedMazeGame</code> overrides two of four. (<a href="#sample-code">code</a>)</p></li>
+    <li class="c-instance"><b>Count the subclasses you created only for this</b>
+      <p>Many? Switch to a parameter, a template or a stored class (<a href="#impl-2">issues 2</a>, <a href="#impl-4">4</a>), or to an Abstract Factory object (<a href="03-01-abstract-factory.html">03-01</a>).</p></li>
+  </ol>
+
+  <h2 id="implementation"><span class="step">④ Do it</span>Five implementation questions</h2>
+  <p>The book lists five issues (pp. 125–129). Short answer first, then the details.</p>
+  <div class="table-scroll">
+    <table class="fields plain stack">
+      <tr><th>Issue</th><th>The question</th><th>Short answer</th></tr>
+      <tr><td><a href="#impl-1">1 Two major varieties</a></td><td>Abstract or default?</td><td>Abstract when there is no sensible default; concrete for flexibility.</td></tr>
+      <tr><td><a href="#impl-2">2 Parameterized</a></td><td>One method for several kinds?</td><td>Pass an id; subclasses extend or remap ids, then call the parent.</td></tr>
+      <tr><td><a href="#impl-3">3 Language variants</a></td><td>What differs per language?</td><td>Smalltalk returns classes; C++ must not call it in the constructor: create lazily.</td></tr>
+      <tr><td><a href="#impl-4">4 Templates</a></td><td>Can I avoid a subclass?</td><td>Yes: a template parameterized by the product (Java: a constructor reference).</td></tr>
+      <tr><td><a href="#impl-5">5 Naming</a></td><td>How do readers recognize one?</td><td>A convention: MacApp's <code>DoMake…</code>; ours <code>make…</code>, <code>create…</code>.</td></tr>
+    </table>
+  </div>
+
+  <h3 id="impl-1"><span class="issue-n">1</span>Two major varieties</h3>
+  <ul>
+    <li><b>Abstract Creator, no default.</b> Subclasses <b>must</b> implement the factory method, because no default makes sense. This variety solves the dilemma of instantiating classes nobody can foresee: <code>Application::createDocument</code>.</li>
+    <li><b>Concrete Creator with a default.</b> The factory method is there mainly for <b>flexibility</b>. It follows a rule: put each creation in its own operation, so a subclass can change how it happens.
+      Designers of subclasses can then swap the class their parent instantiates: <code>MazeGame::makeRoom</code>.</li>
+    <li>An abstract Creator that still gives a default is possible but less common.</li>
+  </ul>
+
+  <h3 id="impl-2"><span class="issue-n">2</span>Parameterized factory methods</h3>
+  <p>A variation lets <b>one</b> factory method create <b>several kinds</b> of product: it takes a parameter that identifies the kind. Everything it creates shares the Product interface.
+    An <code>Application</code> supporting several document kinds could pass <code>createDocument</code> an extra argument.</p>
+  <p><b>Unidraw</b> rebuilds objects saved on disk this way. Its <code>Creator</code> class offers a factory method, <code>Create</code>, whose argument is a <b>class identifier</b>. Saving an object writes the identifier first,
+    then the instance variables. Loading reads the identifier, calls <code>Create</code> with it (which finds the right constructor and instantiates), then calls the new object's <code>Read</code> to fill in its variables.
+    That is how today's deserializers work: a type tag in JSON or protobuf picks the class.</p>
+  <p>Overriding a parameterized factory method makes it easy to <b>extend or change</b> the products, selectively: new identifiers for new kinds, or existing identifiers mapped to other products.
+    The book's <code>MyCreator</code> swaps <code>MINE</code> and <code>YOURS</code>, adds <code>THEIRS</code>, and, as its <b>last</b> act, calls the parent's <code>Create</code> for every other identifier:
+    it changes a few products and leaves the rest to its parent.</p>
+
+  <h3 id="impl-3"><span class="issue-n">3</span>Language-specific variants and issues</h3>
+  <p><b>Smalltalk</b> often uses a method that returns the <b>class</b> to instantiate. The Creator's code does <code>document := self documentClass new</code>; <code>Application</code>'s
+    <code>documentClass</code> is a "subclass responsibility", and <code>MyApplication</code>'s returns <code>MyDocument</code>. A ConcreteCreator may store or even compute that class: binding even later.
+    More flexible still: keep the class in a <b>class variable</b> of <code>Application</code>, so no subclass is needed to change the product. Java (a <code>Supplier</code>, a <code>Class&lt;T&gt;</code>) and
+    JavaScript (a class is a value) do this directly today (drift D-L4).</p>
+  <p><b>C++</b>: factory methods are always <code>virtual</code> and often pure virtual. <b>Don't call them in the Creator's constructor</b>: the ConcreteCreator's override isn't available yet.
+    The fix is <b>lazy initialization</b>: the constructor leaves the product empty; an accessor creates it on first request and returns it.</p>
+  <div class="book-vs"><b>The book; today</b> Drift D-C4, verified here by running it. C++: while the base constructor runs, a virtual call reaches the base class's own version (and a call that reaches a pure virtual one is undefined behavior).
+    Java and JavaScript <b>do</b> dispatch to the subclass's override, but before the subclass has set its fields: a different bug.
+    Today Java has a direct fix: since <b>Java 25</b> (JEP 513, flexible constructor bodies; drift D-L13) a subclass constructor may assign its own fields <i>before</i> <code>super(…)</code>, and then the override sees them set. C++ and JavaScript have no such fix; creating on first use works in all three. One program, three languages (<code>examples/03-03/ctor-call</code>; each language has its own expected output):</div>
+  <div class="code-tabs" data-example="03-03/ctor-call">
+<pre data-lang="cpp">// Factory Method, implementation issue 3 (p. 127) in C++20: never call a factory method from the Creator's constructor.
+// C++, Java and JavaScript behave differently here, so each language folder has its own expected.txt.
+#include &lt;iostream&gt;
+#include &lt;string&gt;
+
+class Creator {
+public:
+    Creator() {
+        // While Creator's constructor runs, the object is only a Creator: the call below runs Creator's version.
+        std::cout &lt;&lt; "in Creator's constructor, createProduct() gave: " &lt;&lt; createProduct() &lt;&lt; '\n';
+    }
+    virtual ~Creator() = default;
+    virtual std::string createProduct() const { return "the default product"; }
+};
+
+class ConcreteCreator : public Creator {
+public:
+    ConcreteCreator() : label_("mine") { std::cout &lt;&lt; "ConcreteCreator's constructor ran: label is set\n"; }
+    std::string createProduct() const override { return "ConcreteProduct (label: " + label_ + ")"; }
+
+private:
+    std::string label_;
+};
+
+int main() {
+    ConcreteCreator creator;
+    std::cout &lt;&lt; "after construction, createProduct() gives: " &lt;&lt; creator.createProduct() &lt;&lt; '\n';
+}</pre>
+<pre data-lang="java">// Factory Method, implementation issue 3 (p. 127) in Java: never call a factory method from the Creator's constructor.
+// C++, Java and JavaScript behave differently here, so each language folder has its own expected.txt.
+
+class Creator {
+    Creator() {
+        // Java dispatches to the subclass override already, before the subclass has set its fields.
+        System.out.println("in Creator's constructor, createProduct() gave: " + createProduct());
+    }
+    String createProduct() { return "the default product"; }
+}
+
+class ConcreteCreator extends Creator {
+    private final String label;
+
+    ConcreteCreator() {
+        label = "mine";
+        System.out.println("ConcreteCreator's constructor ran: label is set");
+    }
+    @Override String createProduct() { return "ConcreteProduct (label: " + label + ")"; }
+}
+
+public class Main {
+    public static void main(String[] args) {
+        ConcreteCreator creator = new ConcreteCreator();
+        System.out.println("after construction, createProduct() gives: " + creator.createProduct());
+    }
+}</pre>
+<pre data-lang="js">// Factory Method, implementation issue 3 (p. 127) in JavaScript: never call a factory method from the Creator's constructor.
+// C++, Java and JavaScript behave differently here, so each language folder has its own expected.txt.
+
+class Creator {
+  constructor() {
+    // JavaScript dispatches to the subclass override already, before the subclass's fields exist.
+    console.log(`in Creator's constructor, createProduct() gave: ${this.createProduct()}`);
+  }
+  createProduct() { return "the default product"; }
+}
+
+class ConcreteCreator extends Creator {
+  label = "mine";                                       // a field: set only after super() returns
+
+  constructor() {
+    super();
+    console.log("ConcreteCreator's constructor ran: label is set");
+  }
+  createProduct() { return `ConcreteProduct (label: ${this.label})`; }
+}
+
+class PrivateCreator extends Creator {
+  #label = "mine";                                      // a private field: reading it too early throws
+  createProduct() { return `ConcreteProduct (label: ${this.#label})`; }
+}
+
+const creator = new ConcreteCreator();
+console.log(`after construction, createProduct() gives: ${creator.createProduct()}`);
+try {
+  new PrivateCreator();
+} catch (error) {
+  console.log(`with a #private field: ${error.constructor.name}`);
+}</pre>
+  </div>
+  <div class="table-scroll">
+    <table class="fields plain stack">
+      <tr><th>Language</th><th>In the Creator's constructor, <code>createProduct()</code> gave</th><th>Why</th></tr>
+      <tr><td>C++20</td><td><code>the default product</code></td><td>during the base constructor the object is only a <code>Creator</code>: the subclass's override is not used</td></tr>
+      <tr><td>Java 21+</td><td><code>ConcreteProduct (label: null)</code></td><td>the override runs, but the subclass's field is not assigned yet</td></tr>
+      <tr><td>JavaScript</td><td><code>ConcreteProduct (label: undefined)</code>; with a <code>#private</code> field: <code>TypeError</code></td><td>the override runs before the subclass's fields exist (they are set when <code>super()</code> returns)</td></tr>
+    </table>
+  </div>
+  <p class="muted small">After construction all three print <code>ConcreteProduct (label: mine)</code>. The outputs are copied from each language folder's <code>expected.txt</code>; the checker runs all three. The lab's break-it 1 shows the C++ case in the maze.</p>
+
+  <h3 id="impl-4"><span class="issue-n">4</span>Using templates to avoid subclassing</h3>
+  <p>Factory methods may force you to subclass just to get the right product. In C++ a <b>template</b> subclass of Creator, parameterized by the product class, avoids that:
+    <code>StandardCreator&lt;TheProduct&gt;</code> overrides <code>createProduct()</code> to return a new <code>TheProduct</code>, and the client writes <code>StandardCreator&lt;MyProduct&gt; myCreator;</code>. Just the product class, no subclass.</p>
+  <p>The program below shows issues 2, 3 and 4. Java generics can't call <code>new</code> on a type parameter, so its "template" takes a constructor reference; JavaScript passes the class.</p>
+  <div class="code-tabs" data-example="03-03/creator-variants">
+<pre data-lang="cpp">// Factory Method, implementation issues 2-4 (pp. 125-129) in C++20: parameterized, lazy, and template creators.
+#include &lt;iostream&gt;
+#include &lt;memory&gt;
+#include &lt;string&gt;
+
+class Product {
+public:
+    virtual ~Product() = default;
+    virtual std::string name() const = 0;
+};
+class MyProduct : public Product {
+public:
+    std::string name() const override { return "MyProduct"; }
+};
+class YourProduct : public Product {
+public:
+    std::string name() const override { return "YourProduct"; }
+};
+class TheirProduct : public Product {
+public:
+    std::string name() const override { return "TheirProduct"; }
+};
+
+std::string nameOf(const std::unique_ptr&lt;Product&gt;&amp; product) { return product ? product-&gt;name() : "nothing"; }
+
+// ---- Issue 2: a parameterized factory method ----
+
+enum class ProductId { Mine, Yours, Theirs };
+
+class Creator {
+public:
+    virtual ~Creator() = default;
+    virtual std::unique_ptr&lt;Product&gt; create(ProductId id) const {
+        if (id == ProductId::Mine) return std::make_unique&lt;MyProduct&gt;();
+        if (id == ProductId::Yours) return std::make_unique&lt;YourProduct&gt;();
+        // repeat for the remaining products...
+        return nullptr;
+    }
+};
+
+class MyCreator : public Creator {
+public:
+    std::unique_ptr&lt;Product&gt; create(ProductId id) const override {
+        if (id == ProductId::Yours) return std::make_unique&lt;MyProduct&gt;();    // swapped YOURS and MINE
+        if (id == ProductId::Mine) return std::make_unique&lt;YourProduct&gt;();
+        if (id == ProductId::Theirs) return std::make_unique&lt;TheirProduct&gt;(); // a new kind
+        return Creator::create(id);                     // everything else: the parent decides
+    }
+};
+
+void showAll(const std::string&amp; title, const Creator&amp; creator) {
+    std::cout &lt;&lt; title &lt;&lt; ": MINE -&gt; " &lt;&lt; nameOf(creator.create(ProductId::Mine))
+              &lt;&lt; ", YOURS -&gt; " &lt;&lt; nameOf(creator.create(ProductId::Yours))
+              &lt;&lt; ", THEIRS -&gt; " &lt;&lt; nameOf(creator.create(ProductId::Theirs)) &lt;&lt; '\n';
+}
+
+// ---- Issue 3: lazy initialization through an accessor ----
+
+class LazyCreator {
+public:
+    virtual ~LazyCreator() = default;
+    const Product&amp; getProduct() {                       // create on first use, not in the constructor
+        if (!product_) product_ = createProduct();
+        return *product_;
+    }
+    int created() const { return created_; }
+
+protected:
+    virtual std::unique_ptr&lt;Product&gt; createProduct() {
+        ++created_;
+        return std::make_unique&lt;MyProduct&gt;();
+    }
+
+private:
+    std::unique_ptr&lt;Product&gt; product_;                  // starts empty: the book's "initialize it to 0"
+    int created_ = 0;
+};
+
+// ---- Issue 4: a template instead of a subclass per product ----
+
+class AbstractCreator {
+public:
+    virtual ~AbstractCreator() = default;
+    virtual std::unique_ptr&lt;Product&gt; createProduct() const = 0;
+};
+
+template &lt;class TheProduct&gt;
+class StandardCreator : public AbstractCreator {
+public:
+    std::unique_ptr&lt;Product&gt; createProduct() const override { return std::make_unique&lt;TheProduct&gt;(); }
+};
+
+int main() {
+    showAll("Creator", Creator{});
+    showAll("MyCreator", MyCreator{});
+
+    LazyCreator lazy;
+    std::string names;
+    for (int call = 0; call &lt; 3; ++call) names += (call ? ", " : "") + lazy.getProduct().name();
+    std::cout &lt;&lt; "lazy: getProduct() x3 -&gt; " &lt;&lt; names &lt;&lt; "; createProduct() ran " &lt;&lt; lazy.created() &lt;&lt; " time\n";
+
+    const StandardCreator&lt;MyProduct&gt; myCreator;         // the client names only the product class
+    const StandardCreator&lt;TheirProduct&gt; theirCreator;
+    std::cout &lt;&lt; "template: StandardCreator&lt;MyProduct&gt; -&gt; " &lt;&lt; myCreator.createProduct()-&gt;name()
+              &lt;&lt; ", StandardCreator&lt;TheirProduct&gt; -&gt; " &lt;&lt; theirCreator.createProduct()-&gt;name() &lt;&lt; '\n';
+}</pre>
+<pre data-lang="java">// Factory Method, implementation issues 2-4 (pp. 125-129) in Java: parameterized, lazy, and "template" creators.
+import java.util.function.Supplier;
+
+interface Product {
+    String name();
+}
+record MyProduct() implements Product {
+    @Override public String name() { return "MyProduct"; }
+}
+record YourProduct() implements Product {
+    @Override public String name() { return "YourProduct"; }
+}
+record TheirProduct() implements Product {
+    @Override public String name() { return "TheirProduct"; }
+}
+
+// ---- Issue 2: a parameterized factory method ----
+
+enum ProductId { MINE, YOURS, THEIRS }
+
+class Creator {
+    Product create(ProductId id) {
+        if (id == ProductId.MINE) return new MyProduct();
+        if (id == ProductId.YOURS) return new YourProduct();
+        // repeat for the remaining products...
+        return null;
+    }
+}
+
+class MyCreator extends Creator {
+    @Override Product create(ProductId id) {
+        if (id == ProductId.YOURS) return new MyProduct();       // swapped YOURS and MINE
+        if (id == ProductId.MINE) return new YourProduct();
+        if (id == ProductId.THEIRS) return new TheirProduct();  // a new kind
+        return super.create(id);                        // everything else: the parent decides
+    }
+}
+
+// ---- Issue 3: lazy initialization through an accessor ----
+
+class LazyCreator {
+    private Product product;                            // starts null: the book's "initialize it to 0"
+    private int created;
+
+    final Product getProduct() {                        // create on first use, not in the constructor
+        if (product == null) product = createProduct();
+        return product;
+    }
+    int created() { return created; }
+
+    protected Product createProduct() {
+        created++;
+        return new MyProduct();
+    }
+}
+
+// ---- Issue 4: Java generics can't say "new T()"; pass the constructor instead ----
+
+class StandardCreator&lt;T extends Product&gt; {
+    private final Supplier&lt;T&gt; constructor;
+
+    StandardCreator(Supplier&lt;T&gt; constructor) { this.constructor = constructor; }
+    Product createProduct() { return constructor.get(); }
+}
+
+public class Main {
+    static String nameOf(Product product) { return product != null ? product.name() : "nothing"; }
+
+    static void showAll(String title, Creator creator) {
+        System.out.println(title + ": MINE -&gt; " + nameOf(creator.create(ProductId.MINE))
+            + ", YOURS -&gt; " + nameOf(creator.create(ProductId.YOURS))
+            + ", THEIRS -&gt; " + nameOf(creator.create(ProductId.THEIRS)));
+    }
+
+    public static void main(String[] args) {
+        showAll("Creator", new Creator());
+        showAll("MyCreator", new MyCreator());
+
+        LazyCreator lazy = new LazyCreator();
+        StringBuilder names = new StringBuilder();
+        for (int call = 0; call &lt; 3; call++) names.append(call &gt; 0 ? ", " : "").append(lazy.getProduct().name());
+        System.out.println("lazy: getProduct() x3 -&gt; " + names + "; createProduct() ran " + lazy.created() + " time");
+
+        StandardCreator&lt;MyProduct&gt; myCreator = new StandardCreator&lt;&gt;(MyProduct::new);
+        StandardCreator&lt;TheirProduct&gt; theirCreator = new StandardCreator&lt;&gt;(TheirProduct::new);
+        System.out.println("template: StandardCreator&lt;MyProduct&gt; -&gt; " + myCreator.createProduct().name()
+            + ", StandardCreator&lt;TheirProduct&gt; -&gt; " + theirCreator.createProduct().name());
+    }
+}</pre>
+<pre data-lang="js">// Factory Method, implementation issues 2-4 (pp. 125-129) in JavaScript: parameterized, lazy, and "template" creators.
+
+class MyProduct { name() { return "MyProduct"; } }
+class YourProduct { name() { return "YourProduct"; } }
+class TheirProduct { name() { return "TheirProduct"; } }
+
+const nameOf = (product) =&gt; product?.name() ?? "nothing";
+
+// ---- Issue 2: a parameterized factory method ----
+
+const ProductId = Object.freeze({ Mine: "MINE", Yours: "YOURS", Theirs: "THEIRS" });
+
+class Creator {
+  create(id) {
+    if (id === ProductId.Mine) return new MyProduct();
+    if (id === ProductId.Yours) return new YourProduct();
+    // repeat for the remaining products...
+    return null;
+  }
+}
+
+class MyCreator extends Creator {
+  create(id) {
+    if (id === ProductId.Yours) return new MyProduct();       // swapped YOURS and MINE
+    if (id === ProductId.Mine) return new YourProduct();
+    if (id === ProductId.Theirs) return new TheirProduct();   // a new kind
+    return super.create(id);                            // everything else: the parent decides
+  }
+}
+
+function showAll(title, creator) {
+  console.log(`${title}: MINE -&gt; ${nameOf(creator.create(ProductId.Mine))}, YOURS -&gt; ${nameOf(creator.create(ProductId.Yours))}, THEIRS -&gt; ${nameOf(creator.create(ProductId.Theirs))}`);
+}
+
+// ---- Issue 3: lazy initialization through an accessor ----
+
+class LazyCreator {
+  #product = null;                                      // starts null: the book's "initialize it to 0"
+  #created = 0;
+
+  getProduct() {                                        // create on first use, not in the constructor
+    this.#product ??= this.createProduct();
+    return this.#product;
+  }
+  created() { return this.#created; }
+
+  createProduct() {
+    this.#created++;
+    return new MyProduct();
+  }
+}
+
+// ---- Issue 4: no templates needed: a class is a value, so pass it in ----
+
+class StandardCreator {
+  #ProductClass;
+  constructor(ProductClass) { this.#ProductClass = ProductClass; }
+  createProduct() { return new this.#ProductClass(); }
+}
+
+showAll("Creator", new Creator());
+showAll("MyCreator", new MyCreator());
+
+const lazy = new LazyCreator();
+const names = [1, 2, 3].map(() =&gt; lazy.getProduct().name()).join(", ");
+console.log(`lazy: getProduct() x3 -&gt; ${names}; createProduct() ran ${lazy.created()} time`);
+
+const myCreator = new StandardCreator(MyProduct);
+const theirCreator = new StandardCreator(TheirProduct);
+console.log(`template: StandardCreator&lt;MyProduct&gt; -&gt; ${myCreator.createProduct().name()}, StandardCreator&lt;TheirProduct&gt; -&gt; ${theirCreator.createProduct().name()}`);</pre>
+  </div>
+  <pre class="out" data-example="03-03/creator-variants">Creator: MINE -&gt; MyProduct, YOURS -&gt; YourProduct, THEIRS -&gt; nothing
+MyCreator: MINE -&gt; YourProduct, YOURS -&gt; MyProduct, THEIRS -&gt; TheirProduct
+lazy: getProduct() x3 -&gt; MyProduct, MyProduct, MyProduct; createProduct() ran 1 time
+template: StandardCreator&lt;MyProduct&gt; -&gt; MyProduct, StandardCreator&lt;TheirProduct&gt; -&gt; TheirProduct</pre>
+  <p class="muted small">Line 1: the base <code>Creator</code> knows no <code>THEIRS</code> (the book returns 0). Line 2: <code>MyCreator</code> swapped two ids and added one. Line 3: three requests, one creation.
+    Our <code>std::unique_ptr</code> and <code>nullptr</code> replace the book's raw pointers and 0 (drift D-C1).</p>
+
+  <h3 id="impl-5"><span class="issue-n">5</span>Naming conventions</h3>
+  <p>Use names that show a method is a factory method. The MacApp framework always wrote the abstract operation as <code>Class* DoMakeClass()</code>, with the product class in place of <code>Class</code>.
+    This course uses <code>make…</code> (the book's maze) and <code>create…</code> (the documents, <code>createManipulator</code>). Lesson <a href="../01-introduction/01-06-select-and-use.html">01-06</a> made the same point: consistent prefixes.</p>
+
+  <h2 id="sample-code"><span class="step">④ Do it</span>Sample code: a maze game with factory methods</h2>
+  <p>The book's sample (pp. 129–131) gives <code>MazeGame</code> four factory methods for the maze, rooms, walls and doors. Each returns a maze part of one type, and the defaults return the simplest kinds.
+    <code>createMaze</code> is rewritten to call them. Different games then subclass <code>MazeGame</code> and redefine some or all of them. The maze classes are those of lesson <a href="03-01-abstract-factory.html#maze-code">03-01</a>,
+    and the enchanted and bombed parts are the same as there.</p>
+  <div class="book-vs"><b>The book; here</b> The "C++98, as in the book" tab is <b>this course's code</b> in the book's style, with the book's names. Ours: the bodies of the enchanted and bombed parts, the walk, the bomb, the printing.
+    Modern tabs return <code>std::unique_ptr</code> (drift D-C1). Compare with <a href="03-01-abstract-factory.html">03-01</a>: the same four <code>make…</code> operations, but here they are methods of the game itself, so you choose by <b>subclassing the game</b>, not by passing an object.</div>
+  <div class="code-tabs" data-example="03-03/maze-game">
+<pre data-lang="cpp">// ---- Factory Method ----
+
+// MazeGame is the Creator. createMaze is the layout; the four make... functions are its factory methods.
+class MazeGame {
+public:
+    virtual ~MazeGame() = default;
+
+    std::unique_ptr&lt;Maze&gt; createMaze() const {
+        auto aMaze = makeMaze();
+        Room&amp; r1 = aMaze-&gt;addRoom(makeRoom(1));
+        Room&amp; r2 = aMaze-&gt;addRoom(makeRoom(2));
+        std::shared_ptr&lt;Door&gt; theDoor = makeDoor(r1, r2);
+
+        r1.setSide(Direction::North, makeWall());
+        r1.setSide(Direction::East, theDoor);
+        r1.setSide(Direction::South, makeWall());
+        r1.setSide(Direction::West, makeWall());
+
+        r2.setSide(Direction::North, makeWall());
+        r2.setSide(Direction::East, makeWall());
+        r2.setSide(Direction::South, makeWall());
+        r2.setSide(Direction::West, theDoor);
+
+        return aMaze;
+    }
+
+    // factory methods: the defaults make the simplest parts
+    virtual std::unique_ptr&lt;Maze&gt; makeMaze() const { return std::make_unique&lt;Maze&gt;(); }
+    virtual std::unique_ptr&lt;Room&gt; makeRoom(int n) const { return std::make_unique&lt;Room&gt;(n); }
+    virtual std::unique_ptr&lt;Wall&gt; makeWall() const { return std::make_unique&lt;Wall&gt;(); }
+    virtual std::unique_ptr&lt;Door&gt; makeDoor(Room&amp; r1, Room&amp; r2) const { return std::make_unique&lt;Door&gt;(&amp;r1, &amp;r2); }
+};
+
+// ConcreteCreators: each game overrides only the parts it changes.
+class BombedMazeGame : public MazeGame {
+public:
+    std::unique_ptr&lt;Wall&gt; makeWall() const override { return std::make_unique&lt;BombedWall&gt;(); }
+    std::unique_ptr&lt;Room&gt; makeRoom(int n) const override { return std::make_unique&lt;RoomWithABomb&gt;(n); }
+};
+
+class EnchantedMazeGame : public MazeGame {
+public:
+    std::unique_ptr&lt;Room&gt; makeRoom(int n) const override { return std::make_unique&lt;EnchantedRoom&gt;(n, castSpell()); }
+    std::unique_ptr&lt;Door&gt; makeDoor(Room&amp; r1, Room&amp; r2) const override { return std::make_unique&lt;DoorNeedingSpell&gt;(&amp;r1, &amp;r2); }
+
+protected:
+    Spell castSpell() const { return Spell{"open sesame"}; }
+};
+
+int main() {
+    std::cout &lt;&lt; "-- MazeGame --\n";
+    MazeGame{}.createMaze()-&gt;print();
+
+    std::cout &lt;&lt; "-- EnchantedMazeGame --\n";
+    auto enchanted = EnchantedMazeGame{}.createMaze();
+    enchanted-&gt;print();
+    Player player;
+    std::cout &lt;&lt; "start: ";
+    enchanted-&gt;roomNo(1)-&gt;enter(player);
+    player.go(Direction::East);
+
+    std::cout &lt;&lt; "-- BombedMazeGame --\n";
+    auto bombed = BombedMazeGame{}.createMaze();
+    static_cast&lt;RoomWithABomb*&gt;(bombed-&gt;roomNo(1))-&gt;detonate();   // safe: this game makes only bomb rooms
+    bombed-&gt;print();
+}</pre>
+<pre data-lang="java">// ---- Factory Method ----
+
+/** MazeGame is the Creator. createMaze is the layout; the four make... methods are its factory methods. */
+class MazeGame {
+    final Maze createMaze() {
+        Maze aMaze = makeMaze();
+        Room r1 = aMaze.addRoom(makeRoom(1));
+        Room r2 = aMaze.addRoom(makeRoom(2));
+        Door theDoor = makeDoor(r1, r2);
+
+        r1.setSide(Direction.NORTH, makeWall());
+        r1.setSide(Direction.EAST, theDoor);
+        r1.setSide(Direction.SOUTH, makeWall());
+        r1.setSide(Direction.WEST, makeWall());
+
+        r2.setSide(Direction.NORTH, makeWall());
+        r2.setSide(Direction.EAST, makeWall());
+        r2.setSide(Direction.SOUTH, makeWall());
+        r2.setSide(Direction.WEST, theDoor);
+
+        return aMaze;
+    }
+
+    // factory methods: the defaults make the simplest parts
+    Maze makeMaze() { return new Maze(); }
+    Room makeRoom(int n) { return new Room(n); }
+    Wall makeWall() { return new Wall(); }
+    Door makeDoor(Room r1, Room r2) { return new Door(r1, r2); }
+}
+
+/** ConcreteCreators: each game overrides only the parts it changes. */
+class BombedMazeGame extends MazeGame {
+    @Override Wall makeWall() { return new BombedWall(); }
+    @Override Room makeRoom(int n) { return new RoomWithABomb(n); }
+}
+
+class EnchantedMazeGame extends MazeGame {
+    @Override Room makeRoom(int n) { return new EnchantedRoom(n, castSpell()); }
+    @Override Door makeDoor(Room r1, Room r2) { return new DoorNeedingSpell(r1, r2); }
+
+    protected Spell castSpell() { return new Spell("open sesame"); }
+}
+
+public class Main {
+    public static void main(String[] args) {
+        System.out.println("-- MazeGame --");
+        new MazeGame().createMaze().print();
+
+        System.out.println("-- EnchantedMazeGame --");
+        Maze enchanted = new EnchantedMazeGame().createMaze();
+        enchanted.print();
+        Player player = new Player();
+        System.out.print("start: ");
+        enchanted.roomNo(1).enter(player);
+        player.go(Direction.EAST);
+
+        System.out.println("-- BombedMazeGame --");
+        Maze bombed = new BombedMazeGame().createMaze();
+        ((RoomWithABomb) bombed.roomNo(1)).detonate();  // safe: this game makes only bomb rooms
+        bombed.print();
+    }
+}</pre>
+<pre data-lang="js">// ---- Factory Method ----
+
+/** MazeGame is the Creator. createMaze is the layout; the four make... methods are its factory methods. */
+class MazeGame {
+  createMaze() {
+    const aMaze = this.makeMaze();
+    const r1 = aMaze.addRoom(this.makeRoom(1));
+    const r2 = aMaze.addRoom(this.makeRoom(2));
+    const theDoor = this.makeDoor(r1, r2);
+
+    r1.setSide(Direction.North, this.makeWall());
+    r1.setSide(Direction.East, theDoor);
+    r1.setSide(Direction.South, this.makeWall());
+    r1.setSide(Direction.West, this.makeWall());
+
+    r2.setSide(Direction.North, this.makeWall());
+    r2.setSide(Direction.East, this.makeWall());
+    r2.setSide(Direction.South, this.makeWall());
+    r2.setSide(Direction.West, theDoor);
+
+    return aMaze;
+  }
+
+  // factory methods: the defaults make the simplest parts
+  makeMaze() { return new Maze(); }
+  makeRoom(n) { return new Room(n); }
+  makeWall() { return new Wall(); }
+  makeDoor(r1, r2) { return new Door(r1, r2); }
+}
+
+/** ConcreteCreators: each game overrides only the parts it changes. */
+class BombedMazeGame extends MazeGame {
+  makeWall() { return new BombedWall(); }
+  makeRoom(n) { return new RoomWithABomb(n); }
+}
+
+class EnchantedMazeGame extends MazeGame {
+  makeRoom(n) { return new EnchantedRoom(n, this.castSpell()); }
+  makeDoor(r1, r2) { return new DoorNeedingSpell(r1, r2); }
+
+  castSpell() { return new Spell("open sesame"); }       // the book: protected (JS has no protected)
+}
+
+console.log("-- MazeGame --");
+new MazeGame().createMaze().print();
+
+console.log("-- EnchantedMazeGame --");
+const enchanted = new EnchantedMazeGame().createMaze();
+enchanted.print();
+const player = new Player();
+process.stdout.write("start: ");
+enchanted.roomNo(1).enter(player);
+player.go(Direction.East);
+
+console.log("-- BombedMazeGame --");
+const bombed = new BombedMazeGame().createMaze();
+bombed.roomNo(1).detonate();                            // no cast needed: JS just calls the method
+bombed.print();</pre>
+<pre data-lang="book-cpp" data-label="C++98, as in the book (pp. 129–131)">// ---- the game and its factory methods ------------------------------------------
+class MazeGame {
+public:
+    virtual ~MazeGame() { }                             // ours: the book's has none
+    Maze* CreateMaze();
+
+// factory methods:
+
+    virtual Maze* MakeMaze() const
+        { return new Maze; }
+    virtual Room* MakeRoom(int n) const
+        { return new Room(n); }
+    virtual Wall* MakeWall() const
+        { return new Wall; }
+    virtual Door* MakeDoor(Room* r1, Room* r2) const
+        { return new Door(r1, r2); }
+};
+
+Maze* MazeGame::CreateMaze () {
+    Maze* aMaze = MakeMaze();
+
+    Room* r1 = MakeRoom(1);
+    Room* r2 = MakeRoom(2);
+    Door* theDoor = MakeDoor(r1, r2);
+
+    aMaze-&gt;AddRoom(r1);
+    aMaze-&gt;AddRoom(r2);
+
+    r1-&gt;SetSide(North, MakeWall());
+    r1-&gt;SetSide(East, theDoor);
+    r1-&gt;SetSide(South, MakeWall());
+    r1-&gt;SetSide(West, MakeWall());
+
+    r2-&gt;SetSide(North, MakeWall());
+    r2-&gt;SetSide(East, MakeWall());
+    r2-&gt;SetSide(South, MakeWall());
+    r2-&gt;SetSide(West, theDoor);
+
+    return aMaze;
+}
+
+class BombedMazeGame : public MazeGame {
+public:
+    BombedMazeGame() { }
+
+    virtual Wall* MakeWall() const
+        { return new BombedWall; }
+
+    virtual Room* MakeRoom(int n) const
+        { return new RoomWithABomb(n); }
+};
+
+class EnchantedMazeGame : public MazeGame {
+public:
+    EnchantedMazeGame() { }
+
+    virtual Room* MakeRoom(int n) const
+        { return new EnchantedRoom(n, CastSpell()); }
+
+    virtual Door* MakeDoor(Room* r1, Room* r2) const
+        { return new DoorNeedingSpell(r1, r2); }
+protected:
+    Spell* CastSpell() const { return new Spell("open sesame"); }
+};
+
+int main() {
+    cout &lt;&lt; "-- MazeGame --\n";
+    MazeGame game;
+    Maze* maze = game.CreateMaze();
+    maze-&gt;Print();
+    delete maze;
+
+    cout &lt;&lt; "-- EnchantedMazeGame --\n";
+    EnchantedMazeGame enchantedGame;
+    Maze* enchanted = enchantedGame.CreateMaze();
+    enchanted-&gt;Print();
+    Player player;
+    cout &lt;&lt; "start: ";
+    enchanted-&gt;RoomNo(1)-&gt;Enter(player);
+    player.Go(East);
+    delete enchanted;
+
+    cout &lt;&lt; "-- BombedMazeGame --\n";
+    BombedMazeGame bombedGame;
+    Maze* bombed = bombedGame.CreateMaze();
+    ((RoomWithABomb*) bombed-&gt;RoomNo(1))-&gt;Detonate();
+    bombed-&gt;Print();
+    delete bombed;
+    return 0;
+}</pre>
+  </div>
+  <pre class="out" data-example="03-03/maze-game">-- MazeGame --
+room 1: north wall, south wall, east door 1-2, west wall
+room 2: north wall, south wall, east wall, west door 1-2
+-- EnchantedMazeGame --
+enchanted room 1: north wall, south wall, east door 1-2 needing a spell, west wall
+enchanted room 2: north wall, south wall, east wall, west door 1-2 needing a spell
+start: you are in enchanted room 1 and pick up the spell "open sesame"
+go east: the spell opens the door: you are in enchanted room 2
+-- BombedMazeGame --
+the bomb in room 1 goes off: 3 walls damaged
+room 1 with a bomb: north bombed wall (damaged), south bombed wall (damaged), east door 1-2, west bombed wall (damaged)
+room 2 with a bomb: north bombed wall, south bombed wall, east bombed wall, west door 1-2</pre>
+  <p class="muted small" id="book-output">All four tabs print these 12 lines. The book's own code only builds the mazes; the printing, the walk and the bomb are this course's.</p>
+
+  <h2 id="across-languages"><span class="step">④ Do it</span>🔀 Across languages</h2>
+  <div class="table-scroll">
+    <table class="fields plain stack" style="min-width: 760px">
+      <tr><th>Question</th><th>C++20</th><th>Java 21+</th><th>JavaScript</th></tr>
+      <tr><td>The factory method</td><td>a <code>virtual</code> member function (pure if no default)</td><td>any non-<code>final</code>, non-<code>static</code> method (<code>abstract</code> if no default)</td><td>any method: all are overridable</td></tr>
+      <tr><td>Called from the base constructor</td><td>the base's own version runs; pure virtual: undefined behavior</td><td>the override runs; subclass fields still unset, unless the subclass assigns them before <code>super(…)</code> (Java 25, JEP 513)</td><td>the override runs; subclass fields don't exist yet</td></tr>
+      <tr><td>Pick the product without a subclass</td><td>a template (<code>StandardCreator&lt;T&gt;</code>) or a <code>std::function</code></td><td>a <code>Supplier&lt;T&gt;</code> / constructor reference (<code>T::new</code>)</td><td>pass the class: classes are values</td></tr>
+      <tr><td>Return type</td><td><code>std::unique_ptr&lt;Product&gt;</code> (the caller owns it)</td><td>the Product type; covariant returns allowed</td><td>anything; the contract is by convention</td></tr>
+      <tr><td>"Virtual constructor" in the language</td><td>no; a <code>clone()</code> or factory method stands in</td><td>no; <code>Class.getDeclaredConstructor().newInstance()</code> by reflection</td><td><code>new this.constructor()</code> or <code>Symbol.species</code></td></tr>
+    </table>
+  </div>
+  <div class="callout">
+    <strong>Heading to Unreal C++?</strong>
+    The constructor trap is real there: Unreal constructors run for the class default object too, so code there must not depend on overrides or on the world. Engine classes offer later hooks
+    (such as a "begin play" step) where the object is complete, the same idea as the book's lazy accessor. <span class="chip c-instance">Unreal</span> <span class="muted small">Module 07 goes there.</span>
+  </div>
+
+  <h2 id="refactor"><span class="step">④ Do it</span>Refactor: hard-coded <code>new</code> → factory methods</h2>
+  <p>The smallest of the creational refactors: no new class, no new parameter. Each creation moves into a <code>virtual</code> member of the same class, and the old code calls it.</p>
+  <div id="fm-refactor"></div>
+
+  <h2 id="related"><span class="step">④ Do it</span>Related patterns</h2>
+  <p>Three patterns the book sets next to Factory Method. Press <b>≠ Highlight the differences</b>.</p>
+  <div id="related-compare"></div>
+  <h3 id="related-book">How the book connects them (p. 132)</h3>
+  <div class="grid">
+    <div class="card"><h4>Abstract Factory <span class="muted small"><a href="03-01-abstract-factory.html">03-01</a></span></h4><p>Often <b>implemented with</b> factory methods: <code>MazeFactory</code> is four of them. The Abstract Factory motivation shows Factory Method as well.</p></div>
+    <div class="card"><h4>Template Method <span class="muted small"><a href="../05-behavioral/05-10-template-method.html">05-10</a></span></h4><p>Factory methods are usually <b>called inside</b> template methods. In the documents example, <code>newDocument</code> is the template method.</p></div>
+    <div class="card"><h4>Prototype <span class="muted small"><a href="03-04-prototype.html">03-04</a></span></h4><p>Needs <b>no Creator subclass</b>, but often an <code>Initialize</code> operation on the product, which the Creator uses to set up the copy. Factory Method needs no such operation.</p></div>
+    <div class="card"><h4>Also met in this lesson</h4><p>Iterator (<a href="../05-behavioral/05-04-iterator.html">05-04</a>): <code>createIterator()</code> is the textbook factory method. Proxy (<a href="../04-structural/04-07-proxy.html">04-07</a>): Orbix's proxies come from one. MVC (01-02): <code>defaultControllerClass</code>.</p></div>
+  </div>
+
+  <!-- ═══════════════════════════════ one picture -->
+  <h2 id="one-picture">One picture</h2>
+  <p>The whole lesson on one page. Screenshot it or print it. The numbers are the reading order of the list under the picture.</p>
+  <div id="one-picture-figure"></div>
+
+  <div class="recap">
+    <h2>Recap</h2>
+    <ul>
+      <li><b>Factory Method</b> (also known as Virtual Constructor): declare an operation that creates an object and let subclasses decide its class; the class defers instantiation to them.</li>
+      <li><b>Four roles:</b> Product, ConcreteProduct, Creator (declares and calls the factory method, maybe with a default), ConcreteCreator (overrides it).</li>
+      <li><b>The trick:</b> a <code>virtual</code> call on <code>this</code>. The Creator knows <b>when</b> a product is needed; the subclass knows <b>which</b>.</li>
+      <li><b>You get:</b> framework code free of application classes, hooks with sensible defaults, and a clean link between parallel hierarchies. <b>You pay:</b> a subclass just to change a product.</li>
+      <li><b>Issues:</b> abstract vs default; parameterized by an id (extend, remap, then defer to the parent); Smalltalk-style class methods and class variables; never in the constructor, create lazily; templates instead of subclasses; clear names.</li>
+      <li><b>Across languages:</b> in a base constructor C++ runs the base version, Java and JavaScript run the override on a half-built object. Create on first use in all three (Java 25 can also set the field before <code>super(…)</code>).</li>
+      <li><b>Not for:</b> creation nobody will vary, matched families (use Abstract Factory), and anything done inside a constructor.</li>
+    </ul>
+  </div>
+
+  <div class="callout">
+    <strong>🧪 Lab: <code>labs/03-03_factory_method/</code></strong>
+    You put the factory methods into a C++20 <code>MazeGame</code>: a bombed game that overrides two of them, a three-room <code>createMaze</code> that calls them for every part,
+    a lazy <code>maze()</code> accessor, and a template game that needs no subclass. Break it → fix it: create the maze in the constructor and watch C++ build a "bombed" maze with plain walls.
+    Finished Java and JavaScript versions sit next to yours. Check it with <code>node tools/check-code.mjs labs --only 03-03</code>: ⏳ until done, ✓ when right.
+    <p class="muted small lab-private">The labs and the runnable example projects are part of the private course repo and aren't included on this site. Every example's code is on the page.</p>
+  </div>
+
+  <div class="callout book">
+    <strong>The book: Factory Method (pages 121–132)</strong>
+    This lesson covers every section: Intent, Also Known As, Motivation (Application, Document, CreateDocument), Applicability, Structure, Participants, Collaborations, the Consequences
+    (no application classes bound in code, the subclassing cost, hooks with CreateFileDialog, parallel hierarchies with Figure and Manipulator), the five Implementation issues
+    (two varieties; parameterized factory methods with Unidraw and MINE/YOURS/THEIRS; Smalltalk's documentClass and class variables, C++ constructors and lazy GetProduct; StandardCreator templates; MacApp naming),
+    the Sample Code (MazeGame's four factory methods, CreateMaze, BombedMazeGame, EnchantedMazeGame), Known Uses and Related Patterns. Drift items D-C1, D-C4, D-L4 and D-K5 are labeled.
+    Added here, beyond the book: the problem → solution pictures, the restaurant analogy, the how-to steps, a second application and file-dialog classes, running manipulators,
+    the constructor trap measured in three languages, today's known uses, the over-use list.
+    <p class="small"><b>Sources.</b> Gamma, Helm, Johnson, Vlissides, <i>Design Patterns</i> (1994), pp. 121–132 ·
+      <a href="https://en.cppreference.com/w/cpp/language/virtual">cppreference: virtual function specifier (during construction and destruction)</a> ·
+      <a href="https://docs.oracle.com/javase/specs/jls/se21/html/jls-12.html#jls-12.5">JLS 21 §12.5: Creation of New Class Instances</a> ·
+      <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Classes/Public_class_fields">MDN: Public class fields</a> ·
+      <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Symbol/species">MDN: Symbol.species</a> ·
+      <a href="https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Iterable.html">Java SE 21: Iterable</a>.</p>
+    <p class="small">Page numbers follow the electronic edition of the book; printed editions number pages differently.</p>
+  </div>
+  <div class="next-prev">
+    <a href="03-02-builder.html"><small>◀ Back</small>03-02 · Builder</a>
+    <a class="next" href="03-04-prototype.html"><small>Next ▶</small>03-04 · Prototype</a>
+  </div>
+</main>
+
+<script src="../../assets/lab.js"></script>
+<script src="03-03-picture.js"></script>
+<script>
+  GofLab.markCurrentNav();
+  const { $ } = GofLab;
+
+  /* ═══ visuals ═══ */
+  /* ── ① the problem: the framework knows when, not which ── */
+  GofLab.infographic($("problem-picture"), {
+    id: "problem-picture", title: "The problem: the framework knows when to create, not what", sub: "it was written before your classes existed",
+    label: "The user picks File New; the framework's Application must create a document, but it knows only the abstract Document and cannot see the program's DrawingDocument",
+    items: [
+      { id: "user", icon: "person", label: "User", sub: "File > New", tone: "client", x: 0, y: 0, compact: { x: 0, y: 0 } },
+      { id: "app", icon: "window", label: "Application", sub: "newDocument()", tone: "abstract", x: 1.5, y: 0, compact: { x: 1, y: 0 } },
+      { id: "doc", icon: "file", label: "Document", sub: "abstract", tone: "abstract", x: 3, y: 0, compact: { x: 1, y: 1.5 } },
+      { id: "sw", icon: "branch", label: "switch (appType)", sub: "knows every app", tone: "fail", x: 0, y: 1.6, compact: { x: 0, y: 1.5 } },
+      { id: "dapp", label: "Drawing app", sub: "DrawingApplication", tone: "concrete", x: 1.5, y: 1.6, compact: { x: 0, y: 3.1 } },
+      { id: "ddoc", label: "Its document", sub: "DrawingDocument", tone: "concrete", x: 3, y: 1.6, compact: { x: 1, y: 3.1 } },
+    ],
+    frames: [
+      { id: "framework", label: "Framework", tone: "plumbing", items: ["app", "doc"] },
+      { id: "program", label: "Your program", tone: "concrete", items: ["dapp", "ddoc"] },
+    ],
+    badges: [{ on: "sw", mark: "no" }],
+    arrows: [
+      { from: "user", to: "app", n: 1, note: "<b>File &gt; New.</b> The framework must create a document <b>now</b>: it knows when." },
+      { from: "framework", to: "program", n: 2, style: "blocked", label: "new ???", compact: { label: "" }, note: "<b>Which class?</b> The framework was written before <code>DrawingDocument</code> existed. It can't name it." },
+      { from: "app", to: "doc", n: 3, style: "blocked", compact: { bend: "vh" }, note: "<b>It knows only <code>Document</code></b>, and <code>Document</code> is abstract: <code>new Document</code> does not compile." },
+      { from: "sw", to: "program", n: 4, tone: "fail", style: "dashed", note: "<b>A switch on the application type</b> inside the framework: then the framework must know every program built on it." },
+    ],
+    steps: [
+      { title: "The framework knows when", text: "The user picks <b>New</b>. <code>Application::newDocument()</code> runs: framework code, written once for every application.", highlight: ["user", "app", 1] },
+      { title: "It can't name your class", text: "The document to create is a <code>DrawingDocument</code>, a class of <b>your</b> program. The framework's code has never heard of it.", highlight: ["framework", "program", 2] },
+      { title: "It can't create its own either", text: "The only document class the framework knows is abstract. There is nothing it could instantiate.", highlight: ["app", "doc", 3] },
+      { title: "A switch is no way out", text: "Listing the applications inside the framework turns the dependency around: the framework would depend on its users.", highlight: ["sw", "program", 4] },
+      { title: "The whole dilemma", text: "The framework must instantiate a class, and it only knows abstract classes." },
+    ],
+  });
+
+  /* ── ① the solution: a call on itself that a subclass answers ── */
+  GofLab.infographic($("solution-picture"), {
+    id: "solution-picture", title: "The solution: the framework calls its own createDocument()", sub: "the base class says when; the subclass that is running says which",
+    label: "File New runs newDocument in the framework, which calls createDocument on itself; the override in DrawingApplication or TextApplication creates the document; the framework opens it",
+    items: [
+      { id: "user", icon: "person", label: "User", sub: "File > New", tone: "client", x: 0, y: 0.5, compact: { x: 0, y: 0 } },
+      { id: "app", icon: "window", label: "Application", sub: "newDocument()", tone: "abstract", x: 1.5, y: 0.5, compact: { x: 1, y: 0 } },
+      { id: "hole", icon: "plug", label: "createDocument()", sub: "the factory method", tone: "creation", x: 3, y: 0.5, compact: { x: 1, y: 1.5 } },
+      { id: "dapp", label: "Drawing app", sub: "DrawingApplication", tone: "concrete", x: 4.5, y: 0, compact: { x: 0, y: 3 } },
+      { id: "tapp", label: "Text app", sub: "TextApplication", tone: "concrete", x: 4.5, y: 1, compact: { x: 1, y: 3 } },
+      { id: "out", label: "what the program prints", tone: "plumbing", x: 1.5, y: 2.3, span: 2, compact: { x: 0, y: 4.9, span: 2 },
+        screen: ["drawing app, File > New twice:", [{ text: "opened drawing 1", tone: "ok", id: "d1" }], "opened drawing 2", "text app, File > New:", [{ text: "opened text 1", tone: "ok", id: "t1" }]] },
+    ],
+    frames: [{ id: "subs", label: "The override", tone: "concrete", items: ["dapp", "tapp"] }],
+    arrows: [
+      { from: "user", to: "app", n: 1, note: "The user picks <b>File &gt; New</b>." },
+      { from: "app", to: "hole", n: 2, style: "fat", label: "on itself", compact: { label: "" }, note: "<code>newDocument()</code>, framework code, needs a document. It calls <code>createDocument()</code> <b>on itself</b>." },
+      { from: "hole", to: "subs", n: 3, style: "dashed", tone: "creation", note: "<b>Dynamic dispatch</b> lands in the subclass of the object that is running. Its override creates a <code>DrawingDocument</code> and returns it typed as <code>Document</code>." },
+      { from: "subs", to: "out", n: 4, tone: "instance", bend: "vh", compact: { at: 0.35 }, note: "The framework stores the document in its list and opens it: <code>opened drawing 1</code>." },
+    ],
+    steps: [
+      { title: "File > New", text: "The request reaches the framework's <code>Application</code> code.", highlight: ["user", "app", 1], screen: { out: 0 } },
+      { title: "newDocument() runs in the framework", text: "It is written once. Where it needs a document it does not say <code>new</code>.", highlight: ["app"], screen: { out: 0 } },
+      { title: "It calls createDocument() on itself", text: "An operation of its own class, declared in <code>Application</code> and left for subclasses to define.", highlight: ["app", "hole", 2], screen: { out: 0 } },
+      { title: "The subclass answers", text: "In a drawing application the call lands in <code>DrawingApplication::createDocument()</code>. A <code>DrawingDocument</code> comes back, typed as <code>Document</code>.", highlight: ["hole", "subs", 3], screen: { out: 0 } },
+      { title: "The framework carries on", text: "It adds the document to its list and opens it. Same framework code, two applications: the lines are the program's output." },
+    ],
+  });
+
+  /* ── ① analogy ── */
+  GofLab.infographic($("analogy-picture"), {
+    id: "analogy-picture", title: "Real-world analogy: one manual, one step left to the branch", sub: "the chain fixes when and the steps around it; the branch decides what",
+    label: "A guest orders the special; the chain's manual says prepare, plate, serve; the step prepare the special is filled by the branch: sardines in Lisbon, ramen in Tokyo",
+    items: [
+      { id: "guest", icon: "person", label: "Guest", sub: "orders the special", tone: "client", x: 0, y: 0.5, compact: { x: 0, y: 0 } },
+      { id: "manual", icon: "magazine", label: "The manual", sub: "order, prepare, plate, serve", tone: "abstract", x: 1.5, y: 0.5, compact: { x: 1, y: 0 } },
+      { id: "step", icon: "plug", label: "prepareSpecial()", sub: "left to the branch", tone: "creation", x: 3, y: 0.5, compact: { x: 1, y: 1.5 } },
+      { id: "lisbon", icon: "store", label: "Lisbon branch", sub: "grilled sardines", tone: "concrete", x: 4.5, y: 0, compact: { x: 0, y: 3 } },
+      { id: "tokyo", icon: "store", label: "Tokyo branch", sub: "ramen", tone: "concrete", x: 4.5, y: 1, compact: { x: 1, y: 3 } },
+      { id: "serve", icon: "check", label: "Plate and serve", sub: "the manual's, unchanged", tone: "abstract", x: 4.5, y: 2.4, compact: { x: 0.5, y: 4.6 } },
+    ],
+    frames: [{ id: "branches", label: "Branches", tone: "concrete", items: ["lisbon", "tokyo"] }],
+    arrows: [
+      { from: "guest", to: "manual", n: 1, note: "A guest orders \"the special\". The same words in every branch." },
+      { from: "manual", to: "step", n: 2, style: "fat", note: "The manual's step <b>\"prepare the special\"</b>: it says when, and leaves open what." },
+      { from: "step", to: "branches", n: 3, style: "dashed", tone: "creation", note: "<b>The branch fills the step:</b> grilled sardines in Lisbon, ramen in Tokyo." },
+      { from: "branches", to: "serve", n: 4, note: "<b>Plating and serving</b> come next: the manual's steps again, the same everywhere." },
+    ],
+    steps: [
+      { title: "The order", text: "\"The special, please.\" The guest does not know or care how this branch defines it.", highlight: ["guest", "manual", 1] },
+      { title: "A step with a hole", text: "The manual fixes the sequence and names one step that it does not define.", highlight: ["manual", "step", 2] },
+      { title: "The branch fills it", text: "Each branch supplies its own dish for that one step.", highlight: ["step", "branches", 3] },
+      { title: "Everything else is the manual's", text: "Taking the order, plating, serving: written once, for every branch." },
+    ],
+  });
+
+  /* ── ① the Motivation as a conversation ── */
+  GofLab.lanes($("new-document-lanes"), {
+    id: "new-document-lanes", title: "Watch it run: File > New in a drawing application",
+    label: "The user calls newDocument on the application; it calls createDocument on itself; the override creates a DrawingDocument; the application adds it to its list and opens it",
+    lanes: [
+      { id: "user", label: "user", sub: "File > New", kind: "client", icon: "laptop" },
+      { id: "app", label: "app", sub: ": DrawingApplication", kind: "object" },
+      { id: "list", label: "documents", sub: "the app's list", kind: "data", short: "list" },
+      { id: "doc", label: "document", sub: ": DrawingDocument", kind: "object", short: "doc" },
+    ],
+    messages: [
+      { from: "user", to: "app", label: "newDocument()", text: "The caller sees an <code>Application</code>. <code>newDocument()</code> is the framework's code." },
+      { from: "app", to: "app", kind: "self", label: "createDocument()", text: "The framework calls the factory method <b>on itself</b>. The object is a <code>DrawingApplication</code>, so dispatch lands in its override." },
+      { from: "app", to: "doc", kind: "create", label: "", text: "The override creates a <code>DrawingDocument</code> and returns it typed as <code>Document</code>. This is the only line that names the class." },
+      { from: "app", to: "list", label: "add", note: "count: 1", text: "Back in framework code: the new document goes into the application's list." },
+      { from: "app", to: "doc", label: "open(1)", note: "opened drawing 1", text: "The framework opens it. The program prints <code>opened drawing 1</code>." },
+      { from: "user", to: "app", label: "newDocument()", note: "again", text: "A second File &gt; New runs the same calls and prints <code>opened drawing 2</code>." },
+    ],
+    doneTitle: "The framework's code, the application's class",
+    done: "Messages ①, ②, ④ and ⑤ are the framework's code. Only ③ belongs to the drawing program. The same <code>newDocument()</code> in a <code>TextApplication</code> prints <code>opened text 1</code>.",
+  });
+
+  /* ── ① the book's Motivation figure as classes ── */
+  GofLab.classDiagram($("documents-diagram"), {
+    id: "documents", label: "Application declares createDocument and calls it in newDocument; DrawingApplication overrides createDocument and creates a DrawingDocument, which is a Document",
+    classes: [
+      { id: "document", name: "Document", abstract: true, role: "<b>Product.</b> All the framework knows about a document.", methods: ["open(number)", "createFileDialog()"] },
+      { id: "ddoc", name: "DrawingDocument", role: "<b>ConcreteProduct</b> (the book's <code>MyDocument</code>). A class of the drawing program." },
+      { id: "app", name: "Application", abstract: true, role: "<b>Creator.</b> Framework code: it keeps the documents and knows when a new one is needed.",
+        methods: [{ sig: "createDocument()", abstract: true }, "newDocument()"] },
+      { id: "dapp", name: "DrawingApplication", role: "<b>ConcreteCreator</b> (the book's <code>MyApplication</code>). Its one job here: say which document class.", methods: ["createDocument()"] },
+    ],
+    relations: [
+      { from: "ddoc", to: "document", type: "inherits" },
+      { from: "dapp", to: "app", type: "inherits" },
+      { from: "app", to: "document", type: "composes", label: "documents", many: true, compact: { label: "docs" } },
+      { from: "dapp", to: "ddoc", type: "creates" },
+    ],
+    notes: [
+      { id: "new", on: "app.newDocument", text: "doc = createDocument()\ndocuments.add(doc)\ndoc.open()" },
+      { id: "ret", on: "dapp.createDocument", text: "return new DrawingDocument" },
+    ],
+    legend: { composes: "owns" },
+    layout: { rows: [["document", "app", "new"], ["ddoc", "dapp", "ret"]], grid: true, gapX: 60 },
+    compact: [["document", "app"], [null, "new"], ["ddoc"], ["dapp"], ["ret"]],
+    steps: [
+      { title: "The framework's two classes", text: "<code>Application</code> owns its <code>Document</code>s. Both are abstract.", highlight: ["document", "app"], relations: [2] },
+      { title: "newDocument() calls createDocument()", text: "The framework's operation creates through its own abstract operation, then stores and opens the result.", highlight: ["app", "app.newDocument", "app.createDocument"], notes: ["new"] },
+      { title: "The program's two classes", text: "<code>DrawingApplication</code> overrides <code>createDocument()</code>: the one line that names <code>DrawingDocument</code>.", highlight: ["dapp", "ddoc", "dapp.createDocument"], relations: [3], notes: ["ret"] },
+      { title: "The whole motivation", text: "Above the line: the framework. Below: the program built on it. The dashed arrow is the only place a concrete document is named." },
+    ],
+  });
+
+  /* ── ① Structure (the book's figure, p. 122), in steps ── */
+  GofLab.classDiagram($("structure-diagram"), {
+    id: "structure", label: "Factory Method: Creator declares factoryMethod and calls it in anOperation; ConcreteCreator overrides it and creates a ConcreteProduct, which is a Product",
+    classes: [
+      { id: "product", name: "Product", abstract: true, role: "<b>Product.</b> The interface of the objects the factory method creates." },
+      { id: "cp", name: "ConcreteProduct", role: "<b>ConcreteProduct.</b> Implements the Product interface." },
+      { id: "creator", name: "Creator", abstract: true, role: "<b>Creator.</b> Declares the factory method (abstract, or with a default) and may call it itself.",
+        methods: [{ sig: "factoryMethod()", abstract: true }, "anOperation()"] },
+      { id: "cc", name: "ConcreteCreator", role: "<b>ConcreteCreator.</b> Overrides the factory method so that it returns a ConcreteProduct.", methods: ["factoryMethod()"] },
+    ],
+    relations: [
+      { from: "cp", to: "product", type: "inherits" },
+      { from: "cc", to: "creator", type: "inherits" },
+      { from: "cc", to: "cp", type: "creates" },
+    ],
+    notes: [
+      { id: "use", on: "creator.anOperation", text: "product = factoryMethod()" },
+      { id: "make", on: "cc.factoryMethod", text: "return new ConcreteProduct" },
+    ],
+    callouts: [{ on: "product", n: 1 }, { on: "cp", n: 2 }, { on: "creator", n: 3 }, { on: "cc", n: 4 }],
+    layout: { rows: [["product", "creator", "use"], ["cp", "cc", "make"]], grid: true, gapX: 56 },
+    compact: [["product", "creator"], [null, "use"], ["cp", "cc"], [null, "make"]],
+    steps: [
+      { title: "① Product", text: "What the creator's code works with: an interface, no concrete class.", highlight: ["product"] },
+      { title: "② ConcreteProduct", text: "The class that really gets instantiated. The Creator never names it.", highlight: ["product", "cp"], relations: [0] },
+      { title: "③ Creator", text: "Declares <code>factoryMethod()</code>, returning a Product. Italic here: abstract. It may also have a default body.", highlight: ["creator"] },
+      { title: "④ ConcreteCreator", text: "Overrides <code>factoryMethod()</code>. The dashed arrow is the one place where a concrete product is named.", highlight: ["creator", "cc", "cp"], relations: [1, 2] },
+      { title: "Who calls it", text: "<code>anOperation()</code>, Creator code, calls the factory method. The subclass's version runs and returns a ConcreteProduct.", highlight: ["creator", "cc", "creator.anOperation", "cc.factoryMethod"], relations: [1], notes: ["use", "make"] },
+      { title: "The whole pattern", text: "Two short hierarchies. The creator's side decides when; one override decides which." },
+    ],
+  });
+
+  /* ── ① Collaborations: the bombed maze game, in the sample code's numbers ── */
+  GofLab.lanes($("maze-lanes"), {
+    id: "maze-lanes", title: "Collaborations: createMaze in a BombedMazeGame",
+    label: "main calls createMaze on a bombed maze game; createMaze calls makeMaze, makeRoom, makeDoor and makeWall on itself; two of them are overridden; then main sets off the bomb in room 1",
+    lanes: [
+      { id: "main", label: "main", sub: "the client", kind: "client", icon: "laptop" },
+      { id: "game", label: "game", sub: ": BombedMazeGame", kind: "object" },
+      { id: "maze", label: "maze", sub: ": Maze", kind: "data", icon: "box" },
+      { id: "r1", label: "room 1", sub: ": RoomWithABomb", kind: "object", short: "r1" },
+    ],
+    messages: [
+      { from: "main", to: "game", label: "createMaze()", text: "<code>createMaze</code> is <code>MazeGame</code>'s code. The object is a <code>BombedMazeGame</code>." },
+      { from: "game", to: "game", kind: "self", label: "makeMaze()", note: "inherited default", text: "A factory method, called on <code>this</code>. <code>BombedMazeGame</code> does not override it: <code>MazeGame</code>'s default runs." },
+      { from: "game", to: "maze", kind: "create", label: "", text: "The default makes a plain <code>Maze</code>." },
+      { from: "game", to: "game", kind: "self", label: "makeRoom(1)", note: "the override", text: "This one is overridden. <code>makeRoom(2)</code> follows in the same way." },
+      { from: "game", to: "r1", kind: "create", label: "", text: "The override creates a <code>RoomWithABomb</code>; <code>createMaze</code> receives it as a <code>Room</code>." },
+      { from: "game", to: "game", kind: "self", label: "makeDoor(r1, r2)", note: "default: a Door", text: "Not overridden: a plain <code>Door</code>." },
+      { from: "game", to: "game", kind: "self", label: "makeWall()", note: "× 6: BombedWall", text: "Overridden: each of the six calls answers with a <code>BombedWall</code>." },
+      { from: "game", to: "r1", label: "setSide(…)", note: "× 4, then room 2", text: "The layout code, inherited unchanged, puts walls and the door on the sides of both rooms." },
+      { from: "game", to: "main", kind: "return", label: "the maze", text: "A maze with bomb rooms and bombed walls, a plain door and a plain <code>Maze</code>." },
+      { from: "main", to: "r1", label: "detonate()", note: "3 walls damaged", text: "The program prints <code>the bomb in room 1 goes off: 3 walls damaged</code>." },
+    ],
+    doneTitle: "The creator calls itself; the subclass answers",
+    done: "Four factory methods, all called on <code>this</code>. The bombed game overrides two (④ and ⑦) and inherits two (② and ⑥). There is no factory object: the game is its own factory.",
+  });
+
+  /* ── ② consequence 2: parallel class hierarchies (the book's figure, p. 124) ── */
+  GofLab.classDiagram($("parallel-diagram"), {
+    id: "parallel", label: "Two parallel hierarchies: Figure with LineFigure, TextFigure and CircleFigure; Manipulator with MoveManipulator, LineManipulator and TextManipulator; createManipulator connects them",
+    classes: [
+      { id: "client", name: "Client", kind: "client", role: "<b>Client</b> (the editor). Asks a figure for its manipulator, then drives the manipulator with the mouse." },
+      { id: "figure", name: "Figure", abstract: true, role: "<b>Figure.</b> Declares the factory method. Its default returns a <code>MoveManipulator</code>.", methods: ["createManipulator()"] },
+      { id: "manip", name: "Manipulator", abstract: true, role: "<b>Manipulator.</b> Does the interaction and keeps the state that exists only while the mouse is down.", methods: ["drag(offset)", "release()"] },
+      { id: "circle", name: "CircleFigure", role: "<b>CircleFigure.</b> Keeps the inherited default: there is no <code>CircleManipulator</code>." },
+      { id: "move", name: "MoveManipulator", role: "<b>MoveManipulator.</b> The default: it moves the whole figure." },
+      { id: "line", name: "LineFigure", role: "<b>LineFigure.</b> Overrides <code>createManipulator()</code>: it returns a <code>LineManipulator</code>." },
+      { id: "linem", name: "LineManipulator", role: "<b>LineManipulator.</b> Stretching a line moves one end point." },
+      { id: "text", name: "TextFigure", role: "<b>TextFigure.</b> Overrides <code>createManipulator()</code>: it returns a <code>TextManipulator</code>." },
+      { id: "textm", name: "TextManipulator", role: "<b>TextManipulator.</b> Stretching text changes its line spacing." },
+    ],
+    relations: [
+      { from: "circle", to: "figure", type: "inherits" },
+      { from: "line", to: "figure", type: "inherits" },
+      { from: "text", to: "figure", type: "inherits" },
+      { from: "move", to: "manip", type: "inherits" },
+      { from: "linem", to: "manip", type: "inherits" },
+      { from: "textm", to: "manip", type: "inherits" },
+      { from: "line", to: "linem", type: "creates" },
+      { from: "text", to: "textm", type: "creates" },
+      { from: "figure", to: "move", type: "creates" },
+      { from: "client", to: "figure", type: "uses" },
+      { from: "client", to: "manip", type: "uses" },
+    ],
+    callouts: [{ on: "figure.createManipulator", n: 1 }, { on: "linem", n: 2 }, { on: "textm", n: 2 }, { on: "circle", n: 3 }],
+    layout: { rows: [["client"], ["figure", "manip"], ["circle", "move"], ["line", "linem"], ["text", "textm"]], grid: true, gapX: 70 },
+    compact: { rows: [["client"], ["figure", "manip"], ["circle", "move"], ["line", "linem"], ["text", "textm"]], gapX: 16 },
+    steps: [
+      { title: "Two hierarchies", text: "Figures on the left. On the right, one <code>Manipulator</code> class per kind of interaction, holding the drag's state.", highlight: ["figure", "circle", "line", "text", "manip", "move", "linem", "textm"], relations: [0, 1, 2, 3, 4, 5] },
+      { title: "① The factory method", text: "<code>Figure::createManipulator()</code>. The client asks a figure for its partner and never picks a manipulator class.", highlight: ["client", "figure", "manip", "figure.createManipulator"], relations: [9, 10] },
+      { title: "② The parallel pairs", text: "<code>LineFigure</code> answers with a <code>LineManipulator</code>, <code>TextFigure</code> with a <code>TextManipulator</code>. Each pairing is written once, in the figure.", highlight: ["line", "linem", "text", "textm"], relations: [6, 7] },
+      { title: "③ The inherited default", text: "<code>CircleFigure</code> overrides nothing and gets the <code>MoveManipulator</code>. That is why the hierarchies are only <b>partly</b> parallel.", highlight: ["figure", "circle", "move"], relations: [0, 8] },
+      { title: "The whole connection", text: "Which classes belong together is stated in one place per figure: its factory method." },
+    ],
+  });
+
+  /* ── ④ refactor ── */
+  GofLab.refactor($("fm-refactor"), {
+    id: "fm-refactor", lang: "cpp", start: 0,
+    before: { title: "Creations name the classes <span class=\"muted small\">(03-01/maze-problem)</span>", code: `
+      std::unique_ptr<Maze> createMaze() const {
+          auto aMaze = std::make_unique<Maze>();
+          Room& r1 = aMaze->addRoom(std::make_unique<Room>(1));
+          Room& r2 = aMaze->addRoom(std::make_unique<Room>(2));
+          auto theDoor = std::make_shared<Door>(&r1, &r2);
+
+          r1.setSide(Direction::North, std::make_shared<Wall>());
+          r1.setSide(Direction::East, theDoor);
+          r1.setSide(Direction::South, std::make_shared<Wall>());
+          r1.setSide(Direction::West, std::make_shared<Wall>());
+
+          r2.setSide(Direction::North, std::make_shared<Wall>());
+          r2.setSide(Direction::East, std::make_shared<Wall>());
+          r2.setSide(Direction::South, std::make_shared<Wall>());
+          r2.setSide(Direction::West, theDoor);
+
+          return aMaze;
+      }` },
+    after: { title: "Each creation is a call on <code>this</code> <span class=\"muted small\">(03-03/maze-game)</span>", code: `
+      std::unique_ptr<Maze> createMaze() const {
+          auto aMaze = makeMaze();
+          Room& r1 = aMaze->addRoom(makeRoom(1));
+          Room& r2 = aMaze->addRoom(makeRoom(2));
+          std::shared_ptr<Door> theDoor = makeDoor(r1, r2);
+
+          r1.setSide(Direction::North, makeWall());
+          r1.setSide(Direction::East, theDoor);
+          r1.setSide(Direction::South, makeWall());
+          r1.setSide(Direction::West, makeWall());
+
+          r2.setSide(Direction::North, makeWall());
+          r2.setSide(Direction::East, makeWall());
+          r2.setSide(Direction::South, makeWall());
+          r2.setSide(Direction::West, theDoor);
+
+          return aMaze;
+      }
+
+      // factory methods: the defaults make the simplest parts
+      virtual std::unique_ptr<Maze> makeMaze() const { return std::make_unique<Maze>(); }
+      virtual std::unique_ptr<Room> makeRoom(int n) const { return std::make_unique<Room>(n); }
+      virtual std::unique_ptr<Wall> makeWall() const { return std::make_unique<Wall>(); }
+      virtual std::unique_ptr<Door> makeDoor(Room& r1, Room& r2) const { return std::make_unique<Door>(&r1, &r2); }` },
+    moved: [
+      { from: [2, 5], to: [2, 5], label: "Maze, rooms, door: call your own make…()", text: "Before, each of these lines names a class. After, each calls a member function of the same class. The signature of <code>createMaze</code> did not change: no parameter was added.", kind: "creation" },
+      { from: [7, 10], to: [7, 10], label: "Room 1's walls: makeWall()", text: "Three <code>make_shared&lt;Wall&gt;()</code> become three <code>makeWall()</code>. The layout stays.", kind: "message" },
+      { from: [12, 15], to: [12, 15], label: "Room 2's walls: the same", text: "Three more. Ten creations in all are now ten calls on <code>this</code>.", kind: "instance" },
+      { from: null, to: [20, 24], label: "The defaults keep the old behavior", text: "Four new <code>virtual</code> members. Each default body is the creation that used to stand in <code>createMaze</code>, so a plain <code>MazeGame</code> builds exactly the maze it built before.", kind: "abstract" },
+    ],
+    note: "No new class and no new parameter: four virtual members. A subclass now changes the parts by overriding: <code>BombedMazeGame</code> overrides <code>makeWall</code> and <code>makeRoom</code> and inherits <code>createMaze</code> as it is.",
+  });
+
+  /* ── ④ Related patterns ── */
+  const mini = (items, arrows) => ({ compact: "same", items, arrows });
+  GofLab.compare($("related-compare"), {
+    id: "related-compare", title: "Factory Method · Abstract Factory · Template Method · Prototype", cols: 2,
+    cards: [
+      { title: "Factory Method", sub: "this lesson: a create operation in the creator", tone: "creation", icon: "branch", picked: "This lesson",
+        mini: mini([{ id: "c", label: "Creator", sub: "make()", tone: "abstract", x: 0, y: 0 }, { id: "s", label: "ConcreteCreator", tone: "concrete", x: 0, y: 1 },
+          { id: "p", label: "Product", tone: "instance", x: 1, y: 1 }], [{ from: "s", to: "c" }, { from: "s", to: "p", style: "dashed" }]),
+        rows: [
+          { label: "Purpose", items: ["Let a subclass decide which class an operation instantiates"] },
+          { label: "Choose the class by", items: ["<b>Subclassing</b> the creator"] },
+          { label: "Use when", items: ["A class can't know in advance which class it must create"] },
+          { label: "Watch out", items: ["A creator subclass just to change one product"] },
+        ], link: { href: "#structure", label: "Structure" } },
+      { title: "Abstract Factory", sub: "03-01: an object made of factory methods", tone: "abstract", icon: "factory",
+        mini: mini([{ id: "c", label: "Client", tone: "client", x: 0, y: 0.5 }, { id: "f", label: "Factory", sub: "makeA(), makeB()", tone: "abstract", x: 1, y: 0 },
+          { id: "p", label: "A, B", sub: "one family", tone: "instance", x: 1, y: 1 }], [{ from: "c", to: "f" }, { from: "f", to: "p", style: "dashed" }]),
+        rows: [
+          { label: "Purpose", items: ["Create families of related products without naming their classes"] },
+          { label: "Choose the class by", items: ["<b>Passing</b> another factory object", "It has one factory method per product of the family"] },
+          { label: "Use when", items: ["Several kinds of product must match"] },
+          { label: "Watch out", items: ["A new kind of product edits every factory"] },
+        ], link: { href: "03-01-abstract-factory.html", label: "03-01 The maze + Abstract Factory" } },
+      { title: "Template Method", sub: "05-10: the algorithm that calls it", tone: "message", icon: "list",
+        mini: mini([{ id: "a", label: "newDocument()", sub: "the skeleton", tone: "abstract", x: 0, y: 0.5 }, { id: "s", label: "createDocument()", sub: "one step", tone: "creation", x: 1, y: 0.5 }], [{ from: "a", to: "s" }]),
+        rows: [
+          { label: "Purpose", items: ["Fix the skeleton of an algorithm in a base class and let subclasses fill in steps"] },
+          { label: "Choose the class by", items: ["—"] },
+          { label: "Use when", items: ["The steps around the creation are the same for every subclass: <code>newDocument()</code> is a template method, <code>createDocument()</code> the step it leaves open"] },
+          { label: "Watch out", items: ["Factory methods are usually called from template methods, not by clients"] },
+        ], link: { href: "../05-behavioral/05-10-template-method.html", label: "05-10 Template Method" } },
+      { title: "Prototype", sub: "03-04: copy instead of subclassing", tone: "instance", icon: "copy",
+        mini: mini([{ id: "c", label: "Client", tone: "client", x: 0, y: 0.5 }, { id: "p", label: "prototype", tone: "instance", x: 1, y: 0 }, { id: "k", label: "a copy", tone: "instance", x: 1, y: 1 }],
+          [{ from: "c", to: "p" }, { from: "p", to: "k", style: "dashed" }]),
+        rows: [
+          { label: "Purpose", items: ["Create new objects by copying a configured instance"] },
+          { label: "Choose the class by", items: ["<b>Handing in</b> another prototype object", "No Creator subclass is needed"] },
+          { label: "Use when", items: ["Subclassing the creator just to change the product is too much"] },
+          { label: "Watch out", items: ["The product class often needs an initialize operation, which Factory Method does not require"] },
+        ], link: { href: "03-04-prototype.html", label: "03-04 Prototype" } },
+    ],
+  });
+
+  /* ── one picture ── */
+  GofLab.onePicture($("one-picture-figure"), "03-03");
+  /* ═══ end of visuals ═══ */
+
+  /* ── ③ the quiz ── */
+  /* In the data the right option is written first. PLACES[k] = where question k shows it (0 = A, 1 = B, 2 = C). */
+  const PLACES = [0, 2, 1, 2, 0, 1, 1, 0, 2, 1];
+  const placed = (questions) => { let k = 0; return questions.map((q) => { if (!q.options) return q; const [right, ...rest] = q.options; const at = PLACES[k++ % PLACES.length]; rest.splice(at, 0, right); return { ...q, options: rest }; }); };
+  GofLab.quiz($("factory-method-quiz"), placed([
+    { tag: "what", prompt: "What is a <b>factory method</b>?", options: [
+      { text: "An overridable operation whose job is to create and return an object.", correct: true, explain: "The Creator calls it; subclasses decide the class." },
+      { text: "Any static method that returns a new object.", explain: "A static method can't be overridden, so no subclass can decide anything." },
+      { text: "A constructor marked <code>virtual</code>.", explain: "Constructors can't be virtual; that is why the pattern exists (\"virtual constructor\")." }] },
+    { tag: "what", prompt: "In the documents example, what does <code>Application</code> know?", options: [
+      { text: "<b>When</b> to create a document, not <b>which</b> class.", correct: true, explain: "File &gt; New is its business; <code>DrawingDocument</code> is the subclass's." },
+      { text: "Every document class of every application.", explain: "Then the framework would depend on all programs built on it." },
+      { text: "Nothing about documents.", explain: "It manages them: creates, stores, opens." }] },
+    { tag: "what", prompt: "Which role does <code>BombedMazeGame</code> play?", options: [
+      { text: "ConcreteCreator: it overrides <code>makeRoom</code> and <code>makeWall</code>.", correct: true, explain: "<code>MazeGame</code> is the Creator; rooms and walls are products." },
+      { text: "ConcreteProduct.", explain: "Products are rooms, walls, doors." },
+      { text: "Client.", explain: "<code>main</code> is the client." }] },
+    { tag: "why", prompt: "Why does <code>Document::createFileDialog</code> have a default instead of being abstract?", options: [
+      { text: "Most documents are fine with the standard dialog; it is a hook, overridden only where needed.", correct: true, explain: "Consequence 1." },
+      { text: "Because factory methods can't be abstract.", explain: "<code>createDocument</code> is abstract." },
+      { text: "To make documents faster.", explain: "Speed isn't the point." }] },
+    { tag: "why", prompt: "What is the main <b>cost</b> of Factory Method?", options: [
+      { text: "You may need a Creator subclass just to change one product.", correct: true, explain: "One more point where the design must evolve; issues 2 and 4 reduce it." },
+      { text: "Every product must share a base class with the Creator.", explain: "Products share their own interface, not the Creator's." },
+      { text: "It needs reflection.", explain: "A plain virtual call does it." }] },
+    { tag: "why", prompt: "In the manipulator example, why doesn't the figure keep the drag state?", options: [
+      { text: "It matters only while dragging; a separate Manipulator holds it, and <code>createManipulator</code> pairs each figure with the right one.", correct: true, explain: "Consequence 2: parallel hierarchies linked by a factory method." },
+      { text: "Because figures can't have fields.", explain: "They do: end points, spacing." },
+      { text: "Because the editor stores it.", explain: "The editor stays generic; it only calls drag and release." }] },
+    { tag: "how", prompt: "C++: <code>MazeGame()</code> calls <code>createMaze()</code>. What does a <code>BombedMazeGame</code> get?", options: [
+      { text: "Plain rooms and walls: during <code>MazeGame</code>'s constructor its own factory methods run.", correct: true, explain: "Issue 3 and the lab's break-it. Create lazily instead." },
+      { text: "Bomb rooms and bombed walls.", explain: "That is what Java would do (with unset fields), not C++." },
+      { text: "A compile error.", explain: "It compiles; it is silently wrong." }] },
+    { tag: "how", prompt: "In the book's <code>MyCreator::Create</code>, why is the last line <code>return Creator::Create(id)</code>?", options: [
+      { text: "It handles only the ids it changes and leaves every other id to the parent.", correct: true, explain: "Extend selectively, defer the rest." },
+      { text: "To create two products.", explain: "Only one <code>return</code> runs." },
+      { text: "Because C++ requires it.", explain: "It is a design choice." }] },
+    { tag: "where", prompt: "Which of these is a factory method in the Java library?", options: [
+      { text: "<code>Iterable.iterator()</code>, overridden by every collection.", correct: true, explain: "Each collection returns its own iterator class." },
+      { text: "<code>Math.abs</code>.", explain: "Static, creates nothing." },
+      { text: "<code>String.length()</code>.", explain: "Returns a number, creates nothing a subclass picks." }] },
+    { tag: "notfor", prompt: "When is Factory Method the wrong tool?", options: [
+      { text: "When several products must always match as a family.", correct: true, explain: "That is Abstract Factory's job (03-01)." },
+      { text: "When a framework must create an application's objects.", explain: "The motivating case." },
+      { text: "When a subclass should be able to swap one product.", explain: "Exactly what it is for." }] },
+    { tag: "scenario", prompt: "A report base class creates its exporter in its constructor: <code>exporter_ = createExporter();</code>. A <code>PdfReport</code> subclass overrides <code>createExporter</code>. What happens in C++, in Java, and how do you fix it?",
+      hint: "Issue 3: who is the object during the base constructor?",
+      reveal: "<p>C++: the base version runs, so a <code>PdfReport</code> exports with the default exporter (or, if pure virtual, undefined behavior). Java: <code>PdfReport.createExporter</code> runs, but any field it reads is still <code>null</code>. Fix in both: don't create in the constructor; give the base class <code>exporter()</code> that creates on first use, or pass the exporter in. On Java 25 a <code>PdfReport</code> constructor may also set its fields before <code>super(…)</code> (JEP 513); C++ has no such option.</p>" },
+    { tag: "scenario", prompt: "You have 12 <code>Creator</code> subclasses that each override <code>createProduct()</code> with one line. Simplify.",
+      hint: "Issues 2 and 4, and Smalltalk's class variable.",
+      reveal: "<p>Replace them with one class that receives the choice: a template <code>StandardCreator&lt;P&gt;</code> (C++), a constructor taking a <code>Supplier&lt;Product&gt;</code> (Java) or a class (JavaScript). If the choice comes from data (a file, a setting), a parameterized factory method or a registry keyed by name. Keep subclasses only where the Creator differs in more than the product.</p>" },
+  ]));
+</script>
+</body>
+</html>

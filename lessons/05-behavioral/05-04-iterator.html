@@ -1,0 +1,2521 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>05-04 Iterator · GoF Lab</title>
+  <link rel="stylesheet" href="../../assets/style.css">
+  <style>
+    /* page-local: the step badge in a section title, the memory hook, issue numbers, then/now cards */
+    h2 .step { display: inline-block; margin-right: 8px; padding: 1px 9px; border-radius: 99px; font: 700 12px var(--mono); letter-spacing: .06em;
+      text-transform: uppercase; vertical-align: 3px; color: var(--accent); border: 1px solid var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
+    .hook { margin: 18px 0; padding: 16px 20px; border: 1px solid var(--abstract); border-radius: var(--radius); text-align: center;
+      background: color-mix(in srgb, var(--abstract) 8%, var(--bg-raised)); }
+    .hook b { display: block; font-size: 1.25rem; line-height: 1.35; }
+    .hook span { color: var(--text-dim); font-size: 14.5px; }
+    .cd-roles ul { margin: 4px 0 2px; padding-left: 1.15em; }
+    .fields.plain td:first-child { font-family: var(--sans); font-size: 14px; font-weight: 600; }
+    .issue-n { display: inline-block; min-width: 1.7em; margin-right: 6px; padding: 0 6px; border-radius: 6px; text-align: center; font: 700 13px/1.6 var(--mono);
+      color: var(--on-color); background: var(--plumbing); vertical-align: 1px; }
+    .then-now { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); }
+    .then-now > .card { margin: 0; }
+    .card h4 .chip { margin-left: 6px; vertical-align: 1px; }
+  </style>
+  <link rel="manifest" href="../../manifest.webmanifest">
+  <meta name="theme-color" content="#0f1419">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="GoF Lab">
+  <link rel="icon" type="image/svg+xml" href="../../assets/pwa/icon.svg">
+  <link rel="apple-touch-icon" href="../../assets/pwa/apple-touch-icon.png">
+  <link rel="stylesheet" href="../../assets/pwa/pwa.css">
+  <script defer src="../../assets/pwa/pwa.js"></script>
+</head>
+<body>
+<nav class="topbar">
+  <a class="brand" href="../../index.html">GoF Lab</a>
+  <a href="../../index.html#roadmap">Course map</a>
+  <a href="../glossary.html">Glossary</a>
+  <a href="../../index.html#m05">05 Behavioral patterns</a>
+  <a href="05-04-iterator.html">05-04 Iterator</a>
+</nav>
+
+<main>
+  <span class="lesson-tag">Module 05 · Lesson 04 · ~75 min</span>
+  <h1>Iterator: walk a collection without seeing inside it</h1>
+  <p class="lede">A list, a tree, a database result, a stream of events: each one stores its elements its own way. <b>Iterator</b> gives you a small object that knows how to step through one of them,
+    so your loop is the same whatever sits behind it, and two loops over the same collection never get in each other's way.</p>
+
+  <div class="grid lesson-head">
+    <div class="card"><h4>Goals</h4><ul>
+      <li>Draw the Iterator structure and name its four roles, including the factory method that joins the two class hierarchies</li>
+      <li>Explain external vs internal iterators, and which one can compare two collections</li>
+      <li>Write a reverse, a filtering and a robust iterator in C++, and make a class work with range-for</li>
+      <li>Choose between fail-fast, robust and copy-first when a collection changes during a walk</li>
+      <li>Spot the language's own iterator (range-for, <code>Iterable</code>, <code>Symbol.iterator</code>, generators) behind everyday code</li>
+    </ul></div>
+    <div class="card"><h4>Needs</h4><ul>
+      <li><a href="../02-lexi/02-07-traversal.html">02-07</a> Lexi's iterators: <code>First</code>, <code>Next</code>, <code>IsDone</code>, <code>CurrentItem</code>, NullIterator, PreorderIterator</li>
+      <li><a href="../03-creational/03-03-factory-method.html">03-03</a> Factory Method (<code>CreateIterator</code> is one)</li>
+      <li><a href="../04-structural/04-03-composite.html">04-03</a> Composite (the trees we walk)</li>
+      <li><a href="../04-structural/04-07-proxy.html">04-07</a> Proxy (the iterator's clean-up proxy)</li>
+    </ul></div>
+    <div class="card"><h4>New words</h4><ul>
+      <li><a href="../glossary.html#external-iterator">external iterator</a>: the client moves it, one step per call (Booch: active)</li>
+      <li><a href="../glossary.html#internal-iterator">internal iterator</a>: the client hands over an operation; the iterator runs the loop (Booch: passive)</li>
+      <li><a href="../glossary.html#polymorphic-iteration">polymorphic iteration</a>: one loop over many kinds of collection, through an abstract Iterator</li>
+      <li><a href="../glossary.html#cursor">cursor</a>: an iterator that only remembers a position; the collection does the stepping</li>
+      <li><a href="../glossary.html#robust-iterator">robust iterator</a>: keeps working when elements are added or removed during the walk</li>
+      <li><a href="../glossary.html#fail-fast-iterator">fail-fast iterator</a>: stops with an error as soon as it notices the collection changed</li>
+      <li><a href="../glossary.html#generator">generator</a>: a function that pauses at each <code>yield</code>; calling it returns an iterator</li>
+    </ul></div>
+  </div>
+
+  <div class="colorkey">
+    <span class="chip c-client">client code: the loop</span>
+    <span class="chip c-abstract">abstract type: Iterator, Aggregate</span>
+    <span class="chip c-concrete">concrete class: ListIterator, List…</span>
+    <span class="chip c-message">a call: first / next / isDone / currentItem</span>
+    <span class="chip c-instance">a live iterator</span>
+    <span class="chip c-state">state: the position, the path, the change count</span>
+    <span class="chip c-creation">creation: CreateIterator</span>
+    <span class="chip c-plumbing">plumbing: program output, another storage</span>
+    <span class="chip c-fail">what breaks (only in problem steps)</span>
+  </div>
+  <p class="muted small">Replaces the book's Iterator chapter (pages 289–303) and the List, Iterator and ListIterator classes of Appendix C (pages 409–413): every section is here, in the order <b>① See it → ② Why → ③ Check it → ④ Do it</b>.
+    Code is in C++, Java and JavaScript: pick a tab once and every listing on the page follows. Lexi met this pattern first (lesson <a href="../02-lexi/02-07-traversal.html">02-07</a>); this lesson does not repeat that walk through a glyph tree, it goes past it.</p>
+
+  <!-- ═══════════════════════════════ ① SEE IT -->
+  <h2 id="problem"><span class="step">① See it</span>The problem: a list that has to know every way it will be walked</h2>
+  <p>You write a <code>List</code> of employees. Callers need to visit its elements. The quick way: give the list a "current element" and operations like <code>firstEmployee()</code> and <code>nextEmployee()</code>.
+    Then the requests arrive. Backwards, please. Only the engineers. And the report code loops over the list <b>while</b> the payroll code is halfway through its own loop.</p>
+  <div id="problem-picture"></div>
+  <p>Three separate costs: the list's interface <b>bloats</b> with one operation per kind of walk; only <b>one</b> walk can be in progress, because the position is stored in the list; and every client is <b>tied</b> to this one list class.</p>
+
+  <h2 id="solution"><span class="step">① See it</span>The solution: move the walk into its own object</h2>
+  <p>The list stops walking <b>itself</b>. A separate <b>iterator</b> object does the walking, element by element, and remembers where it is. The list only hands out iterators and answers simple questions (how many? which one is at index <i>i</i>?).</p>
+  <div id="solution-picture"></div>
+  <div class="grid">
+    <div class="card comp c-abstract"><h4>1. One walking interface</h4><p><code>first</code>, <code>next</code>, <code>isDone</code>, <code>currentItem</code>. The client loop uses only these.</p></div>
+    <div class="card comp c-state"><h4>2. The position lives in the iterator</h4><p>Each iterator knows which elements it has already passed. Two iterators = two independent walks.</p></div>
+    <div class="card comp c-creation"><h4>3. The collection makes its iterator</h4><p>A <code>createIterator()</code> on the collection returns the right kind, so the client never names a concrete class.</p></div>
+  </div>
+
+  <h2 id="analogy"><span class="step">① See it</span>Real-world analogy: a museum and its audio guides</h2>
+  <p>A museum does not move its paintings for each visitor. At the door you get an audio guide. It knows where <b>you</b> are on the tour and what comes next.
+    The museum offers several tours (highlights, by century, kids' tour) on the same rooms, and a hundred visitors can be on a hundred different steps at once.</p>
+  <div id="analogy-picture"></div>
+  <div class="table-scroll">
+    <table class="fields plain stack">
+      <tr><th>In the picture</th><th>In the code</th><th>Role</th></tr>
+      <tr><td>The visitor</td><td>the loop that prints the employees</td><td><b class="s-client">Client</b></td></tr>
+      <tr><td>"Next stop, please": what every guide understands</td><td><code>Iterator</code>: <code>first</code>, <code>next</code>, <code>isDone</code>, <code>currentItem</code></td><td><b class="s-abstract">Iterator</b></td></tr>
+      <tr><td>The highlights guide, the by-century guide</td><td><code>ListIterator</code>, <code>ReverseListIterator</code></td><td><b class="s-concrete">ConcreteIterator</b></td></tr>
+      <tr><td>"Pick up a guide at the door"</td><td><code>createIterator()</code></td><td><b class="s-abstract">Aggregate</b></td></tr>
+      <tr><td>The museum</td><td><code>List</code>, <code>LinkedList</code></td><td><b class="s-concrete">ConcreteAggregate</b></td></tr>
+    </table>
+  </div>
+  <p class="muted small"><b>Where the analogy stops.</b> Paintings stay on the wall. In code someone may remove an element while a guide points at it, and the guide can then skip one or point at nothing (<a href="#impl-3">issue 3</a>).</p>
+
+  <h2 id="motivation"><span class="step">① See it</span>Watch it run: one list, two iterators, then many lists</h2>
+  <p>The book's Motivation (pp. 289–291) in two moves. <b>First</b>, a <code>List</code> and a <code>ListIterator</code>: you hand the list to the iterator's constructor, then step through it.
+    <code>first</code> goes to the first element, <code>next</code> moves on, <code>isDone</code> says you have passed the last one, <code>currentItem</code> returns the element under the iterator.
+    Because traversal is separate from the list, new traversal policies need no new list operations: a <code>FilteringListIterator</code> could show only the elements that pass a test.</p>
+  <div id="list-iterator-diagram"></div>
+  <p class="muted small">Our UML redraw of the book's first Motivation figure (p. 289).</p>
+  <p><b>Second</b>, the iterator and the list are still coupled: the client must know it walks a <code>List</code>. To change the collection class without touching the client, generalize to <b>polymorphic iteration</b>:
+    an abstract <code>AbstractList</code> for every list, an abstract <code>Iterator</code> for every walk, a concrete iterator per list class. The book's second list is a <b>skip list</b> [Pug90], a probabilistic structure that behaves much like a balanced tree.</p>
+  <div id="polymorphic-diagram"></div>
+  <p class="muted small">Our UML redraw of the book's second Motivation figure (p. 290). <b>Ours in this picture:</b> <code>createIterator()</code> and the two dashed "creates" arrows, which the book adds one page later (p. 291), and the Client's two lines drawn as plain associations.
+    Dashed boxes: classes the book has and our code replaces (<code>LinkedList</code> and <code>NodeIterator</code> in the example).</p>
+  <p>One problem is left: how does the client <b>get</b> the right iterator without naming its class? The list makes it. <code>createIterator()</code> is a <b>factory method</b> (lesson <a href="../03-creational/03-03-factory-method.html">03-03</a>):
+    it produces two class hierarchies, one of lists and one of iterators, and is the link between them.</p>
+  <div class="book-vs"><b>The book; here</b> Book slip S25 (p. 291): the sentence about the Factory Method approach says it "give rise" to the two hierarchies; it should read "<b>gives</b> rise". And our second list is a <b>linked list</b> instead of a skip list:
+    a skip list needs random levels and a page of code, and the point (its iterator keeps a node, not an index) is the same.</div>
+  <p>The running code: an abstract <code>Iterator</code>, a <code>List</code> with <code>count</code> and <code>get</code>, its <code>ListIterator</code>, and one client function that only sees <code>Iterator</code>.</p>
+  <div class="code-tabs" data-example="05-04/employees">
+<pre data-lang="cpp">// Iterator: the interface every traversal shares.
+template &lt;typename Item&gt;
+class Iterator {
+public:
+    static inline int alive = 0;                 // how many iterators exist right now (to show cleanup)
+    Iterator() { ++alive; }
+    Iterator(const Iterator&amp;) = delete;
+    Iterator&amp; operator=(const Iterator&amp;) = delete;
+    virtual ~Iterator() { --alive; }
+    virtual void first() = 0;
+    virtual void next() = 0;
+    virtual bool isDone() const = 0;
+    virtual Item currentItem() const = 0;
+};
+// …
+// ConcreteAggregate 1: an array-backed list with Count and Get, as in Appendix C.
+template &lt;typename Item&gt;
+class List : public AbstractList&lt;Item&gt; {
+public:
+    void append(Item item) { items_.push_back(item); }
+    long count() const override { return static_cast&lt;long&gt;(items_.size()); }
+    Item get(long index) const { return items_.at(static_cast&lt;std::size_t&gt;(index)); }
+    std::unique_ptr&lt;Iterator&lt;Item&gt;&gt; createIterator() const override { return std::make_unique&lt;ListIterator&lt;Item&gt;&gt;(*this); }
+
+private:
+    std::vector&lt;Item&gt; items_;
+};
+// …
+// ConcreteIterator: an index into the list. Not a friend: Count and Get are enough.
+template &lt;typename Item&gt;
+class ListIterator : public Iterator&lt;Item&gt; {
+public:
+    explicit ListIterator(const List&lt;Item&gt;&amp; list) : list_(list) {}
+    void first() override { current_ = 0; }
+    void next() override { ++current_; }
+    bool isDone() const override { return current_ &gt;= list_.count(); }
+    Item currentItem() const override {
+        if (isDone()) throw IteratorOutOfBounds{};
+        return list_.get(current_);
+    }
+
+private:
+    const List&lt;Item&gt;&amp; list_;
+    long current_ = 0;
+};
+// …
+// The client: written once, against the Iterator interface only.
+void printEmployees(Iterator&lt;const Employee*&gt;&amp; i) {
+    for (i.first(); !i.isDone(); i.next()) {
+        i.currentItem()-&gt;print();
+    }
+}</pre>
+<pre data-lang="java">// Iterator: the interface every traversal shares. (Named BookIterator: java.util.Iterator is the built-in one.)
+interface BookIterator&lt;Item&gt; {
+    void first();
+    void next();
+    boolean isDone();
+    Item currentItem();
+}
+// …
+// Aggregate: an abstract list that can make an iterator for itself (a factory method).
+interface AbstractList&lt;Item&gt; {
+    long count();
+    BookIterator&lt;Item&gt; createIterator();
+}
+// …
+// ConcreteAggregate 1: an array-backed list with count and get, as in Appendix C.
+final class ArrayBackedList&lt;Item&gt; implements AbstractList&lt;Item&gt; {
+    private final List&lt;Item&gt; items = new ArrayList&lt;&gt;();
+    void append(Item item) { items.add(item); }
+    @Override public long count() { return items.size(); }
+    Item get(long index) { return items.get((int) index); }
+    @Override public BookIterator&lt;Item&gt; createIterator() { return new ListIterator&lt;&gt;(this); }
+}
+// …
+// ConcreteIterator: an index into the list. It needs no private access: count and get are enough.
+final class ListIterator&lt;Item&gt; implements BookIterator&lt;Item&gt; {
+    private final ArrayBackedList&lt;Item&gt; list;
+    private long current = 0;
+    ListIterator(ArrayBackedList&lt;Item&gt; list) { this.list = list; }
+    @Override public void first() { current = 0; }
+    @Override public void next() { current++; }
+    @Override public boolean isDone() { return current &gt;= list.count(); }
+    @Override public Item currentItem() {
+        if (isDone()) throw new IteratorOutOfBounds();
+        return list.get(current);
+    }
+}
+// …
+    // The client: written once, against the iterator interface only.
+    static void printEmployees(BookIterator&lt;Employee&gt; i) {
+        for (i.first(); !i.isDone(); i.next()) {
+            i.currentItem().print();
+        }
+    }</pre>
+<pre data-lang="js">// ConcreteAggregate 1: an array-backed list with count and get, as in Appendix C.
+class List {
+  #items = [];
+  append(item) { this.#items.push(item); }
+  count() { return this.#items.length; }
+  get(index) { return this.#items[index]; }
+  createIterator() { return new ListIterator(this); }   // the factory method of the Aggregate
+}
+// …
+// ConcreteIterator: an index into the list. It needs no private access: count and get are enough.
+class ListIterator {
+  #list; #current = 0;
+  constructor(list) { this.#list = list; }
+  first() { this.#current = 0; }
+  next() { this.#current++; }
+  isDone() { return this.#current &gt;= this.#list.count(); }
+  currentItem() {
+    if (this.isDone()) throw new IteratorOutOfBounds();
+    return this.#list.get(this.#current);
+  }
+}
+// …
+// The client: written once, against the iterator interface only.
+function printEmployees(i) {
+  for (i.first(); !i.isDone(); i.next()) {
+    print(i.currentItem());
+  }
+}</pre>
+  </div>
+  <pre class="out" data-example="05-04/employees">-- forward: ListIterator
+Ada Lovelace, analyst
+Grace Hopper, engineer
+Linus Torvalds, engineer
+Margaret Hamilton, director
+-- backward: ReverseListIterator
+Margaret Hamilton, director
+Linus Torvalds, engineer
+Grace Hopper, engineer
+Ada Lovelace, analyst
+-- any AbstractList (List): CreateIterator
+Ada Lovelace, analyst
+Grace Hopper, engineer
+Linus Torvalds, engineer
+Margaret Hamilton, director
+-- any AbstractList (LinkedList): CreateIterator
+Ada Lovelace, analyst
+Grace Hopper, engineer
+Linus Torvalds, engineer
+Margaret Hamilton, director
+-- past the end: CurrentItem threw IteratorOutOfBounds
+-- iterators still alive: 0</pre>
+  <p class="muted small">The whole program (the reverse iterator, the linked list, the run past the end) is in <a href="#sample-code">Sample code</a>. The last line counts iterator objects: the C++ ones are all destroyed, the stack ones at their closing brace, the heap ones by <code>std::unique_ptr</code>.</p>
+
+  <h2 id="structure"><span class="step">① See it</span>The structure: two hierarchies and a factory method</h2>
+  <p>Take the employees away and the pattern is left: the book's Structure (p. 291). The numbers are the roles in the list below.</p>
+  <div id="structure-diagram"></div>
+
+  <h3 id="participants">Participants</h3>
+  <p class="muted small">In <code>code</code>: who plays the role in the employees example.</p>
+  <ol class="cd-roles" data-for="structure">
+    <li><b>Iterator</b> <code>Iterator&lt;Item&gt;</code>
+      <ul><li>the contract every walk offers: start, move on, say when it is over, hand out the current element.</li></ul></li>
+    <li><b>ConcreteIterator</b> <code>ListIterator, ReverseListIterator</code>
+      <ul><li>one concrete walk that fulfils the contract;</li><li>holds the walk's position in the aggregate (an index, a node, a path).</li></ul></li>
+    <li><b>Aggregate</b> <code>AbstractList</code>
+      <ul><li>offers the operation clients call to get an iterator.</li></ul></li>
+    <li><b>ConcreteAggregate</b> <code>List, LinkedList</code>
+      <ul><li>answers that call with a new iterator of the class that fits its own storage.</li></ul></li>
+    <li><b>Client</b> <code>printEmployees</code>
+      <ul><li>asks an aggregate for an iterator and drives the loop through <b>Iterator</b> only. (In the diagram, not in the book's list.)</li></ul></li>
+  </ol>
+
+  <h2 id="collaborations"><span class="step">① See it</span>Collaborations: the iterator knows where it is</h2>
+  <p>One sentence in the book: a ConcreteIterator remembers which object of the aggregate it is <b>on</b>, and computes which one <b>follows</b> in the traversal. In time, for the linked list of the example:</p>
+  <div id="iterate-lanes"></div>
+  <div class="grid">
+    <div class="card comp c-state"><h4>The iterator holds the state</h4><p>Here a node pointer; in <code>ListIterator</code> an index; in a tree walker a path. The client never sees which.</p></div>
+    <div class="card comp c-client"><h4>The client holds the loop</h4><p>It decides when to step and when to stop. That makes this iterator <b>external</b> (<a href="#impl-1">issue 1</a>).</p></div>
+    <div class="card comp c-concrete"><h4>The aggregate stays passive</h4><p>Once it has made the iterator, the list only answers questions. It has no "current element".</p></div>
+  </div>
+
+  <div class="hook" id="hook">
+    <b>The collection keeps the data; the iterator keeps the place.</b>
+    <span>Ask the collection for a walker, then walk: first, is it done?, take the item, next. Every loop you write in C++, Java or JavaScript does exactly this under its syntax.</span>
+  </div>
+
+  <!-- ═══════════════════════════════ ② WHY -->
+  <h2 id="intent"><span class="step">② Why</span>Intent, and when to use it</h2>
+  <div class="callout why">
+    <strong>Intent</strong>
+    Hand clients an object that steps through a collection's elements <b>one after another</b>, while the collection keeps <b>how it stores them</b> to itself.
+  </div>
+  <div class="grid">
+    <div class="card"><h4>The problem before</h4><p>Collections carried their own "current element" and a method per kind of walk. Clients indexed into arrays they had been handed, so changing the storage meant changing every client.</p></div>
+    <div class="card"><h4>Why it was built this way</h4><p>Traversal is a job of its own, with its own state. Give it an object and the collection's interface shrinks, walks multiply, and the storage can change behind the interface.</p></div>
+    <div class="card"><h4>Also known as</h4><p><b>Cursor</b>. Today you will also hear "enumerator" (C#, older Java <code>Enumeration</code>), "range" (C++20) and "generator" for the language-built kind.</p></div>
+  </div>
+
+  <h3 id="applicability">Use it when</h3>
+  <div class="pair">
+    <div class="card"><h4>✅ Any of these</h4>
+      <ul>
+        <li>Clients need the elements, but the way the collection stores them must stay <b>hidden</b>.</li>
+        <li>One collection must be walkable in several ways, <b>also by several walks at the same time</b>.</li>
+        <li>One loop should work for <b>differently built</b> collections: polymorphic iteration.</li>
+      </ul></div>
+    <div class="card"><h4 id="not-for">🚫 Not for</h4>
+      <ul>
+        <li>A collection the language already iterates: a <code>std::vector</code>, an <code>ArrayList</code>, an array. Range-for is the pattern; don't wrap it again.</li>
+        <li>Random access by position (binary search, "the 500th row"): that needs an index or <code>SkipTo</code>, not a step-by-step walk.</li>
+        <li>Changing the collection while walking it, unless the iterator is designed for it (<a href="#impl-3">issue 3</a>).</li>
+        <li>Doing the work at each element: the iterator only <b>reaches</b> elements. Spell checking, pricing, printing belong in the client or a Visitor (lesson <a href="05-11-visitor.html">05-11</a>).</li>
+      </ul></div>
+  </div>
+
+  <h2 id="known-uses"><span class="step">② Why</span>Where it is used</h2>
+  <p>The book: iterators are common in object-oriented systems, and most collection libraries offer them in one form or another.</p>
+  <h3 id="uses-then">Then: the book's Known Uses (p. 303)</h3>
+  <div class="then-now">
+    <div class="card"><h4>Booch components <span class="chip c-plumbing">C++ library</span></h4><p>A queue in two versions, fixed-size (bounded) and growing (unbounded), behind one abstract <code>Queue</code> class [Boo94]. Its iterator is written against the abstract <code>Queue</code> interface:
+      no factory method is needed to get the right iterator, but <code>Queue</code>'s interface must be rich enough for the iterator to be efficient.</p></div>
+    <div class="card"><h4>Smalltalk <span class="chip c-plumbing">language</span></h4><p>Collections (Bag, Set, Dictionary, OrderedCollection, String…) have an <b>internal</b> iterator, <code>do:</code>, which takes a block (a closure) and runs it once per element.
+      Stream classes act like iterators: a <code>ReadStream</code> is an <b>external</b> iterator over any sequential collection. There are no standard external iterators for unordered ones such as Set and Dictionary.</p></div>
+    <div class="card"><h4>ET++, Unidraw <span class="chip c-plumbing">frameworks</span></h4><p>ET++'s container classes [WGM88] have polymorphic iterators and the clean-up proxy of <a href="#impl-5">issue 5</a>. Unidraw's graphical editing classes use <b>cursor-based</b> iterators [VL90].</p></div>
+    <div class="card"><h4>ObjectWindows 2.0 <span class="chip c-plumbing">C++ library</span></h4><p>A class hierarchy of iterators over containers [Bor94]: every container type is walked the same way, and the step forward is an overloaded <b>postincrement</b> <code>++</code>: the shape the C++ standard library later made universal.</p></div>
+  </div>
+
+  <h3 id="uses-today">Today</h3>
+  <div class="book-vs"><b>The book; today</b> Drift D-K16 and D-L2. Iterator is the pattern that became a language feature. The C++, Java and JavaScript claims were checked against cppreference, the Java API documentation and MDN;
+    the Unreal card says what could and could not be checked.</div>
+  <div class="then-now">
+    <div class="card"><h4>C++ iterators and ranges <span class="chip c-plumbing">C++</span></h4><p><code>begin()</code> / <code>end()</code> are <code>CreateIterator</code>; <code>*it</code>, <code>++it</code>, <code>it != end</code> are the four operations in operator form. The standard sorts iterators into <b>categories</b> (input, forward, bidirectional, random access, contiguous);
+      C++20 checks them with concepts such as <code>std::forward_iterator</code>, and adds ranges and lazy views (<code>std::views::filter</code>). C++23 adds <code>std::generator</code>.</p></div>
+    <div class="card"><h4>Java <code>Iterable</code> and streams <span class="chip c-plumbing">Java</span></h4><p><code>Iterable.iterator()</code> is <code>CreateIterator</code>; <code>Iterator</code> has <code>hasNext()</code> and <code>next()</code> (<code>next</code> returns the element <b>and</b> moves on: <code>CurrentItem</code> and <code>Next</code> merged).
+      The for-each loop works on any <code>Iterable</code>. <code>Spliterator</code> splits a walk for parallel streams; <code>forEach</code> and streams are internal iteration.</p></div>
+    <div class="card"><h4>JavaScript iteration protocol <span class="chip c-plumbing">JS</span></h4><p>An object is iterable when <code>[Symbol.iterator]()</code> returns an object with <code>next()</code>, which returns <code>{ value, done }</code>: the single "advance and return, or say you are done" operation of the book's footnote 4. <code>for…of</code>, spread and destructuring use it.
+      Generators (<code>function*</code>) write the iterator for you. The iterator helpers (<code>map</code>, <code>filter</code>, <code>take</code>, <code>find</code>, <code>toArray</code>) are new: MDN lists them as Baseline 2025 (since March 2025); Node 22 has them.</p></div>
+    <div class="card"><h4>Cursors and pagination <span class="chip c-plumbing">backend</span></h4><p>A database cursor and an API's "next page" token are iterators over data you never hold at once. The token is a <b>cursor</b> in the book's sense (<a href="#impl-2">issue 2</a>): the server does the stepping, you keep the position.</p></div>
+    <div class="card"><h4>Engine iterators <span class="chip c-instance">Unreal</span></h4><p><code>TArray</code> supports range-for. <code>TActorIterator&lt;T&gt;</code> (in <code>EngineUtils.h</code>) walks the actors of one world, filtered by class; <code>TObjectIterator&lt;T&gt;</code> walks every live <code>UObject</code> of a class.
+      Both are external iterators used as <code>for (TActorIterator&lt;AActor&gt; It(World); It; ++It)</code>.
+      <span class="muted small">Class names and headers checked in Epic's API reference via search results (the pages did not load directly); the loop shape comes from community answers, not the reference. Check the current docs before relying on details.</span></p></div>
+  </div>
+
+  <h2 id="consequences"><span class="step">② Why</span>What you get, and what it costs</h2>
+  <div class="grid">
+    <div class="card comp c-concrete"><h4>✅ 1. Many ways to walk</h4><p>A complex structure can be traversed in many orders. A compiler walks the same parse tree in different orders for code generation and for semantic checks.
+      To change the order, swap the iterator object; to add one, add an Iterator subclass (<a href="#impl-7">issue 7</a> runs four orders over one tree).</p></div>
+    <div class="card comp c-concrete"><h4>✅ 2. A smaller Aggregate</h4><p>The traversal interface is on the iterator, so the collection does not need one of its own. <code>List</code> keeps <code>count</code> and <code>get</code>.</p></div>
+    <div class="card comp c-concrete"><h4>✅ 3. Several walks at once</h4><p>Each iterator keeps its own traversal state, so more than one traversal can be in progress on the same collection (the pairs in <a href="#impl-1">issue 1</a>'s code).</p></div>
+    <div class="card comp c-fail"><h4>🚫 What it costs</h4><p>An object per walk (in C++ a heap allocation when it is polymorphic, <a href="#impl-5">issue 5</a>), an indirect call per step, and a lifetime rule: an iterator must not outlive its collection, or watch it change unprepared.</p></div>
+  </div>
+
+  <h3 id="overuse">🚫 Over-use</h3>
+  <ul>
+    <li><b>Hand-made iterators for built-in containers.</b> A <code>VectorIterator</code> class over a <code>std::vector</code> adds code and removes nothing.</li>
+    <li><b>Four methods where one would do.</b> In Java and JS, implement <code>Iterable</code> / <code>Symbol.iterator</code>, not the book's four operations; the language's loop then works for free.</li>
+    <li><b>Iterators that do work.</b> An iterator that also filters, prices and logs cannot be reused. Keep reaching and doing apart (<a href="../02-lexi/02-08-analysis.html">02-08</a>).</li>
+    <li><b>Lazy chains nobody can debug.</b> Ten chained views or stream stages read well and hide where the time goes; measure before you chain.</li>
+  </ul>
+
+  <!-- ═══════════════════════════════ ③ CHECK IT -->
+  <h2 id="check"><span class="step">③ Check it</span>Twelve questions</h2>
+  <p>Ten to choose, two to think through. No score. Every option explains itself after you choose.</p>
+  <div id="iterator-quiz"></div>
+
+  <!-- ═══════════════════════════════ ④ DO IT -->
+  <h2 id="how-to-implement"><span class="step">④ Do it</span>How to implement it: 7 steps</h2>
+  <p>The order to follow when you give your own collection an iterator. Each step names where this lesson shows it.</p>
+  <ol class="howto">
+    <li class="c-plumbing"><b>Check the language first</b>
+      <p>If clients only need "for each element", implement the language's protocol: <code>begin()</code>/<code>end()</code>, <code>Iterable</code>, <code>[Symbol.iterator]</code>. Often a generator is all you write. (<a href="#impl-1">issue 1</a>, <a href="#refactor">refactor</a>)</p></li>
+    <li class="c-abstract"><b>Fix the iterator interface</b>
+      <p>The book's four operations, or your language's version of them. Add <code>previous</code> or <code>skipTo</code> only when a client needs them. (<a href="#impl-4">issue 4</a>, <a href="#sample-interfaces">code</a>)</p></li>
+    <li class="c-state"><b>Decide what the iterator remembers</b>
+      <p>An index, a node, a path of nodes, a queue. If the collection must do the stepping, hand out a cursor instead. (<a href="#impl-2">issue 2</a>, <a href="#impl-7">issue 7</a>)</p></li>
+    <li class="c-concrete"><b>Write one concrete iterator per traversal</b>
+      <p>Forward, reverse, filtering, preorder… Each one reaches the collection through public operations, or through a friend / protected accessors if it must. (<a href="#sample-list-iterator">code</a>, <a href="#impl-6">issue 6</a>)</p></li>
+    <li class="c-creation"><b>Add the factory method</b>
+      <p><code>createIterator()</code> on the abstract collection, so clients never name a concrete iterator. In C++ return a <code>std::unique_ptr</code>. (<a href="#sample-abstract-list">code</a>, <a href="#impl-5">issue 5</a>)</p></li>
+    <li class="c-fail"><b>Decide what happens on change</b>
+      <p>Document "don't modify while iterating", detect it (fail-fast), or adjust registered iterators (robust). (<a href="#impl-3">issue 3</a>, the lab)</p></li>
+    <li class="c-client"><b>Write clients against the interface</b>
+      <p>One <code>printEmployees(Iterator&amp;)</code>, any list, any direction. Test the edges: an empty collection, one element, removal at the current position. (<a href="#sample-client">code</a>)</p></li>
+  </ol>
+
+  <h2 id="implementation"><span class="step">④ Do it</span>Eight implementation questions</h2>
+  <p>The book warns that Iterator has many variants, and the right one depends on what control structures your language gives you. Some languages support the pattern directly: the book names <b>CLU</b> [LG86], whose iterators <code>yield</code> elements to a <code>for</code> loop.</p>
+  <div class="book-vs"><b>The book; today</b> Drift D-L2. CLU's idea won: Python, JavaScript (<code>function*</code>, since ES2015) and C# have generators, and C++20 has coroutines with <code>std::generator</code> in C++23 (this course builds with C++20, so its C++ tabs don't use it).
+    A generator lets you write a traversal as a plain loop or recursion and still hand out an external iterator.</div>
+  <div class="table-scroll">
+    <table class="fields plain stack">
+      <tr><th>Issue</th><th>The question</th><th>Short answer</th></tr>
+      <tr><td><a href="#impl-1">1 Who controls it?</a></td><td>Client steps (external) or iterator loops (internal)?</td><td>External is more flexible; internal is easier. Closures made internal cheap.</td></tr>
+      <tr><td><a href="#impl-2">2 Who defines the walk?</a></td><td>The iterator, or the collection with a cursor?</td><td>Usually the iterator; a cursor when the walk needs the collection's private data.</td></tr>
+      <tr><td><a href="#impl-3">3 How robust?</a></td><td>What if the collection changes mid-walk?</td><td>Copy, fail fast, or register iterators so the collection fixes them.</td></tr>
+      <tr><td><a href="#impl-4">4 More operations?</a></td><td>Beyond the four?</td><td><code>previous</code>, <code>skipTo</code>; or fewer: one "next or end" call.</td></tr>
+      <tr><td><a href="#impl-5">5 Polymorphic in C++</a></td><td>Who deletes a heap iterator?</td><td>A stack proxy: RAII. Today <code>std::unique_ptr</code>.</td></tr>
+      <tr><td><a href="#impl-6">6 Privileged access</a></td><td>May the iterator see private data?</td><td>As a friend, or via protected accessors on Iterator.</td></tr>
+      <tr><td><a href="#impl-7">7 Composites</a></td><td>How to walk a tree from outside?</td><td>Keep a path; or recurse internally; or use parent links.</td></tr>
+      <tr><td><a href="#impl-8">8 Null iterators</a></td><td>What does a leaf return?</td><td>An iterator that is always done.</td></tr>
+    </table>
+  </div>
+
+  <h3 id="impl-1"><span class="issue-n">1</span>Who controls the iteration: external vs internal</h3>
+  <p>If the <b>client</b> controls the iteration, the iterator is <b>external</b>: the client advances it and asks for each element. If the <b>iterator</b> controls it, it is <b>internal</b>: the client gives it an operation, and it applies that operation to every element.
+    (Booch calls them <b>active</b> and <b>passive</b> iterators [Boo94]; the book's footnote 2 points out that the words describe the client's role, not how busy the iterator is.)</p>
+  <div id="control-compare"></div>
+  <p><b>External iterators are more flexible.</b> Comparing two collections for equality is easy with two external iterators stepped side by side, and practically impossible with internal ones, because each internal iterator wants to run its own loop to the end.
+    <b>Internal iterators are easier to use</b>, because the iteration logic is written for you. In 1994 they were especially weak in C++, which had no anonymous functions, closures or continuations as Smalltalk and CLOS did.</p>
+  <div class="book-vs"><b>The book; today</b> Drift D-L2. Lambdas arrived in C++11 and Java 8 and are plain functions in JavaScript, so internal iteration is now one line: <code>std::ranges::for_each</code>, <code>find_if</code>, Java <code>forEach</code> and streams, JS <code>forEach</code> and the iterator helpers.
+    The flexibility argument still holds: <code>std::ranges::equal</code> and the Java and JS tabs' <code>sameOrder</code> below are two external iterators in lock-step.</div>
+  <p>Both styles on one collection, in each language's own words: the language's loop (external), two walks in progress at once, an equality test with two external iterators, and internal iteration with a lazy search that stops after reading 2 of 4 elements.</p>
+  <div class="code-tabs" data-example="05-04/native">
+<pre data-lang="cpp">// The aggregate hides its storage; it hands out standard iterators (the book's CreateIterator = begin()).
+class Roster {
+public:
+    explicit Roster(std::vector&lt;Employee&gt; staff) : staff_(std::move(staff)) {}
+
+    class const_iterator {                                // a forward iterator: ++, *, ==
+    public:
+        using value_type = Employee;
+        using difference_type = std::ptrdiff_t;
+        const_iterator() = default;
+        const_iterator(const Roster* roster, std::size_t index) : roster_(roster), index_(index) {}
+        const Employee&amp; operator*() const { ++roster_-&gt;reads_; return roster_-&gt;staff_[index_]; }
+        const_iterator&amp; operator++() { ++index_; return *this; }
+        const_iterator operator++(int) { auto old = *this; ++index_; return old; }
+        bool operator==(const const_iterator&amp;) const = default;
+
+    private:
+        const Roster* roster_ = nullptr;
+        std::size_t index_ = 0;
+    };
+
+    const_iterator begin() const { return {this, 0}; }
+    const_iterator end() const { return {this, staff_.size()}; }
+    std::size_t size() const { return staff_.size(); }
+    int reads() const { return reads_; }
+    void resetReads() const { reads_ = 0; }
+
+private:
+    std::vector&lt;Employee&gt; staff_;
+    mutable int reads_ = 0;                                 // how many elements were looked at
+};
+// …
+int main() {
+    const std::vector&lt;Employee&gt; staff{{"Ada Lovelace", "analyst"}, {"Grace Hopper", "engineer"},
+                                      {"Linus Torvalds", "engineer"}, {"Margaret Hamilton", "director"}};
+    const Roster roster(staff);
+
+    std::string line;
+    for (const Employee&amp; e : roster) line += (line.empty() ? "" : ", ") + e.name;   // range-for calls begin()/end()
+    std::cout &lt;&lt; "the language's loop: " &lt;&lt; line &lt;&lt; '\n';
+
+    int pairs = 0;
+    std::string firstPair;
+    for (auto a = roster.begin(); a != roster.end(); ++a)                 // two external iterators,
+        for (auto b = std::next(a); b != roster.end(); ++b) {             // both in progress at once
+            if (pairs++ == 0) firstPair = (*a).name + " + " + (*b).name;
+        }
+    std::cout &lt;&lt; "two walks pending at once: " &lt;&lt; pairs &lt;&lt; " pairs, first " &lt;&lt; firstPair &lt;&lt; '\n';
+
+    const std::vector&lt;Employee&gt; reversed(staff.rbegin(), staff.rend());
+    std::cout &lt;&lt; std::boolalpha &lt;&lt; "same order as a copy? " &lt;&lt; std::ranges::equal(roster, staff)
+              &lt;&lt; " · as the reversed copy? " &lt;&lt; std::ranges::equal(roster, reversed) &lt;&lt; '\n';
+
+    roster.resetReads();
+    const auto found = std::ranges::find_if(roster, [](const Employee&amp; e) { return e.role == "engineer"; });
+    const int reads = roster.reads();                       // before *found reads one more
+    std::cout &lt;&lt; "first engineer: " &lt;&lt; (*found).name &lt;&lt; " (elements read: " &lt;&lt; reads &lt;&lt; " of "
+              &lt;&lt; roster.size() &lt;&lt; ")\n";
+
+    line.clear();
+    auto engineers = roster | std::views::filter([](const Employee&amp; e) { return e.role == "engineer"; })
+                            | std::views::transform([](const Employee&amp; e) { return upper(e.name); });
+    for (const std::string&amp; name : engineers) line += (line.empty() ? "" : ", ") + name;
+    std::cout &lt;&lt; "engineers, upper case: " &lt;&lt; line &lt;&lt; '\n';
+}</pre>
+<pre data-lang="java">// The aggregate hides its storage; it hands out java.util.Iterators (the book's CreateIterator = iterator()).
+final class Roster implements Iterable&lt;Employee&gt; {
+    private final List&lt;Employee&gt; staff;
+    private int reads = 0;                                  // how many elements were looked at
+
+    Roster(List&lt;Employee&gt; staff) { this.staff = List.copyOf(staff); }
+
+    @Override public Iterator&lt;Employee&gt; iterator() {
+        return new Iterator&lt;&gt;() {
+            private int index = 0;
+            @Override public boolean hasNext() { return index &lt; staff.size(); }
+            @Override public Employee next() {               // the book's CurrentItem + Next in one call
+                if (!hasNext()) throw new NoSuchElementException();
+                reads++;
+                return staff.get(index++);
+            }
+        };
+    }
+
+    Stream&lt;Employee&gt; stream() { return StreamSupport.stream(spliterator(), false); }   // lazy, pulls one at a time
+    int size() { return staff.size(); }
+    int reads() { return reads; }
+    void resetReads() { reads = 0; }
+}
+// …
+public class Main {
+    static boolean sameOrder(Iterable&lt;Employee&gt; left, Iterable&lt;Employee&gt; right) {
+        Iterator&lt;Employee&gt; a = left.iterator(), b = right.iterator();        // two external iterators side by side
+        while (a.hasNext() &amp;&amp; b.hasNext()) if (!a.next().equals(b.next())) return false;
+        return a.hasNext() == b.hasNext();
+    }
+
+    public static void main(String[] args) {
+        List&lt;Employee&gt; staff = List.of(new Employee("Ada Lovelace", "analyst"), new Employee("Grace Hopper", "engineer"),
+                new Employee("Linus Torvalds", "engineer"), new Employee("Margaret Hamilton", "director"));
+        Roster roster = new Roster(staff);
+
+        List&lt;String&gt; names = new ArrayList&lt;&gt;();
+        for (Employee e : roster) names.add(e.name());                       // for-each calls iterator()
+        System.out.println("the language's loop: " + String.join(", ", names));
+
+        int pairs = 0;
+        String firstPair = "";
+        int skip = 0;
+        for (Employee a : roster) {
+            skip++;
+            Iterator&lt;Employee&gt; b = roster.iterator();                        // a second walk while the first is pending
+            for (int k = 0; k &lt; skip; k++) b.next();
+            while (b.hasNext()) {
+                Employee other = b.next();
+                if (pairs++ == 0) firstPair = a.name() + " + " + other.name();
+            }
+        }
+        System.out.println("two walks pending at once: " + pairs + " pairs, first " + firstPair);
+
+        System.out.println("same order as a copy? " + sameOrder(roster, staff)
+                + " · as the reversed copy? " + sameOrder(roster, staff.reversed()));
+
+        roster.resetReads();
+        Optional&lt;Employee&gt; found = roster.stream().filter(e -&gt; e.role().equals("engineer")).findFirst();
+        System.out.println("first engineer: " + found.orElseThrow().name() + " (elements read: " + roster.reads()
+                + " of " + roster.size() + ")");
+
+        String engineers = roster.stream().filter(e -&gt; e.role().equals("engineer"))
+                .map(e -&gt; e.name().toUpperCase()).collect(Collectors.joining(", "));
+        System.out.println("engineers, upper case: " + engineers);
+    }
+}</pre>
+<pre data-lang="js">// The aggregate hides its storage; [Symbol.iterator]() is the book's CreateIterator.
+class Roster {
+  #staff; #reads = 0;                            // how many elements were looked at
+  constructor(staff) { this.#staff = [...staff]; }
+  *[Symbol.iterator]() {                         // a generator: the language writes next() for us
+    for (const e of this.#staff) {
+      this.#reads++;
+      yield e;
+    }
+  }
+  get size() { return this.#staff.length; }
+  get reads() { return this.#reads; }
+  resetReads() { this.#reads = 0; }
+}
+
+function sameOrder(left, right) {
+  const a = left[Symbol.iterator](), b = right[Symbol.iterator]();   // two external iterators side by side
+  for (;;) {
+    const x = a.next(), y = b.next();
+    if (x.done || y.done) return x.done === y.done;
+    if (x.value.name !== y.value.name) return false;
+  }
+}
+
+const staff = [
+  { name: "Ada Lovelace", role: "analyst" }, { name: "Grace Hopper", role: "engineer" },
+  { name: "Linus Torvalds", role: "engineer" }, { name: "Margaret Hamilton", role: "director" },
+];
+const roster = new Roster(staff);
+
+const names = [];
+for (const e of roster) names.push(e.name);                          // for...of calls [Symbol.iterator]()
+console.log(`the language's loop: ${names.join(", ")}`);
+
+let pairs = 0;
+let firstPair = "";
+let skip = 0;
+for (const a of roster) {
+  skip++;
+  const b = roster[Symbol.iterator]().drop(skip);                    // a second walk while the first is pending
+  for (const other of b) {
+    if (pairs++ === 0) firstPair = `${a.name} + ${other.name}`;
+  }
+}
+console.log(`two walks pending at once: ${pairs} pairs, first ${firstPair}`);
+
+console.log(`same order as a copy? ${sameOrder(roster, staff)} · as the reversed copy? ${sameOrder(roster, staff.toReversed())}`);
+
+roster.resetReads();
+const found = roster[Symbol.iterator]().find((e) =&gt; e.role === "engineer");   // an iterator helper (ES2025)
+console.log(`first engineer: ${found.name} (elements read: ${roster.reads} of ${roster.size})`);
+
+const engineers = roster[Symbol.iterator]()
+  .filter((e) =&gt; e.role === "engineer")
+  .map((e) =&gt; e.name.toUpperCase())
+  .toArray();
+console.log(`engineers, upper case: ${engineers.join(", ")}`);</pre>
+  </div>
+  <pre class="out" data-example="05-04/native">the language's loop: Ada Lovelace, Grace Hopper, Linus Torvalds, Margaret Hamilton
+two walks pending at once: 6 pairs, first Ada Lovelace + Grace Hopper
+same order as a copy? true · as the reversed copy? false
+first engineer: Grace Hopper (elements read: 2 of 4)
+engineers, upper case: GRACE HOPPER, LINUS TORVALDS</pre>
+  <p class="muted small">"Elements read: 2 of 4": <code>find_if</code>, Java's <code>findFirst</code> on a stream and JS's iterator <code>find</code> all stop at the first match. Internal iteration does not have to mean "visit everything".
+    The C++ <code>static_assert</code>s ask the compiler whether <code>Roster::const_iterator</code> really is a forward iterator.</p>
+
+  <h3 id="impl-2"><span class="issue-n">2</span>Where does the walking algorithm live?</h3>
+  <p>The walk need not be coded in the iterator. The <b>aggregate</b> can define the algorithm and use the iterator only to <b>store the state</b> of the iteration. The book calls such an iterator a <b>cursor</b>: it only points at the current position.
+    The client calls the aggregate's <code>next</code> with the cursor as an argument, and that operation changes the cursor's state. A cursor is a simple example of the <b>Memento</b> pattern (footnote 3) and shares its implementation issues: lesson <a href="05-06-memento.html">05-06</a> runs the book's memento-based iteration.</p>
+  <div class="pair">
+    <div class="card"><h4>Algorithm in the iterator</h4><p>Easy to use <b>different</b> algorithms on the same aggregate, and to reuse one algorithm on <b>different</b> aggregates. But if the walk needs the aggregate's private variables, putting it in the iterator <b>breaks the aggregate's encapsulation</b> (see <a href="#impl-6">issue 6</a>).</p></div>
+    <div class="card"><h4>Algorithm in the aggregate (cursor)</h4><p>The private data stays private; the cursor is opaque to the client. But every new walk is a new operation on the aggregate again: the problem the pattern started from.</p></div>
+  </div>
+  <p class="muted small">Today: a paginated API is a cursor design. The server keeps the algorithm; the client keeps a "next page" token and hands it back.</p>
+
+  <h3 id="impl-3"><span class="issue-n">3</span>How robust is the iterator?</h3>
+  <p>Modifying a collection while you walk it is dangerous: after an insertion or a removal you may reach an element <b>twice</b> or <b>miss</b> one. Copying the collection and walking the copy is safe but, in general, too expensive.
+    A <b>robust iterator</b> makes sure insertions and removals don't disturb the traversal, without copying. Most designs <b>register</b> the iterator with the aggregate; when an element comes or goes, the aggregate either fixes up the iterators it created,
+    or keeps extra bookkeeping of its own so every walk stays correct. The book points to Kofler on ET++ [Kof93] and Murray on the USL Standard Components' List [Mur93].</p>
+  <div id="robust-picture"></div>
+  <div class="code-tabs" data-example="05-04/robust">
+<pre data-lang="cpp">// The aggregate. It counts its changes (for fail-fast iterators) and keeps a list of the
+// robust iterators it has handed out, so it can fix them when it removes an element.
+class Items {
+public:
+    explicit Items(std::vector&lt;std::string&gt; items) : items_(std::move(items)) {}
+    std::size_t count() const { return items_.size(); }
+    const std::string&amp; get(std::size_t index) const { return items_.at(index); }
+    long changes() const { return changes_; }
+    std::size_t registered() const { return robust_.size(); }
+
+    int remove(const std::string&amp; item);        // returns how many iterators it adjusted
+
+private:
+    friend class RobustIterator;                // registration is private: only robust iterators may do it
+    void enroll(RobustIterator* it) { robust_.push_back(it); }
+    void withdraw(RobustIterator* it) { std::erase(robust_, it); }
+
+    std::vector&lt;std::string&gt; items_;
+    long changes_ = 0;
+    std::vector&lt;RobustIterator*&gt; robust_;
+};
+// …
+// 2. Fail-fast: remembers the change count it started with and refuses to go on if it moved.
+class FailFastIterator {
+public:
+    explicit FailFastIterator(const Items&amp; items) : items_(items), expected_(items.changes()) {}
+    void first() { current_ = 0; }
+    void next() { check(); ++current_; }
+    bool isDone() const { return current_ &gt;= items_.count(); }
+    const std::string&amp; currentItem() const { check(); return items_.get(current_); }
+
+private:
+    void check() const {
+        if (items_.changes() != expected_) throw std::runtime_error("concurrent modification detected");
+    }
+    const Items&amp; items_;
+    long expected_;
+    std::size_t current_ = 0;
+};
+// …
+// 3. Robust: registered with the list, which adjusts it on every removal.
+class RobustIterator {
+public:
+    explicit RobustIterator(Items&amp; items) : items_(items) { items_.enroll(this); }
+    ~RobustIterator() { items_.withdraw(this); }
+    RobustIterator(const RobustIterator&amp;) = delete;            // a copy would not be registered
+    RobustIterator&amp; operator=(const RobustIterator&amp;) = delete;
+
+    void first() { current_ = 0; currentRemoved_ = false; }
+    void next() {
+        if (currentRemoved_) currentRemoved_ = false;            // the successor already moved into place
+        else ++current_;
+    }
+    bool isDone() const { return current_ &gt;= items_.count(); }
+    const std::string&amp; currentItem() const { return items_.get(current_); }
+
+    void removedAt(std::size_t index) {                          // called by Items::remove
+        if (index &lt; current_) --current_;
+        else if (index == current_) currentRemoved_ = true;
+    }
+
+private:
+    Items&amp; items_;
+    std::size_t current_ = 0;
+    bool currentRemoved_ = false;
+};
+// …
+int Items::remove(const std::string&amp; item) {
+    const auto at = std::find(items_.begin(), items_.end(), item);
+    if (at == items_.end()) return 0;
+    const auto index = static_cast&lt;std::size_t&gt;(at - items_.begin());
+    items_.erase(at);
+    ++changes_;
+    for (RobustIterator* it : robust_) it-&gt;removedAt(index);
+    return static_cast&lt;int&gt;(robust_.size());
+}</pre>
+<pre data-lang="java">// The aggregate. It counts its changes (for fail-fast iterators) and keeps a list of the
+// robust iterators it has handed out, so it can fix them when it removes an element.
+final class Items {
+    private final List&lt;String&gt; items;
+    private long changes = 0;
+    private final List&lt;RobustIterator&gt; robust = new ArrayList&lt;&gt;();
+
+    Items(List&lt;String&gt; items) { this.items = new ArrayList&lt;&gt;(items); }
+    int count() { return items.size(); }
+    String get(int index) { return items.get(index); }
+    long changes() { return changes; }
+    int registered() { return robust.size(); }
+
+    RobustIterator robustIterator() {               // registration happens here, inside the aggregate
+        RobustIterator it = new RobustIterator(this, robust::remove);
+        robust.add(it);
+        return it;
+    }
+
+    int remove(String item) {                       // returns how many iterators it adjusted
+        int index = items.indexOf(item);
+        if (index &lt; 0) return 0;
+        items.remove(index);
+        changes++;
+        for (RobustIterator it : robust) it.removedAt(index);
+        return robust.size();
+    }
+}
+// …
+// 2. Fail-fast: remembers the change count it started with and refuses to go on if it moved.
+final class FailFastIterator {
+    private final Items items;
+    private final long expected;
+    private int current = 0;
+    FailFastIterator(Items items) { this.items = items; this.expected = items.changes(); }
+    void first() { current = 0; }
+    void next() { check(); current++; }
+    boolean isDone() { return current &gt;= items.count(); }
+    String currentItem() { check(); return items.get(current); }
+    private void check() {
+        if (items.changes() != expected) throw new ConcurrentModificationException("concurrent modification detected");
+    }
+}
+// …
+// 3. Robust: registered with the list, which adjusts it on every removal.
+// Java has no destructor: the iterator must be closed to withdraw (try-with-resources).
+final class RobustIterator implements AutoCloseable {
+    private final Items items;
+    private final java.util.function.Consumer&lt;RobustIterator&gt; withdraw;
+    private int current = 0;
+    private boolean currentRemoved = false;
+
+    RobustIterator(Items items, java.util.function.Consumer&lt;RobustIterator&gt; withdraw) {
+        this.items = items;
+        this.withdraw = withdraw;
+    }
+    void first() { current = 0; currentRemoved = false; }
+    void next() {
+        if (currentRemoved) currentRemoved = false;         // the successor already moved into place
+        else current++;
+    }
+    boolean isDone() { return current &gt;= items.count(); }
+    String currentItem() { return items.get(current); }
+    void removedAt(int index) {                             // called by Items.remove
+        if (index &lt; current) current--;
+        else if (index == current) currentRemoved = true;
+    }
+    @Override public void close() { withdraw.accept(this); }
+}</pre>
+<pre data-lang="js">// The aggregate. It counts its changes (for fail-fast iterators) and keeps a set of the
+// robust iterators it has handed out, so it can fix them when it removes an element.
+class Items {
+  #items; #changes = 0; #robust = new Set();
+  constructor(items) { this.#items = [...items]; }
+  count() { return this.#items.length; }
+  get(index) { return this.#items[index]; }
+  changes() { return this.#changes; }
+  registered() { return this.#robust.size; }
+
+  robustIterator() {                              // registration happens here, inside the aggregate
+    const it = new RobustIterator(this, () =&gt; this.#robust.delete(it));
+    this.#robust.add(it);
+    return it;
+  }
+
+  remove(item) {                                  // returns how many iterators it adjusted
+    const index = this.#items.indexOf(item);
+    if (index &lt; 0) return 0;
+    this.#items.splice(index, 1);
+    this.#changes++;
+    for (const it of this.#robust) it.removedAt(index);
+    return this.#robust.size;
+  }
+}
+// …
+// 2. Fail-fast: remembers the change count it started with and refuses to go on if it moved.
+class FailFastIterator {
+  #items; #expected; #current = 0;
+  constructor(items) { this.#items = items; this.#expected = items.changes(); }
+  first() { this.#current = 0; }
+  next() { this.#check(); this.#current++; }
+  isDone() { return this.#current &gt;= this.#items.count(); }
+  currentItem() { this.#check(); return this.#items.get(this.#current); }
+  #check() {
+    if (this.#items.changes() !== this.#expected) throw new Error("concurrent modification detected");
+  }
+}
+// …
+// 3. Robust: registered with the list, which adjusts it on every removal.
+// JavaScript has no destructor: the iterator must be closed to withdraw (try/finally).
+class RobustIterator {
+  #items; #withdraw; #current = 0; #currentRemoved = false;
+  constructor(items, withdraw) { this.#items = items; this.#withdraw = withdraw; }
+  first() { this.#current = 0; this.#currentRemoved = false; }
+  next() {
+    if (this.#currentRemoved) this.#currentRemoved = false;  // the successor already moved into place
+    else this.#current++;
+  }
+  isDone() { return this.#current &gt;= this.#items.count(); }
+  currentItem() { return this.#items.get(this.#current); }
+  removedAt(index) {                                         // called by Items.remove
+    if (index &lt; this.#current) this.#current--;
+    else if (index === this.#current) this.#currentRemoved = true;
+  }
+  close() { this.#withdraw(); }
+}</pre>
+  </div>
+  <pre class="out" data-example="05-04/robust">list: a b c d; while walking, remove "b" when we reach it
+plain index iterator: visited a b d   (c was skipped)
+fail-fast iterator:   visited a b, then: concurrent modification detected
+robust iterator:      visited a b c d   (the list adjusted 1 registered iterator)
+registered iterators after the walk: 0</pre>
+  <div class="book-vs"><b>The book; today</b> Drift D-L11. Java's own collections chose <b>fail-fast</b>: their iterators throw <code>ConcurrentModificationException</code> when the collection changed behind them, but the Java documentation says this is done on a <b>best-effort</b> basis and should be used only to detect bugs, never relied on.
+    The sanctioned way to remove during a walk is the iterator's own <code>Iterator.remove()</code>. C++ documents <b>invalidation</b> rules per container instead: <code>std::vector::push_back</code> that reallocates invalidates every iterator, and using one afterwards is undefined behavior, with no error at all.
+    JavaScript arrays neither fail nor adjust: a <code>for…of</code> over an array reads the live array by index, so it skips exactly like the plain iterator above.</div>
+
+  <h3 id="impl-4"><span class="issue-n">4</span>Additional iterator operations</h3>
+  <p>The minimal interface is <code>First</code>, <code>Next</code>, <code>IsDone</code>, <code>CurrentItem</code>. It can be made even smaller (footnote 4): merge <code>Next</code>, <code>IsDone</code> and <code>CurrentItem</code> into <b>one</b> operation that advances and returns the next object,
+    or a special value (0, say) when the walk is over. More can be useful: ordered collections can offer <code>Previous</code>, to step back one element; sorted or indexed collections can offer <code>SkipTo</code>, which jumps to an object that matches some criteria.</p>
+  <div class="table-scroll">
+    <table class="fields plain stack">
+      <tr><th>Book</th><th>C++</th><th>Java</th><th>JavaScript</th></tr>
+      <tr><td>one-call "next or end" (fn. 4)</td><td>—</td><td><code>next()</code> returns the element (plus <code>hasNext()</code>)</td><td><code>next()</code> → <code>{ value, done }</code>: exactly this</td></tr>
+      <tr><td><code>Previous</code></td><td><code>--it</code> on bidirectional iterators</td><td><code>ListIterator.previous()</code></td><td>none built in</td></tr>
+      <tr><td><code>SkipTo</code></td><td><code>std::lower_bound</code>, <code>std::ranges::advance</code></td><td><code>NavigableSet.tailSet(x).iterator()</code></td><td><code>drop(n)</code> (iterator helper)</td></tr>
+    </table>
+  </div>
+
+  <h3 id="impl-5"><span class="issue-n">5</span>Polymorphic iterators in C++</h3>
+  <p>Polymorphic iterators cost something: the factory method must allocate the iterator <b>on the heap</b>. So use them only when you need polymorphism; otherwise use concrete iterators, which can live on the stack (the forward and backward iterators of the sample).
+    The second drawback: the <b>client must delete</b> the iterator. That is easy to forget, especially in a function with several exits, and if an exception is thrown the iterator is never freed.</p>
+  <p>The fix is a <b>Proxy</b> (lesson <a href="../04-structural/04-07-proxy.html">04-07</a>): a small object on the stack stands in for the real iterator and deletes it in its destructor. When the proxy goes out of scope, the iterator goes with it, also when an exception passes through.
+    The book's <code>IteratorPtr</code> overloads <code>operator-&gt;</code> and <code>operator*</code>, so it can be used like a pointer to an iterator; its members are inline and cost nothing. It forbids copying (two copies would delete the same iterator twice),
+    and footnote 5 adds that declaring private <code>operator new</code> and <code>delete</code> makes heap allocation of the proxy itself a compile error.</p>
+  <div class="code-tabs" data-example="05-04/employees">
+<pre data-lang="book-cpp" data-label="C++98, as in the book (p. 299)">// ---- IteratorPtr: a proxy on the stack that deletes the iterator (p. 299) -------------------
+template &lt;class Item&gt;
+class IteratorPtr {
+public:
+    IteratorPtr(Iterator&lt;Item&gt;* i): _i(i) { }
+    ~IteratorPtr() { delete _i; }
+    Iterator&lt;Item&gt;* operator-&gt;() { return _i; }
+    Iterator&lt;Item&gt;&amp; operator*() { return *_i; }
+private:
+    // copying would delete _i twice: declared, never defined
+    IteratorPtr(const IteratorPtr&amp;);
+    IteratorPtr&amp; operator=(const IteratorPtr&amp;);
+private:
+    Iterator&lt;Item&gt;* _i;
+};
+// …
+    cout &lt;&lt; "-- any AbstractList (List): CreateIterator, delete by hand" &lt;&lt; endl;
+    AbstractList&lt;Employee*&gt;* any = employees;
+    Iterator&lt;Employee*&gt;* iterator = any-&gt;CreateIterator();
+    PrintEmployees(*iterator);
+    delete iterator;
+
+    cout &lt;&lt; "-- any AbstractList (LinkedList): CreateIterator, IteratorPtr deletes" &lt;&lt; endl;
+    any = &amp;linked;
+    {
+        IteratorPtr&lt;Employee*&gt; safe(any-&gt;CreateIterator());
+        PrintEmployees(*safe);
+    }</pre>
+<pre data-lang="cpp">    const std::vector&lt;const AbstractList&lt;const Employee*&gt;*&gt; lists{&amp;employees, &amp;linked};
+    const std::vector&lt;std::string&gt; names{"List", "LinkedList"};
+    for (std::size_t k = 0; k &lt; lists.size(); ++k) {
+        std::cout &lt;&lt; "-- any AbstractList (" &lt;&lt; names[k] &lt;&lt; "): CreateIterator\n";
+        const std::unique_ptr&lt;Iterator&lt;const Employee*&gt;&gt; iterator = lists[k]-&gt;createIterator();  // deleted at scope end
+        printEmployees(*iterator);
+    }</pre>
+<pre data-lang="java">        List&lt;AbstractList&lt;Employee&gt;&gt; lists = List.of(employees, linked);
+        List&lt;String&gt; names = List.of("List", "LinkedList");
+        for (int k = 0; k &lt; lists.size(); k++) {
+            System.out.println("-- any AbstractList (" + names.get(k) + "): CreateIterator");
+            printEmployees(lists.get(k).createIterator());   // the garbage collector frees the iterator
+        }</pre>
+<pre data-lang="js">for (const [name, list] of [["List", employees], ["LinkedList", linked]]) {
+  console.log(`-- any AbstractList (${name}): CreateIterator`);
+  printEmployees(list.createIterator());   // the garbage collector frees the iterator
+}</pre>
+  </div>
+  <div class="book-vs"><b>The book; today</b> Book slip S26 (p. 294): the book names the idiom "resource allocation is initialization"; its standard name is <b>resource acquisition is initialization</b> (RAII) [ES90]. Drift D-C1: <code>IteratorPtr</code> is
+    <code>std::unique_ptr&lt;Iterator&gt;</code> today, whose copy operations are <code>= delete</code>d instead of declared private and never defined. In Java and JavaScript the garbage collector frees iterators; the clean-up problem only returns when an iterator holds a resource (a file, a database cursor): then Java's <code>try</code>-with-resources does what <code>IteratorPtr</code>'s destructor did.</div>
+
+  <h3 id="impl-6"><span class="issue-n">6</span>Privileged access for iterators</h3>
+  <p>Think of an iterator as an <b>extension</b> of the aggregate that made it: the two are tightly coupled. C++ can express that by declaring the iterator class a <b>friend</b> of the aggregate class; then the aggregate needs no operations whose only purpose is to let iterators walk it efficiently.
+    The catch: every new traversal means a new friend, so adding one changes the aggregate's interface. The way out: the abstract <code>Iterator</code> class gets <b>protected</b> operations that reach the important but non-public members of the aggregate; only Iterator subclasses can use them.</p>
+  <p class="muted small">In the robust example of <a href="#impl-3">issue 3</a> the C++ <code>Items</code> class declares <code>friend class RobustIterator</code>, so only robust iterators can register. Java has no friends: <code>Items</code> registers the iterator itself in <code>robustIterator()</code>; package-private access or a nested class is Java's nearest tool, a JavaScript module's unexported names are JS's.
+    The book's own sample needs none of this: <code>List</code>'s public <code>Count</code> and <code>Get</code> are enough, so its iterators are not friends.</p>
+
+  <h3 id="impl-7"><span class="issue-n">7</span>Iterators for composites</h3>
+  <p>External iterators are hard to write over recursive structures such as Composite (lesson <a href="../04-structural/04-03-composite.html">04-03</a>): a position in the tree can span many levels of nested aggregates. So an external iterator must store a <b>path</b> through the composite to the current object.
+    It is sometimes easier to use an <b>internal</b> iterator: it records the position by calling itself recursively, so the path sits on the <b>call stack</b>. If nodes can reach their siblings, parent and children, a <b>cursor</b> that keeps only the current node may be better still.
+    And trees are often walked in more than one order (preorder, postorder, inorder, breadth-first): one iterator class each.</p>
+  <div id="path-picture"></div>
+  <div class="code-tabs" data-example="05-04/tree-walks">
+<pre data-lang="cpp">// --- External preorder iterator: it must remember the PATH from the root to the current node.
+class PreorderIterator {
+public:
+    explicit PreorderIterator(const Node&amp; root) : root_(root) {}
+    void first() { path_.assign({Frame{&amp;root_, 0}}); }
+    bool isDone() const { return path_.empty(); }
+    const Node&amp; currentItem() const { return *path_.back().node; }
+    std::size_t depth() const { return path_.size(); }
+    void next() {
+        while (!path_.empty()) {
+            Frame&amp; top = path_.back();
+            if (top.nextChild &lt; top.node-&gt;childCount()) {          // go down to the next child
+                const Node* child = top.node-&gt;child(top.nextChild++);
+                path_.push_back(Frame{child, 0});
+                return;
+            }
+            path_.pop_back();                                      // subtree finished: go up
+        }
+    }
+
+private:
+    struct Frame {
+        const Node* node;
+        int nextChild;
+    };
+    const Node&amp; root_;
+    std::vector&lt;Frame&gt; path_;
+};
+// …
+// --- Internal iterators: the call stack keeps the path for us.
+void inorder(const Node&amp; node, const std::function&lt;void(const std::string&amp;)&gt;&amp; visit, bool isRoot = true) {
+    if (node.childCount() == 0) { visit(node.symbol()); return; }
+    if (!isRoot) visit("(");
+    inorder(*node.child(0), visit, false);
+    visit(node.symbol());
+    inorder(*node.child(1), visit, false);
+    if (!isRoot) visit(")");
+}
+// …
+// --- External breadth-first iterator: a queue instead of a path.
+class BreadthFirstIterator {
+public:
+    explicit BreadthFirstIterator(const Node&amp; root) : root_(root) {}
+    void first() { queue_.assign({&amp;root_}); }
+    bool isDone() const { return queue_.empty(); }
+    const Node&amp; currentItem() const { return *queue_.front(); }
+    void next() {
+        const Node* done = queue_.front();
+        queue_.pop_front();
+        for (int i = 0; i &lt; done-&gt;childCount(); ++i) queue_.push_back(done-&gt;child(i));
+    }
+
+private:
+    const Node&amp; root_;
+    std::deque&lt;const Node*&gt; queue_;
+};</pre>
+<pre data-lang="java">// External preorder iterator: it must remember the PATH from the root to the current node.
+final class PreorderIterator {
+    private static final class Frame {
+        final Node node;
+        int nextChild = 0;
+        Frame(Node node) { this.node = node; }
+    }
+    private final Node root;
+    private final Deque&lt;Frame&gt; path = new ArrayDeque&lt;&gt;();
+    PreorderIterator(Node root) { this.root = root; }
+    void first() { path.clear(); path.push(new Frame(root)); }
+    boolean isDone() { return path.isEmpty(); }
+    Node currentItem() { return path.peek().node; }
+    int depth() { return path.size(); }
+    void next() {
+        while (!path.isEmpty()) {
+            Frame top = path.peek();
+            if (top.nextChild &lt; top.node.childCount()) {        // go down to the next child
+                path.push(new Frame(top.node.child(top.nextChild++)));
+                return;
+            }
+            path.pop();                                         // subtree finished: go up
+        }
+    }
+}
+// …
+// External breadth-first iterator: a queue instead of a path.
+final class BreadthFirstIterator {
+    private final Node root;
+    private final Deque&lt;Node&gt; queue = new ArrayDeque&lt;&gt;();
+    BreadthFirstIterator(Node root) { this.root = root; }
+    void first() { queue.clear(); queue.add(root); }
+    boolean isDone() { return queue.isEmpty(); }
+    Node currentItem() { return queue.peek(); }
+    void next() {
+        Node done = queue.poll();
+        for (int i = 0; i &lt; done.childCount(); i++) queue.add(done.child(i));
+    }
+}
+// …
+    // Internal iterators: the call stack keeps the path for us.
+    static void inorder(Node node, Consumer&lt;String&gt; visit, boolean isRoot) {
+        if (node.childCount() == 0) { visit.accept(node.symbol()); return; }
+        if (!isRoot) visit.accept("(");
+        inorder(node.child(0), visit, false);
+        visit.accept(node.symbol());
+        inorder(node.child(1), visit, false);
+        if (!isRoot) visit.accept(")");
+    }</pre>
+<pre data-lang="js">// External preorder iterator: it must remember the PATH from the root to the current node.
+class PreorderIterator {
+  #root; #path = [];
+  constructor(root) { this.#root = root; }
+  first() { this.#path = [{ node: this.#root, nextChild: 0 }]; }
+  isDone() { return this.#path.length === 0; }
+  currentItem() { return this.#path.at(-1).node; }
+  depth() { return this.#path.length; }
+  next() {
+    while (this.#path.length &gt; 0) {
+      const top = this.#path.at(-1);
+      if (top.nextChild &lt; top.node.children.length) {       // go down to the next child
+        this.#path.push({ node: top.node.children[top.nextChild++], nextChild: 0 });
+        return;
+      }
+      this.#path.pop();                                      // subtree finished: go up
+    }
+  }
+}
+// …
+// Internal iterators: the call stack keeps the path for us.
+function inorder(node, visit, isRoot = true) {
+  if (node.children.length === 0) { visit(node.symbol); return; }
+  if (!isRoot) visit("(");
+  inorder(node.children[0], visit, false);
+  visit(node.symbol);
+  inorder(node.children[1], visit, false);
+  if (!isRoot) visit(")");
+}
+// …
+// External breadth-first iterator: a queue instead of a path.
+class BreadthFirstIterator {
+  #root; #queue = [];
+  constructor(root) { this.#root = root; }
+  first() { this.#queue = [this.#root]; }
+  isDone() { return this.#queue.length === 0; }
+  currentItem() { return this.#queue[0]; }
+  next() { this.#queue.push(...this.#queue.shift().children); }
+}</pre>
+  </div>
+  <pre class="out" data-example="05-04/tree-walks">the tree of (a - b) * (c + d): 7 nodes
+preorder, external iterator keeping a path: * - a b + c d   (longest path: 3)
+preorder, cursor over parent links:         * - a b + c d
+inorder, internal iterator (recursion):     (a - b) * (c + d)
+postorder, internal iterator (recursion):   a b - c d + *
+breadth-first, external iterator + queue:   * - + a b c d
+a leaf's children: NullIterator, done at once (0 steps)</pre>
+  <p class="muted small">The same tree gives the book's compiler example of consequence 1: <b>inorder</b> is what a person reads, <b>postorder</b> is the order a stack machine executes. Lexi's <code>PreorderIterator</code> (<a href="../02-lexi/02-07-traversal.html#preorder">02-07</a>) keeps a stack of child iterators; this one keeps a stack of (node, next child) frames: two ways to store the same path.
+    In JavaScript a generator with <code>yield*</code> turns the recursive walk into an external iterator with no explicit stack at all (02-07 shows it).</p>
+
+  <h3 id="impl-8"><span class="issue-n">8</span>Null iterators</h3>
+  <p>A <b>NullIterator</b> is an iterator reduced to nothing, useful at the edges of a structure: it is <b>always done</b>; its <code>IsDone</code> always returns true. In a tree walk, every element is asked for an iterator over its children: composite elements return a real one, <b>leaves return a NullIterator</b>,
+    and the walk treats the whole structure uniformly, with no "is it a leaf?" test. The last line of the tree-walks output is one, and Lexi uses it for every glyph without children (<a href="../02-lexi/02-07-traversal.html#solution">02-07</a>). It is a Null Object (lesson <a href="../08-backend/08-04-null-object.html">08-04</a>).</p>
+
+  <h2 id="sample-code"><span class="step">④ Do it</span>Sample code: printing employees from any list</h2>
+  <p>The book's sample (pp. 295–302) in six steps: the interfaces, a forward and a reverse iterator, one printing function for both, polymorphic iteration with a factory method, a clean-up proxy, and an internal iterator.</p>
+  <div class="book-vs"><b>The book; here</b> The "C++98, as in the book" tab is <b>this course's code</b> in the book's style, with the book's names (<code>List</code>, <code>Iterator</code>, <code>ListIterator</code>, <code>ReverseListIterator</code>, <code>PrintEmployees</code>, <code>AbstractList</code>, <code>CreateIterator</code>, <code>IteratorPtr</code>,
+    <code>ListTraverser</code>, <code>PrintNEmployees</code>, <code>FilteringListTraverser</code>). <b>Ours, not the book's:</b> the bodies of <code>List</code> (the book shows only its interface), <code>ReverseListIterator</code> (the book only describes it), the <code>Employee</code> class, the four employees,
+    <code>LinkedList</code> in place of the book's <code>SkipList</code>, the live-iterator counter, <code>PrintEngineers</code>, and every <code>main</code>. The modern tabs keep the same classes in C++20, Java 21 and JavaScript.</div>
+
+  <h4 id="sample-interfaces">1. The List and Iterator interfaces</h4>
+  <p>The part of <code>List</code> that iterators need is small: <code>Count()</code> and <code>Get(index)</code>, plus the constructor that takes a capacity hint. Those are enough for both traversals, so the iterators get <b>no privileged access</b>: they are not friends of <code>List</code>.
+    The abstract <code>Iterator</code> declares the four operations as pure virtual functions and a <b>protected</b> constructor: only subclasses can be created.</p>
+  <div class="code-tabs" data-example="05-04/employees">
+<pre data-lang="book-cpp" data-label="C++98, as in the book (pp. 295–296)">// ---- Iterator&lt;Item&gt;: the abstract traversal interface (Appendix C) -------------------------
+class IteratorOutOfBounds {};
+
+int liveIterators = 0;     // ours: counts iterators, to show the proxy below deletes them
+
+template &lt;class Item&gt;
+class Iterator {
+public:
+    virtual ~Iterator() { liveIterators--; }
+    virtual void First() = 0;
+    virtual void Next() = 0;
+    virtual bool IsDone() const = 0;
+    virtual Item CurrentItem() const = 0;
+protected:
+    Iterator() { liveIterators++; }
+};
+// …
+// ---- AbstractList with the factory method CreateIterator (p. 298) ---------------------------
+template &lt;class Item&gt;
+class AbstractList {
+public:
+    virtual ~AbstractList() { }
+    virtual Iterator&lt;Item&gt;* CreateIterator() const = 0;
+};</pre>
+<pre data-lang="cpp">// Iterator: the interface every traversal shares.
+template &lt;typename Item&gt;
+class Iterator {
+public:
+    static inline int alive = 0;                 // how many iterators exist right now (to show cleanup)
+    Iterator() { ++alive; }
+    Iterator(const Iterator&amp;) = delete;
+    Iterator&amp; operator=(const Iterator&amp;) = delete;
+    virtual ~Iterator() { --alive; }
+    virtual void first() = 0;
+    virtual void next() = 0;
+    virtual bool isDone() const = 0;
+    virtual Item currentItem() const = 0;
+};
+// …
+// Aggregate: an abstract list that can make an iterator for itself (a factory method).
+template &lt;typename Item&gt;
+class AbstractList {
+public:
+    virtual ~AbstractList() = default;
+    virtual long count() const = 0;
+    virtual std::unique_ptr&lt;Iterator&lt;Item&gt;&gt; createIterator() const = 0;
+};</pre>
+<pre data-lang="java">// Iterator: the interface every traversal shares. (Named BookIterator: java.util.Iterator is the built-in one.)
+interface BookIterator&lt;Item&gt; {
+    void first();
+    void next();
+    boolean isDone();
+    Item currentItem();
+}
+// …
+// Aggregate: an abstract list that can make an iterator for itself (a factory method).
+interface AbstractList&lt;Item&gt; {
+    long count();
+    BookIterator&lt;Item&gt; createIterator();
+}</pre>
+<pre data-lang="js">// JavaScript has no interface keyword: an "Iterator" here is any object with first, next, isDone and currentItem.
+
+class IteratorOutOfBounds extends Error {
+  constructor() { super("IteratorOutOfBounds"); }
+}</pre>
+  </div>
+  <p class="muted small">The full <code>List</code> interface is in <a href="#appendix-c">Appendix C</a> below. The C++20 tab's <code>alive</code> counter is ours: it proves at the end that no iterator leaked.</p>
+
+  <h4 id="sample-list-iterator">2. ListIterator and ReverseListIterator</h4>
+  <p><code>ListIterator</code> stores the list and an index, <code>_current</code>, starting at 0. <code>First</code> sets it to 0, <code>Next</code> adds 1, <code>IsDone</code> checks whether the index has reached <code>Count()</code>.
+    <code>CurrentItem</code> returns the item at the index, and if the walk is already over it throws <code>IteratorOutOfBounds</code>. <code>ReverseListIterator</code> is the same, except that <code>First</code> puts <code>_current</code> at the end of the list and <code>Next</code> moves it toward the front.
+    (The book's foundation library ships only the forward one.)</p>
+  <div class="code-tabs" data-example="05-04/employees">
+<pre data-lang="book-cpp" data-label="C++98, as in the book (pp. 296–297)">// ---- ListIterator and ReverseListIterator (pp. 296-297) -------------------------------------
+template &lt;class Item&gt;
+class ListIterator : public Iterator&lt;Item&gt; {
+public:
+    ListIterator(const List&lt;Item&gt;* aList);
+    virtual void First();
+    virtual void Next();
+    virtual bool IsDone() const;
+    virtual Item CurrentItem() const;
+private:
+    const List&lt;Item&gt;* _list;
+    long _current;
+};
+// …
+template &lt;class Item&gt;
+ListIterator&lt;Item&gt;::ListIterator (const List&lt;Item&gt;* aList) : _list(aList), _current(0) { }
+template &lt;class Item&gt; void ListIterator&lt;Item&gt;::First () { _current = 0; }
+template &lt;class Item&gt; void ListIterator&lt;Item&gt;::Next () { _current++; }
+template &lt;class Item&gt; bool ListIterator&lt;Item&gt;::IsDone () const { return _current &gt;= _list-&gt;Count(); }
+template &lt;class Item&gt;
+Item ListIterator&lt;Item&gt;::CurrentItem () const {
+    if (IsDone()) {
+        throw IteratorOutOfBounds();
+    }
+    return _list-&gt;Get(_current);
+}
+// …
+template &lt;class Item&gt;
+class ReverseListIterator : public Iterator&lt;Item&gt; {
+public:
+    ReverseListIterator(const List&lt;Item&gt;* aList) : _list(aList), _current(-1) { }
+    virtual void First() { _current = _list-&gt;Count() - 1; }
+    virtual void Next() { _current--; }
+    virtual bool IsDone() const { return _current &lt; 0; }
+    virtual Item CurrentItem() const {
+        if (IsDone()) throw IteratorOutOfBounds();
+        return _list-&gt;Get(_current);
+    }
+private:
+    const List&lt;Item&gt;* _list;
+    long _current;
+};</pre>
+<pre data-lang="cpp">// ConcreteIterator: an index into the list. Not a friend: Count and Get are enough.
+template &lt;typename Item&gt;
+class ListIterator : public Iterator&lt;Item&gt; {
+public:
+    explicit ListIterator(const List&lt;Item&gt;&amp; list) : list_(list) {}
+    void first() override { current_ = 0; }
+    void next() override { ++current_; }
+    bool isDone() const override { return current_ &gt;= list_.count(); }
+    Item currentItem() const override {
+        if (isDone()) throw IteratorOutOfBounds{};
+        return list_.get(current_);
+    }
+
+private:
+    const List&lt;Item&gt;&amp; list_;
+    long current_ = 0;
+};
+// …
+// The same list, back to front: first() goes to the end, next() moves toward the front.
+template &lt;typename Item&gt;
+class ReverseListIterator : public Iterator&lt;Item&gt; {
+public:
+    explicit ReverseListIterator(const List&lt;Item&gt;&amp; list) : list_(list) {}
+    void first() override { current_ = list_.count() - 1; }
+    void next() override { --current_; }
+    bool isDone() const override { return current_ &lt; 0; }
+    Item currentItem() const override {
+        if (isDone()) throw IteratorOutOfBounds{};
+        return list_.get(current_);
+    }
+
+private:
+    const List&lt;Item&gt;&amp; list_;
+    long current_ = -1;
+};</pre>
+<pre data-lang="java">// ConcreteIterator: an index into the list. It needs no private access: count and get are enough.
+final class ListIterator&lt;Item&gt; implements BookIterator&lt;Item&gt; {
+    private final ArrayBackedList&lt;Item&gt; list;
+    private long current = 0;
+    ListIterator(ArrayBackedList&lt;Item&gt; list) { this.list = list; }
+    @Override public void first() { current = 0; }
+    @Override public void next() { current++; }
+    @Override public boolean isDone() { return current &gt;= list.count(); }
+    @Override public Item currentItem() {
+        if (isDone()) throw new IteratorOutOfBounds();
+        return list.get(current);
+    }
+}
+// …
+// The same list, back to front.
+final class ReverseListIterator&lt;Item&gt; implements BookIterator&lt;Item&gt; {
+    private final ArrayBackedList&lt;Item&gt; list;
+    private long current = -1;
+    ReverseListIterator(ArrayBackedList&lt;Item&gt; list) { this.list = list; }
+    @Override public void first() { current = list.count() - 1; }
+    @Override public void next() { current--; }
+    @Override public boolean isDone() { return current &lt; 0; }
+    @Override public Item currentItem() {
+        if (isDone()) throw new IteratorOutOfBounds();
+        return list.get(current);
+    }
+}</pre>
+<pre data-lang="js">// ConcreteIterator: an index into the list. It needs no private access: count and get are enough.
+class ListIterator {
+  #list; #current = 0;
+  constructor(list) { this.#list = list; }
+  first() { this.#current = 0; }
+  next() { this.#current++; }
+  isDone() { return this.#current &gt;= this.#list.count(); }
+  currentItem() {
+    if (this.isDone()) throw new IteratorOutOfBounds();
+    return this.#list.get(this.#current);
+  }
+}
+// …
+// The same list, back to front.
+class ReverseListIterator {
+  #list; #current = -1;
+  constructor(list) { this.#list = list; }
+  first() { this.#current = this.#list.count() - 1; }
+  next() { this.#current--; }
+  isDone() { return this.#current &lt; 0; }
+  currentItem() {
+    if (this.isDone()) throw new IteratorOutOfBounds();
+    return this.#list.get(this.#current);
+  }
+}</pre>
+  </div>
+
+  <h4 id="sample-client">3. Using the iterators</h4>
+  <p><code>PrintEmployees</code> takes an iterator and prints every employee it reaches through <code>Print</code>. Since there are iterators for both directions, the same function prints the list front to back and back to front.</p>
+  <div class="code-tabs" data-example="05-04/employees">
+<pre data-lang="book-cpp" data-label="C++98, as in the book (p. 297)">void PrintEmployees (Iterator&lt;Employee*&gt;&amp; i) {
+    for (i.First(); !i.IsDone(); i.Next()) {
+        i.CurrentItem()-&gt;Print();
+    }
+}
+// …
+    cout &lt;&lt; "-- forward: ListIterator" &lt;&lt; endl;
+    ListIterator&lt;Employee*&gt; forward(employees);
+    PrintEmployees(forward);
+    cout &lt;&lt; "-- backward: ReverseListIterator" &lt;&lt; endl;
+    ReverseListIterator&lt;Employee*&gt; backward(employees);
+    PrintEmployees(backward);</pre>
+<pre data-lang="cpp">// The client: written once, against the Iterator interface only.
+void printEmployees(Iterator&lt;const Employee*&gt;&amp; i) {
+    for (i.first(); !i.isDone(); i.next()) {
+        i.currentItem()-&gt;print();
+    }
+}
+// …
+    {   // concrete iterators: no factory, no heap, gone at the closing brace
+        std::cout &lt;&lt; "-- forward: ListIterator\n";
+        ListIterator&lt;const Employee*&gt; forward(employees);
+        printEmployees(forward);
+        std::cout &lt;&lt; "-- backward: ReverseListIterator\n";
+        ReverseListIterator&lt;const Employee*&gt; backward(employees);
+        printEmployees(backward);
+    }</pre>
+<pre data-lang="java">    // The client: written once, against the iterator interface only.
+    static void printEmployees(BookIterator&lt;Employee&gt; i) {
+        for (i.first(); !i.isDone(); i.next()) {
+            i.currentItem().print();
+        }
+    }
+// …
+        System.out.println("-- forward: ListIterator");
+        printEmployees(new ListIterator&lt;&gt;(employees));
+        System.out.println("-- backward: ReverseListIterator");
+        printEmployees(new ReverseListIterator&lt;&gt;(employees));</pre>
+<pre data-lang="js">// The client: written once, against the iterator interface only.
+function printEmployees(i) {
+  for (i.first(); !i.isDone(); i.next()) {
+    print(i.currentItem());
+  }
+}
+// …
+console.log("-- forward: ListIterator");
+printEmployees(new ListIterator(employees));
+console.log("-- backward: ReverseListIterator");
+printEmployees(new ReverseListIterator(employees));</pre>
+  </div>
+
+  <h4 id="sample-abstract-list">4. Not committing to one list class</h4>
+  <p>A second list representation needs its own iterator, which internally keeps more than an index (the book's <code>SkipListIterator</code>; our <code>LinkedList</code>'s iterator keeps a node). Because it conforms to <code>Iterator</code>, <code>PrintEmployees</code> works with it unchanged.
+    But the client still names the concrete iterator class. So: an <code>AbstractList</code> standardizes the list interface, <code>List</code> and the second list become its subclasses, and <code>AbstractList</code> declares the <b>factory method</b> <code>CreateIterator</code>, which each subclass overrides to return its own iterator.
+    (The book's alternative: a <b>mixin</b> class <code>Traversable</code> that declares only <code>CreateIterator</code>; any collection can mix it in.) Now the client knows only <code>AbstractList</code> and <code>Iterator</code>, and in the book it deletes the iterator when done.</p>
+  <div class="code-tabs" data-example="05-04/employees">
+<pre data-lang="book-cpp" data-label="C++98, as in the book (pp. 298–299)">template &lt;class Item&gt;
+Iterator&lt;Item&gt;* List&lt;Item&gt;::CreateIterator () const {
+    return new ListIterator&lt;Item&gt;(this);
+}
+// …
+// Ours: a linked list, standing in for the book's SkipList. Its iterator keeps a node pointer.
+template &lt;class Item&gt;
+class LinkedList : public AbstractList&lt;Item&gt; {
+    struct Node { Item item; Node* next; };
+public:
+    LinkedList() : _head(0), _last(0) { }
+    ~LinkedList() { while (_head) { Node* next = _head-&gt;next; delete _head; _head = next; } }
+    void Append(const Item&amp; item) {
+        Node* node = new Node;
+        node-&gt;item = item; node-&gt;next = 0;
+        if (_last) _last-&gt;next = node; else _head = node;
+        _last = node;
+    }
+    class LinkedListIterator : public Iterator&lt;Item&gt; {
+    public:
+        LinkedListIterator(const LinkedList* list) : _list(list), _node(0) { }
+        virtual void First() { _node = _list-&gt;_head; }
+        virtual void Next() { _node = _node-&gt;next; }
+        virtual bool IsDone() const { return _node == 0; }
+        virtual Item CurrentItem() const { if (IsDone()) throw IteratorOutOfBounds(); return _node-&gt;item; }
+    private:
+        const LinkedList* _list;
+        const Node* _node;
+    };
+    virtual Iterator&lt;Item&gt;* CreateIterator() const { return new LinkedListIterator(this); }
+private:
+    LinkedList(const LinkedList&amp;);
+    LinkedList&amp; operator=(const LinkedList&amp;);
+    Node* _head;
+    Node* _last;
+};
+// …
+    cout &lt;&lt; "-- any AbstractList (List): CreateIterator, delete by hand" &lt;&lt; endl;
+    AbstractList&lt;Employee*&gt;* any = employees;
+    Iterator&lt;Employee*&gt;* iterator = any-&gt;CreateIterator();
+    PrintEmployees(*iterator);
+    delete iterator;</pre>
+<pre data-lang="cpp">// ConcreteAggregate 2: a linked list. Its iterator keeps a node, not an index.
+// (The book's second list is a SkipList; any other representation makes the same point.)
+template &lt;typename Item&gt;
+class LinkedList : public AbstractList&lt;Item&gt; {
+    struct Node {
+        Item item;
+        std::unique_ptr&lt;Node&gt; next;
+    };
+
+public:
+    void append(Item item) {
+        auto node = std::make_unique&lt;Node&gt;(Node{item, nullptr});
+        Node* raw = node.get();
+        if (last_) last_-&gt;next = std::move(node); else head_ = std::move(node);
+        last_ = raw;
+        ++count_;
+    }
+    long count() const override { return count_; }
+
+    class NodeIterator : public Iterator&lt;Item&gt; {
+    public:
+        explicit NodeIterator(const LinkedList&amp; list) : list_(list) {}
+        void first() override { node_ = list_.head_.get(); }
+        void next() override { node_ = node_-&gt;next.get(); }
+        bool isDone() const override { return node_ == nullptr; }
+        Item currentItem() const override {
+            if (isDone()) throw IteratorOutOfBounds{};
+            return node_-&gt;item;
+        }
+
+    private:
+        const LinkedList&amp; list_;
+        const Node* node_ = nullptr;
+    };
+
+    std::unique_ptr&lt;Iterator&lt;Item&gt;&gt; createIterator() const override { return std::make_unique&lt;NodeIterator&gt;(*this); }
+
+private:
+    std::unique_ptr&lt;Node&gt; head_;
+    Node* last_ = nullptr;
+    long count_ = 0;
+};</pre>
+<pre data-lang="java">// ConcreteAggregate 2: a linked list. Its iterator keeps a node, not an index.
+// (The book's second list is a SkipList; any other representation makes the same point.)
+final class LinkedList&lt;Item&gt; implements AbstractList&lt;Item&gt; {
+    private static final class Node&lt;Item&gt; {
+        final Item item;
+        Node&lt;Item&gt; next;
+        Node(Item item) { this.item = item; }
+    }
+
+    private Node&lt;Item&gt; head;
+    private Node&lt;Item&gt; last;
+    private long count = 0;
+
+    void append(Item item) {
+        Node&lt;Item&gt; node = new Node&lt;&gt;(item);
+        if (last != null) last.next = node; else head = node;
+        last = node;
+        count++;
+    }
+
+    @Override public long count() { return count; }
+
+    @Override public BookIterator&lt;Item&gt; createIterator() {
+        return new BookIterator&lt;&gt;() {
+            private Node&lt;Item&gt; node;
+            @Override public void first() { node = head; }
+            @Override public void next() { node = node.next; }
+            @Override public boolean isDone() { return node == null; }
+            @Override public Item currentItem() {
+                if (isDone()) throw new IteratorOutOfBounds();
+                return node.item;
+            }
+        };
+    }
+}</pre>
+<pre data-lang="js">// ConcreteAggregate 2: a linked list. Its iterator keeps a node, not an index.
+// (The book's second list is a SkipList; any other representation makes the same point.)
+class LinkedList {
+  #head = null; #last = null; #count = 0;
+  append(item) {
+    const node = { item, next: null };
+    if (this.#last) this.#last.next = node; else this.#head = node;
+    this.#last = node;
+    this.#count++;
+  }
+  count() { return this.#count; }
+  createIterator() {
+    const head = this.#head;
+    let node = null;
+    return {
+      first() { node = head; },
+      next() { node = node.next; },
+      isDone() { return node === null; },
+      currentItem() {
+        if (this.isDone()) throw new IteratorOutOfBounds();
+        return node.item;
+      },
+    };
+  }
+}</pre>
+  </div>
+
+  <h4 id="sample-iterator-ptr">5. Making sure iterators get deleted</h4>
+  <p><code>CreateIterator</code> returns a newly allocated iterator, and the caller must delete it or leak it. <code>IteratorPtr</code>, the proxy of <a href="#impl-5">issue 5</a>, does it for the caller: <code>IteratorPtr&lt;Employee*&gt; iterator(employees-&gt;CreateIterator()); PrintEmployees(*iterator);</code> and nothing else.
+    That code is in issue 5's tabs; the whole program and its output follow.</p>
+  <pre class="out" data-example="05-04/employees">-- forward: ListIterator
+Ada Lovelace, analyst
+Grace Hopper, engineer
+Linus Torvalds, engineer
+Margaret Hamilton, director
+-- backward: ReverseListIterator
+Margaret Hamilton, director
+Linus Torvalds, engineer
+Grace Hopper, engineer
+Ada Lovelace, analyst
+-- any AbstractList (List): CreateIterator
+Ada Lovelace, analyst
+Grace Hopper, engineer
+Linus Torvalds, engineer
+Margaret Hamilton, director
+-- any AbstractList (LinkedList): CreateIterator
+Ada Lovelace, analyst
+Grace Hopper, engineer
+Linus Torvalds, engineer
+Margaret Hamilton, director
+-- past the end: CurrentItem threw IteratorOutOfBounds
+-- iterators still alive: 0</pre>
+  <p class="muted small" id="book-output"><b>Which tab prints what.</b> The output above is the modern tabs' (C++20, Java, JavaScript). The "C++98, as in the book" program prints the same employees, says which list deletes by hand and which through <code>IteratorPtr</code>, reports
+    "heap iterators still alive: 0", and then exercises the rest of Appendix C's <code>List</code> (<code>Count</code>, <code>First</code>, <code>Push</code>/<code>Top</code>/<code>Pop</code>, <code>Remove</code>, <code>Includes</code>, the copy constructor, <code>RemoveAll</code>). In Java and JavaScript the "still alive" line is a constant: nothing is deleted by hand there.</p>
+
+  <h4 id="sample-internal">6. An internal ListIterator: ListTraverser</h4>
+  <p>Last, an <b>internal</b> (passive) iterator: the iterator runs the loop and applies an operation to each element. How do you hand it the operation in a C++ without closures? Two options: (1) a pointer to a function (global or static), which the iterator calls at each element;
+    or (2) subclassing, where the iterator calls a hook that subclasses redefine. Neither is perfect. A traversal often accumulates state, and a plain function can keep it only in <b>static</b> variables; a subclass has fields for it, but needs a new class per traversal.</p>
+  <p>The book sketches option 2. <code>ListTraverser</code> takes a list and keeps an <b>external</b> <code>ListIterator</code> inside. <code>Traverse</code> starts the walk and calls <code>ProcessItem</code> for each item; <code>ProcessItem</code> can end the walk early by returning false, and <code>Traverse</code> reports whether the walk ended early.
+    <code>PrintNEmployees</code> prints the first <i>n</i> employees (the book: 10) and counts in a field, <code>_count</code>. The client writes no loop: that reusable iteration logic is the main benefit. The price, compared with the external loop next to it, is a new class.
+    <code>FilteringListTraverser</code> adds a second hook, <code>TestItem</code>, and processes only items that pass it; a variant could report whether <b>at least one</b> item passed. <code>Traverse</code> is a <b>Template Method</b> (footnote 6; lesson <a href="05-10-template-method.html">05-10</a>) with the primitive operations <code>TestItem</code> and <code>ProcessItem</code>.</p>
+  <div class="code-tabs" data-example="05-04/traversers">
+<pre data-lang="book-cpp" data-label="C++98, as in the book (pp. 300–302)">// ---- option 2: subclassing ---------------------------------------------------------------
+template &lt;class Item&gt;
+class ListTraverser {
+public:
+    ListTraverser(List&lt;Item&gt;* aList);
+    virtual ~ListTraverser() { }
+    bool Traverse();
+protected:
+    virtual bool ProcessItem(const Item&amp;) = 0;
+private:
+    ListIterator&lt;Item&gt; _iterator;
+};
+// …
+class PrintNEmployees : public ListTraverser&lt;Employee*&gt; {
+public:
+    PrintNEmployees(List&lt;Employee*&gt;* aList, int n) :
+        ListTraverser&lt;Employee*&gt;(aList), _total(n), _count(0) { }
+protected:
+    bool ProcessItem(Employee* const&amp;);
+private:
+    int _total;
+    int _count;
+};
+// …
+template &lt;class Item&gt;
+class FilteringListTraverser {
+public:
+    FilteringListTraverser(List&lt;Item&gt;* aList) : _iterator(aList) { }
+    virtual ~FilteringListTraverser() { }
+    bool Traverse();
+protected:
+    virtual bool ProcessItem(const Item&amp;) = 0;
+    virtual bool TestItem(const Item&amp;) = 0;
+private:
+    ListIterator&lt;Item&gt; _iterator;
+};
+// …
+class PrintEngineers : public FilteringListTraverser&lt;Employee*&gt; {
+public:
+    PrintEngineers(List&lt;Employee*&gt;* aList) : FilteringListTraverser&lt;Employee*&gt;(aList) { }
+protected:
+    bool TestItem(Employee* const&amp; e) { return e-&gt;Role() == "engineer"; }
+    bool ProcessItem(Employee* const&amp; e) { e-&gt;Print(); return true; }
+};
+// …
+// ---- option 1: a pointer to a function; its state must be static ---------------------------
+template &lt;class Item&gt;
+bool TraverseWith (List&lt;Item&gt;* aList, bool (*processItem)(const Item&amp;)) {
+    ListIterator&lt;Item&gt; i(aList);
+    bool result = false;
+    for (i.First(); !i.IsDone(); i.Next()) {
+        result = processItem(i.CurrentItem());
+        if (result == false) break;
+    }
+    return result;
+}</pre>
+<pre data-lang="cpp">// Internal iterator by subclassing: traverse() owns the loop; subclasses say what to do with each item.
+// traverse() is a Template Method: the loop is fixed, processItem is the step that varies.
+class ListTraverser {
+public:
+    explicit ListTraverser(const Employees&amp; list) : list_(list) {}
+    virtual ~ListTraverser() = default;
+    bool traverse() {
+        bool result = false;
+        for (const Employee&amp; e : list_) {                // an external iterator, used inside
+            result = processItem(e);
+            if (!result) break;
+        }
+        return result;
+    }
+
+protected:
+    virtual bool processItem(const Employee&amp; e) = 0;    // return false to stop
+
+private:
+    const Employees&amp; list_;
+};
+// …
+// The state the traversal accumulates (count) lives in the subclass, as an instance variable.
+class PrintNEmployees : public ListTraverser {
+public:
+    PrintNEmployees(const Employees&amp; list, int n) : ListTraverser(list), total_(n) {}
+
+protected:
+    bool processItem(const Employee&amp; e) override {
+        ++count_;
+        e.print();
+        return count_ &lt; total_;
+    }
+
+private:
+    int total_;
+    int count_ = 0;
+};
+// …
+// The same loop with a test in front of each item.
+class FilteringListTraverser {
+public:
+    explicit FilteringListTraverser(const Employees&amp; list) : list_(list) {}
+    virtual ~FilteringListTraverser() = default;
+    bool traverse() {
+        bool result = false;
+        for (const Employee&amp; e : list_) {
+            if (testItem(e)) {
+                result = processItem(e);
+                if (!result) break;
+            }
+        }
+        return result;
+    }
+
+protected:
+    virtual bool processItem(const Employee&amp; e) = 0;
+    virtual bool testItem(const Employee&amp; e) = 0;
+
+private:
+    const Employees&amp; list_;
+};
+// …
+class PrintEngineers : public FilteringListTraverser {
+public:
+    using FilteringListTraverser::FilteringListTraverser;
+
+protected:
+    bool testItem(const Employee&amp; e) override { return e.role == "engineer"; }
+    bool processItem(const Employee&amp; e) override { e.print(); return true; }
+};
+// …
+// Today: the operation is a lambda, so no subclass is needed and the state is captured.
+bool traverse(const Employees&amp; list, const std::function&lt;bool(const Employee&amp;)&gt;&amp; processItem) {
+    bool result = false;
+    for (const Employee&amp; e : list) {
+        result = processItem(e);
+        if (!result) break;
+    }
+    return result;
+}</pre>
+<pre data-lang="java">// Internal iterator by subclassing: traverse() owns the loop; subclasses say what to do with each item.
+// traverse() is a Template Method: the loop is fixed, processItem is the step that varies.
+abstract class ListTraverser {
+    private final List&lt;Employee&gt; list;
+    ListTraverser(List&lt;Employee&gt; list) { this.list = list; }
+
+    final boolean traverse() {
+        boolean result = false;
+        for (Employee e : list) {                       // an external iterator, used inside
+            result = processItem(e);
+            if (!result) break;
+        }
+        return result;
+    }
+
+    protected abstract boolean processItem(Employee e);   // return false to stop
+}
+// …
+// The state the traversal accumulates (count) lives in the subclass, as a field.
+final class PrintNEmployees extends ListTraverser {
+    private final int total;
+    private int count = 0;
+    PrintNEmployees(List&lt;Employee&gt; list, int n) { super(list); total = n; }
+
+    @Override protected boolean processItem(Employee e) {
+        count++;
+        e.print();
+        return count &lt; total;
+    }
+}
+// …
+// The same loop with a test in front of each item.
+abstract class FilteringListTraverser {
+    private final List&lt;Employee&gt; list;
+    FilteringListTraverser(List&lt;Employee&gt; list) { this.list = list; }
+
+    final boolean traverse() {
+        boolean result = false;
+        for (Employee e : list) {
+            if (testItem(e)) {
+                result = processItem(e);
+                if (!result) break;
+            }
+        }
+        return result;
+    }
+
+    protected abstract boolean processItem(Employee e);
+    protected abstract boolean testItem(Employee e);
+}
+// …
+final class PrintEngineers extends FilteringListTraverser {
+    PrintEngineers(List&lt;Employee&gt; list) { super(list); }
+    @Override protected boolean testItem(Employee e) { return e.role().equals("engineer"); }
+    @Override protected boolean processItem(Employee e) { e.print(); return true; }
+}
+// …
+    // Today: the operation is a lambda, so no subclass is needed.
+    static boolean traverse(List&lt;Employee&gt; list, Predicate&lt;Employee&gt; processItem) {
+        boolean result = false;
+        for (Employee e : list) {
+            result = processItem.test(e);
+            if (!result) break;
+        }
+        return result;
+    }</pre>
+<pre data-lang="js">// Internal iterator by subclassing: traverse() owns the loop; subclasses say what to do with each item.
+// traverse() is a Template Method: the loop is fixed, processItem is the step that varies.
+class ListTraverser {
+  #list;
+  constructor(list) { this.#list = list; }
+  traverse() {
+    let result = false;
+    for (const e of this.#list) {                   // an external iterator, used inside
+      result = this.processItem(e);
+      if (!result) break;
+    }
+    return result;
+  }
+  processItem() { throw new Error("subclass must override processItem"); }   // return false to stop
+}
+// …
+// The state the traversal accumulates (count) lives in the subclass, as a field.
+class PrintNEmployees extends ListTraverser {
+  #total; #count = 0;
+  constructor(list, n) { super(list); this.#total = n; }
+  processItem(e) {
+    this.#count++;
+    print(e);
+    return this.#count &lt; this.#total;
+  }
+}
+// …
+// The same loop with a test in front of each item.
+class FilteringListTraverser {
+  #list;
+  constructor(list) { this.#list = list; }
+  traverse() {
+    let result = false;
+    for (const e of this.#list) {
+      if (this.testItem(e)) {
+        result = this.processItem(e);
+        if (!result) break;
+      }
+    }
+    return result;
+  }
+}
+// …
+class PrintEngineers extends FilteringListTraverser {
+  testItem(e) { return e.role === "engineer"; }
+  processItem(e) { print(e); return true; }
+}
+// …
+// Today: the operation is a closure, so no subclass is needed.
+function traverse(list, processItem) {
+  let result = false;
+  for (const e of list) {
+    result = processItem(e);
+    if (!result) break;
+  }
+  return result;
+}</pre>
+  </div>
+  <pre class="out" data-example="05-04/traversers">-- internal: PrintNEmployees(2) as a ListTraverser subclass
+Ada Lovelace, analyst
+Grace Hopper, engineer
+Traverse returned false (stopped early)
+-- external: the same job, the loop written by the client
+Ada Lovelace, analyst
+Grace Hopper, engineer
+-- internal with a test: PrintEngineers as a FilteringListTraverser subclass
+Grace Hopper, engineer
+Linus Torvalds, engineer
+Traverse returned true (ran to the end)
+-- internal with a closure: no subclass, the state lives in the closure
+Ada Lovelace, analyst
+Grace Hopper, engineer
+Traverse returned false (stopped early)</pre>
+  <div class="book-vs"><b>The book; here</b> Book slip S27 (p. 302): <code>FilteringListTraverser</code> declares <code>bool Traverse()</code> but defines <code>void FilteringListTraverser&lt;Item&gt;::Traverse()</code>, which then returns <code>result</code>: it does not compile. The tab uses <code>bool</code> in both places.
+    <b>Ours:</b> option 1 (the function pointer with a global counter) is written out in the book-style tab; the book only describes it. The book-style program's last block therefore says "with a function pointer: the state is a global" where the modern tabs use a closure: the closure keeps the state without a global or a subclass (drift D-L3).
+    <b>Our note on the return value:</b> the book says <code>Traverse</code> returns whether the traversal ended early, but its code returns <code>false</code> when <code>ProcessItem</code> stopped it and also for an empty list. Read the result as "ran to the end".</div>
+
+  <h3 id="appendix-c">Appendix C: the book's List, Iterator and ListIterator</h3>
+  <p>The book's sample code across several patterns uses a few small <b>foundation classes</b> (Appendix C, pp. 409–413; Point and Rect are taught in lesson <a href="../02-lexi/02-01-document-structure.html">02-01</a>). <code>List&lt;Item&gt;</code> is an ordered container that stores elements <b>by value</b>:
+    <code>List&lt;int&gt;</code> holds ints, but most patterns use <code>List&lt;Object*&gt;</code>, a list of <b>pointers</b>, so one list can hold objects of different classes. For convenience it also offers <b>stack</b> synonyms.</p>
+  <div class="book-vs"><b>The book; here</b> Book slip S39 (p. 409): the electronic edition prints no template arguments here (most likely lost as markup), so it reads "List declares a list of ints" and "as in List."; the code means <code>List&lt;int&gt;</code> and <code>List&lt;Object*&gt;</code>.</div>
+  <div class="table-scroll">
+    <table class="fields plain stack">
+      <tr><th>Group</th><th>Operations</th><th>What they do</th></tr>
+      <tr><td>Construction</td><td>constructor <code>List(long size = DEFAULT_LIST_CAPACITY)</code>; copy constructor <code>List(List&amp;)</code>; destructor; <code>operator=</code></td><td>the size is only a <b>hint</b> for the initial capacity; the copy constructor and assignment copy the member data properly;
+        the destructor frees the list's own structure but <b>not</b> the elements (a list of pointers does not delete what they point to). It is not virtual: <code>List</code> is not meant to be subclassed</td></tr>
+      <tr><td>Accessing</td><td><code>Count</code>, <code>Get(index)</code>, <code>First</code>, <code>Last</code>, <code>Includes(item)</code></td><td>the number of elements; the element at an index; the first and last; whether an element is in the list</td></tr>
+      <tr><td>Adding</td><td><code>Append</code>, <code>Prepend</code></td><td>add as the last, or as the first element</td></tr>
+      <tr><td>Removing</td><td><code>Remove(item)</code>, <code>RemoveFirst</code>, <code>RemoveLast</code>, <code>RemoveAll</code></td><td><code>Remove</code> finds the element with <code>==</code>, so the element type must support it</td></tr>
+      <tr><td>Stack</td><td><code>Top</code>, <code>Push</code>, <code>Pop</code></td><td>the list seen as a stack (Lexi's <code>PreorderIterator</code> keeps its iterators in one, lesson <a href="../02-lexi/02-07-traversal.html#preorder">02-07</a>)</td></tr>
+      <tr><td><code>Iterator&lt;Item&gt;</code></td><td><code>First</code>, <code>Next</code>, <code>IsDone</code>, <code>CurrentItem</code></td><td>abstract; pure virtual operations; protected constructor: move to the first object, to the next one, say whether there are no more, return the current one</td></tr>
+      <tr><td><code>ListIterator&lt;Item&gt;</code></td><td><code>ListIterator(const List&lt;Item&gt;*)</code> + the four</td><td>implements <code>Iterator</code> for a <code>List</code>; its constructor takes the list to walk</td></tr>
+    </table>
+  </div>
+  <div class="code-tabs" data-example="05-04/employees">
+<pre data-lang="book-cpp" data-label="C++98, as in the book (pp. 409–412)">// ---- Appendix C: List&lt;Item&gt;, stores elements by value --------------------------------------
+template &lt;class Item&gt;
+class List : public AbstractList&lt;Item&gt; {   // p. 298: List and SkipList derive from AbstractList
+public:
+    List(long size = DEFAULT_LIST_CAPACITY);   // size is only a capacity hint
+    List(List&amp;);                               // the book's copy constructor takes a non-const List&amp;
+    ~List();                                   // the book: nonvirtual (not for subclassing); here virtual, from AbstractList. Frees the array, not what the elements point to
+    List&amp; operator=(const List&amp;);
+
+    long Count() const;
+    Item&amp; Get(long index) const;
+    Item&amp; First() const;
+    Item&amp; Last() const;
+    bool Includes(const Item&amp;) const;
+
+    void Append(const Item&amp;);
+    void Prepend(const Item&amp;);
+
+    void Remove(const Item&amp;);                  // needs operator== on Item
+    void RemoveLast();
+    void RemoveFirst();
+    void RemoveAll();
+
+    Item&amp; Top() const;                         // stack synonyms: the end of the list is the top
+    void Push(const Item&amp;);
+    Item&amp; Pop();
+
+    virtual Iterator&lt;Item&gt;* CreateIterator() const;
+private:
+    void Grow();
+    Item* _items;
+    long _count;
+    long _capacity;
+};
+// …
+template &lt;class Item&gt;
+List&lt;Item&gt;::List (long size) : _items(new Item[size &gt; 0 ? size : 1]), _count(0), _capacity(size &gt; 0 ? size : 1) { }
+
+template &lt;class Item&gt;
+List&lt;Item&gt;::List (List&amp; other) : _items(new Item[other._capacity]), _count(other._count), _capacity(other._capacity) {
+    for (long i = 0; i &lt; _count; i++) _items[i] = other._items[i];
+}
+// …
+template &lt;class Item&gt;
+void List&lt;Item&gt;::Prepend (const Item&amp; item) {
+    if (_count == _capacity) Grow();
+    for (long i = _count; i &gt; 0; i--) _items[i] = _items[i - 1];
+    _items[0] = item;
+    _count++;
+}
+// …
+template &lt;class Item&gt;
+void List&lt;Item&gt;::Remove (const Item&amp; item) {
+    for (long i = 0; i &lt; _count; i++) {
+        if (_items[i] == item) {
+            for (long j = i; j &lt; _count - 1; j++) _items[j] = _items[j + 1];
+            _count--;
+            return;
+        }
+    }
+}
+// …
+template &lt;class Item&gt; void List&lt;Item&gt;::RemoveLast () { _count--; }
+template &lt;class Item&gt; void List&lt;Item&gt;::RemoveFirst () { Remove(_items[0]); }
+template &lt;class Item&gt; void List&lt;Item&gt;::RemoveAll () { _count = 0; }
+template &lt;class Item&gt; Item&amp; List&lt;Item&gt;::Top () const { return Last(); }
+template &lt;class Item&gt; void List&lt;Item&gt;::Push (const Item&amp; item) { Append(item); }
+template &lt;class Item&gt; Item&amp; List&lt;Item&gt;::Pop () { _count--; return _items[_count]; }</pre>
+<pre data-lang="cpp">// ConcreteAggregate 1: an array-backed list with Count and Get, as in Appendix C.
+template &lt;typename Item&gt;
+class List : public AbstractList&lt;Item&gt; {
+public:
+    void append(Item item) { items_.push_back(item); }
+    long count() const override { return static_cast&lt;long&gt;(items_.size()); }
+    Item get(long index) const { return items_.at(static_cast&lt;std::size_t&gt;(index)); }
+    std::unique_ptr&lt;Iterator&lt;Item&gt;&gt; createIterator() const override { return std::make_unique&lt;ListIterator&lt;Item&gt;&gt;(*this); }
+
+private:
+    std::vector&lt;Item&gt; items_;
+};</pre>
+<pre data-lang="java">// ConcreteAggregate 1: an array-backed list with count and get, as in Appendix C.
+final class ArrayBackedList&lt;Item&gt; implements AbstractList&lt;Item&gt; {
+    private final List&lt;Item&gt; items = new ArrayList&lt;&gt;();
+    void append(Item item) { items.add(item); }
+    @Override public long count() { return items.size(); }
+    Item get(long index) { return items.get((int) index); }
+    @Override public BookIterator&lt;Item&gt; createIterator() { return new ListIterator&lt;&gt;(this); }
+}</pre>
+<pre data-lang="js">// ConcreteAggregate 1: an array-backed list with count and get, as in Appendix C.
+class List {
+  #items = [];
+  append(item) { this.#items.push(item); }
+  count() { return this.#items.length; }
+  get(index) { return this.#items[index]; }
+  createIterator() { return new ListIterator(this); }   // the factory method of the Aggregate
+}</pre>
+  </div>
+  <div class="book-vs"><b>The book; today</b> Drift D-C13. Nobody writes these classes now. <code>List</code> is <code>std::vector</code> (C++), <code>ArrayList</code> (Java) or an array (JS); the stack synonyms are <code>push_back</code>/<code>back</code>/<code>pop_back</code> or <code>std::stack</code>, <code>Deque.push</code>/<code>pop</code>, <code>push</code>/<code>pop</code>;
+    <code>Iterator</code> and <code>ListIterator</code> are the languages' own iterators; <code>Point</code> and <code>Rect</code> are small value types such as <code>struct Point { float x, y; }</code> with a defaulted <code>operator==</code> (C++20) or a Java <code>record</code>. The bodies in the book-style tab are ours: Appendix C gives only the interface.</div>
+
+  <h2 id="across-languages"><span class="step">④ Do it</span>🔀 Across languages</h2>
+  <div class="table-scroll">
+    <table class="fields plain stack" style="min-width: 760px">
+      <tr><th>Question</th><th>C++20</th><th>Java 21+</th><th>JavaScript</th></tr>
+      <tr><td>The protocol</td><td><code>begin()</code>/<code>end()</code>; <code>*</code>, <code>++</code>, <code>==</code></td><td><code>Iterable.iterator()</code>; <code>hasNext()</code>, <code>next()</code></td><td><code>[Symbol.iterator]()</code>; <code>next()</code> → <code>{ value, done }</code></td></tr>
+      <tr><td>The loop</td><td><code>for (const auto&amp; x : c)</code></td><td><code>for (T x : c)</code></td><td><code>for (const x of c)</code></td></tr>
+      <tr><td>Checked by</td><td>the compiler: concepts (<code>std::forward_iterator</code>), categories</td><td>the type system: <code>Iterable&lt;T&gt;</code></td><td>nothing until it runs (<code>TypeError: … is not iterable</code>)</td></tr>
+      <tr><td>Writing one easily</td><td>a class with the operators; C++23 <code>std::generator</code></td><td>an anonymous <code>Iterator</code> class</td><td>a generator, <code>function*</code></td></tr>
+      <tr><td>Internal iteration</td><td><code>std::ranges::for_each</code>, algorithms with lambdas</td><td><code>forEach</code>, streams</td><td><code>forEach</code>, iterator helpers (Baseline 2025)</td></tr>
+      <tr><td>Lazy pipelines</td><td><code>std::views::filter</code>, <code>transform</code></td><td>streams</td><td>iterator helpers, generators</td></tr>
+      <tr><td>Polymorphic iterator</td><td>heap + <code>std::unique_ptr&lt;Iterator&gt;</code>, or type-erased views</td><td>every <code>Iterator&lt;T&gt;</code> is one</td><td>every iterator is one (duck typing)</td></tr>
+      <tr><td>Change during a walk</td><td>invalidation rules per container; breaking them is undefined behavior</td><td>fail-fast <code>ConcurrentModificationException</code> (best effort); <code>Iterator.remove()</code></td><td>arrays: no error, elements skipped or seen twice</td></tr>
+      <tr><td>Cleaning up</td><td>destructor (RAII)</td><td><code>try</code>-with-resources when it holds a resource</td><td><code>return()</code> on the iterator (called by <code>for…of</code> on <code>break</code>), <code>finally</code></td></tr>
+    </table>
+  </div>
+  <div class="callout">
+    <strong>Heading to Unreal C++?</strong>
+    Unreal containers (<code>TArray</code>, <code>TMap</code>) work with range-for, and the engine walks worlds with external iterators such as <code>TActorIterator</code>. The rule of <a href="#impl-3">issue 3</a> comes with them: don't add or remove elements of a container while a range-for walks it.
+    <span class="chip c-instance">Unreal</span> <span class="muted small">Module 07 goes there.</span>
+  </div>
+
+  <h2 id="refactor"><span class="step">④ Do it</span>Refactor: an exposed container → an iterator</h2>
+  <p>The smell: a getter that returns the internal <code>vector</code> / <code>ArrayList</code> / array, and clients that index into it. Every client now depends on the storage. Hand out a way to walk instead.</p>
+  <div id="inbox-refactor"></div>
+  <pre class="out" data-example="05-04/inbox-refactor">before (client indexes the exposed vector): 2 unread of 3
+after (client asks for an iterator), vector inside: 2 unread of 3
+after, storage switched to a map by id: 2 unread of 3 (client code unchanged)</pre>
+  <p class="muted small">The Java and JavaScript versions are in <code>examples/05-04/inbox-refactor/</code>: <code>Iterable&lt;Message&gt;</code> and <code>[Symbol.iterator]()</code>, both returning the inner collection's own iterator.</p>
+
+  <h2 id="related"><span class="step">④ Do it</span>Related patterns</h2>
+  <p>Three patterns that all "go through a structure". They differ in <b>who decides</b> what happens at each element.</p>
+  <div id="related-compare"></div>
+
+  <h3 id="related-book">How the book connects them (p. 303)</h3>
+  <div class="grid">
+    <div class="card"><h4>Composite <span class="muted small"><a href="../04-structural/04-03-composite.html">04-03</a></span></h4><p>Composites, and recursive structures in general, are a common thing to walk with iterators (<a href="#impl-7">issue 7</a>).</p></div>
+    <div class="card"><h4>Factory Method <span class="muted small"><a href="../03-creational/03-03-factory-method.html">03-03</a></span></h4><p>Polymorphic iterators rely on factory methods to create the right Iterator subclass: <code>CreateIterator</code>.</p></div>
+    <div class="card"><h4>Memento <span class="muted small"><a href="05-06-memento.html">05-06</a></span></h4><p>Often used together: an iterator can capture the state of an iteration in a memento, which it keeps inside. A cursor is a simple memento (<a href="#impl-2">issue 2</a>).</p></div>
+    <div class="card"><h4>Also met in this lesson</h4><p><b>Proxy</b> (<a href="../04-structural/04-07-proxy.html">04-07</a>): <code>IteratorPtr</code>. <b>Template Method</b> (<a href="05-10-template-method.html">05-10</a>): <code>Traverse</code>. <b>Decorator</b> (<a href="../04-structural/04-04-decorator.html">04-04</a>): a filtering iterator wraps another iterator with the same interface.
+      <b>Null Object</b> (<a href="../08-backend/08-04-null-object.html">08-04</a>): the NullIterator.</p></div>
+  </div>
+
+  <!-- ═══════════════════════════════ one picture -->
+  <h2 id="one-picture">One picture</h2>
+  <p>The whole lesson on one page. Screenshot it or print it. The numbers follow the lesson's order.</p>
+  <div id="one-picture-figure"></div>
+
+  <div class="recap">
+    <h2>Recap</h2>
+    <ul>
+      <li><b>Iterator</b> (Cursor) = an object that steps through a collection's elements one after another; the collection keeps its storage to itself.</li>
+      <li><b>Roles:</b> Iterator (the interface), ConcreteIterator (keeps the position), Aggregate (declares <code>createIterator</code>), ConcreteAggregate (returns its own iterator). <code>createIterator</code> is a factory method joining the two hierarchies.</li>
+      <li><b>Consequences:</b> many walks over one structure, a smaller collection interface, several walks in progress at once.</li>
+      <li><b>External vs internal:</b> external is more flexible (compare two collections); internal is easier; closures and generators made both cheap.</li>
+      <li><b>Robustness:</b> changing a collection mid-walk skips or repeats elements. Copy, fail fast (Java), follow invalidation rules (C++), or register iterators so the collection adjusts them.</li>
+      <li><b>Composites:</b> an external iterator keeps a path; an internal one recurses; a cursor follows parent links; leaves return a NullIterator.</li>
+      <li><b>C++ clean-up:</b> polymorphic iterators live on the heap; a stack proxy (<code>IteratorPtr</code>, today <code>std::unique_ptr</code>) deletes them: RAII.</li>
+      <li><b>Appendix C:</b> <code>List</code> (by value, capacity hint, nonvirtual destructor, stack synonyms), <code>Iterator</code>, <code>ListIterator</code>: today <code>std::vector</code> and the standard iterators.</li>
+    </ul>
+  </div>
+
+  <div class="callout">
+    <strong>🧪 Lab: <code>labs/05-04_iterator/</code></strong>
+    You write five iterators over one playlist in C++20: forward, reverse (with the unsigned-index trap), a filtering iterator that wraps any other, a robust iterator the playlist adjusts on removal, and a standard forward iterator so range-for and <code>&lt;algorithm&gt;</code> work.
+    Break it → fix it: a robust iterator that only handles removals before it skips the song after the one you removed.
+    Finished Java and JavaScript versions sit next to yours. Check it with <code>node tools/check-code.mjs labs --only 05-04</code>: ⏳ until done, ✓ when right.
+    <p class="muted small lab-private">The labs and the runnable example projects are part of the private course repo and aren't included on this site. Every example's code is on the page.</p>
+  </div>
+
+  <div class="callout book">
+    <strong>The book: Iterator (pages 289–303) and Appendix C (pages 409–413)</strong>
+    This lesson covers every section: Intent, Also Known As (Cursor), Motivation (List and ListIterator, FilteringListIterator, polymorphic iteration with AbstractList and SkipList, CreateIterator as a factory method), Applicability, Structure, Participants, Collaborations,
+    the three Consequences, the eight Implementation issues with their footnotes (active/passive, cursors as mementos, the one-operation interface, stack-only proxies), Sample Code (List and Iterator interfaces, ListIterator, ReverseListIterator, PrintEmployees, AbstractList, IteratorPtr, ListTraverser, PrintNEmployees, FilteringListTraverser),
+    Known Uses and Related Patterns, plus Appendix C's List, Iterator and ListIterator. Book slips S25, S26, S27 and S39 and drift D-L2, D-L11, D-C1, D-C13 and D-K16 are labeled.
+    Added here, beyond the book: the problem → solution pictures, the audio-guide analogy, the how-to steps, running code for robust and fail-fast iterators, five walks over one tree, the languages' own iteration protocols, today's known uses, the across-languages table, the refactor, the over-use list.
+    <p class="small"><b>Sources.</b> Gamma, Helm, Johnson, Vlissides, <i>Design Patterns</i> (1994), pp. 289–303, 409–413 ·
+      <a href="https://en.cppreference.com/w/cpp/iterator">cppreference: Iterator library</a> ·
+      <a href="https://en.cppreference.com/w/cpp/coroutine/generator">cppreference: std::generator</a> ·
+      <a href="https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/ConcurrentModificationException.html">Oracle: ConcurrentModificationException</a> ·
+      <a href="https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Iterable.html">Oracle: Iterable</a> ·
+      <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Iteration_protocols">MDN: Iteration protocols</a> ·
+      <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Iterator">MDN: Iterator (helpers)</a> ·
+      <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Statements/function*">MDN: function*</a> ·
+      <a href="https://dev.epicgames.com/documentation/unreal-engine/API/Runtime/Engine/TActorIterator">Epic: TActorIterator API reference</a>.</p>
+    <p class="small">Page numbers follow the electronic edition of the book; printed editions number pages differently.</p>
+  </div>
+  <div class="next-prev">
+    <a href="05-03-interpreter.html"><small>◀ Back</small>05-03 · Interpreter</a>
+    <a class="next" href="05-05-mediator.html"><small>Next ▶</small>05-05 · Mediator</a>
+  </div>
+</main>
+
+<script src="../../assets/lab.js"></script>
+<script src="05-04-picture.js"></script>
+<script>
+  GofLab.markCurrentNav();
+  const { $ } = GofLab;
+
+  /* ── ① the problem ── */
+  GofLab.infographic($("problem-picture"), {
+    id: "problem-picture", title: "The problem: the walk lives inside the list", sub: "one marker, one method per kind of walk, clients tied to this class",
+    label: "A list keeps one current marker and grows a method for every kind of walk; a report and a payroll client share the marker and disturb each other; both clients must be rewritten for another kind of list",
+    items: [
+      { id: "report", icon: "file", label: "Report", sub: "is at Grace", tone: "client", x: 0, y: 0, compact: { x: 0, y: 0 } },
+      { id: "payroll", icon: "coin", label: "Payroll", sub: "starts its own loop", tone: "client", x: 0, y: 1, compact: { x: 0, y: 1 } },
+      { id: "linked", icon: "branch", label: "LinkedList", sub: "tomorrow's storage", tone: "plumbing", x: 0, y: 2.25, compact: { x: 0, y: 2.25 } },
+      { id: "cur", icon: "flag", label: "current", sub: "List's only marker", tone: "state", x: 1.5, y: 0.5, compact: { x: 1, y: 0.5 } },
+      { id: "ops", label: "List's interface", tone: "concrete", x: 2.5, y: 0.5, span: 2, compact: { x: 0, y: 3.3, span: 2 },
+        screen: ["firstEmployee()", "nextEmployee()", [{ text: "lastEmployee()", tone: "bad" }], [{ text: "previousEmployee()", tone: "bad" }], [{ text: "nextEngineer()", tone: "bad" }], [{ text: "… one more per kind of walk", tone: "bad" }]] },
+    ],
+    arrows: [
+      { from: "report", to: "cur", n: 1, label: "next", note: "<b>Report</b> walks with <code>nextEmployee()</code>. The list remembers where Report is: at Grace." },
+      { from: "payroll", to: "cur", n: 2, label: "first", tone: "fail", note: "<b>Payroll</b> starts its own loop with <code>firstEmployee()</code>. The one marker jumps back to Ada, and Report's next answer is wrong." },
+      { from: "payroll", to: "linked", n: 3, style: "blocked", note: "<b>Another collection class</b> has other operations. Both client loops are written against <code>List</code> and must be rewritten." },
+    ],
+    badges: [{ on: "linked", mark: "warn" }],
+    steps: [
+      { title: "The walk lives in the list", text: "The list has a \"current element\" and two operations to move it. For one caller and one direction, this works.", highlight: ["report", "cur", "ops", 1], screen: { ops: 2 } },
+      { title: "Every new walk is a new method", text: "Backwards. Only the engineers. Each request adds operations to <code>List</code>, and the class that should store elements fills up with ways to walk them.", highlight: ["ops"] },
+      { title: "Two walks at once collide", text: "Report is at Grace when Payroll calls <code>firstEmployee()</code>. There is one marker, so it jumps back to Ada. Report continues from the wrong place.", highlight: ["report", "payroll", "cur", 1, 2] },
+      { title: "And the clients are tied to List", text: "Both loops call this class's own walking operations. Switch to a linked list and both clients change.", highlight: ["report", "payroll", "linked", 3] },
+      { title: "The whole problem", text: "Three costs: a bloated interface, one walk at a time, and clients welded to one collection class." },
+    ],
+  });
+
+  /* ── ① the solution (names and order: examples/05-04/employees) ── */
+  GofLab.infographic($("solution-picture"), {
+    id: "solution-picture", title: "The solution: every walk is its own object", sub: "the list keeps the data · each iterator keeps one position",
+    label: "Report and Payroll each hold their own iterator; a forward, a backward and a filtering iterator each keep their own position and read the same list through count and get",
+    items: [
+      { id: "report", icon: "file", label: "Report", sub: "walks forward", tone: "client", x: 0, y: 0, compact: { x: 0, y: 0 } },
+      { id: "payroll", icon: "coin", label: "Payroll", sub: "walks backward", tone: "client", x: 0, y: 1, compact: { x: 1, y: 0 } },
+      { id: "fwd", icon: "flag", label: "Forward", sub: "ListIterator · at Grace", tone: "instance", x: 1.5, y: 0, compact: { x: 0, y: 1.4 } },
+      { id: "rev", icon: "flag", label: "Backward", sub: "ReverseListIterator · at Linus", tone: "instance", x: 1.5, y: 1, compact: { x: 1, y: 1.4 } },
+      { id: "flt", icon: "flag", label: "Engineers", sub: "a filtering iterator · at Linus", tone: "instance", x: 1.5, y: 2, compact: { x: 0.5, y: 2.5 } },
+      { id: "list", icon: "list", label: "List", sub: "count · get(i) · createIterator", tone: "concrete", x: 3, y: 1, compact: { x: 0.5, y: 3.9 } },
+    ],
+    frames: [{ id: "iters", label: "Iterator", tone: "abstract", items: ["fwd", "rev", "flt"] }],
+    arrows: [
+      { from: "report", to: "fwd", n: 1, note: "<b>Report</b> steps its own iterator. Its position, Grace, is stored in that iterator." },
+      { from: "payroll", to: "rev", n: 2, note: "<b>Payroll</b> has another iterator, going the other way. It can call <code>first()</code> as often as it likes: Report stays at Grace." },
+      { from: "iters", to: "list", n: 3, label: "get(i)", note: "<b>Every iterator</b> reads the same list through <code>count()</code> and <code>get(i)</code>. The list has no marker and no walking operations." },
+    ],
+    steps: [
+      { title: "The position moves into an iterator", text: "Each iterator object carries its own place: at Grace, at Linus. The list carries none.", highlight: ["fwd", "rev", "flt", "list"] },
+      { title: "A new walk is a new iterator class", text: "Backward and engineers-only are classes next to the list. <code>List</code> itself is unchanged: count, get, createIterator.", highlight: ["rev", "flt", "list", 3] },
+      { title: "Two walks at once", text: "Report and Payroll each hold their own iterator. Neither can move the other's position.", highlight: ["report", "payroll", "fwd", "rev", 1, 2] },
+      { title: "Clients see only Iterator", text: "All three offer the same four operations. A loop written against <code>Iterator</code> works with any of them, and with iterators of other collections.", highlight: ["iters", "report", "payroll"] },
+      { title: "The whole solution", text: "Data in the collection, place in the iterator. The first lines of the employees example are exactly this: the same list, forward (Ada first) and backward (Margaret first)." },
+    ],
+  });
+
+  /* ── ① analogy ── */
+  GofLab.infographic($("analogy-picture"), {
+    id: "analogy-picture", title: "Real-world analogy: one museum, many audio guides", sub: "the rooms stay put · every guide knows its own stop",
+    label: "Three visitors each carry an audio guide on a different tour; each guide knows its own stop in the same museum; a new tour is a new guide program",
+    items: [
+      { id: "va", icon: "person", label: "Visitor A", tone: "client", x: 0, y: 0, compact: { x: 0, y: 0 } },
+      { id: "vb", icon: "person", label: "Visitor B", tone: "client", x: 1, y: 0, compact: { x: 0, y: 1 } },
+      { id: "vc", icon: "person", label: "Visitor C", tone: "client", x: 2, y: 0, compact: { x: 0, y: 2 } },
+      { id: "ga", icon: "phone", label: "Highlights", sub: "stop 2 of 4", tone: "instance", x: 0, y: 1.2, compact: { x: 1, y: 0 } },
+      { id: "gb", icon: "phone", label: "By century", sub: "stop 5 of 6", tone: "instance", x: 1, y: 1.2, compact: { x: 1, y: 1 } },
+      { id: "gc", icon: "phone", label: "Kids' tour", sub: "stop 1 of 3", tone: "instance", x: 2, y: 1.2, compact: { x: 1, y: 2 } },
+      { id: "museum", icon: "home", label: "Museum", sub: "rooms 1 to 6", tone: "concrete", x: 1, y: 2.7, compact: { x: 1, y: 3.5 } },
+      { id: "tour", icon: "gift", label: "A new tour", sub: "a new guide program", tone: "creation", x: 2.6, y: 2.7, compact: { x: 0, y: 3.5 } },
+    ],
+    frames: [{ id: "guides", label: "Audio guides", tone: "instance", items: ["ga", "gb", "gc"] }],
+    arrows: [
+      { from: "va", to: "ga", n: 1, note: "<b>Each visitor</b> carries one guide and only says \"next stop\"." },
+      { from: "vb", to: "gb", n: 1 },
+      { from: "vc", to: "gc", n: 1 },
+      { from: "guides", to: "museum", n: 2, note: "<b>Each guide</b> knows where its visitor is and which room comes next on its tour. The rooms are the same for all." },
+      { from: "tour", to: "museum", n: 3, tone: "creation", style: "dashed", note: "<b>A new tour</b> is a new guide program over the same rooms. No wall is moved." },
+    ],
+    steps: [
+      { title: "The museum stays as it is", text: "Six rooms, paintings on the walls. It keeps no list of who stands where.", highlight: ["museum"] },
+      { title: "Each guide keeps its own place", text: "Stop 2 of 4, stop 5 of 6, stop 1 of 3: three visitors, three positions, at the same time.", highlight: ["va", "vb", "vc", "guides", 1, 2] },
+      { title: "A new tour is a new guide program", text: "The museum adds a tour without rebuilding anything. A new traversal is a new iterator class, not a change to the collection.", highlight: ["tour", "museum", 3] },
+      { title: "The whole picture", text: "Visitor = client, guide = iterator, museum = aggregate. \"Pick up a guide at the door\" is <code>createIterator()</code>." },
+    ],
+  });
+
+  /* ── ① Motivation, first figure (p. 289): a list and its iterator ── */
+  GofLab.classDiagram($("list-iterator-diagram"), {
+    id: "list-iterator", label: "A ListIterator refers to the List it walks and keeps an index",
+    classes: [
+      { id: "List", name: "List", role: "<b>List</b>: what is walked. It stores the elements and answers simple questions.", methods: ["count()", "append(element)", "remove(element)", "…"] },
+      { id: "ListIterator", name: "ListIterator", kind: "instance", role: "<b>ListIterator</b>: the walk and its position. You give it the list when you create it.",
+        fields: ["index"], methods: ["first()", "next()", "isDone()", "currentItem()"] },
+    ],
+    relations: [{ from: "ListIterator", to: "List", type: "associates", label: "list" }],
+    callouts: [{ on: "List", n: 1 }, { on: "ListIterator", n: 2 }],
+    layout: { rows: [["List", "ListIterator"]], gapX: 110 },
+    compact: [["List"], ["ListIterator"]],
+    steps: [
+      { title: "① The list: what is walked", text: "Elements in, elements out, how many. No \"current element\", no walking operations.", highlight: ["List"] },
+      { title: "② The iterator: the walk and its position", text: "Four operations and one piece of state: <code>index</code>, how far this walk has come.", highlight: ["ListIterator", "ListIterator.index"], relations: [] },
+      { title: "The iterator knows its list", text: "You hand the list to the iterator's constructor. The list does not know its iterators.", highlight: ["ListIterator", "List"], relations: [0] },
+      { title: "Two classes, two jobs", text: "Storing is one job, walking another. A second <code>ListIterator</code> on the same list is a second, independent walk." },
+    ],
+  });
+
+  /* ── ① Motivation, second figure (p. 290): polymorphic iteration ── */
+  GofLab.classDiagram($("polymorphic-diagram"), {
+    id: "polymorphic", label: "Two parallel hierarchies: AbstractList with List and SkipList, Iterator with ListIterator and SkipListIterator; each list creates its own iterator; the client knows only the two abstract classes",
+    classes: [
+      { id: "AbstractList", name: "AbstractList", abstract: true, role: "<b>AbstractList</b>: what every list offers. <code>createIterator()</code> is the factory method (added here from p. 291).",
+        methods: [{ sig: "createIterator()", abstract: true }, "count()", "append(item)", "remove(item)", "…"] },
+      { id: "Client", name: "Client", kind: "client", role: "<b>Client</b>: knows the two abstract classes and nothing below them." },
+      { id: "Iterator", name: "Iterator", abstract: true, role: "<b>Iterator</b>: what every walk offers.",
+        methods: [{ sig: "first()", abstract: true }, { sig: "next()", abstract: true }, { sig: "isDone()", abstract: true }, { sig: "currentItem()", abstract: true }] },
+      { id: "List", name: "List", role: "<b>List</b>: an array-like list. It creates a <code>ListIterator</code>.", methods: [{ sig: "createIterator()", note: "ours, after p. 291: <code>return new ListIterator(this)</code>" }] },
+      { id: "ListIterator", name: "ListIterator", role: "<b>ListIterator</b>: keeps an index into a <code>List</code>." },
+      { id: "SkipList", name: "SkipList", external: true, role: "<b>SkipList</b>: the book's second list. In our code: <code>LinkedList</code>.", methods: ["createIterator()"] },
+      { id: "SkipListIterator", name: "SkipListIterator", external: true, role: "<b>SkipListIterator</b>: knows how to step through a skip list. In our code: <code>NodeIterator</code>, which keeps a node." },
+    ],
+    relations: [
+      { from: "List", to: "AbstractList", type: "inherits" },
+      { from: "SkipList", to: "AbstractList", type: "inherits" },
+      { from: "ListIterator", to: "Iterator", type: "inherits" },
+      { from: "SkipListIterator", to: "Iterator", type: "inherits" },
+      { from: "Client", to: "AbstractList", type: "associates" },
+      { from: "Client", to: "Iterator", type: "associates" },
+      { from: "List", to: "ListIterator", type: "creates" },
+      { from: "SkipList", to: "SkipListIterator", type: "creates" },
+    ],
+    layout: { rows: [["AbstractList", "Client", "Iterator"], ["List", null, "ListIterator"], ["SkipList", null, "SkipListIterator"]], grid: true, gapX: 56 },
+    compact: { rows: [["Client"], ["AbstractList", "Iterator"], ["List", "ListIterator"], ["SkipList", "SkipListIterator"]], gapX: 26 },
+    steps: [
+      { title: "A hierarchy of lists", text: "<code>AbstractList</code> is the common interface for handling lists. <code>List</code> and <code>SkipList</code> store their elements in different ways.", highlight: ["AbstractList", "List", "SkipList"], relations: [0, 1] },
+      { title: "A hierarchy of iterators", text: "<code>Iterator</code> is the common interface for walking. Each list class gets its own concrete iterator, because only that one knows the storage.", highlight: ["Iterator", "ListIterator", "SkipListIterator"], relations: [2, 3] },
+      { title: "The client sees the two abstract classes", text: "Its loop is written against <code>AbstractList</code> and <code>Iterator</code>. Swap the list class and the loop stays as it is.", highlight: ["Client", "AbstractList", "Iterator"], relations: [4, 5] },
+      { title: "createIterator() connects the two", text: "Each list makes the iterator that fits it: a factory method. The dashed arrows are the only lines between the left side and the right side.", highlight: ["List", "ListIterator", "SkipList", "SkipListIterator", "AbstractList.createIterator", "List.createIterator", "SkipList.createIterator"], relations: [6, 7] },
+      { title: "Polymorphic iteration", text: "Lists on the left, iterators on the right, one factory method between them. The client never names a class from the lower rows." },
+    ],
+  });
+
+  /* ── ① Structure (p. 291) ── */
+  GofLab.classDiagram($("structure-diagram"), {
+    id: "structure", label: "Iterator: a Client uses Aggregate and Iterator; a ConcreteAggregate creates a ConcreteIterator, which refers back to it",
+    classes: [
+      { id: "Aggregate", name: "Aggregate", abstract: true, role: "<b>Aggregate</b> (AbstractList). Declares the operation that creates an Iterator object.", methods: [{ sig: "createIterator()", abstract: true }] },
+      { id: "Client", name: "Client", kind: "client", role: "<b>Client</b> (printEmployees). Asks an aggregate for an iterator and drives the loop through Iterator only." },
+      { id: "Iterator", name: "Iterator", abstract: true, role: "<b>Iterator</b>. Declares the operations for reaching and stepping through elements.",
+        methods: [{ sig: "first()", abstract: true }, { sig: "next()", abstract: true }, { sig: "isDone()", abstract: true }, { sig: "currentItem()", abstract: true }] },
+      { id: "ConcreteAggregate", name: "ConcreteAggregate", role: "<b>ConcreteAggregate</b> (List, LinkedList). Returns an instance of the ConcreteIterator that fits its storage.",
+        methods: [{ sig: "createIterator()", note: "<code>return new ConcreteIterator(this)</code>" }] },
+      { id: "ConcreteIterator", name: "ConcreteIterator", kind: "instance", role: "<b>ConcreteIterator</b> (ListIterator, ReverseListIterator, NodeIterator). Implements Iterator and keeps the current position in the aggregate." },
+    ],
+    relations: [
+      { from: "ConcreteAggregate", to: "Aggregate", type: "inherits" },
+      { from: "ConcreteIterator", to: "Iterator", type: "inherits" },
+      { from: "Client", to: "Aggregate", type: "associates" },
+      { from: "Client", to: "Iterator", type: "associates" },
+      { from: "ConcreteAggregate", to: "ConcreteIterator", type: "creates" },
+      { from: "ConcreteIterator", to: "ConcreteAggregate", type: "associates" },
+    ],
+    callouts: [{ on: "Iterator", n: 1 }, { on: "ConcreteIterator", n: 2 }, { on: "Aggregate", n: 3 }, { on: "ConcreteAggregate", n: 4 }, { on: "Client", n: 5 }],
+    layout: { rows: [["Aggregate", "Client", "Iterator"], ["ConcreteAggregate", null, "ConcreteIterator"]], grid: true, gapX: 56 },
+    compact: [["Client"], ["Aggregate", "Iterator"], ["ConcreteAggregate"], ["ConcreteIterator"]],
+    steps: [
+      { title: "① Iterator: the walking contract", text: "Start, move on, ask whether it is over, take the current element. The client's loop uses these four and nothing else.", highlight: ["Iterator"] },
+      { title: "② ConcreteIterator: one walk, one position", text: "It implements the contract for one kind of aggregate and remembers where the walk is. The solid arrow: it refers to the aggregate it walks.", highlight: ["ConcreteIterator", "Iterator", "ConcreteAggregate"], relations: [1, 5] },
+      { title: "③ Aggregate: \"give me an iterator\"", text: "One operation, <code>createIterator()</code>. It is all the client needs from the collection side to start a walk.", highlight: ["Aggregate", "Aggregate.createIterator"] },
+      { title: "④ ConcreteAggregate: makes the one that fits", text: "It answers <code>createIterator()</code> with a new ConcreteIterator and passes itself along (the dashed arrow). A factory method.", highlight: ["ConcreteAggregate", "Aggregate", "ConcreteIterator", "ConcreteAggregate.createIterator"], relations: [0, 4] },
+      { title: "⑤ Client: knows only the top row", text: "It talks to <b>Aggregate</b> and <b>Iterator</b>. Both concrete classes can be swapped without touching it.", highlight: ["Client", "Aggregate", "Iterator"], relations: [2, 3] },
+      { title: "The whole pattern", text: "Two small hierarchies and two lines between them: the aggregate creates its iterator, the iterator refers back to its aggregate." },
+    ],
+  });
+
+  /* ── ① Collaborations: the LinkedList block of examples/05-04/employees ── */
+  GofLab.lanes($("iterate-lanes"), {
+    id: "iterate-lanes", title: "Collaborations: printEmployees walks a LinkedList", sub: "the client drives; the iterator remembers the node",
+    label: "The client asks the linked list for an iterator, then repeats isDone, currentItem, print and next; the iterator moves its node from Ada to Grace and on until it is past Margaret",
+    lanes: [
+      { id: "client", label: "client", sub: "printEmployees", kind: "client", icon: "laptop" },
+      { id: "linked", label: "linked", sub: ": LinkedList", kind: "concrete", icon: "branch", short: "list" },
+      { id: "it", label: "it", sub: ": NodeIterator", kind: "object", icon: "flag" },
+      { id: "ada", label: "Ada", sub: ": Employee", kind: "data", icon: "person" },
+      { id: "grace", label: "Grace", sub: ": Employee", kind: "data", icon: "person" },
+    ],
+    messages: [
+      { from: "client", to: "linked", label: "createIterator()" },
+      { from: "linked", to: "it", kind: "create" },
+      { from: "linked", to: "client", kind: "return", label: "it" },
+      { from: "client", to: "it", label: "first()", note: "node = Ada" },
+      { from: "client", to: "it", label: "isDone()" },
+      { from: "it", to: "client", kind: "return", label: "false" },
+      { from: "client", to: "it", label: "currentItem()" },
+      { from: "it", to: "client", kind: "return", label: "Ada" },
+      { from: "client", to: "ada", label: "print()" },
+      { from: "client", to: "it", label: "next()", note: "node = Grace" },
+      { from: "client", to: "it", label: "isDone()" },
+      { from: "it", to: "client", kind: "return", label: "false" },
+      { from: "client", to: "it", label: "currentItem()" },
+      { from: "it", to: "client", kind: "return", label: "Grace" },
+      { from: "client", to: "grace", label: "print()" },
+      { from: "client", to: "it", label: "next()", note: "… past Margaret" },
+      { from: "client", to: "it", label: "isDone()" },
+      { from: "it", to: "client", kind: "return", label: "true" },
+    ],
+    groups: [{ from: 5, to: 16, kind: "loop", label: "until isDone()" }],
+    steps: [
+      { title: "① ② ③ Ask the collection for a walker", text: "The client calls <code>createIterator()</code> on an <code>AbstractList</code>. This one is a <code>LinkedList</code>, so it makes a <code>NodeIterator</code> for itself and returns it as an <code>Iterator</code>.", upto: 3, highlight: [1, 2, 3] },
+      { title: "④ first()", text: "The iterator sets its state: <code>node</code> = the head of the list, Ada.", upto: 4 },
+      { title: "⑤ ⑥ isDone()? false", text: "The node is not null, so there is something to visit.", upto: 6, highlight: [5, 6] },
+      { title: "⑦ ⑧ currentItem()", text: "The iterator hands out the element under it. The client gets an employee, never a node.", upto: 8, highlight: [7, 8] },
+      { title: "⑨ The client does its work", text: "<code>print()</code> writes \"Ada Lovelace, analyst\". What to do with an element is the client's business, not the iterator's.", upto: 9 },
+      { title: "⑩ next()", text: "The iterator computes the successor: <code>node</code> = Grace. This is the only place that knows how a linked list is chained.", upto: 10 },
+      { title: "⑪ – ⑮ The same four calls again", text: "Not done, current item Grace, print: \"Grace Hopper, engineer\".", upto: 15, highlight: [11, 12, 13, 14, 15] },
+      { title: "⑯ ⑰ ⑱ Past the last element", text: "Linus and Margaret go the same way (not drawn). After Margaret, <code>next()</code> leaves <code>node</code> = null and <code>isDone()</code> answers true: the loop ends.", upto: 18, highlight: [16, 17, 18] },
+      { all: true, title: "The whole exchange", text: "The client never touched a node; the iterator never printed anything. Swap the <code>LinkedList</code> for a <code>List</code> and only ② changes: another iterator class, the same calls, the same four lines of output." },
+    ],
+  });
+
+  /* ── ④ issue 1: who holds the loop (numbers: examples/05-04/native) ── */
+  const mini = (items, arrows) => ({ compact: "same", items, arrows });
+  GofLab.compare($("control-compare"), {
+    id: "control-compare", title: "External · internal · generator",
+    cards: [
+      { title: "External", sub: "the client holds the loop", tone: "client", icon: "person",
+        mini: mini([{ id: "c", label: "Client", sub: "loops, calls next()", tone: "client", x: 0, y: 0 }, { id: "i", label: "Iterator", sub: "one step", tone: "instance", x: 1, y: 0 }], [{ from: "c", to: "i" }]),
+        rows: [
+          { label: "Purpose", items: ["The client steps: first, isDone, currentItem, next"] },
+          { label: "Who holds the loop", items: ["The <b>client</b>"] },
+          { label: "Use when", items: ["Two walks in lock-step: compare, merge", "Stopping early, pausing"] },
+          { label: "Watch out", items: ["More code at every call site"] },
+          { label: "In the example", items: ["Two walks pending at once: 6 pairs", "Same order as a copy? true. As the reversed copy? false"] },
+        ], link: { href: "#sample-client", label: "The book's loop" } },
+      { title: "Internal", sub: "the iterator holds the loop", tone: "instance", icon: "loop",
+        mini: mini([{ id: "c", label: "Client", sub: "hands over an operation", tone: "client", x: 0, y: 0 }, { id: "i", label: "Iterator", sub: "loops, calls it", tone: "instance", x: 1, y: 0 }], [{ from: "c", to: "i" }]),
+        rows: [
+          { label: "Purpose", items: ["The iterator steps and applies your operation to each element"] },
+          { label: "Who holds the loop", items: ["The <b>iterator</b>"] },
+          { label: "Use when", items: ["Do X to each element", "The loop is always the same"] },
+          { label: "Watch out", items: ["Comparing two collections is practically impossible", "In 1994 C++ needed a subclass or a function pointer per operation"] },
+          { label: "In the example", items: ["First engineer: Grace Hopper, after reading 2 of 4 elements"] },
+        ], link: { href: "#sample-internal", label: "The book's ListTraverser" } },
+      { title: "Generator", sub: "today: the language builds the iterator", tone: "state", icon: "bolt",
+        mini: mini([{ id: "f", label: "Function", sub: "yield, yield", tone: "state", x: 0, y: 0 }, { id: "i", label: "Iterator", sub: "made by the language", tone: "instance", x: 1, y: 0 }], [{ from: "f", to: "i", tone: "creation" }]),
+        rows: [
+          { label: "Purpose", items: ["Write the walk like an internal loop, use it like an external iterator"] },
+          { label: "Who holds the loop", items: ["The <b>client</b>; the function pauses at each <code>yield</code>"] },
+          { label: "Use when", items: ["Recursive walks", "Lazy pipelines"] },
+          { label: "Watch out", items: ["C++ needs C++23 <code>std::generator</code> or a hand-written coroutine type"] },
+          { label: "In the example", items: ["The JavaScript roster's iterator is a generator", "A lazy pipeline: engineers, upper case: GRACE HOPPER, LINUS TORVALDS"] },
+        ], link: { href: "#impl-7", label: "Tree walks" } },
+    ],
+  });
+
+  /* ── ④ issue 3: a removal during the walk (lines of examples/05-04/robust) ── */
+  GofLab.infographic($("robust-picture"), {
+    id: "robust-picture", title: "Remove \"b\" while the walk stands on it", sub: "three iterators, three outcomes",
+    label: "A list a b c d; the element b is removed while an iterator stands on it; a plain index iterator skips c, a fail-fast iterator stops with an error, a robust iterator is told by the list and visits all four",
+    compact: "same", cardW: 190,
+    items: [
+      { id: "list", label: "The list", tone: "concrete", x: 0, y: 0, span: 3,
+        screen: ["index   0 1 2 3", ["list    a ", { text: "b", tone: "bad", id: "b" }, " c d   the walk is on b"], "remove b", ["list    a ", { text: "c", tone: "ok", id: "c" }, " d     c is now at index 1"], "registered iterators after the walk: 0"] },
+      { id: "plain", label: "Plain index", sub: "saw a b d", tone: "instance", x: 0, y: 1.5 },
+      { id: "fast", label: "Fail-fast", sub: "a b, then error", tone: "instance", x: 1, y: 1.5 },
+      { id: "robust", label: "Robust", sub: "saw a b c d", tone: "instance", x: 2, y: 1.5 },
+    ],
+    arrows: [
+      { from: "list", to: "plain", n: 1, style: "blocked", note: "<b>Plain index.</b> It steps from index 1 to index 2. That is now d: <b>c was skipped</b>." },
+      { from: "list", to: "fast", n: 2, tone: "warn", style: "dashed", note: "<b>Fail-fast.</b> It compares the list's change count with the one it saw at the start (0, now 1) and stops: \"concurrent modification detected\"." },
+      { from: "list", to: "robust", n: 3, note: "<b>Robust.</b> It registered with the list. The list calls <code>removedAt(1)</code> on it; the iterator does not advance on its next <code>next()</code>. Nothing is skipped." },
+    ],
+    badges: [{ on: "plain", mark: "no" }, { on: "fast", mark: "warn" }, { on: "robust", mark: "ok" }],
+    steps: [
+      { title: "Plain index: c is skipped", text: "The iterator's index is 1 when <code>b</code> goes. <code>c</code> slides into index 1, the iterator moves on to index 2 and finds <code>d</code>. Output: visited a b d.", highlight: ["list", "plain", 1, "list.b", "list.c"], screen: { list: 4 } },
+      { title: "Fail-fast: stop with an error", text: "The list counts its changes. The iterator sees the count move from 0 to 1 and refuses to go on: visited a b, then \"concurrent modification detected\". Loud, but never wrong.", highlight: ["list", "fast", 2], screen: { list: 4 } },
+      { title: "Robust: the list adjusts the iterator", text: "The iterator is on the list's register. On removal the list calls <code>removedAt(1)</code>; the iterator knows the next element already sits under it and does not advance once. Output: visited a b c d.", highlight: ["list", "robust", 3, "list.c"], screen: { list: 4 } },
+      { title: "After the walk the iterator withdraws", text: "A finished iterator takes itself off the register, or the list would keep adjusting dead iterators. The example's last line: registered iterators after the walk: 0.", highlight: ["list", "robust", "list.5"] },
+      { title: "The whole picture", text: "One removal, three outcomes: silently wrong, stopped, or correct at the price of bookkeeping in the list." },
+    ],
+  });
+
+  /* ── ④ issue 7: one tree, five walks (lines of examples/05-04/tree-walks) ── */
+  GofLab.infographic($("path-picture"), {
+    id: "path-picture", title: "One tree, five walks: (a - b) * (c + d)", sub: "7 nodes · where each walk keeps its position",
+    label: "The expression tree of a minus b, times c plus d, with seven nodes, and the output of five walks over it: two preorder walks, inorder, postorder and breadth-first",
+    items: [
+      { id: "mul", label: "*", sub: "root", tone: "instance", x: 1.5, y: 0 },
+      { id: "sub", label: "-", tone: "instance", x: 0.5, y: 1 },
+      { id: "add", label: "+", tone: "instance", x: 2.5, y: 1 },
+      { id: "a", label: "a", tone: "concrete", x: 0, y: 2 },
+      { id: "b", label: "b", tone: "concrete", x: 1, y: 2 },
+      { id: "c", label: "c", tone: "concrete", x: 2, y: 2 },
+      { id: "d", label: "d", tone: "concrete", x: 3, y: 2 },
+      { id: "out", label: "Output", tone: "plumbing", x: 0.5, y: 2.9, span: 3, compact: { x: 0, y: 4.2, span: 3 },
+        screen: ["preorder, path    * - a b + c d", "                  longest path: 3", "preorder, cursor  * - a b + c d", "inorder           (a - b) * (c + d)", "postorder         a b - c d + *", "breadth-first     * - + a b c d", "a leaf's children: NullIterator, 0 steps"] },
+    ],
+    arrows: [
+      { from: "mul", to: "sub", tone: "plumbing" }, { from: "mul", to: "add", tone: "plumbing" },
+      { from: "sub", to: "a", tone: "plumbing" }, { from: "sub", to: "b", tone: "plumbing" },
+      { from: "add", to: "c", tone: "plumbing" }, { from: "add", to: "d", tone: "plumbing" },
+    ],
+    steps: [
+      { title: "Preorder, external: the iterator keeps a path", text: "To stand on <code>a</code> it must remember how it got there: <code>*</code>, <code>-</code>, <code>a</code>. That stack is its position; here it is never longer than 3. A node comes before its children: <code>* - a b + c d</code>.", highlight: ["mul", "sub", "a", "out.1", "out.2"], screen: { out: 2 } },
+      { title: "Preorder, cursor: follow the parent links", text: "If every node knows its parent, the position is one node. From <code>a</code>: no child, so the next sibling <code>b</code>; from <code>b</code>: up to <code>-</code>, then its sibling <code>+</code>. The same order, no stack.", highlight: ["sub", "a", "b", "add", "out.3"], screen: { out: 3 } },
+      { title: "Inorder, internal: the call stack is the path", text: "A recursive function visits left child, node, right child. The path sits on the call stack; nobody stores it. Output: the expression as you would write it.", highlight: ["sub", "a", "b", "out.4"], screen: { out: 4 } },
+      { title: "Postorder, internal", text: "Children first, then the node: <code>a b - c d + *</code>. This is the order a stack machine executes.", highlight: ["a", "b", "sub", "out.5"], screen: { out: 5 } },
+      { title: "Breadth-first: a queue instead of a stack", text: "Level by level: the root, its two children, the four leaves. The iterator's state is a queue of nodes still to visit.", highlight: ["mul", "sub", "add", "out.6"], screen: { out: 6 } },
+      { title: "A leaf: the NullIterator", text: "Asking <code>a</code> for an iterator over its children gives one that is done at once: 0 steps. The walking code needs no special case for leaves.", highlight: ["a", "out.7"] },
+      { title: "The whole picture", text: "One structure, five traversals. The node classes did not grow five walking operations: each walk is its own iterator or function." },
+    ],
+  });
+
+  /* ── ④ refactor: the code is examples/05-04/inbox-refactor/cpp/main.cpp ── */
+  GofLab.refactor($("inbox-refactor"), {
+    id: "inbox", lang: "cpp",
+    before: { title: "The inbox hands out its vector", code: `
+      // BEFORE: the inbox exposes its vector. Every client now depends on "it is a vector, indexed from 0".
+      namespace before {
+      class Inbox {
+      public:
+          void add(Message m) { messages_.push_back(std::move(m)); }
+          const std::vector<Message>& messages() const { return messages_; }
+
+      private:
+          std::vector<Message> messages_;
+      };
+
+      int countUnread(const Inbox& inbox) {
+          int unread = 0;
+          for (std::size_t i = 0; i < inbox.messages().size(); ++i)
+              if (!inbox.messages()[i].read) ++unread;
+          return unread;
+      }
+      }  // namespace before` },
+    after: { title: "The inbox is a range", code: `
+      // AFTER: the inbox is a range. Clients see begin()/end() and a Message; the storage is private.
+      namespace after {
+      class VectorInbox {
+      public:
+          void add(Message m) { messages_.push_back(std::move(m)); }
+          auto begin() const { return messages_.begin(); }
+          auto end() const { return messages_.end(); }
+
+      private:
+          std::vector<Message> messages_;
+      };
+
+      class MapInbox {                                     // a new representation: messages by id
+      public:
+          void add(Message m) { messages_.insert_or_assign(m.id, std::move(m)); }
+          auto begin() const { return std::views::values(messages_).begin(); }
+          auto end() const { return std::views::values(messages_).end(); }
+
+      private:
+          std::map<int, Message> messages_;
+      };
+
+      int countUnread(const auto& inbox) {                 // written once; works for both
+          int unread = 0;
+          for (const Message& m : inbox)
+              if (!m.read) ++unread;
+          return unread;
+      }
+      }  // namespace after` },
+    moved: [
+      { from: 6, to: [6, 7], label: "The getter becomes begin() and end()", text: "Before, <code>messages()</code> returned the vector itself, so every caller knew the storage. Now the inbox hands out iterators: it <b>is</b> a range.", kind: "abstract" },
+      { from: [14, 15], to: [25, 26], label: "The index loop becomes a range-for", text: "<code>inbox.messages()[i]</code> only works for something indexed from 0. The range-for asks for <code>begin()</code> and <code>end()</code> and gets a <code>Message</code> each time.", kind: "client" },
+      { from: 12, to: 23, label: "The client names no inbox class", text: "<code>const auto&amp;</code>: anything that can be walked and yields messages will do.", kind: "message" },
+      { from: null, to: [13, 21], label: "The storage changes; the client does not", text: "<code>MapInbox</code> keeps the messages in a map by id. Its <code>begin()</code> and <code>end()</code> walk the map's values. <code>countUnread</code> is not touched.", kind: "concrete" },
+    ],
+    note: "The output is the same in all three runs: 2 unread of 3. Before with the exposed vector, after with a vector inside, and after with the storage switched to a map (client code unchanged).",
+  });
+
+  /* ── ④ Related patterns ── */
+  GofLab.compare($("related-compare"), {
+    id: "related-compare", title: "Iterator · Visitor · Composite",
+    cards: [
+      { title: "Iterator", sub: "this lesson: the client walks and works", tone: "instance", icon: "flag", picked: "This lesson",
+        mini: mini([{ id: "c", label: "Client", tone: "client", x: 0, y: 0 }, { id: "i", label: "Iterator", tone: "instance", x: 1, y: 0 }, { id: "e", label: "Elements", tone: "concrete", x: 1, y: 1 }], [{ from: "c", to: "i" }, { from: "i", to: "e" }]),
+        rows: [
+          { label: "Purpose", items: ["Reach elements one by one and hide the storage"] },
+          { label: "Who picks the next element", items: ["The <b>iterator</b>"] },
+          { label: "Who does the work", items: ["The <b>client</b>, in its loop"] },
+          { label: "Use when", items: ["Loops over any collection", "Several walks at once"] },
+          { label: "Watch out", items: ["Changing the collection during a walk"] },
+        ], link: { href: "#structure", label: "Structure" } },
+      { title: "Visitor", sub: "05-11: the structure walks, the visitor works", tone: "message", icon: "eye",
+        mini: mini([{ id: "s", label: "Structure", tone: "plumbing", x: 0, y: 0 }, { id: "e", label: "Element", sub: "accept", tone: "instance", x: 1, y: 0 }, { id: "v", label: "Visitor", sub: "visitX", tone: "concrete", x: 1, y: 1 }], [{ from: "s", to: "e" }, { from: "e", to: "v" }]),
+        rows: [
+          { label: "Purpose", items: ["Add operations over a stable class hierarchy"] },
+          { label: "Who picks the next element", items: ["The <b>structure</b> (or the visitor, or an iterator)"] },
+          { label: "Who does the work", items: ["The <b>visitor</b>, one method per element class"] },
+          { label: "Use when", items: ["Many unrelated operations over the same nodes"] },
+          { label: "Watch out", items: ["A new node class touches every visitor"] },
+        ], link: { href: "05-11-visitor.html", label: "05-11 Visitor" } },
+      { title: "Composite", sub: "04-03: the nodes forward to their children", tone: "concrete", icon: "tree",
+        mini: mini([{ id: "c", label: "Component", tone: "abstract", x: 0.5, y: 0 }, { id: "l", label: "Leaf", tone: "concrete", x: 0, y: 1 }, { id: "k", label: "Composite", tone: "instance", x: 1, y: 1 }], [{ from: "k", to: "c" }]),
+        rows: [
+          { label: "Purpose", items: ["One interface for a part and a whole"] },
+          { label: "Who picks the next element", items: ["Each <b>composite</b>, by its own recursion"] },
+          { label: "Who does the work", items: ["The <b>node</b> itself"] },
+          { label: "Use when", items: ["Part-whole trees"] },
+          { label: "Watch out", items: ["An external walk over the tree needs a path (issue 7)"] },
+        ], link: { href: "../04-structural/04-03-composite.html", label: "04-03 Composite" } },
+    ],
+  });
+
+  /* ── one picture ── */
+  GofLab.onePicture($("one-picture-figure"), "05-04");
+
+  /* ── ③ the quiz ── */
+  /* In the data the right option is written first. PLACES[k] = where question k shows it (0 = A, 1 = B, 2 = C). */
+  const PLACES = [1, 0, 2, 1, 2, 0, 2, 1, 0, 1];
+  const placed = (questions) => { let k = 0; return questions.map((q) => { if (!q.options) return q; const [right, ...rest] = q.options; const at = PLACES[k++ % PLACES.length]; rest.splice(at, 0, right); return { ...q, options: rest }; }); };
+  GofLab.quiz($("iterator-quiz"), placed([
+    { tag: "what", prompt: "Where does an iterator keep the position of a walk?", options: [
+      { text: "In the iterator object itself.", correct: true, explain: "That is the key idea: the collection has no \"current element\", so every iterator is an independent walk." },
+      { text: "In the collection, in a \"current\" field.", explain: "That is the design the pattern replaces: one shared marker, one walk at a time." },
+      { text: "In the client's loop variable only.", explain: "An index in the client is what clients did before iterators, and it ties them to the storage." }] },
+    { tag: "what", prompt: "What makes <code>createIterator()</code> a Factory Method?", options: [
+      { text: "Each collection subclass overrides it to create its own iterator class, so the client never names that class.", correct: true, explain: "It connects the list hierarchy and the iterator hierarchy: the client talks to AbstractList and Iterator only." },
+      { text: "It creates the collection.", explain: "It creates the iterator; the collection already exists." },
+      { text: "It is static.", explain: "It is a virtual operation on the collection; static would defeat the point." }] },
+    { tag: "why", prompt: "Why is comparing two collections for equality easy with external iterators and hard with internal ones?", options: [
+      { text: "You must step both in lock-step; an internal iterator insists on running its own loop to the end.", correct: true, explain: "With two external iterators you call next on each in turn. The native example's <code>sameOrder</code> and <code>std::ranges::equal</code> do this." },
+      { text: "Internal iterators cannot read elements.", explain: "They read every element; they just don't let you interleave two walks." },
+      { text: "External iterators are faster.", explain: "Speed is not the argument; control is." }] },
+    { tag: "why", prompt: "Why did the book call internal iterators \"especially weak\" in C++?", options: [
+      { text: "C++ then had no closures: the operation had to be a function pointer (state in statics) or a new subclass.", correct: true, explain: "Lambdas (C++11) removed that weakness: <code>std::ranges::for_each(list, [&amp;](auto&amp; e){ … })</code>." },
+      { text: "C++ had no virtual functions.", explain: "It had them; ListTraverser uses one." },
+      { text: "C++ forbade loops inside classes.", explain: "No such rule." }] },
+    { tag: "where", prompt: "Which of these is the Iterator pattern built into a language?", options: [
+      { text: "JavaScript's <code>[Symbol.iterator]()</code> returning an object with <code>next()</code>.", correct: true, explain: "CreateIterator plus a one-call next that returns <code>{ value, done }</code>: the book's footnote 4." },
+      { text: "Java's <code>switch</code> on a sealed interface.", explain: "That is about choosing behavior by type, not walking a collection." },
+      { text: "C++ <code>std::unique_ptr</code>.", explain: "That is the clean-up proxy of issue 5, not the iterator." }] },
+    { tag: "where", prompt: "A REST API returns 100 rows and a <code>next</code> token. In the book's terms the token is…", options: [
+      { text: "a cursor: the server keeps the walking algorithm, you keep the position and hand it back.", correct: true, explain: "Issue 2: the aggregate defines the traversal and the iterator only stores state (a simple memento)." },
+      { text: "an internal iterator.", explain: "You drive the requests; the server does not loop over you." },
+      { text: "a NullIterator.", explain: "A NullIterator is always done; a token means there is more." }] },
+    { tag: "how", prompt: "A C++ <code>ReverseListIterator</code> uses a <code>std::size_t</code> index: <code>first()</code> sets it to <code>count() - 1</code>, <code>next()</code> decrements it, <code>isDone()</code> tests <code>current &lt; 0</code>. What is wrong?", options: [
+      { text: "<code>current &lt; 0</code> can never be true for an unsigned type: <code>0 - 1</code> wraps to a huge number, so the end is never detected.", correct: true, explain: "With <code>-Wextra -Werror</code> g++ refuses it (\"comparison of unsigned expression in '&lt; 0' is always false\"), as the lab README shows. Count what is left, or use a signed index." },
+      { text: "Only the empty list fails; other lists work.", explain: "Every list fails: from index 0 (the last element visited), <code>--</code> wraps around to a huge number instead of going below 0." },
+      { text: "Nothing: it is the mirror image of the forward iterator.", explain: "The forward iterator's end (count) is reachable; the reverse one's (-1) is not, in an unsigned type." }] },
+    { tag: "how", prompt: "A robust iterator stands on element 3 and the collection removes element 3. What must the iterator do so nothing is skipped?", options: [
+      { text: "Not advance on its next <code>next()</code>: the following element has already moved into position 3.", correct: true, explain: "The robust example and the lab's break-it: only handling removals before the iterator skips the element after the removed one." },
+      { text: "Move back one position.", explain: "That is the rule for a removal <b>before</b> the iterator." },
+      { text: "Nothing: positions after it are unaffected.", explain: "Its own position now holds a different element." }] },
+    { tag: "notfor", prompt: "Your service keeps orders in a <code>std::vector</code> used in one class. A colleague writes <code>OrderIterator</code> with first/next/isDone/currentItem. Good idea?", options: [
+      { text: "No: range-for over the vector (or begin()/end() on the class) is already the pattern.", correct: true, explain: "Over-use: a hand-made iterator over a built-in container adds code and hides nothing." },
+      { text: "Yes: every collection needs its own iterator class.", explain: "Only when the storage must stay hidden behind an interface the language doesn't already give you." },
+      { text: "Yes, but only in Java.", explain: "Java's <code>Iterable</code> is the same answer there." }] },
+    { tag: "notfor", prompt: "Which job does the iterator <b>not</b> do?", options: [
+      { text: "Spell-checking each word it reaches.", correct: true, explain: "The iterator reaches elements; the work done at each one belongs to the client or a Visitor (Lexi, 02-08)." },
+      { text: "Remembering which elements it has passed.", explain: "That is exactly its job (the collaboration)." },
+      { text: "Hiding whether the collection is an array or a linked list.", explain: "That is its intent." }] },
+    { tag: "scenario", prompt: "A game keeps active enemies in a <code>std::vector</code>. During the update loop (a range-for), enemies that die are erased, and sometimes new ones spawn and are pushed back. Crashes appear only in big fights. What is going on and what do you change?",
+      hint: "Issue 3, and the C++ row of the across-languages table.",
+      reveal: "<p><b>Invalidation.</b> <code>erase</code> shifts later elements (the loop skips the next enemy), and a <code>push_back</code> that reallocates invalidates every iterator: the range-for then reads freed memory. That only happens when the vector is full, which is why big fights crash.</p><p><b>Fix:</b> don't change the container during the walk. Mark dead enemies and erase them after the loop (<code>std::erase_if</code>), and collect spawns in a second vector you append afterwards. A robust iterator is possible but rarely worth it here; the same rule applies to Unreal's <code>TArray</code>.</p>" },
+    { tag: "scenario", prompt: "You must offer a tree of folders to three teams: one wants depth-first, one wants breadth-first, one wants \"only files bigger than 1 MB\". The tree class is used everywhere. How do you design it?",
+      hint: "Consequence 1, issue 7, and the filtering iterator of the lab.",
+      reveal: "<p>Keep the tree class small (children, maybe parent links) and add <b>iterators</b>, not methods: a depth-first iterator that keeps a path (or a generator that recurses), a breadth-first iterator with a queue, and a <b>filtering iterator</b> that wraps either one with a test. A factory method or two (<code>depthFirst()</code>, <code>breadthFirst()</code>) hands them out.</p><p>In Java or JS, make them <code>Iterable</code> / generators so the teams can use for-each and streams; in C++, give them <code>begin()</code>/<code>end()</code> and they work with range-for and ranges views.</p>" },
+  ]));
+</script>
+</body>
+</html>

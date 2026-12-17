@@ -1,0 +1,1605 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>05-09 Strategy · GoF Lab</title>
+  <link rel="stylesheet" href="../../assets/style.css">
+  <style>
+    /* page-local: the step badge in a section title, the memory hook, issue numbers, then/now cards */
+    h2 .step { display: inline-block; margin-right: 8px; padding: 1px 9px; border-radius: 99px; font: 700 12px var(--mono); letter-spacing: .06em;
+      text-transform: uppercase; vertical-align: 3px; color: var(--accent); border: 1px solid var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
+    .hook { margin: 18px 0; padding: 16px 20px; border: 1px solid var(--abstract); border-radius: var(--radius); text-align: center;
+      background: color-mix(in srgb, var(--abstract) 8%, var(--bg-raised)); }
+    .hook b { display: block; font-size: 1.25rem; line-height: 1.35; }
+    .hook span { color: var(--text-dim); font-size: 14.5px; }
+    .cd-roles ul { margin: 4px 0 2px; padding-left: 1.15em; }
+    .fields.plain td:first-child { font-family: var(--sans); font-size: 14px; font-weight: 600; }
+    .issue-n { display: inline-block; min-width: 1.7em; margin-right: 6px; padding: 0 6px; border-radius: 6px; text-align: center; font: 700 13px/1.6 var(--mono);
+      color: var(--on-color); background: var(--plumbing); vertical-align: 1px; }
+    .then-now { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); }
+    .then-now > .card { margin: 0; }
+    .card h4 .chip { margin-left: 6px; vertical-align: 1px; }
+  </style>
+  <link rel="manifest" href="../../manifest.webmanifest">
+  <meta name="theme-color" content="#0f1419">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="GoF Lab">
+  <link rel="icon" type="image/svg+xml" href="../../assets/pwa/icon.svg">
+  <link rel="apple-touch-icon" href="../../assets/pwa/apple-touch-icon.png">
+  <link rel="stylesheet" href="../../assets/pwa/pwa.css">
+  <script defer src="../../assets/pwa/pwa.js"></script>
+</head>
+<body>
+<nav class="topbar">
+  <a class="brand" href="../../index.html">GoF Lab</a>
+  <a href="../../index.html#roadmap">Course map</a>
+  <a href="../glossary.html">Glossary</a>
+  <a href="../../index.html#m05">05 Behavioral patterns</a>
+  <a href="05-09-strategy.html">05-09 Strategy</a>
+</nav>
+
+<main>
+  <span class="lesson-tag">Module 05 · Lesson 09 · ~60 min</span>
+  <h1>Strategy: the algorithm is an object you can swap</h1>
+  <p class="lede">How long should a client wait before it retries? How should a paragraph break into lines? How should a list be sorted? Each question has several good answers.
+    <b>Strategy</b> puts each answer in its own small object behind one interface, so the code that asks the question never changes when the answer does.</p>
+
+  <div class="grid lesson-head">
+    <div class="card"><h4>Goals</h4><ul>
+      <li>Draw the Strategy structure: Context, Strategy, ConcreteStrategies, and the client that picks one</li>
+      <li>Explain the two ways a strategy gets its data, and what each costs</li>
+      <li>Choose between a strategy object, a template parameter and a plain function</li>
+      <li>Write a context with an optional, swappable strategy, and keep shared strategies free of state</li>
+    </ul></div>
+    <div class="card"><h4>Needs</h4><ul>
+      <li><a href="../00-oo-foundations/00-04-composition-and-delegation.html">00-04</a> composition and delegation</li>
+      <li><a href="../01-introduction/01-02-mvc.html">01-02</a> MVC (the controller is a strategy of its view)</li>
+      <li><a href="../02-lexi/02-02-formatting.html">02-02</a> Lexi formatting (Compositor and Composition: first meeting with Strategy)</li>
+      <li><a href="../04-structural/04-06-flyweight.html">04-06</a> Flyweight (sharing stateless strategies)</li>
+    </ul></div>
+    <div class="card"><h4>New words</h4><ul>
+      <li><a href="../glossary.html#strategy">strategy</a>: an algorithm packaged as an object behind a shared interface</li>
+      <li><a href="../glossary.html#context-strategy">context</a>: the object that holds a strategy and calls it when it needs the algorithm</li>
+      <li><a href="../glossary.html#concrete-strategy">concrete strategy</a>: one class (or function) that implements one variant of the algorithm</li>
+      <li><a href="../glossary.html#policy">policy</a>: the pattern's other name; in C++ also a strategy passed as a template parameter</li>
+      <li><a href="../glossary.html#taking-the-data-to-the-strategy">taking the data to the strategy</a>: the context passes every value the algorithm may need as arguments</li>
+      <li><a href="../glossary.html#optional-strategy">optional strategy</a>: a context that falls back to default behavior when no strategy is set</li>
+    </ul></div>
+  </div>
+
+  <div class="colorkey">
+    <span class="chip c-client">client code: picks the strategy</span>
+    <span class="chip c-abstract">abstract type / interface: Strategy</span>
+    <span class="chip c-concrete">concrete class: the context, each concrete strategy</span>
+    <span class="chip c-message">a call between objects</span>
+    <span class="chip c-instance">a live object</span>
+    <span class="chip c-state">data: arguments and return values</span>
+    <span class="chip c-creation">creation</span>
+    <span class="chip c-fail">what breaks (only in problem steps)</span>
+  </div>
+  <p class="muted small">Replaces the book's Strategy chapter (pages 349–359): every section of it is here, in the order <b>① See it → ② Why → ③ Check it → ④ Do it</b>.
+    You met the pattern twice already: the controller in <a href="../01-introduction/01-02-mvc.html#strategy">01-02</a> and the compositors in <a href="../02-lexi/02-02-formatting.html#strategy">02-02</a>.
+    This lesson does not repeat them; it goes through the whole chapter and further. Code is in C++, Java and JavaScript: pick a tab once and every listing on the page follows.</p>
+
+  <!-- ═══════════════════════════════ ① SEE IT -->
+  <h2 id="problem"><span class="step">① See it</span>The problem: one caller, every algorithm inside it</h2>
+  <p>A service calls a flaky remote API. When a call fails, it waits and tries again. How long it waits is an <b>algorithm</b>: the same wait every time, a wait that grows by a step, or one that doubles.
+    The first version puts all three into the caller, as a <code>switch</code> on a "kind".</p>
+  <div id="problem-picture"></div>
+  <div class="grid">
+    <div class="card comp c-fail"><h4>Bigger callers</h4><p>The caller's job is calling and retrying. The waiting rules make it longer and harder to read, more so with every rule it supports.</p></div>
+    <div class="card comp c-fail"><h4>Unused code everywhere</h4><p>Each caller ships every rule, even the ones it never uses. The right rule depends on the situation (a user waiting, a nightly batch).</p></div>
+    <div class="card comp c-fail"><h4>Hard to add or vary</h4><p>A new rule, or a variant of one (a cap on the wait), means opening the caller. The algorithm is welded to the code that uses it.</p></div>
+  </div>
+  <p class="muted small">The book's three reasons (p. 349) are about linebreaking in a text editor; they are these three cards. The <a href="#motivation">book's example</a> follows below.</p>
+
+  <h2 id="solution"><span class="step">① See it</span>The solution: give each algorithm its own object</h2>
+  <p>Take the varying part out. Each waiting rule becomes a small class with one operation, <code>delayMs(attempt)</code>. The caller holds <b>one</b> of them and asks it. Which one is decided by whoever builds the caller.</p>
+  <div id="solution-picture"></div>
+  <div class="grid">
+    <div class="card comp c-abstract"><h4>1. One interface</h4><p><code>Backoff</code> declares the operation every rule must offer. The caller knows only this.</p></div>
+    <div class="card comp c-concrete"><h4>2. One class per algorithm</h4><p><code>FixedBackoff</code>, <code>LinearBackoff</code>, <code>ExponentialBackoff</code>. Each is small, alone, and testable without a network.</p></div>
+    <div class="card comp c-client"><h4>3. The client chooses</h4><p>The code that builds the caller picks the rule and may swap it later. The caller only <b>delegates</b>.</p></div>
+  </div>
+
+  <h2 id="analogy"><span class="step">① See it</span>Real-world analogy: a drill and its bits</h2>
+  <p>A power drill spins. Whether it drills wood, metal or tile depends on the bit you clip in. You don't buy a new drill for each material; you swap the bit.</p>
+  <div id="analogy-picture"></div>
+  <div class="table-scroll">
+    <table class="fields plain stack">
+      <tr><th>In the picture</th><th>In the code</th><th>Role</th></tr>
+      <tr><td>The person choosing a bit</td><td>the code that builds the caller and calls <code>setBackoff</code></td><td><b class="s-client">Client</b></td></tr>
+      <tr><td>The drill: spins, holds one bit</td><td><code>RetryingCaller</code>, <code>Composition</code></td><td><b class="s-concrete">Context</b></td></tr>
+      <tr><td>The chuck: what a bit must fit</td><td><code>Backoff</code>, <code>Compositor</code></td><td><b class="s-abstract">Strategy</b></td></tr>
+      <tr><td>The wood, metal and tile bits</td><td><code>FixedBackoff</code>…, <code>SimpleCompositor</code>…</td><td><b class="s-concrete">ConcreteStrategy</b></td></tr>
+    </table>
+  </div>
+  <p class="muted small"><b>Where the analogy stops.</b> A bit never talks back to the drill; a strategy sometimes asks its context for data (<a href="#impl-1">issue 1</a>).</p>
+
+  <h2 id="motivation"><span class="step">① See it</span>The book's example: linebreaking strategies</h2>
+  <p>The book's chapter starts where <a href="../02-lexi/02-02-formatting.html">02-02</a> did: a <code>Composition</code> keeps the line breaks of the text a viewer shows, and the algorithm that chooses them lives in subclasses of an abstract <code>Compositor</code>.
+    Three are named (p. 350):</p>
+  <ul>
+    <li><code>SimpleCompositor</code>: decides one line at a time.</li>
+    <li><code>TeXCompositor</code>: the TeX algorithm; it looks at a whole paragraph at once to place the breaks well.</li>
+    <li><code>ArrayCompositor</code>: puts a fixed number of items in every row, for example a grid of icons.</li>
+  </ul>
+  <p>A composition holds a reference to one compositor. Each time it reformats, it hands the job to that object. The composition's <b>client</b> picks the compositor by installing it.
+    In the chapter's sample code every component has three sizes: a <b>natural</b> width, how much it may <b>stretch</b> and how much it may <b>shrink</b>. Here is our run of that design, eight boxes on a line 100 wide:</p>
+  <div id="compose-picture"></div>
+  <pre class="out" data-example="05-09/compositors">components: A 40 B 35 C 30 D 45 E 20 F 25 G 50 H 30 (each stretch 10, shrink 5); line width 100
+quick  = SimpleCompositor: 4 lines  [A B] 75 | [C D E] 95 | [F G] 75 | [H] 30
+slick  = TeXCompositor: 3 lines  [A B C] 105 | [D E F] 90 | [G H] 80
+iconic = ArrayCompositor(4): 2 lines  [A B C D] 150 | [E F G H] 125</pre>
+  <p class="muted small">The composition's code is the same in all three runs; only the object it was given differs. The full code is in <a href="#sample-code">Sample code</a>.</p>
+
+  <h2 id="structure"><span class="step">① See it</span>The structure: three roles and a client</h2>
+  <p>Our UML redraw of the book's Structure diagram (p. 351). The numbers are the roles in the list below. The client is not in the book's diagram; we add it because the client is who picks the strategy.</p>
+  <div id="structure-diagram"></div>
+
+  <h3 id="participants">Participants</h3>
+  <p class="muted small">In <code>code</code>: who plays the role in the book's example, then in the retry example.</p>
+  <ol class="cd-roles" data-for="structure">
+    <li><b>Strategy</b> <code>Compositor</code> · <code>Backoff</code>
+      <ul><li>declares the interface that every supported algorithm shares;</li><li>the context calls the chosen algorithm through it.</li></ul></li>
+    <li><b>ConcreteStrategy</b> <code>SimpleCompositor, TeXCompositor, ArrayCompositor</code> · <code>FixedBackoff, LinearBackoff, …</code>
+      <ul><li>implements one algorithm, behind the Strategy interface.</li></ul></li>
+    <li><b>Context</b> <code>Composition</code> · <code>RetryingCaller</code>
+      <ul><li>is configured with a concrete strategy and keeps a reference to it;</li><li>may offer an interface through which the strategy reads the context's data.</li></ul></li>
+    <li><b>Client</b> <code>the code that builds a composition</code> · <code>the checkout service</code>
+      <ul><li>creates a concrete strategy and hands it to the context. (Not a participant in the book's list; it appears in its Collaborations.)</li></ul></li>
+  </ol>
+
+  <h2 id="collaborations"><span class="step">① See it</span>Collaborations: the context forwards, the client chooses</h2>
+  <div class="grid">
+    <div class="card comp c-message"><h4>Context ↔ strategy</h4><p>Together they carry out the chosen algorithm. The context either passes <b>all the data</b> the algorithm needs when it calls, or passes <b>itself</b>, so the strategy can call back for what it needs.</p></div>
+    <div class="card comp c-client"><h4>Client → context</h4><p>The context forwards its clients' requests to its strategy. Usually the client creates a concrete strategy, gives it to the context, and from then on talks <b>only</b> to the context. Often there is a family of strategies to choose from.</p></div>
+  </div>
+  <div id="backoff-lanes"></div>
+  <div class="code-tabs" data-example="05-09/backoff">
+<pre data-lang="cpp">// AFTER: each algorithm is an object behind one interface (Strategy). The caller (Context) only asks "how long?".
+class Backoff {                                    // Strategy
+public:
+    virtual ~Backoff() = default;
+    virtual int delayMs(int attempt) const = 0;    // attempt 1 = the first failure
+};
+
+class FixedBackoff : public Backoff {              // ConcreteStrategy
+public:
+    explicit FixedBackoff(int waitMs) : waitMs_(waitMs) {}
+    int delayMs(int) const override { return waitMs_; }
+private:
+    int waitMs_;
+};
+
+class LinearBackoff : public Backoff {
+public:
+    explicit LinearBackoff(int stepMs) : stepMs_(stepMs) {}
+    int delayMs(int attempt) const override { return stepMs_ * attempt; }
+private:
+    int stepMs_;
+};
+
+class ExponentialBackoff : public Backoff {
+public:
+    ExponentialBackoff(int baseMs, int capMs) : baseMs_(baseMs), capMs_(capMs) {}
+    int delayMs(int attempt) const override { return std::min(capMs_, baseMs_ &lt;&lt; (attempt - 1)); }
+private:
+    int baseMs_;
+    int capMs_;
+};
+
+class RetryingCaller {                             // Context
+public:
+    RetryingCaller(std::shared_ptr&lt;const Backoff&gt; backoff, int maxAttempts)
+        : backoff_(std::move(backoff)), maxAttempts_(maxAttempts) {}
+
+    void setBackoff(std::shared_ptr&lt;const Backoff&gt; backoff) { backoff_ = std::move(backoff); }
+
+    RetryReport call(FlakyService service) const {
+        RetryReport report;
+        for (int attempt = 1; attempt &lt;= maxAttempts_; ++attempt) {
+            ++report.calls;
+            if (service.call()) { report.ok = true; return report; }
+            if (attempt &lt; maxAttempts_) report.waitsMs.push_back(backoff_-&gt;delayMs(attempt));   // the one line that varies
+        }
+        return report;
+    }
+
+private:
+    std::shared_ptr&lt;const Backoff&gt; backoff_;
+    int maxAttempts_;
+};
+// …
+    RetryingCaller caller(std::make_shared&lt;FixedBackoff&gt;(100), 5);
+    print("fixed(100)", caller.call(threeFailures));
+    caller.setBackoff(std::make_shared&lt;LinearBackoff&gt;(100));
+    print("linear(100)", caller.call(threeFailures));
+    caller.setBackoff(std::make_shared&lt;ExponentialBackoff&gt;(100, 10'000));
+    print("exponential(100)", caller.call(threeFailures));
+
+    std::cout &lt;&lt; "same caller, other strategies (no edit to RetryingCaller):\n";
+    caller.setBackoff(std::make_shared&lt;ExponentialBackoff&gt;(100, 250));
+    print("exponential(cap 250)", caller.call(threeFailures));
+    caller.setBackoff(std::make_shared&lt;FibonacciBackoff&gt;(100));
+    print("fibonacci(100)", caller.call(threeFailures));</pre>
+<pre data-lang="java">// AFTER: each algorithm is an object behind one interface (Strategy). The caller (Context) only asks "how long?".
+interface Backoff {                                // Strategy
+    int delayMs(int attempt);                      // attempt 1 = the first failure
+}
+
+record FixedBackoff(int waitMs) implements Backoff {          // ConcreteStrategy
+    public int delayMs(int attempt) { return waitMs; }
+}
+
+record LinearBackoff(int stepMs) implements Backoff {
+    public int delayMs(int attempt) { return stepMs * attempt; }
+}
+
+record ExponentialBackoff(int baseMs, int capMs) implements Backoff {
+    public int delayMs(int attempt) { return Math.min(capMs, baseMs &lt;&lt; (attempt - 1)); }
+}
+
+final class RetryingCaller {                       // Context
+    private Backoff backoff;
+    private final int maxAttempts;
+
+    RetryingCaller(Backoff backoff, int maxAttempts) {
+        this.backoff = backoff;
+        this.maxAttempts = maxAttempts;
+    }
+
+    void setBackoff(Backoff backoff) { this.backoff = backoff; }
+
+    RetryReport call(FlakyService service) {
+        List&lt;Integer&gt; waits = new ArrayList&lt;&gt;();
+        for (int attempt = 1; attempt &lt;= maxAttempts; attempt++) {
+            if (service.call()) return new RetryReport(waits, attempt, true);
+            if (attempt &lt; maxAttempts) waits.add(backoff.delayMs(attempt));   // the one line that varies
+        }
+        return new RetryReport(waits, maxAttempts, false);
+    }
+}
+// …
+        System.out.println("after (Backoff strategy objects):");
+        RetryingCaller caller = new RetryingCaller(new FixedBackoff(100), 5);
+        print("fixed(100)", caller.call(new FlakyService(3)));
+        caller.setBackoff(new LinearBackoff(100));
+        print("linear(100)", caller.call(new FlakyService(3)));
+        caller.setBackoff(new ExponentialBackoff(100, 10_000));
+        print("exponential(100)", caller.call(new FlakyService(3)));
+
+        System.out.println("same caller, other strategies (no edit to RetryingCaller):");
+        caller.setBackoff(new ExponentialBackoff(100, 250));
+        print("exponential(cap 250)", caller.call(new FlakyService(3)));
+        caller.setBackoff(new FibonacciBackoff(100));
+        print("fibonacci(100)", caller.call(new FlakyService(3)));</pre>
+<pre data-lang="js">// AFTER: each algorithm is an object with delayMs(attempt) (Strategy). The caller (Context) only asks "how long?".
+class FixedBackoff {                                // ConcreteStrategy
+  constructor(waitMs) { this.waitMs = waitMs; }
+  delayMs() { return this.waitMs; }
+}
+
+class LinearBackoff {
+  constructor(stepMs) { this.stepMs = stepMs; }
+  delayMs(attempt) { return this.stepMs * attempt; }
+}
+
+class ExponentialBackoff {
+  constructor(baseMs, capMs) { this.baseMs = baseMs; this.capMs = capMs; }
+  delayMs(attempt) { return Math.min(this.capMs, this.baseMs &lt;&lt; (attempt - 1)); }
+}
+
+class RetryingCaller {                              // Context
+  #backoff;
+  #maxAttempts;
+  constructor(backoff, maxAttempts) { this.#backoff = backoff; this.#maxAttempts = maxAttempts; }
+  setBackoff(backoff) { this.#backoff = backoff; }
+
+  call(service) {
+    const waitsMs = [];
+    for (let attempt = 1; attempt &lt;= this.#maxAttempts; attempt++) {
+      if (service.call()) return { waitsMs, calls: attempt, ok: true };
+      if (attempt &lt; this.#maxAttempts) waitsMs.push(this.#backoff.delayMs(attempt));   // the one line that varies
+    }
+    return { waitsMs, calls: this.#maxAttempts, ok: false };
+  }
+}
+// …
+console.log("after (Backoff strategy objects):");
+const caller = new RetryingCaller(new FixedBackoff(100), 5);
+print("fixed(100)", caller.call(new FlakyService(3)));
+caller.setBackoff(new LinearBackoff(100));
+print("linear(100)", caller.call(new FlakyService(3)));
+caller.setBackoff(new ExponentialBackoff(100, 10_000));
+print("exponential(100)", caller.call(new FlakyService(3)));
+
+console.log("same caller, other strategies (no edit to RetryingCaller):");
+caller.setBackoff(new ExponentialBackoff(100, 250));
+print("exponential(cap 250)", caller.call(new FlakyService(3)));
+caller.setBackoff(new FibonacciBackoff(100));
+print("fibonacci(100)", caller.call(new FlakyService(3)));</pre>
+  </div>
+  <pre class="out" data-example="05-09/backoff">before (a switch on a kind):
+  fixed                 waits 100 100 100 -&gt; ok after 4 calls, 300 ms
+  linear                waits 100 200 300 -&gt; ok after 4 calls, 600 ms
+  exponential           waits 100 200 400 -&gt; ok after 4 calls, 700 ms
+after (Backoff strategy objects):
+  fixed(100)            waits 100 100 100 -&gt; ok after 4 calls, 300 ms
+  linear(100)           waits 100 200 300 -&gt; ok after 4 calls, 600 ms
+  exponential(100)      waits 100 200 400 -&gt; ok after 4 calls, 700 ms
+same caller, other strategies (no edit to RetryingCaller):
+  exponential(cap 250)  waits 100 200 250 -&gt; ok after 4 calls, 550 ms
+  fibonacci(100)        waits 100 100 200 -&gt; ok after 4 calls, 400 ms
+  fibonacci, 9 failures waits 100 100 200 300 -&gt; gave up after 5 calls, 700 ms</pre>
+  <p class="muted small">Lines 1–4: the <code>switch</code> version. Lines 5–8: the same three rules as objects, same waits. Lines 9–12: the same caller with two strategies it has never seen (a capped exponential, a Fibonacci rule written later); the last line gives up after 5 calls.</p>
+
+  <div class="hook" id="hook">
+    <b>Find what varies, give it an interface, and let the client choose.</b>
+    <span>The context asks "how?"; the strategy answers. Neither side changes when a new answer arrives.</span>
+  </div>
+
+  <!-- ═══════════════════════════════ ② WHY -->
+  <h2 id="intent"><span class="step">② Why</span>Intent, and when to use it</h2>
+  <div class="callout why">
+    <strong>Intent</strong>
+    When several algorithms do the same job, give each one its own class and a <b>shared interface</b>, so that one can stand in for another.
+    The algorithm can then <b>change on its own</b>, without changing the clients that use it.
+  </div>
+  <div class="grid">
+    <div class="card"><h4>The problem before</h4><p>Algorithms were written into the classes that needed them: bigger classes, every variant always shipped, and no way to add one without editing the user.</p></div>
+    <div class="card"><h4>Why it was built this way</h4><p>Object composition and delegation (lesson <a href="../01-introduction/01-04-program-to-an-interface.html">01-04</a>): the context <b>has</b> an algorithm instead of <b>being</b> a subclass that hard-codes one, so it can change while the program runs.</p></div>
+    <div class="card"><h4>Also known as</h4><p><b>Policy</b>. C++ programmers use that word for a strategy passed as a template parameter (<a href="#impl-2">issue 2</a>), as in "policy-based design".</p></div>
+  </div>
+
+  <h3 id="applicability">Use it when</h3>
+  <div class="pair">
+    <div class="card"><h4>✅ Any of these is true</h4>
+      <ul>
+        <li><b>Many related classes differ only in behavior.</b> Instead of one subclass per behavior, configure one class with one of several strategies.</li>
+        <li>You need <b>variants of one algorithm</b>, for example one that saves memory and one that saves time. The variants can form a class hierarchy of algorithms.</li>
+        <li>An algorithm uses <b>data its clients should not see</b>. A strategy keeps its own complex data structures to itself.</li>
+        <li>A class has many behaviors that show up as <b>conditionals</b> in its operations. Move each group of related branches into its own strategy class.</li>
+      </ul></div>
+    <div class="card"><h4 id="not-for">🚫 Not for</h4>
+      <ul>
+        <li><b>One algorithm that never varies.</b> An interface with a single implementation is ceremony.</li>
+        <li><b>Variations the client does not care about.</b> The client must know the strategies to pick one (<a href="#consequences">consequence 5</a>); if it shouldn't have to, hide the choice behind a factory or a default.</li>
+        <li><b>Behavior that changes with the object's own state</b>, switching itself as it goes: that is State (lesson <a href="05-08-state.html">05-08</a>). With Strategy the <b>client</b> picks.</li>
+        <li><b>Varying one step</b> of a fixed algorithm in subclasses: Template Method (lesson <a href="05-10-template-method.html">05-10</a>) may be simpler.</li>
+        <li><b>A single function, no state</b>, in Java or JS: a lambda is the whole strategy; no class hierarchy needed (<a href="#across-languages">across languages</a>).</li>
+      </ul></div>
+  </div>
+
+  <h2 id="known-uses"><span class="step">② Why</span>Where it is used</h2>
+  <h3 id="uses-then">Then: the book's Known Uses (pp. 358–359)</h3>
+  <div class="then-now">
+    <div class="card"><h4>ET++ and InterViews <span class="chip c-plumbing">text layout</span></h4><p>Both toolkits encapsulate linebreaking algorithms as strategies, exactly as in the Motivation. The Sample Code follows InterViews.</p></div>
+    <div class="card"><h4>RTL System <span class="chip c-plumbing">compilers</span></h4><p>A compiler code-optimization system [JML92]. Strategies define register allocation schemes (<code>RegisterAllocator</code>) and instruction scheduling policies (<code>RISCscheduler</code>, <code>CISCscheduler</code>), so the optimizer can target different machine architectures.</p></div>
+    <div class="card"><h4>ET++SwapsManager <span class="chip c-plumbing">finance</span></h4><p>A calculation engine that prices financial instruments [EG92]. Its key classes are <code>Instrument</code> (one subclass per kind of instrument) and <code>YieldCurve</code> (computes discount factors, which give the present value of future cash flows).
+      Both delegate part of their work to strategies: generating cash flows, valuing swaps, computing discount factors. New engines are built by <b>configuring</b> them with different strategies, mixing existing ones and adding new ones.</p></div>
+    <div class="card"><h4>Booch components <span class="chip c-plumbing">C++ collections</span></h4><p>Strategies as <b>template arguments</b> [BV90]: a collection takes one of three memory-allocation strategies: <i>managed</i> (from a pool), <i>controlled</i> (allocations guarded by locks) or <i>unmanaged</i> (the normal allocator).
+      An unbounded collection with the unmanaged strategy is written <code>UnboundedCollection&lt;MyItemType*, Unmanaged&gt;</code>.
+      <span class="muted small">Book slip S32: the electronic edition prints only "UnboundedCollection." (the template arguments were most likely lost as markup).</span></p></div>
+    <div class="card"><h4>RApp <span class="chip c-plumbing">chip layout</span></h4><p>A system for laying out integrated circuits [GA89, AG90]. It must route the wires between subsystems on the chip; each routing algorithm is a subclass of the abstract <code>Router</code>, a Strategy class.</p></div>
+    <div class="card"><h4>ObjectWindows validators <span class="chip c-plumbing">dialogs</span></h4><p>Borland's ObjectWindows [Bor94] checks user input in dialog boxes (a number in a range, digits only, a value from a lookup table) with <code>Validator</code> objects.
+      A data-entry field delegates validation to an <b>optional</b> validator: the client attaches one only if validation is needed. When the dialog closes, the fields ask their validators.
+      The library ships common ones such as <code>RangeValidator</code>; new ones are subclasses of <code>Validator</code>. Our <a href="#impl-3">issue 3 example</a> has this shape.</p></div>
+  </div>
+
+  <h3 id="uses-today">Today</h3>
+  <div class="book-vs"><b>The book; today</b> None of the book's systems is in daily use. Strategy is everywhere you pass "how to do it" into something that does it (drift D-K21).
+    Checked against the vendors' documentation on 2026-12-13 unless a card says otherwise.</div>
+  <div class="then-now">
+    <div class="card"><h4>Comparators <span class="chip c-plumbing">Java · C++ · JS</span></h4><p>Sorting is fixed; the comparison is the strategy. Java's <code>List.sort(Comparator)</code>, C++'s <code>std::sort(first, last, comp)</code>,
+      JavaScript's <code>Array.prototype.sort(compareFn)</code> and <code>toSorted(compareFn)</code> (MDN: <code>sort</code> is stable since ES2019). All three accept a lambda (<a href="#across-languages">across languages</a>).</p></div>
+    <div class="card"><h4>Password hashing <span class="chip c-plumbing">Spring Security</span></h4><p>Code calls one interface, <code>PasswordEncoder</code>; <code>BCryptPasswordEncoder</code> and <code>Argon2PasswordEncoder</code> are concrete strategies.
+      <code>DelegatingPasswordEncoder</code> picks one per stored hash from a prefix such as <code>{bcrypt}</code>, so old and new hashes live side by side.</p></div>
+    <div class="card"><h4>Allocators <span class="chip c-plumbing">C++</span></h4><p>The Booch idea lives on twice: standard containers take an allocator as a template parameter (<code>std::vector&lt;T, Allocator&gt;</code>, a compile-time policy),
+      and C++17's <code>std::pmr::memory_resource</code> lets a <code>std::pmr::vector</code> choose its allocation strategy at run time.</p></div>
+    <div class="card"><h4>Retry and backoff <span class="chip c-plumbing">backend</span></h4><p>This lesson's example. Resilience libraries and cloud SDKs let you plug in the waiting rule between retries; lesson <a href="../08-backend/08-08-retry-backoff.html">08-08</a> adds jitter and budgets.</p></div>
+    <div class="card"><h4>Validation, pricing, routing <span class="chip c-plumbing">applications</span></h4><p>A field with a validator, a cart with a discount policy (this lesson's lab), a load balancer with a "pick the next server" rule: each is a context with a strategy.</p></div>
+    <div class="card"><h4>Game engines <span class="chip c-instance">Unreal</span></h4><p>Lesson <a href="../02-lexi/02-02-formatting.html#why">02-02</a> names the Unreal examples (AI perception senses, movement modes). In engine code, strategies are often template policies or <code>TFunction</code>-style callables rather than class hierarchies (Module 07).
+      <span class="muted small">Engine names not re-checked for this lesson.</span></p></div>
+  </div>
+
+  <h2 id="consequences"><span class="step">② Why</span>What you get, and what it costs</h2>
+  <p>The book lists seven consequences (pp. 352–353): three benefits, two mixed, two costs.</p>
+  <div class="grid">
+    <div class="card comp c-concrete"><h4>✅ 1. Families of related algorithms</h4><p>A hierarchy of strategy classes is a family of algorithms that many contexts can reuse. Common parts can move into a shared base class.</p></div>
+    <div class="card comp c-concrete"><h4>✅ 2. An alternative to subclassing the context</h4><p>You could subclass the context once per behavior. But that welds the algorithm into it: harder to read, maintain and extend, you can't switch while running, and you end with many classes that differ only in one algorithm.
+      A separate strategy varies on its own and is easy to switch, understand and extend.</p></div>
+    <div class="card comp c-concrete"><h4>✅ 3. No more conditionals</h4><p>When behaviors are lumped into one class, a conditional picks one. With strategies the context just calls <code>compositor-&gt;Compose()</code>. Many conditionals choosing behavior are a hint that Strategy fits (see the <a href="#refactor">refactor</a>).</p></div>
+    <div class="card comp c-concrete"><h4>✅ 4. A choice of implementations</h4><p>Strategies can give the <b>same</b> result in different ways, with different time and space costs. The client picks the trade-off.</p></div>
+    <div class="card comp c-fail"><h4>⚠️ 5. Clients must know the strategies</h4><p>To pick one, a client must understand how they differ, and may see implementation details. Use the pattern only when the variation matters to the client.</p></div>
+    <div class="card comp c-fail"><h4>⚠️ 6. Communication overhead</h4><p>All concrete strategies share one interface, simple or complex. Simple ones ignore some of what they get (<code>ArrayCompositor</code> ignores everything), so the context may build parameters nobody reads. If that hurts, couple strategy and context more tightly (<a href="#impl-1">issue 1</a>).</p></div>
+    <div class="card comp c-fail"><h4>⚠️ 7. More objects</h4><p>Each context may carry its own strategy object. Make strategies <b>stateless</b> and let contexts <b>share</b> them; whatever state remains lives in the context and is passed in with each request. Shared strategies must not keep state between calls: that is Flyweight (lesson <a href="../04-structural/04-06-flyweight.html">04-06</a>), and the lab's break-it.</p></div>
+  </div>
+
+  <h3 id="overuse">🚫 Over-use</h3>
+  <ul>
+    <li><b>An interface for one class.</b> "We might need another algorithm someday" adds a type, a file and an indirection today. Extract the interface when the second algorithm arrives.</li>
+    <li><b>Strategy hierarchies for lambdas.</b> In Java and JS, a one-method strategy with no state is a function. A class per comparator is noise.</li>
+    <li><b>A god interface.</b> Adding a parameter for every future algorithm (consequence 6, taken too far) makes every strategy harder to write. Design the interface for the family you have.</li>
+    <li><b>Hidden choice.</b> If clients can't sensibly choose, a strategy setter just moves the <code>switch</code> into every client. Give the context a good default (issue 3) or a factory.</li>
+  </ul>
+
+  <!-- ═══════════════════════════════ ③ CHECK IT -->
+  <h2 id="check"><span class="step">③ Check it</span>Twelve questions</h2>
+  <p>Ten to choose, two to think through. No score. Every option explains itself after you choose.</p>
+  <div id="strategy-quiz"></div>
+
+  <!-- ═══════════════════════════════ ④ DO IT -->
+  <h2 id="how-to-implement"><span class="step">④ Do it</span>How to implement it: 6 steps</h2>
+  <ol class="howto">
+    <li class="c-client"><b>Find the algorithm that varies</b>
+      <p>Look for a <code>switch</code> or <code>if</code> chain that picks behavior, or for subclasses that differ in one algorithm only. (<a href="#problem">the problem</a>)</p></li>
+    <li class="c-abstract"><b>Write the strategy interface</b>
+      <p>One operation (sometimes a few) that every variant can implement. Decide what data it receives: the values themselves, or the context. (<a href="#impl-1">issue 1</a>)</p></li>
+    <li class="c-concrete"><b>Move each branch into a concrete strategy</b>
+      <p>One class per variant, each testable alone. Values that configure a variant (a step, a cap, an interval) become constructor arguments. (<a href="#refactor">the refactor</a>)</p></li>
+    <li class="c-message"><b>Give the context a reference and delegate</b>
+      <p>The context holds a strategy and calls it where the branch used to be. Add a setter only if the choice must change while running. (<a href="#collaborations">collaborations</a>)</p></li>
+    <li class="c-client"><b>Let the client choose, or give a default</b>
+      <p>The client passes a strategy in the constructor or a setter. If most clients don't care, make the strategy optional with a default behavior. (<a href="#impl-3">issue 3</a>)</p></li>
+    <li class="c-state"><b>Pick the binding time, and keep shared strategies stateless</b>
+      <p>Fixed at compile time: a template parameter in C++. One operation, no state: a lambda. Shared between contexts: no state of its own. (<a href="#impl-2">issue 2</a>, the lab)</p></li>
+  </ol>
+
+  <h2 id="implementation"><span class="step">④ Do it</span>Three implementation questions</h2>
+  <p>The book lists three issues (pp. 353–354).</p>
+
+  <h3 id="impl-1"><span class="issue-n">1</span>Defining the Strategy and Context interfaces</h3>
+  <p>The two interfaces must let a concrete strategy reach any data it needs from the context, cheaply, and the other way round. There are two ways to get the data across:</p>
+  <div class="pair">
+    <div class="card"><h4>Take the data to the strategy</h4><p>The context passes the values as <b>parameters</b>. Strategy and context stay decoupled: the strategy knows nothing about the context's class.
+      The cost: the context may compute and pass data the strategy never reads. The book's <code>Compose</code> takes six parameters; <code>ArrayCompositor</code> reads none (<a href="#sample-code">sample code</a>).</p></div>
+    <div class="card"><h4>Pass the context (or keep a reference to it)</h4><p>The context passes <b>itself</b>, and the strategy asks for exactly what it needs; or the strategy stores a reference to its context and nothing is passed at all.
+      The cost: the context must offer a richer interface to its data, and strategy and context are coupled more closely. Our validators below do this: <code>problemWith(field)</code> asks the field for its text and label.</p></div>
+  </div>
+  <p>The algorithm and its data needs decide which is better. The lab's discount policies take the cart, because one policy needs the items, another the subtotal, a third the customer's past orders.</p>
+
+  <h3 id="impl-2"><span class="issue-n">2</span>Strategies as template parameters</h3>
+  <p>In C++ a template can configure a class with a strategy. This works only when the strategy (1) can be chosen at <b>compile time</b> and (2) never has to <b>change while the program runs</b>.
+    The context becomes a class template whose parameter is the strategy class; it holds the strategy as a member and calls it directly. No abstract base class is needed, and the call is bound statically, which can be faster (no virtual call, and the compiler can inline it).</p>
+  <div class="code-tabs" data-example="05-09/policy-template">
+<pre data-lang="cpp">// Implementation issue 2: the strategy as a template parameter. Chosen at compile time, fixed for the object's life,
+// no abstract base class and no virtual call.
+#include &lt;concepts&gt;
+#include &lt;iostream&gt;
+#include &lt;string&gt;
+#include &lt;vector&gt;
+
+// The book's shape (p. 354), with its names. Any class with DoAlgorithm() fits; nothing says so until it fails to compile.
+template &lt;class AStrategy&gt;
+class Context {
+public:
+    std::string Operation() { return theStrategy.DoAlgorithm(); }
+private:
+    AStrategy theStrategy;
+};
+
+class MyStrategy {
+public:
+    std::string DoAlgorithm() { return "MyStrategy::DoAlgorithm()"; }
+};
+
+// C++20: a concept writes the strategy's interface down, the job the abstract base class did before.
+template &lt;typename Policy&gt;
+concept BackoffPolicy = requires(const Policy policy, int attempt) {
+    { policy.delayMs(attempt) } -&gt; std::convertible_to&lt;int&gt;;
+};
+
+struct FixedPolicy {
+    int delayMs(int) const { return 100; }
+};
+
+struct DoublingPolicy {
+    int delayMs(int attempt) const { return 100 &lt;&lt; (attempt - 1); }
+};
+
+template &lt;BackoffPolicy Policy&gt;
+class Retrier {
+public:
+    std::vector&lt;int&gt; waitsFor(int failures) const {
+        std::vector&lt;int&gt; waits;
+        for (int attempt = 1; attempt &lt;= failures; ++attempt) waits.push_back(policy_.delayMs(attempt));   // bound statically
+        return waits;
+    }
+private:
+    Policy policy_;          // a member, not a pointer: the policy lives inside the context
+};
+
+void print(const std::string&amp; label, const std::vector&lt;int&gt;&amp; waits) {
+    std::cout &lt;&lt; label &lt;&lt; " waits";
+    for (int wait : waits) std::cout &lt;&lt; ' ' &lt;&lt; wait;
+    std::cout &lt;&lt; '\n';
+}
+
+int main() {
+    Context&lt;MyStrategy&gt; aContext;
+    std::cout &lt;&lt; "book form: Context&lt;MyStrategy&gt;::Operation() -&gt; " &lt;&lt; aContext.Operation() &lt;&lt; '\n';
+
+    print("Retrier&lt;FixedPolicy&gt;:   ", Retrier&lt;FixedPolicy&gt;{}.waitsFor(3));
+    print("Retrier&lt;DoublingPolicy&gt;:", Retrier&lt;DoublingPolicy&gt;{}.waitsFor(3));
+    // Retrier&lt;int&gt; r;   // does not compile: int does not satisfy BackoffPolicy (the error names the concept)
+}</pre>
+<pre data-lang="java">// Implementation issue 2 in Java: the closest Java gets to a strategy as a template parameter.
+// A type parameter bounded by the strategy interface checks the type at compile time, but generics are erased:
+// Retrier&lt;FixedPolicy&gt; and Retrier&lt;DoublingPolicy&gt; are one class at run time, Java cannot create a P from the type,
+// so the caller still passes an instance, and the call is still a virtual (interface) call.
+import java.util.ArrayList;
+import java.util.List;
+
+interface Strategy { String doAlgorithm(); }
+
+final class MyStrategy implements Strategy {
+    public String doAlgorithm() { return "MyStrategy::DoAlgorithm()"; }
+}
+
+final class Context&lt;S extends Strategy&gt; {
+    private final S theStrategy;
+    Context(S theStrategy) { this.theStrategy = theStrategy; }
+    String operation() { return theStrategy.doAlgorithm(); }
+}
+
+interface BackoffPolicy { int delayMs(int attempt); }
+
+final class FixedPolicy implements BackoffPolicy {
+    public int delayMs(int attempt) { return 100; }
+}
+
+final class DoublingPolicy implements BackoffPolicy {
+    public int delayMs(int attempt) { return 100 &lt;&lt; (attempt - 1); }
+}
+
+final class Retrier&lt;P extends BackoffPolicy&gt; {
+    private final P policy;
+    Retrier(P policy) { this.policy = policy; }
+
+    List&lt;Integer&gt; waitsFor(int failures) {
+        List&lt;Integer&gt; waits = new ArrayList&lt;&gt;();
+        for (int attempt = 1; attempt &lt;= failures; attempt++) waits.add(policy.delayMs(attempt));
+        return waits;
+    }
+}
+
+public final class Main {
+    static void print(String label, List&lt;Integer&gt; waits) {
+        StringBuilder line = new StringBuilder(label).append(" waits");
+        for (int wait : waits) line.append(' ').append(wait);
+        System.out.println(line);
+    }
+
+    public static void main(String[] args) {
+        Context&lt;MyStrategy&gt; aContext = new Context&lt;&gt;(new MyStrategy());
+        System.out.println("book form: Context&lt;MyStrategy&gt;::Operation() -&gt; " + aContext.operation());
+
+        print("Retrier&lt;FixedPolicy&gt;:   ", new Retrier&lt;&gt;(new FixedPolicy()).waitsFor(3));
+        print("Retrier&lt;DoublingPolicy&gt;:", new Retrier&lt;&gt;(new DoublingPolicy()).waitsFor(3));
+    }
+}</pre>
+<pre data-lang="js">// Implementation issue 2 in JavaScript: there is no compile time and no type parameter. The nearest thing is to fix
+// the strategy when the context is built and never offer a setter; nothing checks the policy before the first call.
+
+class MyStrategy {
+  doAlgorithm() { return "MyStrategy::DoAlgorithm()"; }
+}
+
+class Context {
+  #theStrategy;
+  constructor(theStrategy) { this.#theStrategy = theStrategy; }
+  operation() { return this.#theStrategy.doAlgorithm(); }
+}
+
+const fixedPolicy = Object.freeze({ delayMs: () =&gt; 100 });
+const doublingPolicy = Object.freeze({ delayMs: (attempt) =&gt; 100 &lt;&lt; (attempt - 1) });
+
+class Retrier {
+  #policy;
+  constructor(policy) { this.#policy = policy; }     // fixed for the object's life: no setPolicy
+  waitsFor(failures) {
+    return Array.from({ length: failures }, (_, i) =&gt; this.#policy.delayMs(i + 1));
+  }
+}
+
+const print = (label, waits) =&gt; console.log(`${label} waits${waits.map((wait) =&gt; ` ${wait}`).join("")}`);
+
+console.log(`book form: Context&lt;MyStrategy&gt;::Operation() -&gt; ${new Context(new MyStrategy()).operation()}`);
+print("Retrier&lt;FixedPolicy&gt;:   ", new Retrier(fixedPolicy).waitsFor(3));
+print("Retrier&lt;DoublingPolicy&gt;:", new Retrier(doublingPolicy).waitsFor(3));</pre>
+  </div>
+  <pre class="out" data-example="05-09/policy-template">book form: Context&lt;MyStrategy&gt;::Operation() -&gt; MyStrategy::DoAlgorithm()
+Retrier&lt;FixedPolicy&gt;:    waits 100 100 100
+Retrier&lt;DoublingPolicy&gt;: waits 100 200 400</pre>
+  <div class="book-vs"><b>The book; today</b> The book's <code>template &lt;class AStrategy&gt;</code> accepts any type; a wrong one fails deep inside the template with a long error. Since C++20 a <b>concept</b> states the strategy's interface,
+    the job the abstract base class did before (drift D-C11). We tried <code>Retrier&lt;int&gt;</code> with g++ 16: it stops with "template constraint failure … constraints not satisfied … <code>BackoffPolicy&lt;Policy&gt;</code> [with Policy = int]".
+    Policy-based design (several policies per class) is lesson <a href="../07-games-and-modern-cpp/07-07-crtp-and-policies.html">07-07</a>.</div>
+  <p class="muted small">Java and JavaScript cannot do this (see <a href="#across-languages">across languages</a>): the Java and JS tabs show the nearest thing and say what is missing.</p>
+
+  <h3 id="impl-3"><span class="issue-n">3</span>Making Strategy objects optional</h3>
+  <p>A context can be simpler to use if having <b>no</b> strategy is meaningful. Before using its strategy, the context checks that it has one: if so, it delegates as usual; if not, it does some default behavior.
+    Clients then deal with strategy objects only when they don't like the default. The book's ObjectWindows validators work this way; so does ours:</p>
+  <div class="code-tabs" data-example="05-09/optional-validator">
+<pre data-lang="cpp">class Validator {                                   // Strategy
+public:
+    virtual ~Validator() = default;
+    // The field passes itself: the validator asks for exactly what it needs (issue 1, "pass the context").
+    virtual std::optional&lt;std::string&gt; problemWith(const EntryField&amp; field) const = 0;
+};
+
+class EntryField {                                  // Context
+public:
+    explicit EntryField(std::string label, std::unique_ptr&lt;Validator&gt; validator = nullptr)
+        : label_(std::move(label)), validator_(std::move(validator)) {}
+
+    const std::string&amp; label() const { return label_; }
+    const std::string&amp; text() const { return text_; }
+
+    std::string enter(std::string text) {
+        text_ = std::move(text);
+        if (!validator_) return "\"" + text_ + "\" ok (no validator: default accepts)";   // issue 3: default behavior
+        if (const auto problem = validator_-&gt;problemWith(*this)) return "\"" + text_ + "\" rejected: " + *problem;
+        return "\"" + text_ + "\" ok";
+    }
+
+private:
+    std::string label_;
+    std::string text_;
+    std::unique_ptr&lt;Validator&gt; validator_;          // may be empty
+};
+
+bool allDigits(const std::string&amp; text) {
+    if (text.empty()) return false;
+    for (char c : text) if (c &lt; '0' || c &gt; '9') return false;
+    return true;
+}
+
+class RangeValidator : public Validator {           // ConcreteStrategy (ObjectWindows has one by this name)
+public:
+    RangeValidator(int low, int high) : low_(low), high_(high) {}
+    std::optional&lt;std::string&gt; problemWith(const EntryField&amp; field) const override {
+        if (!allDigits(field.text())) return field.label() + " must be a whole number";
+        const int value = std::stoi(field.text());
+        if (value &lt; low_ || value &gt; high_) return field.label() + " must be " + std::to_string(low_) + ".." + std::to_string(high_);
+        return std::nullopt;
+    }
+private:
+    int low_;
+    int high_;
+};</pre>
+<pre data-lang="java">interface Validator {                               // Strategy
+    // The field passes itself: the validator asks for exactly what it needs (issue 1, "pass the context").
+    Optional&lt;String&gt; problemWith(EntryField field);
+}
+
+final class EntryField {                            // Context
+    private final String label;
+    private final Validator validator;              // may be null
+    private String text = "";
+
+    EntryField(String label, Validator validator) {
+        this.label = label;
+        this.validator = validator;
+    }
+
+    EntryField(String label) { this(label, null); }
+
+    String label() { return label; }
+    String text() { return text; }
+
+    String enter(String text) {
+        this.text = text;
+        if (validator == null) return "\"" + text + "\" ok (no validator: default accepts)";   // issue 3: default behavior
+        return validator.problemWith(this).map(problem -&gt; "\"" + text + "\" rejected: " + problem).orElse("\"" + text + "\" ok");
+    }
+}
+
+final class Texts {
+    private Texts() {}
+    static boolean allDigits(String text) { return !text.isEmpty() &amp;&amp; text.chars().allMatch(c -&gt; c &gt;= '0' &amp;&amp; c &lt;= '9'); }
+}
+
+record RangeValidator(int low, int high) implements Validator {   // ConcreteStrategy (ObjectWindows has one by this name)
+    public Optional&lt;String&gt; problemWith(EntryField field) {
+        if (!Texts.allDigits(field.text())) return Optional.of(field.label() + " must be a whole number");
+        int value = Integer.parseInt(field.text());
+        if (value &lt; low || value &gt; high) return Optional.of(field.label() + " must be " + low + ".." + high);
+        return Optional.empty();
+    }
+}</pre>
+<pre data-lang="js">class EntryField {                                  // Context
+  #text = "";
+  constructor(label, validator = null) { this.label = label; this.validator = validator; }
+  get text() { return this.#text; }
+
+  enter(text) {
+    this.#text = text;
+    if (!this.validator) return `"${text}" ok (no validator: default accepts)`;   // issue 3: default behavior
+    const problem = this.validator.problemWith(this);   // the field passes itself (issue 1, "pass the context")
+    return problem ? `"${text}" rejected: ${problem}` : `"${text}" ok`;
+  }
+}
+
+const allDigits = (text) =&gt; /^[0-9]+$/.test(text);
+
+class RangeValidator {                              // ConcreteStrategy (ObjectWindows has one by this name)
+  constructor(low, high) { this.low = low; this.high = high; }
+  problemWith(field) {
+    if (!allDigits(field.text)) return `${field.label} must be a whole number`;
+    const value = Number(field.text);
+    if (value &lt; this.low || value &gt; this.high) return `${field.label} must be ${this.low}..${this.high}`;
+    return null;
+  }
+}</pre>
+  </div>
+  <pre class="out" data-example="05-09/optional-validator">age:  "42" ok
+age:  "7" rejected: age must be 18..99
+age:  "4x" rejected: age must be a whole number
+zip:  "12345" ok
+zip:  "1234" rejected: zip needs exactly 5 digits
+note: "anything at all" ok (no validator: default accepts)</pre>
+  <p class="muted small">The note field has no validator and accepts anything (the default). A <b>Null Object</b>, a strategy that does nothing, is the other way to get a default without the <code>if</code> (lesson <a href="../08-backend/08-04-null-object.html">08-04</a>).</p>
+
+  <h2 id="sample-code"><span class="step">④ Do it</span>Sample code: Composition and its compositors</h2>
+  <p>The book gives the high-level code of its Motivation example, after the <code>Composition</code> and <code>Compositor</code> classes of InterViews [LCI+92]. The pieces:</p>
+  <ul>
+    <li><code>Composition</code> keeps a collection of <b>components</b> (text and graphical elements of a document) and arranges them into lines with an instance of a <code>Compositor</code> subclass.
+      Its fields: <code>_compositor</code>, <code>_components</code>, <code>_componentCount</code>, <code>_lineWidth</code>, <code>_lineBreaks</code> (where the breaks are), <code>_lineCount</code>.</li>
+    <li>Each component has a <b>natural size</b>, a <b>stretchability</b> (how much it can grow beyond its natural size) and a <b>shrinkability</b> (how much it can shrink).</li>
+    <li><code>Compositor::Compose</code> receives three arrays (natural, stretch, shrink), the number of components, the line width, and an array to fill with the break positions. It returns the number of breaks. This is "taking the data to the strategy".</li>
+    <li><code>Composition::Repair</code> fills the arrays, asks the compositor for the breaks, then lays the components out by them.</li>
+    <li><code>SimpleCompositor</code> works a line at a time and ignores stretchability. <code>TeXCompositor</code> works a paragraph at a time, uses everything, and tries to give the paragraph an even "color" by keeping the white space between components even. <code>ArrayCompositor(int interval)</code> breaks at regular intervals and ignores everything.</li>
+    <li>The client chooses by construction: <code>new Composition(new SimpleCompositor)</code>, <code>new TeXCompositor</code>, <code>new ArrayCompositor(100)</code>.</li>
+  </ul>
+  <div class="code-tabs" data-example="05-09/compositors">
+<pre data-lang="cpp">class Compositor {          // Strategy: returns, for each line, the index just after its last component
+public:
+    virtual ~Compositor() = default;
+    virtual std::vector&lt;int&gt; compose(Sizes natural, Sizes stretch, Sizes shrink, int lineWidth) const = 0;
+};
+
+// Line at a time: fill a line until the next component would not fit. Reads natural widths only.
+class SimpleCompositor : public Compositor {
+public:
+    std::vector&lt;int&gt; compose(Sizes natural, Sizes, Sizes, int lineWidth) const override {
+        std::vector&lt;int&gt; breaks;
+        int used = 0;
+        for (int i = 0; i &lt; static_cast&lt;int&gt;(natural.size()); ++i) {
+            if (used &gt; 0 &amp;&amp; used + natural[i] &gt; lineWidth) { breaks.push_back(i); used = 0; }
+            used += natural[i];
+        }
+        breaks.push_back(static_cast&lt;int&gt;(natural.size()));
+        return breaks;
+    }
+};
+// …
+// A fixed number of components per row, as for a grid of icons. Reads none of the sizes.
+class ArrayCompositor : public Compositor {
+public:
+    explicit ArrayCompositor(int interval) : interval_(interval) {}
+    std::vector&lt;int&gt; compose(Sizes natural, Sizes, Sizes, int) const override {
+        std::vector&lt;int&gt; breaks;
+        const int count = static_cast&lt;int&gt;(natural.size());
+        for (int end = interval_; end &lt; count; end += interval_) breaks.push_back(end);
+        breaks.push_back(count);
+        return breaks;
+    }
+private:
+    int interval_;
+};
+
+class Composition {         // Context: owns the components, asks its compositor, lays out by the answer
+public:
+    Composition(std::unique_ptr&lt;Compositor&gt; compositor, int lineWidth)
+        : compositor_(std::move(compositor)), lineWidth_(lineWidth) {}
+
+    void insert(Component component) { components_.push_back(std::move(component)); }
+
+    void repair() {
+        std::vector&lt;int&gt; natural, stretch, shrink;                 // prepare the three arrays
+        for (const Component&amp; component : components_) {
+            natural.push_back(component.natural);
+            stretch.push_back(component.stretch);
+            shrink.push_back(component.shrink);
+        }
+        lineBreaks_ = compositor_-&gt;compose(natural, stretch, shrink, lineWidth_);   // the strategy decides
+    }</pre>
+<pre data-lang="java">interface Compositor {      // Strategy: returns, for each line, the index just after its last component
+    List&lt;Integer&gt; compose(int[] natural, int[] stretch, int[] shrink, int lineWidth);
+}
+
+// Line at a time: fill a line until the next component would not fit. Reads natural widths only.
+final class SimpleCompositor implements Compositor {
+    public List&lt;Integer&gt; compose(int[] natural, int[] stretch, int[] shrink, int lineWidth) {
+        List&lt;Integer&gt; breaks = new ArrayList&lt;&gt;();
+        int used = 0;
+        for (int i = 0; i &lt; natural.length; i++) {
+            if (used &gt; 0 &amp;&amp; used + natural[i] &gt; lineWidth) { breaks.add(i); used = 0; }
+            used += natural[i];
+        }
+        breaks.add(natural.length);
+        return breaks;
+    }
+}
+// …
+// A fixed number of components per row, as for a grid of icons. Reads none of the sizes.
+record ArrayCompositor(int interval) implements Compositor {
+    public List&lt;Integer&gt; compose(int[] natural, int[] stretch, int[] shrink, int lineWidth) {
+        List&lt;Integer&gt; breaks = new ArrayList&lt;&gt;();
+        for (int end = interval; end &lt; natural.length; end += interval) breaks.add(end);
+        breaks.add(natural.length);
+        return breaks;
+    }
+}
+
+final class Composition {   // Context: owns the components, asks its compositor, lays out by the answer
+    private final Compositor compositor;
+    private final List&lt;Component&gt; components = new ArrayList&lt;&gt;();
+    private final int lineWidth;
+    private List&lt;Integer&gt; lineBreaks = List.of();
+
+    Composition(Compositor compositor, int lineWidth) {
+        this.compositor = compositor;
+        this.lineWidth = lineWidth;
+    }
+
+    void insert(Component component) { components.add(component); }
+
+    void repair() {
+        int[] natural = components.stream().mapToInt(Component::natural).toArray();   // prepare the three arrays
+        int[] stretch = components.stream().mapToInt(Component::stretch).toArray();
+        int[] shrink = components.stream().mapToInt(Component::shrink).toArray();
+        lineBreaks = compositor.compose(natural, stretch, shrink, lineWidth);         // the strategy decides
+    }</pre>
+<pre data-lang="js">// Line at a time: fill a line until the next component would not fit. Reads natural widths only.
+class SimpleCompositor {
+  compose(natural, _stretch, _shrink, lineWidth) {
+    const breaks = [];
+    let used = 0;
+    natural.forEach((width, i) =&gt; {
+      if (used &gt; 0 &amp;&amp; used + width &gt; lineWidth) { breaks.push(i); used = 0; }
+      used += width;
+    });
+    breaks.push(natural.length);
+    return breaks;
+  }
+}
+// …
+// A fixed number of components per row, as for a grid of icons. Reads none of the sizes.
+class ArrayCompositor {
+  constructor(interval) { this.interval = interval; }
+  compose(natural) {
+    const breaks = [];
+    for (let end = this.interval; end &lt; natural.length; end += this.interval) breaks.push(end);
+    breaks.push(natural.length);
+    return breaks;
+  }
+}
+
+class Composition {         // Context: owns the components, asks its compositor, lays out by the answer
+  #compositor;
+  #components = [];
+  #lineWidth;
+  #lineBreaks = [];
+  constructor(compositor, lineWidth) { this.#compositor = compositor; this.#lineWidth = lineWidth; }
+
+  insert(component) { this.#components.push(component); }
+
+  repair() {
+    const natural = this.#components.map((c) =&gt; c.natural);      // prepare the three arrays
+    const stretch = this.#components.map((c) =&gt; c.stretch);
+    const shrink = this.#components.map((c) =&gt; c.shrink);
+    this.#lineBreaks = this.#compositor.compose(natural, stretch, shrink, this.#lineWidth);   // the strategy decides
+  }</pre>
+<pre data-lang="book-cpp" data-label="C++98, as in the book (pp. 355–357)">class Compositor {
+public:
+    virtual ~Compositor() {}
+    virtual int Compose(
+        Coord natural[], Coord stretch[], Coord shrink[],
+        int componentCount, int lineWidth, int breaks[]
+    ) = 0;
+protected:
+    Compositor() {}
+};
+
+class Composition {
+public:
+    Composition(Compositor*);
+    ~Composition();
+    void Insert(const Component&amp;);
+    void Repair();
+    void Print(const char* label) const;
+private:
+    Compositor* _compositor;
+    Component* _components;     // the list of components
+    int _componentCount;        // the number of components
+    int _lineWidth;             // the Composition's line width
+    int* _lineBreaks;           // the position of linebreaks in components
+    int _lineCount;             // the number of lines
+};
+// …
+void Composition::Repair () {
+    Coord* natural = new Coord[_componentCount];
+    Coord* stretchability = new Coord[_componentCount];
+    Coord* shrinkability = new Coord[_componentCount];
+    int componentCount = _componentCount;
+    int* breaks = _lineBreaks;
+
+    // prepare the arrays with the desired component sizes
+    for (int i = 0; i &lt; componentCount; ++i) {
+        natural[i] = _components[i].Natural();
+        stretchability[i] = _components[i].Stretch();
+        shrinkability[i] = _components[i].Shrink();
+    }
+
+    // determine where the breaks are:
+    int breakCount;
+    breakCount = _compositor-&gt;Compose(
+        natural, stretchability, shrinkability,
+        componentCount, _lineWidth, breaks
+    );
+
+    // lay out components according to breaks (here: remember how many lines)
+    _lineCount = breakCount;
+    delete[] natural;
+    delete[] stretchability;
+    delete[] shrinkability;
+}
+// …
+// SimpleCompositor examines components a line at a time; it reads only the natural widths.
+class SimpleCompositor : public Compositor {
+public:
+    SimpleCompositor() {}
+    virtual int Compose(
+        Coord natural[], Coord stretch[], Coord shrink[],
+        int componentCount, int lineWidth, int breaks[]
+    );
+};
+
+int SimpleCompositor::Compose (
+    Coord natural[], Coord[], Coord[], int componentCount, int lineWidth, int breaks[]
+) {
+    int breakCount = 0;
+    Coord used = 0;
+    for (int i = 0; i &lt; componentCount; ++i) {
+        if (used &gt; 0 &amp;&amp; used + natural[i] &gt; lineWidth) { breaks[breakCount++] = i; used = 0; }
+        used += natural[i];
+    }
+    breaks[breakCount++] = componentCount;
+    return breakCount;
+}
+// …
+// ArrayCompositor breaks the components into lines at regular intervals; it ignores every size.
+class ArrayCompositor : public Compositor {
+public:
+    ArrayCompositor(int interval) : _interval(interval) {}
+    virtual int Compose(
+        Coord natural[], Coord stretch[], Coord shrink[],
+        int componentCount, int lineWidth, int breaks[]
+    );
+private:
+    int _interval;
+};
+
+int ArrayCompositor::Compose (
+    Coord[], Coord[], Coord[], int componentCount, int, int breaks[]
+) {
+    int breakCount = 0;
+    for (int end = _interval; end &lt; componentCount; end += _interval) breaks[breakCount++] = end;
+    breaks[breakCount++] = componentCount;
+    return breakCount;
+}
+// …
+    Composition* quick = new Composition(new SimpleCompositor);
+    Composition* slick = new Composition(new TeXCompositor);
+    Composition* iconic = new Composition(new ArrayCompositor(4));     // the book's example passes 100</pre>
+  </div>
+  <pre class="out" data-example="05-09/compositors">components: A 40 B 35 C 30 D 45 E 20 F 25 G 50 H 30 (each stretch 10, shrink 5); line width 100
+quick  = SimpleCompositor: 4 lines  [A B] 75 | [C D E] 95 | [F G] 75 | [H] 30
+slick  = TeXCompositor: 3 lines  [A B C] 105 | [D E F] 90 | [G H] 80
+iconic = ArrayCompositor(4): 2 lines  [A B C D] 150 | [E F G H] 125</pre>
+  <div class="book-vs"><b>The book; here</b> The "C++98, as in the book" tab is <b>this course's code</b> in the book's style, with the book's class, field and operation names. <b>Ours, not the book's:</b> the <code>Component</code> class and its sizes,
+    the bodies of every <code>Compose</code> (the book omits them; our TeX-like one is a small minimum-cost search, not real TeX), how <code>Repair</code> fills and uses the arrays, the destructor that deletes the compositor (the book does not say who owns it), and <code>main</code>.
+    We pass 4 to <code>ArrayCompositor</code> so the rows are visible; the book's example passes 100.
+    The modern tabs keep "take the data to the strategy" but return the breaks as a vector instead of filling an array, and the context owns its compositor through <code>std::unique_ptr</code> (drift D-C1). The TeX-like class is in <code>examples/05-09/compositors</code>.</div>
+  <div class="book-vs"><b>Book slip S31</b> Consequence 3 (p. 352) shows <code>_compositor-&gt;Compose()</code> with no arguments; the Sample Code (p. 355) declares <code>Compose</code> with six. The first is a sketch; the six-parameter version is the design.</div>
+  <p>The book's last point is the important one: <code>Compositor</code>'s interface was designed to fit <b>every</b> layout algorithm a subclass might need. You don't want to change it for each new subclass, because then every existing subclass changes too.
+    How well the pattern meets its intent depends mostly on the Strategy and Context interfaces.</p>
+
+  <h2 id="across-languages"><span class="step">④ Do it</span>🔀 Across languages</h2>
+  <p>In all three languages a function can be a value, so a strategy with <b>one operation and no state</b> of its own shrinks to a function. The pattern is still there: the context still delegates, the client still chooses.
+    The book wrote before C++ had lambdas (drift D-L3).</p>
+  <div class="code-tabs" data-example="05-09/functions">
+<pre data-lang="cpp">// When the strategy has one operation and no state of its own, it shrinks to a function (a lambda).
+#include &lt;algorithm&gt;
+#include &lt;functional&gt;
+#include &lt;iostream&gt;
+#include &lt;string&gt;
+#include &lt;tuple&gt;
+#include &lt;vector&gt;
+
+struct Task {
+    std::string name;
+    int priority;   // 1 = most urgent
+    int dueDay;
+};
+
+void print(const std::string&amp; label, const std::vector&lt;Task&gt;&amp; tasks) {
+    std::cout &lt;&lt; label &lt;&lt; ':';
+    for (const Task&amp; task : tasks) std::cout &lt;&lt; ' ' &lt;&lt; task.name &lt;&lt; "(p" &lt;&lt; task.priority &lt;&lt; ",d" &lt;&lt; task.dueDay &lt;&lt; ')';
+    std::cout &lt;&lt; '\n';
+}
+
+// A context that takes its strategy as a function object: std::function holds any callable with this signature.
+std::vector&lt;int&gt; waitsFor(int failures, const std::function&lt;int(int)&gt;&amp; delayMs) {
+    std::vector&lt;int&gt; waits;
+    for (int attempt = 1; attempt &lt;= failures; ++attempt) waits.push_back(delayMs(attempt));
+    return waits;
+}
+
+int main() {
+    std::vector&lt;Task&gt; tasks = {{"deploy", 1, 3}, {"review", 2, 1}, {"email", 3, 2}, {"lunch", 3, 1}, {"backup", 1, 2}};
+
+    // The sorting algorithm is fixed; the comparison is the strategy, passed as a lambda.
+    std::ranges::sort(tasks, [](const Task&amp; a, const Task&amp; b) { return std::tie(a.priority, a.name) &lt; std::tie(b.priority, b.name); });
+    print("by priority, then name", tasks);
+    std::ranges::sort(tasks, [](const Task&amp; a, const Task&amp; b) { return std::tie(a.dueDay, a.priority) &lt; std::tie(b.dueDay, b.priority); });
+    print("by due day, then priority", tasks);
+
+    const int baseMs = 50;                           // a lambda can carry state by capturing it
+    const auto doubling = [baseMs](int attempt) { return baseMs &lt;&lt; (attempt - 1); };
+    std::cout &lt;&lt; "backoff as a lambda (base 50):";
+    for (int wait : waitsFor(3, doubling)) std::cout &lt;&lt; ' ' &lt;&lt; wait;
+    std::cout &lt;&lt; '\n';
+}</pre>
+<pre data-lang="java">// When the strategy has one operation and no state of its own, it shrinks to a function (a lambda).
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
+import java.util.function.IntUnaryOperator;
+
+record Task(String name, int priority, int dueDay) {}   // priority 1 = most urgent
+
+public final class Main {
+    static void print(String label, List&lt;Task&gt; tasks) {
+        StringBuilder line = new StringBuilder(label).append(':');
+        for (Task task : tasks) line.append(' ').append(task.name()).append("(p").append(task.priority()).append(",d").append(task.dueDay()).append(')');
+        System.out.println(line);
+    }
+
+    // A context that takes its strategy as a functional interface: any lambda with this shape fits.
+    static List&lt;Integer&gt; waitsFor(int failures, IntUnaryOperator delayMs) {
+        List&lt;Integer&gt; waits = new ArrayList&lt;&gt;();
+        for (int attempt = 1; attempt &lt;= failures; attempt++) waits.add(delayMs.applyAsInt(attempt));
+        return waits;
+    }
+
+    public static void main(String[] args) {
+        List&lt;Task&gt; tasks = new ArrayList&lt;&gt;(List.of(new Task("deploy", 1, 3), new Task("review", 2, 1), new Task("email", 3, 2),
+            new Task("lunch", 3, 1), new Task("backup", 1, 2)));
+
+        // The sorting algorithm is fixed; the Comparator is the strategy, built from small functions.
+        tasks.sort(Comparator.comparingInt(Task::priority).thenComparing(Task::name));
+        print("by priority, then name", tasks);
+        tasks.sort(Comparator.comparingInt(Task::dueDay).thenComparingInt(Task::priority));
+        print("by due day, then priority", tasks);
+
+        int baseMs = 50;                             // a lambda can carry state by capturing it
+        IntUnaryOperator doubling = attempt -&gt; baseMs &lt;&lt; (attempt - 1);
+        StringBuilder line = new StringBuilder("backoff as a lambda (base 50):");
+        for (int wait : waitsFor(3, doubling)) line.append(' ').append(wait);
+        System.out.println(line);
+    }
+}</pre>
+<pre data-lang="js">// When the strategy has one operation and no state of its own, it shrinks to a function (an arrow function).
+
+const print = (label, tasks) =&gt;
+  console.log(`${label}:${tasks.map((task) =&gt; ` ${task.name}(p${task.priority},d${task.dueDay})`).join("")}`);
+
+// A context that takes its strategy as a plain function.
+const waitsFor = (failures, delayMs) =&gt; Array.from({ length: failures }, (_, i) =&gt; delayMs(i + 1));
+
+const byText = (a, b) =&gt; (a &lt; b ? -1 : a &gt; b ? 1 : 0);
+let tasks = [
+  { name: "deploy", priority: 1, dueDay: 3 }, { name: "review", priority: 2, dueDay: 1 }, { name: "email", priority: 3, dueDay: 2 },
+  { name: "lunch", priority: 3, dueDay: 1 }, { name: "backup", priority: 1, dueDay: 2 },
+];
+
+// The sorting algorithm is fixed; the compare function is the strategy.
+tasks = tasks.toSorted((a, b) =&gt; a.priority - b.priority || byText(a.name, b.name));
+print("by priority, then name", tasks);
+tasks = tasks.toSorted((a, b) =&gt; a.dueDay - b.dueDay || a.priority - b.priority);
+print("by due day, then priority", tasks);
+
+const baseMs = 50;                                   // a closure can carry state by capturing it
+const doubling = (attempt) =&gt; baseMs &lt;&lt; (attempt - 1);
+console.log(`backoff as a lambda (base 50):${waitsFor(3, doubling).map((wait) =&gt; ` ${wait}`).join("")}`);</pre>
+  </div>
+  <pre class="out" data-example="05-09/functions">by priority, then name: backup(p1,d2) deploy(p1,d3) review(p2,d1) email(p3,d2) lunch(p3,d1)
+by due day, then priority: review(p2,d1) lunch(p3,d1) backup(p1,d2) email(p3,d2) deploy(p1,d3)
+backoff as a lambda (base 50): 50 100 200</pre>
+  <div class="table-scroll">
+    <table class="fields plain stack" style="min-width: 760px">
+      <tr><th>Question</th><th>C++20</th><th>Java 21+</th><th>JavaScript</th></tr>
+      <tr><td>The strategy type</td><td>abstract class with pure <code>virtual</code> operations</td><td>an <code>interface</code> (a functional interface if it has one method)</td><td>none: any object with the method (duck typing)</td></tr>
+      <tr><td>A one-off strategy</td><td>a lambda, stored in <code>std::function</code> or passed to a template</td><td>a lambda or method reference (<code>Comparator.comparingInt(Task::priority)</code>)</td><td>an arrow function</td></tr>
+      <tr><td>Chosen at compile time (issue 2)</td><td>a template parameter, constrained by a concept: no virtual call</td><td><b>not possible</b>: generics are erased; a bounded type parameter checks the type, but the call stays virtual and an instance must be passed</td><td><b>not possible</b>: no compile step; at most, fix the strategy in the constructor and offer no setter</td></tr>
+      <tr><td>Context holds it</td><td><code>std::unique_ptr</code> (owns), <code>std::shared_ptr&lt;const …&gt;</code> (shared), or a member (template)</td><td>a field</td><td>a field (<code>#private</code>)</td></tr>
+      <tr><td>Optional strategy (issue 3)</td><td>an empty pointer, or a Null Object</td><td><code>null</code> or <code>Optional</code>, or a Null Object</td><td><code>null</code>, or a default function parameter</td></tr>
+      <tr><td>When it stays a class</td><td colspan="3">several operations that belong together (a compositor that also reports which sizes it needs), configuration plus behavior, or a family you want to name and document</td></tr>
+    </table>
+  </div>
+  <div class="callout">
+    <strong>Heading to Unreal C++?</strong>
+    You will see all three forms: virtual strategy classes, template policies, and callables (<code>TFunction</code>, delegates). The choice is the same as above: run-time choice and a named family → classes; compile-time choice → templates; one small operation → a callable. <span class="muted small">Module 07 (<a href="../07-games-and-modern-cpp/07-07-crtp-and-policies.html">07-07</a>, <a href="../07-games-and-modern-cpp/07-08-type-erasure.html">07-08</a>) goes there.</span>
+  </div>
+
+  <h2 id="refactor"><span class="step">④ Do it</span>Refactor: a <code>switch</code> on a kind → strategy objects</h2>
+  <p>The smell (consequence 3): a conditional that picks an algorithm. Each branch becomes a class; the <code>switch</code> becomes one call.</p>
+  <div id="backoff-refactor"></div>
+  <p class="muted small">The output at <a href="#collaborations">Collaborations</a> shows both versions giving the same waits. Lexi's version of this refactor (a mode flag → compositors) is in <a href="../02-lexi/02-02-formatting.html#refactor">02-02</a>.</p>
+
+  <h2 id="related"><span class="step">④ Do it</span>Related patterns</h2>
+  <p>Several patterns put "how" in a separate object. They differ in <b>who</b> chooses it and <b>what</b> varies.</p>
+  <div id="related-compare"></div>
+  <h3 id="related-book">How the book connects them (p. 359)</h3>
+  <div class="grid">
+    <div class="card"><h4>Flyweight <span class="muted small"><a href="../04-structural/04-06-flyweight.html">04-06</a></span></h4><p>Often a good fit: a strategy object that is stateless can be a flyweight, shared by many contexts, with any remaining state passed in by the context (consequence 7).</p></div>
+    <div class="card"><h4>Template Method <span class="muted small"><a href="05-10-template-method.html">05-10</a></span></h4><p>The book compares them in the Template Method chapter: a template method varies <b>part</b> of an algorithm by <b>inheritance</b>; a strategy varies the <b>whole</b> algorithm by <b>delegation</b>.</p></div>
+    <div class="card"><h4>Decorator <span class="muted small"><a href="../04-structural/04-04-decorator.html">04-04</a></span></h4><p>From the Decorator chapter (p. 201): a decorator changes an object's <b>skin</b>, a strategy its <b>guts</b> (lesson 04-04 compares them).</p></div>
+    <div class="card"><h4>Also met in this lesson <span class="muted small">(ours, not in the book's list)</span></h4><p><b>State</b> (<a href="05-08-state.html">05-08</a>): same class diagram. A State object is chosen by the context itself as its state changes; a strategy is chosen by the client and usually stays put.
+      <b>Bridge</b> (<a href="../04-structural/04-02-bridge.html">04-02</a>): the same shape, but about structure: abstraction and implementation that vary independently for the whole design.</p></div>
+  </div>
+
+  <!-- ═══════════════════════════════ one picture -->
+  <h2 id="one-picture">One picture</h2>
+  <p>This lesson on one page. The numbers follow the lesson's order and match the list under the picture.</p>
+  <div id="one-picture-figure"></div>
+
+  <div class="recap">
+    <h2>Recap</h2>
+    <ul>
+      <li><b>Strategy</b> (also known as Policy) = each algorithm of a family in its own class behind a shared interface, so they can stand in for each other and change without changing their clients.</li>
+      <li><b>Roles:</b> Strategy (the interface), ConcreteStrategy (one algorithm), Context (holds one, forwards to it, may expose its data); the client creates a strategy and hands it over.</li>
+      <li><b>Use it</b> for classes that differ only in behavior, for variants of an algorithm (time vs space), to hide an algorithm's data, and to replace conditionals that pick behavior.</li>
+      <li><b>You get</b> reusable families, an alternative to subclassing the context, no conditionals, a choice of trade-offs. <b>You pay:</b> clients must know the options, unused parameters, more objects (share stateless ones: Flyweight).</li>
+      <li><b>Three issues:</b> take the data to the strategy or pass the context · a template parameter when the choice is fixed at compile time · an optional strategy with a default.</li>
+      <li><b>Sample code:</b> <code>Composition::Repair</code> → <code>Compositor::Compose</code> with six parameters; Simple ignores stretch, TeX uses all, Array ignores everything. Slips S31, S32.</li>
+      <li><b>Today:</b> comparators, password encoders, allocators, backoff rules; in Java and JS a one-operation strategy is usually a lambda.</li>
+      <li><b>Not</b> State (the object switches itself) and <b>not</b> Template Method (steps by inheritance).</li>
+    </ul>
+  </div>
+
+  <div class="callout">
+    <strong>🧪 Lab: <code>labs/05-09_strategy/</code></strong>
+    You write a shopping cart's discount policies in C++20: the cart's total with an optional policy, a percentage, "buy N get one free", and a coupon-code lookup that hands out one shared object per code.
+    Break it → fix it: a given first-order discount keeps a counter, and three tests show what a shared strategy with a memory does to two carts.
+    Finished Java and JavaScript versions sit next to yours. Check it with <code>node tools/check-code.mjs labs --only 05-09</code>: ⏳ until done, ✓ when right.
+    <p class="muted small lab-private">The labs and the runnable example projects are part of the private course repo and aren't included on this site. Every example's code is on the page.</p>
+  </div>
+
+  <div class="callout book">
+    <strong>The book: Strategy (pages 349–359)</strong>
+    This lesson covers every section: Intent, Also Known As (Policy), Motivation (the linebreaking compositors), Applicability, Structure, Participants, Collaborations, the seven Consequences, the three Implementation issues,
+    Sample Code (<code>Composition</code>, <code>Compositor::Compose</code>, <code>Repair</code>, <code>SimpleCompositor</code>, <code>TeXCompositor</code>, <code>ArrayCompositor</code>, the three instantiations), Known Uses (ET++, InterViews, RTL, ET++SwapsManager, Booch components, RApp, ObjectWindows) and Related Patterns.
+    Lexi's use of the pattern (pp. 55–56) is lesson 02-02. Slips S31 and S32 and drift D-C1, D-C11, D-K21 and D-L3 are labeled.
+    Added here, beyond the book: the retry problem and its refactor, the drill analogy, the how-to steps, a TeX-like compositor that runs, concepts for template strategies, strategies as functions in three languages, today's uses, the over-use list.
+    <p class="small"><b>Sources.</b> Gamma, Helm, Johnson, Vlissides, <i>Design Patterns</i> (1994), pp. 349–359 and 55–56 ·
+      <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Array/sort">MDN: Array.prototype.sort()</a> ·
+      <a href="https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/Comparator.html">Java 21 API: Comparator</a> ·
+      <a href="https://en.cppreference.com/w/cpp/algorithm/sort">cppreference: std::sort</a> ·
+      <a href="https://en.cppreference.com/w/cpp/memory/memory_resource">cppreference: std::pmr::memory_resource</a> ·
+      <a href="https://en.cppreference.com/w/cpp/language/constraints">cppreference: constraints and concepts</a> ·
+      <a href="https://docs.spring.io/spring-security/reference/features/authentication/password-storage.html">Spring Security: Password Storage</a>.</p>
+    <p class="small">Page numbers follow the electronic edition of the book; printed editions number pages differently.</p>
+  </div>
+  <div class="next-prev">
+    <a href="05-08-state.html"><small>◀ Back</small>05-08 · State</a>
+    <a class="next" href="05-10-template-method.html"><small>Next ▶</small>05-10 · Template Method</a>
+  </div>
+</main>
+
+<script src="../../assets/lab.js"></script>
+<script src="05-09-picture.js"></script>
+<script>
+  GofLab.markCurrentNav();
+  const { $ } = GofLab;
+
+  /* visual-pass:start */
+  /* ── ① the problem: every waiting rule lives inside the caller ── */
+  GofLab.infographic($("problem-picture"), {
+    id: "problem-picture", title: "The problem: the waiting rules live inside the caller", sub: "one <code>switch</code> on a kind; every caller that retries carries all of it",
+    label: "A checkout service calls a RetryingCaller that holds a switch with three waiting rules and calls a flaky API; a new Fibonacci rule means editing the caller; a batch job copies the same switch",
+    items: [
+      { id: "client", icon: "laptop", label: "Checkout service", sub: "the client", tone: "client", x: 0, y: 1, compact: { x: 0, y: 0 } },
+      { id: "sw", icon: "code", label: "switch (kind)", sub: "how long to wait?", tone: "plumbing", x: 1.5, y: 0, compact: { x: 0, y: 1.5 } },
+      { id: "fixed", label: "case Fixed", sub: "100", tone: "plumbing", x: 1.5, y: 1, compact: { x: 0, y: 2.5 } },
+      { id: "linear", label: "case Linear", sub: "100 × attempt", tone: "plumbing", x: 1.5, y: 2, compact: { x: 0, y: 3.5 } },
+      { id: "expo", label: "case Exponential", sub: "100, 200, 400, …", tone: "plumbing", x: 1.5, y: 3, compact: { x: 0, y: 4.5 } },
+      { id: "api", icon: "cloud", label: "Flaky API", sub: "fails 3 times", tone: "concrete", x: 3, y: 1, compact: { x: 1, y: 3 } },
+      { id: "fib", icon: "chat", label: "New rule", sub: "Fibonacci", tone: "neutral", x: 0, y: 3, compact: { x: 1, y: 4.5 } },
+      { id: "batch", icon: "copy", label: "Batch job", sub: "the same switch again", tone: "fail", x: 3, y: 3, compact: { x: 1, y: 1.5 } },
+    ],
+    frames: [{ id: "caller", label: "RetryingCaller", tone: "concrete", items: ["sw", "fixed", "linear", "expo"] }],
+    arrows: [
+      { from: "client", to: "caller", n: 1, label: "call", note: "<b>The caller loops:</b> call, fail, ask the <code>switch</code> how long to wait. With the exponential rule: waits of 100, 200 and 400 ms, then success on call 4 (700 ms in all)." },
+      { from: "caller", to: "api", n: 2, label: "4 calls", compact: { label: "" }, note: "<b>Only one branch is used</b> by this caller. The other two ship with it anyway." },
+      { from: "fib", to: "caller", n: 3, tone: "fail", label: "edit", compact: { label: "" }, note: "<b>A new rule</b> needs a new enum value, a new <code>case</code>, and an edit and rebuild of the caller." },
+      { from: "caller", to: "batch", n: 4, tone: "fail", style: "dashed", label: "copy", compact: { label: "" }, note: "<b>A second caller</b> that retries (a nightly batch job) copies the same <code>switch</code>." },
+    ],
+    badges: [{ on: "sw", mark: "warn" }],
+    steps: [
+      { title: "The caller loops and asks its switch", text: "Call, fail, wait, call again. How long to wait comes from a <code>switch</code> inside the caller. Exponential: waits 100 200 400, ok after 4 calls, 700 ms.", highlight: ["client", "caller", "api", 1, 2] },
+      { title: "Every algorithm ships inside every caller", text: "The checkout service uses one rule. All three are compiled into <code>RetryingCaller</code>, used or not.", highlight: ["caller"] },
+      { title: "A new algorithm opens the caller", text: "Fibonacci waits: a new enum value, a new <code>case</code>, a rebuild. The caller's own job (call and retry) did not change at all.", highlight: ["fib", "caller", 3] },
+      { title: "A second caller copies the switch", text: "The batch job retries too. It gets its own copy of the same three branches, and of every later fix.", highlight: ["caller", "batch", 4] },
+      { title: "The whole problem", text: "The algorithm is welded into the code that uses it: bigger callers, unused code everywhere, hard to add or vary." },
+    ],
+  });
+
+  /* ── ① the solution: one object per waiting rule ── */
+  GofLab.infographic($("solution-picture"), {
+    id: "solution-picture", title: "The solution: each waiting rule is an object", sub: "the caller holds one <code>Backoff</code> and asks it; the client decides which one",
+    label: "A checkout service builds a RetryingCaller with one Backoff object; the caller asks it delayMs; FixedBackoff, LinearBackoff, ExponentialBackoff and a new FibonacciBackoff implement Backoff",
+    items: [
+      { id: "client", icon: "laptop", label: "Checkout service", sub: "picks the rule", tone: "client", x: 0, y: 1.5, compact: { x: 0, y: 0 } },
+      { id: "caller", icon: "gear", label: "RetryingCaller", sub: "call, fail, ask, wait", tone: "concrete", x: 1.2, y: 1.5, compact: { x: 0, y: 1.5 } },
+      { id: "backoff", icon: "plug", label: "Backoff", sub: "delayMs(attempt)", tone: "abstract", x: 2.4, y: 1.5, compact: { x: 0, y: 3 } },
+      { id: "fixed", label: "Fixed", sub: "FixedBackoff: 100 100 100", tone: "concrete", x: 3.7, y: 0, compact: { x: 1, y: 0 } },
+      { id: "linear", label: "Linear", sub: "LinearBackoff: 100 200 300", tone: "concrete", x: 3.7, y: 1, compact: { x: 1, y: 1 } },
+      { id: "expo", label: "Exponential", sub: "ExponentialBackoff: 100 200 400", tone: "concrete", x: 3.7, y: 2, compact: { x: 1, y: 2 } },
+      { id: "fib", label: "Fibonacci", sub: "FibonacciBackoff, new: 100 100 200", tone: "concrete", x: 3.7, y: 3, compact: { x: 1, y: 3 } },
+    ],
+    frames: [{ id: "family", label: "The rules", tone: "concrete", items: ["fixed", "linear", "expo", "fib"] }],
+    arrows: [
+      { from: "client", to: "caller", n: 1, tone: "creation", label: "builds", compact: { label: "" }, note: "<b>The client</b> creates one rule, for example <code>ExponentialBackoff(100, cap)</code>, and builds the caller with it. Later it may swap it: <code>setBackoff(…)</code>." },
+      { from: "caller", to: "backoff", n: 2, style: "fat", label: "delayMs", compact: { label: "" }, note: "<b>The caller asks</b> <code>delayMs(1)</code>, <code>delayMs(2)</code>, <code>delayMs(3)</code> and gets 100, 200, 400. It knows only the interface." },
+      { from: "family", to: "backoff", n: 3, tone: "abstract", style: "dashed", note: "<b>Every rule</b> implements <code>Backoff</code>. A new one, <code>FibonacciBackoff</code>, plugs in; the caller is not edited." },
+    ],
+    badges: [{ on: "caller", mark: "ok" }],
+    steps: [
+      { title: "The client builds the caller with one strategy", text: "The checkout service creates an <code>ExponentialBackoff</code> and hands it to the caller. The choice is made outside the caller.", highlight: ["client", "caller", "expo", 1], hide: ["fib"] },
+      { title: "The caller asks: how long?", text: "<code>delayMs(1)</code> → 100, <code>delayMs(2)</code> → 200, <code>delayMs(3)</code> → 400. One call replaces the whole <code>switch</code>.", highlight: ["caller", "backoff", "expo", 2], hide: ["fib"] },
+      { title: "Swap while running", text: "<code>setBackoff(new LinearBackoff(100))</code>: the same caller now waits 100 200 300. Nothing else changes.", highlight: ["client", "caller", "linear", 1], hide: ["fib"] },
+      { title: "A new rule is a new class", text: "<code>FibonacciBackoff</code> implements <code>Backoff</code>: waits 100 100 200. <code>RetryingCaller</code> is not opened, not rebuilt.", highlight: ["fib", "backoff", 3] },
+      { title: "The whole solution", text: "One interface, many algorithms, one caller. The caller delegates; the client chooses." },
+    ],
+  });
+
+  /* ── ① analogy: the same shape as the solution picture ── */
+  GofLab.infographic($("analogy-picture"), {
+    id: "analogy-picture", title: "Real-world analogy: one drill, many bits", sub: "the drill spins; the bit decides what the spinning does",
+    label: "A person clips a bit into a drill; the drill's chuck takes any bit with the right shank; wood, metal, tile and glass bits all fit",
+    items: [
+      { id: "person", icon: "person", label: "Person", sub: "picks the bit", tone: "client", x: 0, y: 1.5, compact: { x: 0, y: 0 } },
+      { id: "drill", icon: "gear", label: "Drill", sub: "one motor, spins", tone: "concrete", x: 1.2, y: 1.5, compact: { x: 0, y: 1.5 } },
+      { id: "chuck", icon: "plug", label: "Chuck", sub: "takes any bit that fits", tone: "abstract", x: 2.4, y: 1.5, compact: { x: 0, y: 3 } },
+      { id: "wood", label: "Wood bit", tone: "concrete", x: 3.7, y: 0, compact: { x: 1, y: 0 } },
+      { id: "metal", label: "Metal bit", tone: "concrete", x: 3.7, y: 1, compact: { x: 1, y: 1 } },
+      { id: "tile", label: "Tile bit", tone: "concrete", x: 3.7, y: 2, compact: { x: 1, y: 2 } },
+      { id: "glass", label: "Glass bit", sub: "new", tone: "concrete", x: 3.7, y: 3, compact: { x: 1, y: 3 } },
+    ],
+    frames: [{ id: "bits", label: "Bits", tone: "concrete", items: ["wood", "metal", "tile", "glass"] }],
+    arrows: [
+      { from: "person", to: "drill", n: 1, tone: "creation", label: "clips in", compact: { label: "" }, note: "<b>The person</b> picks the bit for the material and clips it in: the client chooses the strategy." },
+      { from: "drill", to: "chuck", n: 2, style: "fat", label: "turns", compact: { label: "" }, note: "<b>The drill</b> does the same thing for every job: it turns whatever is in the chuck. It is the context." },
+      { from: "bits", to: "chuck", n: 3, tone: "abstract", style: "dashed", note: "<b>Every bit</b> has the shank the chuck expects: the shared interface. A new kind of bit fits an old drill." },
+    ],
+    steps: [
+      { title: "The drill spins: one motor for every job", text: "It does not know wood from tile. It is the <b>context</b>.", highlight: ["drill"], hide: ["glass"] },
+      { title: "The person picks the bit", text: "Wood today, tile tomorrow. The choice belongs to the <b>client</b>, and it can change between two holes.", highlight: ["person", "drill", "wood", 1], hide: ["glass"] },
+      { title: "Every bit fits the same chuck", text: "The chuck is the <b>interface</b>: any bit with this shank can be driven.", highlight: ["drill", "chuck", "bits", 2, 3], hide: ["glass"] },
+      { title: "A new bit fits too", text: "A glass bit, bought years later, works at once. The drill is unchanged.", highlight: ["glass", "chuck", 3] },
+      { title: "The whole analogy", text: "One drill, one chuck, any number of bits; the person decides." },
+    ],
+  });
+
+  /* ── ① the book's example, run: eight components broken three ways (numbers: examples/05-09/compositors) ── */
+  GofLab.infographic($("compose-picture"), {
+    id: "compose-picture", title: "One <code>Composition</code>, three compositors, three answers", sub: "our run; drawn to scale: one character = 5 units, the line is 100 wide",
+    label: "Eight components A to H broken into lines by three compositors: SimpleCompositor makes 4 lines, TeXCompositor 3 lines and squeezes one, ArrayCompositor of 4 makes 2 rows that ignore the widths",
+    items: [
+      { id: "parts", label: "The components", tone: "state", x: 0, y: 0, span: 2, compact: { x: 0, y: 0, span: 2 }, screen: [
+        "natural  A 40  B 35  C 30  D 45",
+        "         E 20  F 25  G 50  H 30",
+        "each     stretch 10, shrink 5",
+        ["line     ", { text: "|------ 100 -------|", tone: "plumbing", id: "ruler" }],
+      ] },
+      { id: "simple", label: "① SimpleCompositor: 4 lines", tone: "concrete", x: 2, y: 0, span: 2, compact: { x: 0, y: 1, span: 2 }, screen: [
+        "reads: natural",
+        [{ text: "|------ 100 -------|", tone: "plumbing" }],
+        ["[A     ][B    ]      ", { text: " 75", tone: "ok" }],
+        ["[C   ][D      ][E ]  ", { text: " 95", tone: "ok" }],
+        ["[F  ][G       ]      ", { text: " 75", tone: "ok" }],
+        ["[H   ]               ", { text: " 30", tone: "ok" }],
+      ] },
+      { id: "tex", label: "② TeXCompositor: 3 lines", tone: "concrete", x: 0, y: 1, span: 2, compact: { x: 0, y: 2, span: 2 }, screen: [
+        "reads: natural, stretch, shrink",
+        [{ text: "|------ 100 -------|", tone: "plumbing" }],
+        ["[A     ][B    ][C  ]", { text: " 105 squeezed", tone: "warn", id: "squeeze" }],
+        ["[D      ][E ][F  ]  ", { text: "  90", tone: "ok" }],
+        ["[G       ][H   ]    ", { text: "  80", tone: "ok" }],
+      ] },
+      { id: "array", label: "③ ArrayCompositor(4): 2 rows", tone: "concrete", x: 2, y: 1, span: 2, compact: { x: 0, y: 3, span: 2 }, screen: [
+        "reads: nothing (4 per row)",
+        [{ text: "|------ 100 -------|", tone: "plumbing" }],
+        ["[A     ][B    ][C   ][D      ]", { text: " 150", tone: "warn", id: "over" }],
+        ["[E ][F  ][G       ][H   ]", { text: " 125", tone: "warn" }],
+      ] },
+    ],
+    steps: [
+      { title: "Eight components, one line width", text: "Each has a natural width, may stretch by 10 and shrink by 5. The line is 100 wide.", highlight: ["parts"] },
+      { title: "SimpleCompositor: one line at a time", text: "It fills a line with natural widths until the next component does not fit: [A B] 75, [C D E] 95, [F G] 75, [H] 30. <b>4 lines.</b>", highlight: ["simple"] },
+      { title: "TeXCompositor: a paragraph at a time", text: "It also reads stretch and shrink. A, B and C are 105 wide, and three components can shrink by 3 × 5 = 15, so they fit in 100. <b>3 lines.</b>", highlight: ["tex", "tex.squeeze"] },
+      { title: "ArrayCompositor: four per row", text: "It reads no size at all: 4 items per row, so the rows are 150 and 125 wide and run past the line. <b>2 rows.</b> Right for a grid of icons, wrong for text.", highlight: ["array", "array.over"] },
+      { title: "Same composition, same call, three answers", text: "The <code>Composition</code> made the same <code>Compose</code> call three times. Only the object it was given differs." },
+    ],
+  });
+
+  /* ── ① Structure (book p. 351) + our Client ── */
+  GofLab.classDiagram($("structure-diagram"), {
+    id: "structure", label: "Strategy structure: a Context owns one Strategy; ConcreteStrategyA, B and C implement it; our Client creates a concrete strategy and uses the Context",
+    classes: [
+      { id: "Client", name: "Client", kind: "client", stereotype: "ours", role: "<b>Client</b> (ours: not in the book's diagram). Creates a ConcreteStrategy and hands it to the Context; from then on it talks to the Context only." },
+      { id: "Context", name: "Context", role: "<b>Context.</b> Configured with a ConcreteStrategy; keeps a reference to it; may let the strategy read its data.",
+        methods: [{ sig: "contextInterface()", note: "<code>strategy-&gt;algorithmInterface()</code>: the context forwards the request to its strategy" }] },
+      { id: "Strategy", name: "Strategy", abstract: true, role: "<b>Strategy.</b> The interface every supported algorithm shares. The Context calls through it.", methods: [{ sig: "algorithmInterface()", abstract: true }] },
+      { id: "ConcreteStrategyA", name: "ConcreteStrategyA", role: "<b>ConcreteStrategy.</b> One algorithm, behind the Strategy interface.", methods: ["algorithmInterface()"] },
+      { id: "ConcreteStrategyB", name: "ConcreteStrategyB", role: "<b>Another ConcreteStrategy</b> = another algorithm for the same job.", methods: ["algorithmInterface()"] },
+      { id: "ConcreteStrategyC", name: "ConcreteStrategyC", role: "<b>A third ConcreteStrategy.</b> Adding one changes neither the Context nor the others.", methods: ["algorithmInterface()"] },
+    ],
+    relations: [
+      { from: "Context", to: "Strategy", type: "composes", label: "strategy" },
+      { from: "ConcreteStrategyA", to: "Strategy", type: "inherits" },
+      { from: "ConcreteStrategyB", to: "Strategy", type: "inherits" },
+      { from: "ConcreteStrategyC", to: "Strategy", type: "inherits" },
+      { from: "Client", to: "Context", type: "associates" },
+      { from: "Client", to: "ConcreteStrategyA", type: "creates" },
+    ],
+    layout: { rows: [["Client", "Context", "Strategy"], ["ConcreteStrategyA", "ConcreteStrategyB", "ConcreteStrategyC"]], grid: true, gapX: 40 },
+    compact: [["Client"], ["Context"], ["Strategy"], ["ConcreteStrategyA"], ["ConcreteStrategyB"], ["ConcreteStrategyC"]],
+    callouts: [{ on: "Strategy", n: 1 }, { on: "ConcreteStrategyA", n: 2 }, { on: "Context", n: 3 }, { on: "Client", n: 4 }],
+    steps: [
+      { title: "① Strategy", text: "One abstract operation, <code>algorithmInterface()</code>: what every algorithm of the family must offer.", highlight: ["Strategy"] },
+      { title: "② The concrete strategies", text: "<code>ConcreteStrategyA</code>, <code>B</code> and <code>C</code> each implement that one operation in their own way.", highlight: ["Strategy", "ConcreteStrategyA", "ConcreteStrategyB", "ConcreteStrategyC"] },
+      { title: "③ The context holds one", text: "The filled diamond: the Context owns its strategy (the book's aggregation). A stateless strategy shared by many contexts is only referred to: an association (<a href=\"#consequences\">consequence 7</a>).", highlight: ["Context", "Strategy"], relations: [0] },
+      { title: "④ The client creates one and hands it over", text: "<b>Ours:</b> the book's diagram has no Client. We draw it because the client is who picks the algorithm.", highlight: ["Client", "Context", "ConcreteStrategyA"], relations: [4, 5] },
+      { title: "The forwarded call", text: "Note ⓐ: <code>contextInterface()</code> does its own part and calls <code>strategy-&gt;algorithmInterface()</code>. Which class answers was decided by the client.", highlight: ["Context.contextInterface", "Strategy.algorithmInterface"], relations: [0] },
+      { title: "The whole pattern", text: "Three roles and a client: the Context delegates to a Strategy; the ConcreteStrategies are interchangeable behind it." },
+    ],
+  });
+
+  /* ── ① Collaborations: the real run "exponential(100) waits 100 200 400 -> ok after 4 calls, 700 ms" ── */
+  GofLab.lanes($("backoff-lanes"), {
+    id: "backoff-lanes", title: "Collaborations: three failures, three questions to the strategy",
+    sub: "the run of <code>exponential(100)</code>: waits 100 200 400, ok after 4 calls, 700 ms",
+    label: "The client creates an ExponentialBackoff, hands it to the RetryingCaller and calls it; the caller calls the service, which fails three times; after each failure the caller asks the backoff for the delay: 100, 200, 400; the fourth call succeeds",
+    lanes: [
+      { id: "client", label: "client", sub: "checkout service", kind: "client", icon: "laptop" },
+      { id: "caller", label: "caller", sub: ": RetryingCaller", kind: "concrete", icon: "gear" },
+      { id: "backoff", label: "backoff", sub: "exponential", kind: "object", icon: "plug" },
+      { id: "service", label: "service", sub: ": FlakyService", kind: "plumbing", icon: "cloud" },
+    ],
+    messages: [
+      { from: "client", to: "backoff", kind: "create", label: "", text: "The client <b>creates the strategy</b>: <code>ExponentialBackoff(100, 10000)</code>. This is the only time it deals with the strategy." },
+      { from: "client", to: "caller", label: "setBackoff(it)", text: "It hands the strategy to the context. The caller stores it as a <code>Backoff</code>: it does not know the concrete class." },
+      { from: "client", to: "caller", label: "call(service)", text: "From now on the client talks <b>only to the context</b>." },
+      { from: "caller", to: "service", label: "call()", note: "false", text: "Call 1 fails." },
+      { from: "caller", to: "backoff", label: "delayMs(1)", note: "100", text: "The context forwards the question to its strategy and passes <b>the data</b> the algorithm needs: the attempt number. Answer: 100 ms." },
+      { from: "caller", to: "service", label: "call()", note: "false", text: "Call 2 fails." },
+      { from: "caller", to: "backoff", label: "delayMs(2)", note: "200", text: "Second failure: 200 ms." },
+      { from: "caller", to: "service", label: "call()", note: "false", text: "Call 3 fails." },
+      { from: "caller", to: "backoff", label: "delayMs(3)", note: "400", text: "Third failure: 400 ms. The strategy keeps no count; the context passed the attempt each time." },
+      { from: "caller", to: "service", label: "call()", note: "true", text: "Call 4 succeeds." },
+      { from: "caller", to: "client", kind: "return", label: "ok", note: "4 calls, 700 ms", text: "The report: ok after 4 calls, waits 100 + 200 + 400 = 700 ms." },
+    ],
+    groups: [{ from: 4, to: 9, kind: "loop", label: "until ok" }],
+    doneTitle: "The whole exchange",
+    done: "The client spoke to the strategy once, to create it. After that it spoke only to the caller, and the caller asked the strategy three times.",
+  });
+
+  /* ── ④ refactor: both sides are examples/05-09/backoff/cpp/main.cpp ── */
+  GofLab.refactor($("backoff-refactor"), {
+    id: "backoff-refactor", lang: "cpp",
+    before: { title: "The caller picks the algorithm with a <code>switch</code>", code: `
+        // BEFORE: the caller knows every algorithm. A new one = a new enum value + a new case + a new build of the caller.
+        namespace before {
+
+        enum class BackoffKind { Fixed, Linear, Exponential };
+
+        int delayBefore(BackoffKind kind, int attempt) {
+            switch (kind) {
+                case BackoffKind::Fixed: return 100;
+                case BackoffKind::Linear: return 100 * attempt;
+                case BackoffKind::Exponential: return 100 << (attempt - 1);
+            }
+            return 0;
+        }
+
+        RetryReport callWithRetries(FlakyService service, BackoffKind kind, int maxAttempts) {
+            RetryReport report;
+            for (int attempt = 1; attempt <= maxAttempts; ++attempt) {
+                ++report.calls;
+                if (service.call()) { report.ok = true; return report; }
+                if (attempt < maxAttempts) report.waitsMs.push_back(delayBefore(kind, attempt));
+            }
+            return report;
+        }
+
+        }  // namespace before` },
+    after: { title: "Each algorithm is a class behind <code>Backoff</code>", code: `
+        // AFTER: each algorithm is an object behind one interface (Strategy). The caller (Context) only asks "how long?".
+        class Backoff {                                    // Strategy
+        public:
+            virtual ~Backoff() = default;
+            virtual int delayMs(int attempt) const = 0;    // attempt 1 = the first failure
+        };
+
+        class FixedBackoff : public Backoff {              // ConcreteStrategy
+        public:
+            explicit FixedBackoff(int waitMs) : waitMs_(waitMs) {}
+            int delayMs(int) const override { return waitMs_; }
+        private:
+            int waitMs_;
+        };
+
+        class LinearBackoff : public Backoff {
+        public:
+            explicit LinearBackoff(int stepMs) : stepMs_(stepMs) {}
+            int delayMs(int attempt) const override { return stepMs_ * attempt; }
+        private:
+            int stepMs_;
+        };
+
+        class ExponentialBackoff : public Backoff {
+        public:
+            ExponentialBackoff(int baseMs, int capMs) : baseMs_(baseMs), capMs_(capMs) {}
+            int delayMs(int attempt) const override { return std::min(capMs_, baseMs_ << (attempt - 1)); }
+        private:
+            int baseMs_;
+            int capMs_;
+        };
+
+        class RetryingCaller {                             // Context
+        public:
+            RetryingCaller(std::shared_ptr<const Backoff> backoff, int maxAttempts)
+                : backoff_(std::move(backoff)), maxAttempts_(maxAttempts) {}
+
+            void setBackoff(std::shared_ptr<const Backoff> backoff) { backoff_ = std::move(backoff); }
+
+            RetryReport call(FlakyService service) const {
+                RetryReport report;
+                for (int attempt = 1; attempt <= maxAttempts_; ++attempt) {
+                    ++report.calls;
+                    if (service.call()) { report.ok = true; return report; }
+                    if (attempt < maxAttempts_) report.waitsMs.push_back(backoff_->delayMs(attempt));   // the one line that varies
+                }
+                return report;
+            }
+
+        private:
+            std::shared_ptr<const Backoff> backoff_;
+            int maxAttempts_;
+        };` },
+    moved: [
+      { from: 4, to: [2, 6], kind: "abstract", label: "The list of kinds becomes an interface", text: "An enum names every algorithm in one place, so every new one edits it. <code>Backoff</code> names only the question: <code>delayMs(attempt)</code>." },
+      { from: 8, to: [8, 14], kind: "creation", label: "<code>case Fixed</code> becomes <code>FixedBackoff</code>", text: "The case body becomes the body of <code>delayMs</code>. The constant 100 becomes a constructor argument, <code>waitMs_</code>." },
+      { from: 9, to: [16, 22], kind: "creation", label: "<code>case Linear</code> becomes <code>LinearBackoff</code>", text: "Same move: <code>100 * attempt</code> is now <code>stepMs_ * attempt</code>." },
+      { from: 10, to: [24, 31], kind: "creation", label: "<code>case Exponential</code> becomes <code>ExponentialBackoff</code>", text: "With its own class the rule can grow without touching the others: it gains a cap, <code>capMs_</code>." },
+      { from: [6, 7], to: null, kind: "plumbing", label: "The <code>switch</code> is gone", text: "Nothing chooses among algorithms any more. The choice is the object the caller was given." },
+      { from: 15, to: [35, 38], kind: "client", label: "The kind parameter becomes a strategy the caller holds", text: "The client passes a <code>Backoff</code> when it builds the caller, and may swap it with <code>setBackoff</code>." },
+      { from: 20, to: 45, kind: "message", label: "One call replaces the lookup", text: "<code>delayBefore(kind, attempt)</code> becomes <code>backoff_-&gt;delayMs(attempt)</code>: the one line that varies." },
+    ],
+    noteTitle: "The result",
+    note: "A new rule is a new class: <code>FibonacciBackoff</code> in the example plugs in with no edit to <code>RetryingCaller</code>. Both versions print the same waits: output lines 2–4 and 6–8 are identical.",
+  });
+
+  /* ── ④ related patterns ── */
+  const mini = (items, arrows) => ({ compact: "same", items, arrows });
+  GofLab.compare($("related-compare"), {
+    id: "related-compare", title: "Strategy · State · Template Method · Decorator", cols: 2,
+    cards: [
+      { title: "Strategy", sub: "this lesson: swap a whole algorithm", tone: "concrete", icon: "branch", picked: "This lesson",
+        mini: mini([{ id: "k", label: "Client", tone: "client", x: 0, y: 0 }, { id: "c", label: "Context", tone: "concrete", x: 1, y: 0 }, { id: "s", label: "Strategy", tone: "abstract", x: 2, y: 0 }, { id: "a", label: "Algorithm A", tone: "concrete", x: 2, y: 1 }],
+          [{ from: "k", to: "c", tone: "creation" }, { from: "c", to: "s" }, { from: "a", to: "s", tone: "abstract", style: "dashed" }]),
+        rows: [
+          { label: "Purpose", items: ["Swap a whole algorithm"] },
+          { label: "Who chooses", items: ["<b>The client</b>: it creates the object and hands it over"] },
+          { label: "What varies, and how", items: ["The <b>whole</b> algorithm", "By delegation: can change while running"] },
+          { label: "Use when", items: ["Several algorithms for one job"] },
+          { label: "Watch out", items: ["Clients must know the options", "Shared strategies must be stateless"] },
+        ], link: { href: "#structure", label: "Structure" } },
+      { title: "State", sub: "05-08: behavior follows internal state", tone: "state", icon: "flag",
+        mini: mini([{ id: "c", label: "Context", tone: "concrete", x: 0, y: 0 }, { id: "s", label: "State", tone: "abstract", x: 1, y: 0 }, { id: "a", label: "State A", tone: "state", x: 0, y: 1 }, { id: "b", label: "State B", tone: "state", x: 1, y: 1 }],
+          [{ from: "c", to: "s" }, { from: "a", to: "b", label: "next" }]),
+        rows: [
+          { label: "Purpose", items: ["Behavior that changes with the object's internal state"] },
+          { label: "Who chooses", items: ["<b>The object itself</b>: it switches as its state changes"] },
+          { label: "What varies, and how", items: ["All state-dependent behavior", "By delegation: can change while running"] },
+          { label: "Use when", items: ["The object moves between a few known states"] },
+          { label: "Watch out", items: ["State classes know each other"] },
+        ], link: { href: "05-08-state.html", label: "05-08 State" } },
+      { title: "Template Method", sub: "05-10: vary steps of a fixed algorithm", tone: "abstract", icon: "list",
+        mini: mini([{ id: "a", label: "AbstractClass", tone: "abstract", x: 0, y: 0 }, { id: "t", label: "the skeleton", tone: "plumbing", x: 1, y: 0 }, { id: "c", label: "ConcreteClass", tone: "concrete", x: 0, y: 1 }, { id: "s", label: "one step", tone: "plumbing", x: 1, y: 1 }],
+          [{ from: "c", to: "a" }, { from: "t", to: "s" }]),
+        rows: [
+          { label: "Purpose", items: ["Vary some steps of an algorithm whose skeleton stays fixed"] },
+          { label: "Who chooses", items: ["<b>The subclass</b> that was instantiated"] },
+          { label: "What varies, and how", items: ["<b>Steps</b> of the algorithm", "By inheritance: fixed at compile time"] },
+          { label: "Use when", items: ["The skeleton is invariant and belongs in one place"] },
+          { label: "Watch out", items: ["One subclass per variant; the choice cannot change while running"] },
+        ], link: { href: "05-10-template-method.html", label: "05-10 Template Method" } },
+      { title: "Decorator", sub: "04-04: add responsibilities around an object", tone: "message", icon: "gift",
+        mini: mini([{ id: "k", label: "Client", tone: "client", x: 0, y: 0 }, { id: "d", label: "Decorator", tone: "message", x: 1, y: 0 }, { id: "c", label: "Component", tone: "concrete", x: 1, y: 1 }],
+          [{ from: "k", to: "d" }, { from: "d", to: "c" }]),
+        rows: [
+          { label: "Purpose", items: ["Add responsibilities around an object: it changes the <b>skin</b>"] },
+          { label: "Who chooses", items: ["<b>The client</b>: it wraps the object"] },
+          { label: "What varies, and how", items: ["What happens before and after the object's own work", "By delegation: can change while running"] },
+          { label: "Use when", items: ["Extras that stack in any combination"] },
+          { label: "Watch out", items: ["Strategy changes the <b>guts</b> instead: the component knows about it"] },
+        ], link: { href: "../04-structural/04-04-decorator.html", label: "04-04 Decorator" } },
+    ],
+  });
+
+  /* ── the lesson in one picture ── */
+  GofLab.onePicture($("one-picture-figure"), "05-09");
+  /* visual-pass:end */
+
+  /* ── ③ the quiz ── */
+  /* In the data the right option is written first. PLACES[k] = where question k shows it (0 = A, 1 = B, 2 = C). */
+  const PLACES = [1, 0, 2, 1, 2, 0, 2, 1, 0, 1];
+  const placed = (questions) => { let k = 0; return questions.map((q) => { if (!q.options) return q; const [right, ...rest] = q.options; const at = PLACES[k++ % PLACES.length]; rest.splice(at, 0, right); return { ...q, options: rest }; }); };
+  GofLab.quiz($("strategy-quiz"), placed([
+    { tag: "what", prompt: "What does a Strategy object hold?", options: [
+      { text: "One algorithm from a family, behind an interface the whole family shares.", correct: true, explain: "That is the intent: each algorithm in its own class, interchangeable through one interface." },
+      { text: "The context's data, so the algorithm can be stateless.", explain: "The data usually stays in the context; it is passed in, or the strategy asks the context for it." },
+      { text: "A list of every algorithm, and a switch to pick one.", explain: "That is the problem Strategy removes: one object per algorithm, no switch." }] },
+    { tag: "what", prompt: "Who usually chooses which concrete strategy a context uses?", options: [
+      { text: "The client: it creates the strategy and hands it to the context.", correct: true, explain: "The book's Collaborations: clients create and pass a ConcreteStrategy, then talk only to the context." },
+      { text: "The context, as its internal state changes.", explain: "That is State (05-08). Same diagram, different chooser." },
+      { text: "The strategy itself, by replacing itself with another.", explain: "Strategies don't swap themselves; State objects sometimes name the next state." }] },
+    { tag: "why", prompt: "Why prefer strategies over one subclass of the context per algorithm?", options: [
+      { text: "Subclasses weld the algorithm into the context and can't change while running; a strategy varies on its own.", correct: true, explain: "Consequence 2: an alternative to subclassing the context." },
+      { text: "Subclasses are slower than virtual calls.", explain: "Both use dynamic dispatch. The argument is about coupling and flexibility, not speed." },
+      { text: "C++ does not allow subclassing a class that has data.", explain: "It does. The book's point is design: many classes that differ only in one algorithm." }] },
+    { tag: "why", prompt: "<code>ArrayCompositor</code> ignores all six arguments of <code>Compose</code>. Which consequence is that?", options: [
+      { text: "Communication overhead: one interface serves simple and complex strategies alike.", correct: true, explain: "Consequence 6. If it matters, couple strategy and context more tightly (issue 1)." },
+      { text: "Clients must be aware of different strategies.", explain: "That is about choosing (consequence 5), not about unused parameters." },
+      { text: "Increased number of objects.", explain: "That is consequence 7: one strategy per context, fixed by sharing stateless ones." }] },
+    { tag: "where", prompt: "Which of these is a strategy you have probably already written?", options: [
+      { text: "The compare function passed to <code>Array.prototype.sort</code> or <code>List.sort</code>.", correct: true, explain: "The sort is fixed; how two elements compare is the plugged-in algorithm." },
+      { text: "An <code>ArrayList</code>.", explain: "A data structure, not a replaceable algorithm handed to a context." },
+      { text: "A database row object.", explain: "Data, not behavior to choose." }] },
+    { tag: "where", prompt: "In the book's Known Uses, how did the Booch components choose a memory-allocation strategy?", options: [
+      { text: "As a template argument when the collection was instantiated.", correct: true, explain: "Issue 2 in practice: managed, controlled or unmanaged, chosen at compile time. Today: allocator template parameters and std::pmr at run time." },
+      { text: "With a setter called after the collection was built.", explain: "That would be the run-time form; Booch used templates." },
+      { text: "With a global configuration file.", explain: "No; the strategy was part of the collection's type." }] },
+    { tag: "how", prompt: "A strategy needs three of the context's values today and maybe others later. Which interface keeps the context's class out of the strategy?", options: [
+      { text: "Pass the values as parameters: take the data to the strategy.", correct: true, explain: "Decoupled, at the price of passing data some strategies don't need (issue 1)." },
+      { text: "Pass the context and let the strategy ask for what it needs.", explain: "That works too, but now the strategy depends on the context's interface: tighter coupling." },
+      { text: "Make the strategy a subclass of the context.", explain: "Then it is not a separate strategy at all." }] },
+    { tag: "how", prompt: "Your policy is fixed at build time and the call sits in a hot loop. Which C++ form fits?", options: [
+      { text: "A template parameter (constrained by a concept): bound statically, no virtual call.", correct: true, explain: "Issue 2: only when the strategy is chosen at compile time and never changes at run time." },
+      { text: "A <code>std::shared_ptr&lt;Strategy&gt;</code> swapped each iteration.", explain: "Run-time flexibility you don't need, plus an indirect call per iteration." },
+      { text: "A <code>switch</code> on an enum inside the loop.", explain: "Back to the problem: the algorithm is welded into the loop again." }] },
+    { tag: "notfor", prompt: "When is Strategy the wrong tool?", options: [
+      { text: "When there is one algorithm and no sign of a second.", correct: true, explain: "An interface with a single implementation is ceremony. Extract it when the second variant arrives." },
+      { text: "When a class picks behavior with a long switch.", explain: "That is the book's signal that Strategy fits (consequence 3)." },
+      { text: "When you need to switch algorithms while the program runs.", explain: "That is one of its main strengths." }] },
+    { tag: "notfor", prompt: "Ten carts share one discount object. It keeps a counter to remember who already got a first-order discount. What is wrong?", options: [
+      { text: "A shared strategy must keep no state between calls; the state belongs in the context and is passed in.", correct: true, explain: "Consequence 7 and Flyweight: stateless strategies can be shared. The lab's break-it shows the three bugs this counter causes." },
+      { text: "Nothing, as long as the counter is <code>mutable</code>.", explain: "<code>mutable</code> only makes it compile; carts still see each other's history." },
+      { text: "Each cart should have a copy of the counter in a global variable.", explain: "A global is shared state again. Put the data in each context." }] },
+    { tag: "scenario", prompt: "A report service exports CSV, JSON and PDF through <code>if (format.equals(…))</code> chains in four methods. Sketch the change.",
+      hint: "Count the conditionals; decide where the choice is made and what each exporter needs.",
+      reveal: "<p>Define <code>ReportExporter</code> with the operations the four methods need (for example <code>header</code>, <code>row</code>, <code>footer</code>, <code>contentType</code>). Write <code>CsvExporter</code>, <code>JsonExporter</code>, <code>PdfExporter</code>. The report service holds one exporter and calls it; the four <code>if</code> chains disappear. The client (the controller) picks the exporter from the request, ideally through a small <code>Map&lt;String, ReportExporter&gt;</code>. Exporters keep no per-report state, so one instance each can be shared. Since this strategy has several operations, it stays an interface, not a lambda.</p>" },
+    { tag: "scenario", prompt: "A teammate wants every sorting call in the codebase to go through a <code>SortStrategy</code> class hierarchy \"for consistency\". What do you answer?",
+      hint: "Across languages, and the over-use list.",
+      reveal: "<p>Sorting already <b>is</b> Strategy: the algorithm is the library's, the comparison is the plugged-in part. A <code>Comparator</code> (Java), a lambda for <code>std::sort</code> (C++) or a compare function (JS) is the whole strategy; a class hierarchy around it adds types and files and no flexibility. Name and reuse comparators that matter (<code>Comparator.comparing(Task::dueDay)</code> as a constant) and keep classes for strategies with several operations or real configuration.</p>" },
+  ]));
+</script>
+</body>
+</html>

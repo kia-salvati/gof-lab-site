@@ -1,0 +1,1135 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>02-06 Lexi 6: user operations, undo and redo · GoF Lab</title>
+  <link rel="stylesheet" href="../../assets/style.css">
+  <style>
+    /* page-local: the step badge in a section title, the memory hook, the term list, the page's own pictures (.lx-…) */
+    h2 .step { display: inline-block; margin-right: 8px; padding: 1px 9px; border-radius: 99px; font: 700 12px var(--mono); letter-spacing: .06em;
+      text-transform: uppercase; vertical-align: 3px; color: var(--accent); border: 1px solid var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
+    .hook { margin: 18px 0; padding: 16px 20px; border: 1px solid var(--abstract); border-radius: var(--radius); text-align: center;
+      background: color-mix(in srgb, var(--abstract) 8%, var(--bg-raised)); }
+    .hook b { display: block; font-size: 1.25rem; line-height: 1.35; }
+    .hook span { color: var(--text-dim); font-size: 14.5px; }
+    .fields.plain td:first-child { font-family: var(--sans); font-size: 14px; font-weight: 600; }
+    /* the page's own pictures: a terminal transcript (.lx-term), the command history with its present line (.lx-hist) */
+    .lx-fig { margin: 14px 0; padding: 14px 16px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg-sunken); }
+    .lx-two { display: grid; gap: 14px 22px; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); align-items: start; }
+    .lx-panel { margin: 0; min-width: 0; }
+    .lx-panel figcaption, .lx-cap { margin: 0 0 8px; font: 600 12px var(--mono); letter-spacing: .04em; color: var(--text-dim); }
+    .lx-term { margin: 0; padding: 10px 12px; font: 13px/1.45 var(--mono); white-space: pre; overflow-x: auto; max-width: 100%; color: var(--text);
+      background: var(--bg); border: 1px solid var(--line); border-radius: 8px; }
+    .lx-term.wrap { white-space: pre-wrap; overflow-wrap: anywhere; }
+    .lx-term .hi { border-radius: 3px; background: color-mix(in srgb, var(--accent) 22%, transparent); }
+    .lx-term .dim { color: var(--text-dim); }
+    .lx-hist { display: flex; flex-wrap: wrap; align-items: stretch; gap: 10px 6px; min-height: 108px; padding: 4px 0; }
+    .lx-cmd { box-sizing: border-box; width: 74px; display: flex; flex-direction: column; align-items: center; gap: 6px; font: 600 11px/1.3 var(--mono); text-align: center; overflow-wrap: anywhere; }
+    .lx-cmd i { box-sizing: border-box; display: block; width: 34px; height: 34px; border-radius: 50%; font: 700 13px/30px var(--mono); font-style: normal;
+      border: 2px solid var(--instance); background: color-mix(in srgb, var(--instance) 30%, transparent); }
+    .lx-cmd.undone i { background: none; border-style: dashed; } .lx-cmd.undone { color: var(--text-dim); }
+    .lx-cmd.ghost i { border-color: var(--plumbing); border-style: dotted; background: none; } .lx-cmd.ghost { color: var(--text-dim); font-weight: 400; }
+    .lx-cmd.dropped i { border-color: var(--fail); border-style: dashed; background: none; color: var(--fail); } .lx-cmd.dropped { color: var(--fail); text-decoration: line-through; }
+    .lx-present { flex: none; width: 58px; display: flex; flex-direction: column; align-items: center; gap: 4px; font: 700 11px var(--mono); color: var(--state); }
+    .lx-present::after { content: ""; flex: 1; min-height: 62px; width: 3px; border-radius: 2px; background: var(--state); }
+    .lx-gap { flex: none; width: 10px; }
+    .lx-sizes { margin: 10px 0 0; font-size: 13.5px; color: var(--text-dim); min-height: 42px; }
+    @media (max-width: 480px) { .lx-fig { padding: 12px 10px; } .lx-cmd { width: 62px; } .lx-present { width: 52px; } }
+    dl.terms { display: grid; grid-template-columns: minmax(0, 12em) minmax(0, 1fr); gap: 6px 14px; }
+    dl.terms dt { font-weight: 700; } dl.terms dd { margin: 0; color: var(--text-dim); }
+    @media (max-width: 560px) { dl.terms { grid-template-columns: minmax(0, 1fr); } dl.terms dd { margin-bottom: 6px; } }
+  </style>
+  <link rel="manifest" href="../../manifest.webmanifest">
+  <meta name="theme-color" content="#0f1419">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="GoF Lab">
+  <link rel="icon" type="image/svg+xml" href="../../assets/pwa/icon.svg">
+  <link rel="apple-touch-icon" href="../../assets/pwa/apple-touch-icon.png">
+  <link rel="stylesheet" href="../../assets/pwa/pwa.css">
+  <script defer src="../../assets/pwa/pwa.js"></script>
+</head>
+<body>
+<nav class="topbar">
+  <a class="brand" href="../../index.html">GoF Lab</a>
+  <a href="../../index.html#roadmap">Course map</a>
+  <a href="../glossary.html">Glossary</a>
+  <a href="../../index.html#m02">02 Lexi case study</a>
+  <a href="02-06-user-operations.html">02-06 User operations</a>
+</nav>
+
+<main>
+  <span class="lesson-tag">Module 02 · Lesson 06 · ~60 min</span>
+  <h1>Lexi 6: user operations, undo and redo — Command</h1>
+  <p class="lede">Lexi's operations (paste, change font, save, quit…) are reached from menus, buttons, keyboard shortcuts, and must be undoable, mostly. Hard-wiring each operation into a menu item fails all of that.
+    The fix: turn every request into an <b>object</b> with <code>Execute</code>, and, to undo it, <code>Unexecute</code>. Menu items and buttons just execute "a command"; a <b>history</b> of commands gives unlimited undo and redo. This is the <b>Command</b> pattern.</p>
+
+  <div class="grid lesson-head">
+    <div class="card"><h4>Goals</h4><ul>
+      <li>Explain why a MenuItem subclass per operation, or a plain function per item, falls short (and what lambdas changed)</li>
+      <li>Write commands with <code>execute</code> and <code>unexecute</code>, and bind one command to a menu item, a button and a typed name</li>
+      <li>Trace undo and redo on a command history: which command runs, which way the present line moves</li>
+      <li>Explain why a recorded command must be a fresh object (or a copy) per execution</li>
+      <li>Spot the Command pattern in an editor's undo stack, a job queue or Unreal's input actions</li>
+    </ul></div>
+    <div class="card"><h4>Needs</h4><ul>
+      <li><a href="02-04-look-and-feel.html">02-04</a> widgets (menus, buttons)</li>
+      <li><a href="02-01-document-structure.html">02-01</a> glyphs and the document</li>
+      <li><a href="../01-introduction/01-05-designing-for-change.html">01-05</a> cause 2: dependence on specific operations</li>
+    </ul></div>
+    <div class="card"><h4>New words</h4><ul>
+      <li><a href="../glossary.html#command">Command</a>: a request wrapped in an object, so it can be stored, passed around and undone</li>
+      <li><a href="../glossary.html#unexecute">Unexecute</a>: the operation that reverses a command's last <code>Execute</code></li>
+      <li><a href="../glossary.html#reversible">Reversible</a>: asks at run time whether a command changed anything worth undoing</li>
+      <li><a href="../glossary.html#command-history">command history</a>: every command run so far, with a "present" line between undo and redo</li>
+    </ul></div>
+  </div>
+
+  <div class="colorkey">
+    <span class="chip c-client">client code: the editor (makes and binds commands)</span>
+    <span class="chip c-abstract">abstract type: Command</span>
+    <span class="chip c-concrete">concrete class: DeleteCommand, FontCommand…</span>
+    <span class="chip c-message">a call: execute / unexecute</span>
+    <span class="chip c-instance">a live command object</span>
+    <span class="chip c-state">state: undo information, the "present" line</span>
+    <span class="chip c-fail">what breaks (only in problem steps)</span>
+  </div>
+  <p class="muted small">Replaces the book's pages 72–77 (section 2.7 "User Operations"). Code is in C++, Java and JavaScript; mini-Lexi itself is C++20.</p>
+
+  <!-- ═══════════════════════════════ ① SEE IT -->
+  <h2 id="problem"><span class="step">① See it</span>The design problem: many operations, many ways in, and undo</h2>
+  <p>Some of Lexi's functionality works directly in the document's WYSIWYG view (what you see is what you get): typing, deleting, moving the insertion point, selecting text with the mouse (p. 72).
+    The rest is reached <b>indirectly</b>, through <b>user operations</b> in pull-down menus, buttons and keyboard accelerators (shortcuts):</p>
+  <div class="grid">
+    <div class="card"><h4>Documents</h4><p>create a new document; open, save, print an existing one</p></div>
+    <div class="card"><h4>Editing</h4><p>cut selected text, paste it back</p></div>
+    <div class="card"><h4>Appearance</h4><p>change the font and style of selected text; change formatting (alignment, justification)</p></div>
+    <div class="card"><h4>The rest</h4><p>quit the application, "and on and on"</p></div>
+  </div>
+  <p>Three requirements make this a design problem (p. 72):</p>
+  <ol>
+    <li><b>One operation, several interfaces.</b> Turning the page should work from a page button <b>and</b> a menu item, and the interfaces may change later. So an operation must not be tied to one interface.</li>
+    <li><b>No coupling.</b> The operations are implemented in many different classes. We want to reach them without a web of dependencies between implementation classes and user-interface classes.</li>
+    <li><b>Undo and redo</b> (redo = redoing an operation that was just undone, fn 8), for <b>most but not all</b> operations: undo a delete, which can destroy a lot of data by accident, but not saving or quitting, which should have no effect on the undo process. And <b>no arbitrary limit</b> on the number of levels.</li>
+  </ol>
+  <div id="problem-picture"></div>
+
+  <h2 id="menus"><span class="step">① See it</span>Encapsulating a request: what a menu item does</h2>
+  <p>To a designer, a pull-down menu is just another glyph that contains other glyphs (p. 73). What sets it apart: most glyphs in a menu <b>do some work</b> on an up-click (when the mouse button is released).
+    Call those work-performing glyphs <b>MenuItem</b>s. They act on a request from a <b>client</b> (in principle the user; in practice some other object, for example an event dispatcher in charge of the user's input, fn 9).
+    Carrying out a request may be one operation on one object, many operations on many objects, or anything in between.</p>
+
+  <h2 id="alternatives"><span class="step">① See it</span>What the book rules out, and why</h2>
+  <div class="table-scroll">
+    <table class="fields plain stack">
+      <tr><th>Design</th><th>Why not</th></tr>
+      <tr><td>A <b>MenuItem subclass per operation</b>, each hard-coded to carry out its request (p. 73)</td><td>We don't need a subclass per request any more than one per menu text. It couples the request to one interface: "go to the last page" from a menu item <b>and</b> from a page icon means the same subclassing for the icon, and every other widget that might issue it. Classes approach <b>widget types × requests</b>.</td></tr>
+      <tr><td>Parameterize MenuItem with a <b>function</b> to call</td><td>Only part of an answer, for three reasons: (1) it says nothing about undo/redo; (2) a function has nowhere natural to keep <b>state</b> (a font-changing function must somehow learn <b>which</b> font); (3) a function is awkward to extend, and pieces of it are awkward to reuse.</td></tr>
+    </table>
+  </div>
+  <div class="book-vs"><b>The book; today</b> Drift item D-L3. In 1994 C++ had no closures. Today lambdas (C++11), Java lambdas (Java 8) and JavaScript functions <b>capture state</b>: <code>[font] { selection.setFont(font); }</code> knows which font. Reason (2) is gone.
+    Reasons (1) and (3) remain: a lambda has one operation, so it can't also <b>undo</b>, describe itself for a history, or be inspected. Today's rule of thumb: a function (<code>std::function</code>, <code>Runnable</code>, a callback) for fire-and-forget actions; a Command <b>object</b> when you need undo, logging, queuing or a history.</div>
+  <p>So: give each menu item an <b>object</b> to work with, not a function (p. 73). Inheritance then extends and reuses a request's implementation, and the object is a place to store state and to implement undo/redo.
+    Another case of <b>encapsulating the concept that varies</b>: here, a request. Each request becomes a <b>command</b> object.</p>
+
+  <h2 id="solution"><span class="step">① See it</span>The solution: Command and its subclasses</h2>
+  <p>An abstract class <b>Command</b> provides the interface for issuing a request: one abstract operation, <code>Execute</code> (p. 74). Subclasses implement it differently. Some hand the work, in whole or in part, to <b>other objects</b> (delegation); others do everything themselves.
+    To the requester, a command is a command: they are all treated the same way.</p>
+  <div id="command-hierarchy"></div>
+  <ol class="cd-roles" data-for="command-hierarchy">
+    <li><b>Command</b> = <code>Command</code>: the interface for issuing a request. The book's Fig. 2.11 has only <code>Execute</code>; undo adds <code>Unexecute</code> and <code>Reversible</code>.</li>
+    <li><b>ConcreteCommand</b> = <code>PasteCommand</code>, <code>FontCommand</code>, <code>SaveCommand</code>, <code>QuitCommand</code> (the book's four) plus mini-Lexi's <code>InsertCommand</code>, <code>DeleteCommand</code>. Not drawn: <code>CopyCommand</code>, <code>UndoCommand</code>, <code>RedoCommand</code>.</li>
+    <li><b>Receiver</b> = <code>Composition</code>, the document: every editing command holds a reference to it (<code>document_</code>). The line is drawn for one of them, <code>DeleteCommand</code>.</li>
+    <li><b>Delegation</b>: a command may do all, part or none of the work itself. <code>PasteCommand</code> owns an <code>InsertCommand</code> and lets it do the edit; <code>QuitCommand</code> asks the <code>SaveCommand</code> first.</li>
+  </ol>
+  <p>Now a MenuItem stores a Command (p. 74–75). Each menu item gets the Command subclass that suits it, just as it gets its text. When the user chooses the item, it calls <code>Execute</code> on its command. <b>Buttons and other widgets use commands the same way.</b></p>
+  <div id="menuitem-command"></div>
+  <p class="muted small">The same holds for every widget: in the stage-6 demo <code>press Save</code> prints <code>Save pressed (1 time): save</code>. The button runs the <b>same</b> <code>SaveCommand</code> object as <i>File › Save</i> and the typed <code>save</code>.</p>
+
+  <h3 id="undo">Undoability: Unexecute and Reversible</h3>
+  <div class="pair">
+    <div class="card"><h4>Unexecute</h4><p>To undo and redo, add <b>Unexecute</b> to Command's interface (p. 75): it reverses the effects of a preceding <code>Execute</code>, using whatever undo information <code>Execute</code> stored.
+    A <code>FontCommand</code>'s <code>Execute</code> stores the range of text it changed and the original font(s); its <code>Unexecute</code> restores them.</p></div>
+    <div class="card"><h4>Reversible</h4><p>Sometimes undoability is only known at <b>run time</b>. Changing a selection to the font it already has does nothing. Should undoing it then do an equally empty "nothing"? Better not: a user who repeats that pointless change five times should not have to press undo five times
+    before reaching the last change that mattered. If executing a command had no net effect, no undo request is needed. So Command gets an abstract <b>Reversible</b> operation returning a Boolean, which subclasses can answer from run-time criteria.</p></div>
+  </div>
+  <div class="book-vs"><b>The book; here</b> mini-Lexi asks <code>reversible()</code> right <b>after</b> <code>execute()</code>, when the effect is known: a <code>FontCommand</code> whose glyphs all had the font already answers <code>false</code> and is dropped. Commands that never change the document (<code>CopyCommand</code>, <code>SaveCommand</code>, <code>QuitCommand</code>, <code>UndoCommand</code>) always answer <code>false</code>.
+    The deleted glyphs are owned by the <code>DeleteCommand</code> (a <code>std::vector&lt;std::unique_ptr&lt;Glyph&gt;&gt;</code>) until undo hands the <b>same objects</b> back.</div>
+
+  <h3 id="history">The command history</h3>
+  <p>The last step to arbitrary-level undo and redo is a <b>command history</b>: every command run so far, including the ones that were later undone (p. 75). Picture each command as a circle, oldest on the left;
+    a vertical line labeled <b>present</b> sits just after the latest command that is still in effect.</p>
+  <div class="grid">
+    <div class="card"><h4>Undo (p. 76)</h4><p>Call <code>Unexecute</code> on the command just left of the present line, then move the line one command left. Repeat for more levels: you can go back as far as the history reaches.</p></div>
+    <div class="card"><h4>Redo (p. 76–77)</h4><p>Call <code>Execute</code> on the command just right of the line, then move the line one right. Commands right of the line are those that may be redone. (A small slip on p. 77 says the next redo will "call redo" on the following command; it means <code>Execute</code>.)</p></div>
+    <div class="card"><h4>Back and forth</h4><p>Undo and redo can alternate, so the user goes <b>back and forth in time</b> to recover from errors (p. 77).</p></div>
+  </div>
+  <div id="history-figures"></div>
+  <div class="lx-fig">
+    <div class="lx-two">
+      <figure class="lx-panel">
+        <figcaption>The history: oldest on the left, the line marks the present</figcaption>
+        <div class="lx-hist" id="history-line" role="img" aria-label="The command history as a row of circles with a vertical present line. It follows the steps above."></div>
+        <p class="lx-sizes" id="history-caption"></p>
+      </figure>
+      <figure class="lx-panel">
+        <figcaption>What the stage-6 demo prints at this step</figcaption>
+        <pre class="lx-term wrap" id="history-screen"></pre>
+      </figure>
+    </div>
+  </div>
+  <div class="callout"><strong>The rule for recorded commands.</strong> A command that goes into the history must be a <b>fresh object per execution</b>, or be <b>copied</b> before it is recorded: its undo information (the old fonts, the deleted glyphs) belongs to that one execution.</div>
+  <div class="grid">
+    <div class="card"><h4>Why</h4><p>Run one object twice and record it twice, and the second run overwrites what the first entry needs to undo.</p></div>
+    <div class="card"><h4>In the book</h4><p>The book's Command chapter says so (Implementation 2, pp. 268–269): a command whose state changes on execution is copied after execution and the copy goes on the history list; one whose state never changes can be recorded by reference. Commands copied this way act as prototypes (p. 273; Prototype, lesson <a href="../03-creational/03-04-prototype.html">03-04</a>).</p></div>
+    <div class="card"><h4>In mini-Lexi</h4><p>mini-Lexi follows the rule: every reversible edit is a new <code>std::make_unique&lt;…Command&gt;</code> handed to <code>perform()</code>, and widgets are bound only to commands that are never recorded (save, quit, undo, redo, the look). A widget that issues an undoable request holds a <b>factory</b> and makes a new command per click: see the refactor below.</p></div>
+  </div>
+  <div class="book-vs"><b>The book; here</b> The book shows the history and the line but not what happens when a <b>new</b> command is issued after an undo. mini-Lexi (like most editors) drops the commands right of the line: there is one line of time, not a tree. Undo and redo are themselves commands (bound to <i>Edit › Undo / Redo</i>) that are never recorded.</div>
+
+  <h3 id="command-pattern">The pattern: Command</h3>
+  <p>Lexi's commands apply the <b>Command</b> pattern, which describes how to encapsulate a request (p. 77). Every request is issued through the same interface, so a client can be set up with whatever request it should make,
+    and it never sees how that request is carried out. How much of the work a command does itself, and how much it passes to other objects, is up to the command. That's perfect for an application like Lexi, which must give <b>centralized access to functionality scattered</b> across the application.
+    The pattern also covers undo and redo built on the basic Command interface. Full lesson: <a href="../05-behavioral/05-02-command.html">05-02</a> Command.</p>
+
+  <div class="hook" id="hook">
+    <b>A request you can hold: execute it, undo it, keep it in a list.</b>
+    <span>The menu item knows only "a command"; the command knows what to do, and how to take it back.</span>
+  </div>
+
+  <!-- ═══════════════════════════════ ② WHY -->
+  <h2 id="why"><span class="step">② Why</span>Why this design, where you meet it, what it is not for</h2>
+  <div class="grid">
+    <div class="card"><h4>Why it exists</h4><p>Decouple <b>who asks</b> (a menu, a button, a shortcut, a script) from <b>who does it</b>. Once a request is an object, it can be stored, undone, redone, logged, queued, sent elsewhere or replayed.</p></div>
+    <div class="card"><h4>Where you meet it</h4><p>Every editor's undo stack. Java Swing's <code>Action</code> (one object behind a menu item and a toolbar button). Job queues and task schedulers (a job is a command). CQRS architectures, where "commands" change state. <b>Unreal:</b> editor transactions for undo, and input actions bound to gameplay code.
+      (Drift D-K14: today's examples are not checked against their docs in this pass.)</p></div>
+    <div class="card"><h4>What it costs</h4><p>A class per operation, and every reversible command must store enough to undo itself, which takes memory (a big delete keeps everything it deleted). Undo is only correct if every change to the document goes through commands.</p></div>
+  </div>
+  <h3 id="not-for">🚫 Not for</h3>
+  <ul>
+    <li><b>Fire-and-forget callbacks</b>: if nothing needs undo, a history or a description, a lambda or method reference is shorter (drift D-L3).</li>
+    <li><b>Operations that can't be reversed</b> (sending an email, printing): make them non-reversible commands, or keep them out of the history; don't fake an undo.</li>
+    <li><b>Undo by snapshots</b> when state is small: saving the whole state before each change (Memento, <a href="../05-behavioral/05-06-memento.html">05-06</a>) can be simpler than writing an <code>unexecute</code> per command.</li>
+    <li><b>Changes that bypass the commands</b>: one direct edit breaks every later undo. If you can't route all changes through commands, Command-based undo is not safe.</li>
+  </ul>
+
+  <!-- ═══════════════════════════════ ③ CHECK IT -->
+  <h2 id="check"><span class="step">③ Check it</span>Ten questions</h2>
+  <p>Eight to choose, two to think through. No score. Every option explains itself after you choose.</p>
+  <div id="command-quiz"></div>
+
+  <!-- ═══════════════════════════════ ④ DO IT -->
+  <h2 id="code"><span class="step">④ Do it</span>Commands and a history in three languages</h2>
+  <p>A text document, three kinds of command, a history drawn as the book draws it (<code>[done | undone]</code>), and a menu item that executes "a command". The second <code>caps</code> changes nothing, so it isn't recorded.
+    The Java and JavaScript versions are <b>reference</b> versions of mini-Lexi's commands and history.</p>
+  <div class="code-tabs" data-example="02-06/command-history">
+<pre data-lang="cpp">// Command: each request is an object with execute / unexecute / reversible; a history with a "present" line
+// gives unlimited undo and redo. (mini-Lexi's src/command.hpp is the full version.)
+#include &lt;cctype&gt;
+#include &lt;cstddef&gt;
+#include &lt;iostream&gt;
+#include &lt;memory&gt;
+#include &lt;string&gt;
+#include &lt;utility&gt;
+#include &lt;vector&gt;
+
+struct Document {    // the receiver
+    std::string text;
+};
+
+class Command {
+public:
+    virtual ~Command() = default;
+    virtual void execute() = 0;
+    virtual void unexecute() {}
+    virtual bool reversible() const { return false; }
+    virtual std::string name() const = 0;
+};
+
+class InsertCommand : public Command {
+public:
+    InsertCommand(Document&amp; doc, std::size_t at, std::string text) : doc_(doc), at_(at), text_(std::move(text)) {}
+    void execute() override { doc_.text.insert(at_, text_); }
+    void unexecute() override { doc_.text.erase(at_, text_.size()); }
+    bool reversible() const override { return !text_.empty(); }
+    std::string name() const override { return "insert"; }
+
+private:
+    Document&amp; doc_;
+    std::size_t at_;
+    std::string text_;
+};
+
+class DeleteCommand : public Command {
+public:
+    DeleteCommand(Document&amp; doc, std::size_t at, std::size_t count) : doc_(doc), at_(at), count_(count) {}
+    void execute() override {
+        removed_ = doc_.text.substr(at_, count_);    // the undo information
+        doc_.text.erase(at_, count_);
+    }
+    void unexecute() override { doc_.text.insert(at_, removed_); }
+    bool reversible() const override { return !removed_.empty(); }
+    std::string name() const override { return "delete"; }
+
+private:
+    Document&amp; doc_;
+    std::size_t at_, count_;
+    std::string removed_;
+};
+
+class CapsCommand : public Command {    // a "font change": letters become capitals
+public:
+    CapsCommand(Document&amp; doc, std::size_t at, std::size_t count) : doc_(doc), at_(at), count_(count) {}
+    void execute() override {
+        before_ = doc_.text.substr(at_, count_);
+        for (std::size_t i = at_; i &lt; at_ + count_; ++i) doc_.text[i] = static_cast&lt;char&gt;(std::toupper(static_cast&lt;unsigned char&gt;(doc_.text[i])));
+    }
+    void unexecute() override { doc_.text.replace(at_, count_, before_); }
+    bool reversible() const override { return doc_.text.substr(at_, count_) != before_; }    // nothing changed: no undo
+    std::string name() const override { return "caps"; }
+
+private:
+    Document&amp; doc_;
+    std::size_t at_, count_;
+    std::string before_;
+};
+
+class CommandHistory {
+public:
+    void execute(std::unique_ptr&lt;Command&gt; command) {
+        command-&gt;execute();
+        if (!command-&gt;reversible()) return;                  // spurious: not recorded
+        commands_.resize(present_);                          // a new command drops what was undone
+        commands_.push_back(std::move(command));
+        ++present_;
+    }
+    void undo() { if (present_ &gt; 0) commands_[--present_]-&gt;unexecute(); }
+    void redo() { if (present_ &lt; commands_.size()) commands_[present_++]-&gt;execute(); }
+    std::string show() const {    // the book's picture: done commands | undone commands
+        std::string line;
+        for (std::size_t i = 0; i &lt;= commands_.size(); ++i) {
+            if (i == present_) line += line.empty() ? "|" : " |";
+            if (i &lt; commands_.size()) line += (line.empty() ? "" : " ") + commands_[i]-&gt;name();
+        }
+        return "[" + line + "]";
+    }
+
+private:
+    std::vector&lt;std::unique_ptr&lt;Command&gt;&gt; commands_;
+    std::size_t present_ = 0;
+};
+
+class UndoCommand : public Command {    // undo is a request too; it is never recorded itself
+public:
+    explicit UndoCommand(CommandHistory&amp; history) : history_(history) {}
+    void execute() override { history_.undo(); }
+    std::string name() const override { return "undo"; }
+
+private:
+    CommandHistory&amp; history_;
+};
+
+class MenuItem {    // the invoker: it knows only "a command"
+public:
+    MenuItem(std::string label, Command&amp; command) : label_(std::move(label)), command_(command) {}
+    void clicked() { command_.execute(); }
+    const std::string&amp; label() const { return label_; }
+
+private:
+    std::string label_;
+    Command&amp; command_;
+};
+
+int main() {
+    Document doc{"hello world"};
+    CommandHistory history;
+    const auto report = [&amp;](const std::string&amp; what) {
+        std::string padded = what;
+        padded.resize(16, ' ');
+        std::cout &lt;&lt; padded &lt;&lt; "\"" &lt;&lt; doc.text &lt;&lt; "\"  " &lt;&lt; history.show() &lt;&lt; "\n";
+    };
+    report("start");
+    history.execute(std::make_unique&lt;DeleteCommand&gt;(doc, 0, 6));
+    report("delete 0 6");
+    history.execute(std::make_unique&lt;CapsCommand&gt;(doc, 0, 5));
+    report("caps 0 5");
+    history.execute(std::make_unique&lt;CapsCommand&gt;(doc, 0, 5));
+    report("caps 0 5 again");
+    history.undo();
+    report("undo");
+    history.undo();
+    report("undo");
+    history.redo();
+    report("redo");
+    history.execute(std::make_unique&lt;InsertCommand&gt;(doc, 5, "!"));
+    report("insert 5 \"!\"");
+    UndoCommand undo(history);
+    MenuItem undoItem("Undo", undo);
+    undoItem.clicked();
+    report("menu " + undoItem.label());
+}</pre>
+<pre data-lang="java">// Command (reference version in Java): execute / unexecute / reversible, and a history with a "present" line.
+import java.util.ArrayList;
+import java.util.List;
+
+public class Main {
+    static final class Document { String text; Document(String text) { this.text = text; } }    // the receiver
+
+    interface Command {
+        void execute();
+        default void unexecute() {}
+        default boolean reversible() { return false; }
+        String name();
+    }
+
+    record InsertCommand(Document doc, int at, String text) implements Command {
+        public void execute() { doc.text = doc.text.substring(0, at) + text + doc.text.substring(at); }
+        public void unexecute() { doc.text = doc.text.substring(0, at) + doc.text.substring(at + text.length()); }
+        public boolean reversible() { return !text.isEmpty(); }
+        public String name() { return "insert"; }
+    }
+
+    static final class DeleteCommand implements Command {
+        private final Document doc;
+        private final int at, count;
+        private String removed = "";    // the undo information
+        DeleteCommand(Document doc, int at, int count) { this.doc = doc; this.at = at; this.count = count; }
+        public void execute() {
+            removed = doc.text.substring(at, at + count);
+            doc.text = doc.text.substring(0, at) + doc.text.substring(at + count);
+        }
+        public void unexecute() { doc.text = doc.text.substring(0, at) + removed + doc.text.substring(at); }
+        public boolean reversible() { return !removed.isEmpty(); }
+        public String name() { return "delete"; }
+    }
+
+    static final class CapsCommand implements Command {    // a "font change": letters become capitals
+        private final Document doc;
+        private final int at, count;
+        private String before = "";
+        CapsCommand(Document doc, int at, int count) { this.doc = doc; this.at = at; this.count = count; }
+        public void execute() {
+            before = doc.text.substring(at, at + count);
+            doc.text = doc.text.substring(0, at) + before.toUpperCase() + doc.text.substring(at + count);
+        }
+        public void unexecute() { doc.text = doc.text.substring(0, at) + before + doc.text.substring(at + count); }
+        public boolean reversible() { return !doc.text.substring(at, at + count).equals(before); }    // nothing changed: no undo
+        public String name() { return "caps"; }
+    }
+
+    static final class CommandHistory {
+        private final List&lt;Command&gt; commands = new ArrayList&lt;&gt;();
+        private int present = 0;
+        void execute(Command command) {
+            command.execute();
+            if (!command.reversible()) return;                       // spurious: not recorded
+            commands.subList(present, commands.size()).clear();      // a new command drops what was undone
+            commands.add(command);
+            present++;
+        }
+        void undo() { if (present &gt; 0) commands.get(--present).unexecute(); }
+        void redo() { if (present &lt; commands.size()) commands.get(present++).execute(); }
+        String show() {    // the book's picture: done commands | undone commands
+            StringBuilder line = new StringBuilder();
+            for (int i = 0; i &lt;= commands.size(); i++) {
+                if (i == present) line.append(line.isEmpty() ? "|" : " |");
+                if (i &lt; commands.size()) line.append(line.isEmpty() ? "" : " ").append(commands.get(i).name());
+            }
+            return "[" + line + "]";
+        }
+    }
+
+    record UndoCommand(CommandHistory history) implements Command {    // never recorded itself
+        public void execute() { history.undo(); }
+        public String name() { return "undo"; }
+    }
+
+    record MenuItem(String label, Command command) {    // the invoker: it knows only "a command"
+        void clicked() { command.execute(); }
+    }
+
+    public static void main(String[] args) {
+        Document doc = new Document("hello world");
+        CommandHistory history = new CommandHistory();
+        java.util.function.Consumer&lt;String&gt; report =
+                what -&gt; System.out.println("%-16s\"%s\"  %s".formatted(what, doc.text, history.show()));
+        report.accept("start");
+        history.execute(new DeleteCommand(doc, 0, 6));
+        report.accept("delete 0 6");
+        history.execute(new CapsCommand(doc, 0, 5));
+        report.accept("caps 0 5");
+        history.execute(new CapsCommand(doc, 0, 5));
+        report.accept("caps 0 5 again");
+        history.undo();
+        report.accept("undo");
+        history.undo();
+        report.accept("undo");
+        history.redo();
+        report.accept("redo");
+        history.execute(new InsertCommand(doc, 5, "!"));
+        report.accept("insert 5 \"!\"");
+        MenuItem undoItem = new MenuItem("Undo", new UndoCommand(history));
+        undoItem.clicked();
+        report.accept("menu " + undoItem.label());
+    }
+}</pre>
+<pre data-lang="js">// Command (reference version in JavaScript): execute / unexecute / reversible, and a history with a "present" line.
+const doc = { text: "hello world" };    // the receiver
+
+class InsertCommand {
+  constructor(doc, at, text) { Object.assign(this, { doc, at, text }); }
+  execute() { const t = this.doc.text; this.doc.text = t.slice(0, this.at) + this.text + t.slice(this.at); }
+  unexecute() { const t = this.doc.text; this.doc.text = t.slice(0, this.at) + t.slice(this.at + this.text.length); }
+  reversible() { return this.text.length &gt; 0; }
+  name() { return "insert"; }
+}
+
+class DeleteCommand {
+  #removed = "";    // the undo information
+  constructor(doc, at, count) { Object.assign(this, { doc, at, count }); }
+  execute() {
+    const t = this.doc.text;
+    this.#removed = t.slice(this.at, this.at + this.count);
+    this.doc.text = t.slice(0, this.at) + t.slice(this.at + this.count);
+  }
+  unexecute() { const t = this.doc.text; this.doc.text = t.slice(0, this.at) + this.#removed + t.slice(this.at); }
+  reversible() { return this.#removed.length &gt; 0; }
+  name() { return "delete"; }
+}
+
+class CapsCommand {    // a "font change": letters become capitals
+  #before = "";
+  constructor(doc, at, count) { Object.assign(this, { doc, at, count }); }
+  #range() { return this.doc.text.slice(this.at, this.at + this.count); }
+  #replace(s) { const t = this.doc.text; this.doc.text = t.slice(0, this.at) + s + t.slice(this.at + this.count); }
+  execute() { this.#before = this.#range(); this.#replace(this.#before.toUpperCase()); }
+  unexecute() { this.#replace(this.#before); }
+  reversible() { return this.#range() !== this.#before; }    // nothing changed: no undo
+  name() { return "caps"; }
+}
+
+class CommandHistory {
+  #commands = [];
+  #present = 0;
+  execute(command) {
+    command.execute();
+    if (!command.reversible?.()) return;                 // spurious: not recorded
+    this.#commands.length = this.#present;               // a new command drops what was undone
+    this.#commands.push(command);
+    this.#present++;
+  }
+  undo() { if (this.#present &gt; 0) this.#commands[--this.#present].unexecute(); }
+  redo() { if (this.#present &lt; this.#commands.length) this.#commands[this.#present++].execute(); }
+  show() {    // the book's picture: done commands | undone commands
+    const names = this.#commands.map((c) =&gt; c.name());
+    names.splice(this.#present, 0, "|");
+    return `[${names.join(" ")}]`;
+  }
+}
+
+class UndoCommand {    // never recorded itself
+  constructor(history) { this.history = history; }
+  execute() { this.history.undo(); }
+  name() { return "undo"; }
+}
+
+class MenuItem {    // the invoker: it knows only "a command"
+  constructor(label, command) { Object.assign(this, { label, command }); }
+  clicked() { this.command.execute(); }
+}
+
+const history = new CommandHistory();
+const report = (what) =&gt; console.log(`${what.padEnd(16)}"${doc.text}"  ${history.show()}`);
+report("start");
+history.execute(new DeleteCommand(doc, 0, 6));
+report("delete 0 6");
+history.execute(new CapsCommand(doc, 0, 5));
+report("caps 0 5");
+history.execute(new CapsCommand(doc, 0, 5));
+report("caps 0 5 again");
+history.undo();
+report("undo");
+history.undo();
+report("undo");
+history.redo();
+report("redo");
+history.execute(new InsertCommand(doc, 5, "!"));
+report('insert 5 "!"');
+const undoItem = new MenuItem("Undo", new UndoCommand(history));
+undoItem.clicked();
+report(`menu ${undoItem.label}`);</pre>
+<pre data-lang="book-cpp" data-label="C++98, as in the book (p. 73–77) · sketch, not compiled">// "C++98, as in the book": our own code, in the book's style and with its names (Figs. 2.11-2.12, pp. 73-77).
+// Not compiled by the course checker: Document, Dialog, Font and List are sketches here.
+class Command {
+public:
+    virtual void Execute() = 0;
+    virtual void Unexecute() { }                  // reverses Execute with the undo information it stored
+    virtual bool Reversible() const { return true; }   // decided at run time
+};
+
+class MenuItem : public Glyph {
+public:
+    MenuItem(const char* text, Command* command) : _command(command) { /* ... */ }
+    virtual void Clicked() { _command-&gt;Execute(); }   // Fig. 2.12: the item knows only "a command"
+private:
+    Command* _command;
+};
+
+class PasteCommand : public Command {             // Fig. 2.11: works on a buffer
+public:
+    PasteCommand(Document* doc) : _document(doc) { }
+    virtual void Execute() { _document-&gt;Paste(); }   // "paste buffer into document"
+private:
+    Document* _document;
+};
+
+class FontCommand : public Command {
+public:
+    FontCommand(Selection* range, Font* newFont) : _range(range), _newFont(newFont) { }
+    virtual void Execute() {
+        _oldFonts = _range-&gt;Fonts();              // the undo information: range + original fonts
+        _changed = _range-&gt;SetFont(_newFont);     // "make selected text appear in newFont"
+    }
+    virtual void Unexecute() { _range-&gt;SetFonts(_oldFonts); }
+    virtual bool Reversible() const { return _changed; }   // a spurious change leaves nothing to undo
+private:
+    Selection* _range;
+    Font* _newFont;
+    List&lt;Font*&gt;* _oldFonts;
+    bool _changed;
+};
+
+class SaveCommand : public Command {
+public:
+    virtual void Execute() {
+        // pop up a dialog box that lets the user name the document, and then save it under that name
+    }
+    virtual bool Reversible() const { return false; }   // not undoable
+};
+
+class QuitCommand : public Command {
+public:
+    QuitCommand(Document* doc, Command* save) : _document(doc), _save(save) { }
+    virtual void Execute() {
+        if (_document-&gt;IsModified()) {
+            _save-&gt;Execute();
+        }
+        // quit the application
+    }
+    virtual bool Reversible() const { return false; }
+private:
+    Document* _document;
+    Command* _save;
+};
+
+// The command history: a list of executed commands and the "present" line (pp. 75-77).
+// Undo:  _history[_present]-&gt;Unexecute(); --_present;      (the command left of the line)
+// Redo:  ++_present; _history[_present]-&gt;Execute();        (the command right of the line)</pre>
+  </div>
+  <pre class="out" data-example="02-06/command-history">start           "hello world"  [|]
+delete 0 6      "world"  [delete |]
+caps 0 5        "WORLD"  [delete caps |]
+caps 0 5 again  "WORLD"  [delete caps |]
+undo            "world"  [delete | caps]
+undo            "hello world"  [| delete caps]
+redo            "world"  [delete | caps]
+insert 5 "!"    "world!"  [delete insert |]
+menu Undo       "world"  [delete | insert]</pre>
+
+  <h2 id="mini-lexi"><span class="step">④ Do it</span>mini-Lexi, stage 6</h2>
+  <p>Stage 6 adds <code>command.hpp</code>: <code>Command</code>, the document commands (<code>InsertCommand</code>, <code>DeleteCommand</code>, <code>FontCommand</code>, <code>CopyCommand</code>, <code>PasteCommand</code>), the interface commands (<code>SaveCommand</code>, <code>QuitCommand</code>, <code>UndoCommand</code>, <code>RedoCommand</code>) and <code>CommandHistory</code>.
+    The <code>Composition</code> gets range operations for commands to call (<code>insertRange</code>, <code>removeRange</code>, <code>contentAt</code>, <code>text</code>); glyphs get a <code>Font</code> (<code>regular</code> or <code>caps</code>, the book's footnote 4 "graphical attributes").
+    Menu items and buttons hold a <code>Command*</code>. New commands: <code>delete</code>, <code>font</code>, <code>copy</code>, <code>paste</code>, <code>undo</code>, <code>redo</code>, <code>history</code>, <code>save</code>, <code>quit</code>, <code>choose MENU ITEM</code>.</p>
+  <div class="code-tabs" data-example="02-06/mini-lexi-stage-6">
+<pre data-lang="cpp">// excerpt: src/command.hpp
+class Command {
+public:
+    Command() = default;
+    Command(const Command&amp;) = delete;
+    Command&amp; operator=(const Command&amp;) = delete;
+    virtual ~Command() = default;
+
+    virtual void execute() = 0;
+    // Reverses the last execute() with what execute() stored. Only reversible commands are ever asked.
+    virtual void unexecute() { throw std::logic_error(describe() + " can't be undone"); }
+    // Asked AFTER execute(): did it change something that undo should give back? (book p. 75)
+    virtual bool reversible() const { return false; }
+    // One line for the `history` command and the menus: "insert \"Hi\"", "delete 2 at 0".
+    virtual std::string describe() const = 0;
+};
+
+class DeleteCommand final : public Command {
+public:
+    DeleteCommand(Composition&amp; document, std::size_t position, std::size_t count)
+        : document_(document), position_(position), count_(count) {}
+
+    // The removed glyphs are the undo information: the command owns them until undo gives them back.
+    void execute() override { removed_ = document_.removeRange(position_, count_); }
+    void unexecute() override { document_.insertRange(position_, std::move(removed_)); }
+    bool reversible() const override { return count_ &gt; 0; }
+    std::string describe() const override { return "delete " + std::to_string(count_) + " at " + std::to_string(position_); }
+
+private:
+    Composition&amp; document_;
+    std::size_t position_;
+    std::size_t count_;
+    std::vector&lt;std::unique_ptr&lt;Glyph&gt;&gt; removed_;
+};
+
+class CommandHistory {
+public:
+    // Runs `command`. If it is reversible afterwards, it is recorded at the present line; the commands that were
+    // undone (right of the line) are dropped first: after a new command they can't be redone.
+    // A command that throws is not recorded, and neither is one that isn't reversible.
+    void execute(std::unique_ptr&lt;Command&gt; command) {
+        if (!command) throw std::invalid_argument("execute: no command");
+        command-&gt;execute();
+        if (!command-&gt;reversible()) return;
+        commands_.erase(commands_.begin() + static_cast&lt;std::ptrdiff_t&gt;(present_), commands_.end());
+        commands_.push_back(std::move(command));
+        present_ = commands_.size();
+    }
+
+    bool canUndo() const { return present_ &gt; 0; }
+    bool canRedo() const { return present_ &lt; commands_.size(); }
+
+    // Unexecute the command left of the line, then move the line one to the left.
+    void undo() {
+        if (!canUndo()) throw std::logic_error("nothing to undo");
+        commands_[present_ - 1]-&gt;unexecute();
+        --present_;
+    }
+
+    // Execute the command right of the line, then move the line one to the right.
+    void redo() {
+        if (!canRedo()) throw std::logic_error("nothing to redo");
+        commands_[present_]-&gt;execute();
+        ++present_;
+    }
+
+// excerpt: src/widget.hpp — the invoker
+// One entry of a pull-down menu. The book's MenuItem is a Glyph; mini-Lexi's menus pop up as text lists,
+// so this one is a small object inside its Menu. Clicked() is the book's: execute the command.
+class MenuItem {
+public:
+    explicit MenuItem(std::string text) : text_(std::move(text)) {}
+    const std::string&amp; text() const { return text_; }
+    void bind(Command* command) { command_ = command; }
+    const Command* command() const { return command_; }
+    void clicked() {
+        if (command_ == nullptr) throw std::logic_error("'" + text_ + "' does nothing yet");
+        command_-&gt;execute();
+    }
+
+private:
+    std::string text_;
+    Command* command_ = nullptr;    // borrowed
+};
+
+// excerpt: src/editor.hpp — one command object per interface operation, made once
+    // The commands the interface binds to (menu items, buttons) and the typed `undo`, `redo`, `save`, `quit` use.
+    // Made once and owned here: widgets are rebuilt on every look change and only borrow them.
+    void createInterfaceCommands() {
+        auto save = std::make_unique&lt;SaveCommand&gt;(*document_, saved_);
+        interfaceCommands_["quit"] = std::make_unique&lt;QuitCommand&gt;(*document_, saved_, *save, quitRequested_);
+        interfaceCommands_["save"] = std::move(save);
+        interfaceCommands_["undo"] = std::make_unique&lt;UndoCommand&gt;(history_);
+        interfaceCommands_["redo"] = std::make_unique&lt;RedoCommand&gt;(history_);
+        for (const std::string&amp; look : looks_.names()) interfaceCommands_["look " + look] = std::make_unique&lt;LookCommand&gt;(*this, look);
+    }</pre>
+  </div>
+  <p>A demo run:</p>
+  <pre class="out" data-example="02-06/mini-lexi-stage-6">&gt; insert Every edit is a command.
+&gt; set-width 16
+&gt; delete 0 6
+&gt; font caps 0 4
+&gt; font caps 0 4
+&gt; render
+File v  Edit v  Look v
+EDIT is a
+command.
+[Save] [Quit]
+&gt; history
+done:   insert "Every edit is a command." · delete 6 at 0 · font caps 4 at 0
+undone: (none)
+&gt; undo
+undone: font caps 4 at 0
+&gt; undo
+undone: delete 6 at 0
+&gt; render
+File v  Edit v  Look v
+Every edit is a
+command.
+[Save] [Quit]
+&gt; history
+done:   insert "Every edit is a command."
+undone: delete 6 at 0 · font caps 4 at 0
+&gt; redo
+redone: delete 6 at 0
+&gt; copy 0 5
+clipboard: "edit "
+&gt; paste 10
+&gt; render
+File v  Edit v  Look v
+edit is a edit
+command.
+[Save] [Quit]
+&gt; history
+done:   insert "Every edit is a command." · delete 6 at 0 · paste "edit " at 10
+undone: (none)
+&gt; choose Edit Undo
+Edit &gt; Undo: undo
+&gt; press Save
+Save pressed (1 time): save
+&gt; choose Look unicode
+Look &gt; unicode: look unicode
+&gt; render
+File ▾  Edit ▾  Look ▾
+edit is a
+command.
+┤Save├ ┤Quit├
+&gt; insert  Done.
+&gt; quit
+quit (saved first)</pre>
+  <p class="muted small">The second <code>font caps 0 4</code> changes nothing and leaves no trace in the history. After two undos and a redo, <code>paste</code> drops the undone <code>font caps</code>. <i>Edit › Undo</i> undoes the paste with the same <code>UndoCommand</code> the typed <code>undo</code> uses.
+    <code>choose Look unicode</code> is a command too (not recorded). <code>quit</code> saves first because the text changed after <i>Save</i>, then ends the session: the last <code>render</code> never runs.</p>
+  <div class="book-vs"><b>The book; here</b> The book's MenuItem is a Glyph; mini-Lexi's menus pop up as text lists, so its <code>MenuItem</code> is a small object inside <code>Menu</code>, with the book's <code>clicked()</code>. Widgets <b>borrow</b> their commands (<code>Command*</code>): the editor owns them, because widgets are rebuilt on every look change (lesson 02-04)
+    while the commands, and the history they point into, live on. Choosing <i>Look › unicode</i> rebuilds the very menu whose item is executing, so nothing after <code>execute()</code> may touch the item.</div>
+
+  <h2 id="across-languages"><span class="step">④ Do it</span>🔀 Across languages</h2>
+  <div class="table-scroll">
+    <table class="fields plain stack" style="min-width: 760px">
+      <tr><th>Idea</th><th>C++20</th><th>Java 21+</th><th>JavaScript</th></tr>
+      <tr><td>Command</td><td>abstract class: <code>execute</code>, <code>unexecute</code>, <code>reversible</code></td><td>an interface with <code>default</code> methods for undo</td><td>any object with <code>execute</code> (and maybe <code>unexecute</code>)</td></tr>
+      <tr><td>A command without undo</td><td>a lambda in <code>std::function&lt;void()&gt;</code> (drift D-C9)</td><td><code>Runnable</code>, a method reference</td><td>a function</td></tr>
+      <tr><td>Undo information</td><td>members; owned objects in <code>std::unique_ptr</code></td><td>fields (garbage collected)</td><td>fields, <code>#private</code></td></tr>
+      <tr><td>The history</td><td><code>std::vector&lt;std::unique_ptr&lt;Command&gt;&gt;</code> + a <code>present</code> index</td><td><code>List&lt;Command&gt;</code> + index; <code>subList(i, n).clear()</code> drops the future</td><td>an array; <code>length = present</code> drops the future</td></tr>
+      <tr><td>Library support</td><td>none built in</td><td>Swing: <code>javax.swing.Action</code>, <code>javax.swing.undo.UndoManager</code></td><td>none built in (browsers have their own text-field undo)</td></tr>
+    </table>
+  </div>
+
+  <h2 id="refactor"><span class="step">④ Do it</span>Refactor: a MenuItem subclass per operation → command objects</h2>
+  <div id="command-refactor"></div>
+
+  <!-- ═══════════════════════════════ one picture -->
+  <h2 id="one-picture">One picture</h2>
+  <div id="one-picture-figure"></div>
+
+  <div class="recap">
+    <h2>Recap</h2>
+    <ul>
+      <li>User operations come through menus, buttons and shortcuts; one operation may have several interfaces, operations live in many classes, and most (not save or quit) must be <b>undoable</b> without a limit on levels.</li>
+      <li>A MenuItem subclass per operation couples requests to widgets (widget types × requests); a function parameter can't undo, holds no state (in 1994), and is hard to extend.</li>
+      <li>Encapsulate each request in a <b>Command</b> object with <code>Execute</code>; subclasses do the work themselves or delegate it. MenuItems and buttons store a command and execute it.</li>
+      <li><code>Unexecute</code> reverses <code>Execute</code> with the undo information it stored; <code>Reversible</code> says at run time whether there is anything to undo.</li>
+      <li>The <b>command history</b> and its "present" line give unlimited undo (unexecute, move left) and redo (execute, move right).</li>
+      <li>The pattern is <b>Command</b> (<a href="../05-behavioral/05-02-command.html">05-02</a>): uniform requests, centralized access to scattered functionality, undo/redo.</li>
+    </ul>
+  </div>
+
+  <div class="callout">
+    <strong>🧪 Lab: <code>labs/02-06_user_operations/</code></strong>
+    mini-Lexi stage 6. You write <code>DeleteCommand</code>'s undo (the very same glyphs come back), <code>FontCommand</code>'s run-time reversibility, and the history: recording, undo, redo, and dropping the future when a new command arrives.
+    Break it → fix it: an undo that forgets, a history that records everything, and redo after a new command.
+    Check it with <code>node tools/check-code.mjs labs --only 02-06</code>.
+    <p class="muted small lab-private">The labs and the runnable example projects are part of the private course repo and aren't included on this site. Every example's code is on the page.</p>
+  </div>
+
+  <div class="callout book">
+    <strong>The book: pages 72–77</strong>
+    Covered: user operations through the WYSIWYG view and through menus, buttons and accelerators; the list of operations; several interfaces per operation; operations scattered over classes; undo and redo for most but not all operations (fn 8), unlimited levels;
+    pull-down menus and MenuItems acting on a client's request (fn 9); the rejected MenuItem subclass per request (widget types × requests) and function parameter (three reasons); encapsulating a request in an object; Command and its subclasses (Fig. 2.11);
+    MenuItem storing a Command, buttons too (Fig. 2.12); Unexecute and the FontCommand's undo information; Reversible and the spurious font change; the command history, present line, undo and redo (the figures on pp. 75–77); the Command pattern.
+    Drift items D-L3, D-C1, D-C9 and D-K14 are labeled. Added here: dropping the future on a new command, interface commands that are never recorded, mini-Lexi stage 6.
+    <p class="small"><b>Sources.</b> Gamma, Helm, Johnson, Vlissides, <i>Design Patterns</i> (1994), pp. 72–77 ·
+      <a href="https://en.cppreference.com/w/cpp/language/lambda">cppreference: lambda expressions</a> ·
+      <a href="https://en.cppreference.com/w/cpp/utility/functional/function">cppreference: std::function</a> ·
+      <a href="https://docs.oracle.com/en/java/javase/21/docs/api/java.desktop/javax/swing/Action.html">Java SE 21: javax.swing.Action</a> ·
+      <a href="https://docs.oracle.com/en/java/javase/21/docs/api/java.desktop/javax/swing/undo/UndoManager.html">Java SE 21: javax.swing.undo.UndoManager</a>.</p>
+    <p class="small">Page numbers follow the electronic edition of the book; printed editions number pages differently.</p>
+  </div>
+  <div class="next-prev">
+    <a href="02-05-window-systems.html"><small>◀ Back</small>02-05 · Lexi 5: supporting multiple window systems</a>
+    <a class="next" href="02-07-traversal.html"><small>Next ▶</small>02-07 · Lexi 7: accessing scattered information</a>
+  </div>
+</main>
+
+<script src="../../assets/lab.js"></script>
+<script src="02-06-picture.js"></script>
+<script>
+  GofLab.markCurrentNav();
+  const { $ } = GofLab;
+
+  /* ── ③ Check it ── */
+  GofLab.quiz($("command-quiz"), [
+    { tag: "what", prompt: "What does a MenuItem do when the user chooses it, in the book's design?",
+      options: [
+        { text: "It calls <code>Execute</code> on the Command object it was given", correct: true, explain: "Fig. 2.12: the item knows only \"a command\"." },
+        { text: "It runs the operation's code, which is written in its own subclass", explain: "That is the rejected design: a MenuItem subclass per request." },
+        { text: "It sends its text to the editor, which looks up what to do", explain: "Possible, but then the editor knows every operation; the book stores the command in the item." },
+        { text: "It calls <code>Unexecute</code> on the last command", explain: "Only the Undo item's command does that, through the history." },
+      ] },
+    { tag: "what", prompt: "What is the \"present\" line in the command history?",
+      options: [
+        { text: "The boundary between done commands (left) and undone ones that may be redone (right)", correct: true, explain: "Undo unexecutes left of it and moves it left; redo executes right of it and moves it right." },
+        { text: "The command currently running", explain: "Commands run and finish; the line marks history." },
+        { text: "The last saved version", explain: "Saving is not undoable and doesn't move the line." },
+        { text: "A limit on how far undo can go", explain: "The only limit is the history's length (p. 76)." },
+      ] },
+    { tag: "why", prompt: "Why does the book reject parameterizing MenuItem with a <b>function</b>?",
+      options: [
+        { text: "No undo/redo, hard to attach state such as which font, and hard to extend or partly reuse", correct: true, explain: "The three reasons on p. 73. Today lambdas fix the state problem only (drift D-L3)." },
+        { text: "Function pointers are slow", explain: "Speed is not the argument." },
+        { text: "C++ has no function pointers", explain: "It does; it had no closures in 1994." },
+        { text: "Menus can't call functions", explain: "They can; the trouble is what a function can't do." },
+      ] },
+    { tag: "why", prompt: "Why do <code>SaveCommand</code> and <code>QuitCommand</code> answer <code>reversible() == false</code>?",
+      options: [
+        { text: "Saving or quitting should have no effect on the undo process", correct: true, explain: "The book: we shouldn't try to undo saving a drawing or quitting (p. 72)." },
+        { text: "Because they have no <code>execute</code>", explain: "They do; they just aren't recorded." },
+        { text: "Because files can't be deleted", explain: "Not the reason: undo is about document edits." },
+        { text: "Because they are executed by buttons", explain: "Buttons can execute reversible commands too." },
+      ] },
+    { tag: "how", prompt: "The user applies <b>caps</b> to text that is already in caps, three times. With <code>Reversible</code>, how many undos bring back the last real change?",
+      options: [
+        { text: "One: the three spurious changes were never recorded", correct: true, explain: "No net effect → nothing to undo (p. 75)." },
+        { text: "Four", explain: "That's the meaningless behavior <code>Reversible</code> avoids." },
+        { text: "Zero: undo is disabled after a spurious change", explain: "Undo still works on the real changes." },
+        { text: "Three", explain: "Only if the spurious changes were recorded." },
+      ] },
+    { tag: "how", prompt: "mini-Lexi: after <code>undo</code>, <code>undo</code>, you type <code>paste 0</code>. What happens to the two undone commands?",
+      options: [
+        { text: "They are dropped: a new command starts a new future, so they can't be redone", correct: true, explain: "The history erases everything right of the present line before appending." },
+        { text: "They are redone first, then the paste runs", explain: "Nothing redoes them automatically." },
+        { text: "They stay right of the line, after the paste", explain: "Their positions refer to a document that no longer exists." },
+        { text: "The paste is refused until you redo", explain: "New commands are always allowed." },
+      ] },
+    { tag: "where", prompt: "Where does a Java developer meet this pattern ready-made?",
+      options: [
+        { text: "Swing's <code>Action</code> (one object behind a menu item and a toolbar button) and <code>UndoManager</code>", correct: true, explain: "The book's MenuItem-Command idea and its history, in the JDK." },
+        { text: "<code>String.split</code>", explain: "No requests there." },
+        { text: "<code>HashMap</code>", explain: "A data structure, not a request." },
+        { text: "<code>switch</code> on an enum", explain: "That's what command objects replace." },
+      ] },
+    { tag: "notfor", prompt: "When is a Command class per operation <b>overkill</b>?",
+      options: [
+        { text: "When the action is fire-and-forget: no undo, no history, no queue, no description needed", correct: true, explain: "A lambda or method reference does it (drift D-L3)." },
+        { text: "When the same action is reachable from a menu and a button", explain: "That's a reason to use Command." },
+        { text: "When undo is needed", explain: "The main reason to use Command." },
+        { text: "When requests must be queued for later", explain: "Another classic use." },
+      ] },
+    { tag: "scenario", prompt: "Add a <b>Replace all</b> operation (\"color\" → \"colour\") to mini-Lexi, undoable in <b>one</b> step. Design it.",
+      hint: "One command, or many? What must it store?",
+      reveal: "<p>One <code>ReplaceAllCommand</code> that, in <code>execute</code>, finds every match and records it, then delegates each replacement to a <code>DeleteCommand</code> + <code>InsertCommand</code> pair (or a <code>MacroCommand</code> of them, a Composite of commands). <code>unexecute</code> undoes the parts in <b>reverse</b> order (later positions first, so earlier ones stay valid). <code>reversible()</code> is false when there was no match. Only the outer command enters the history, so one undo takes back every replacement.</p>" },
+    { tag: "scenario", prompt: "The team wants to save a document as \"the list of commands that built it\" and replay them on another machine. What does Command give you, and what is missing?",
+      hint: "What must a command contain to be replayed elsewhere?",
+      reveal: "<p>Commands are already objects with a description, so a log is natural (<code>history</code> is half of it). Missing: commands must be <b>serializable</b> (store values, not pointers to this process's objects: a position and text, not a <code>Composition&amp;</code> or a glyph address) and <b>deterministic</b> (a paste must store the pasted text, as mini-Lexi's <code>PasteCommand</code> does, not re-read a clipboard). Then the receiver is supplied at replay time. This is the \"logging requests\" use in the full Command lesson (05-02) and the idea behind event sourcing.</p>" },
+  ]);
+
+  /* visual-pass:start */
+  /* ── ① the problem: widgets wired straight to operations ── */
+  GofLab.infographic($("problem-picture"), {
+    id: "problem-picture", title: "Widgets wired straight to operations", sub: "many ways in, operations in many classes, and nothing that remembers",
+    label: "A menu item and a page button both need the same go to last page operation. The File menu and the Edit menu each know the classes that implement their operations. Undo has nothing to work with: nothing remembers the deleted text. Save and Quit must never be undone.",
+    items: [
+      { id: "m-page", icon: "list", label: "Menu item", sub: "Last page", tone: "client", x: 0, y: 0, compact: { x: 0.5, y: 0 } },
+      { id: "b-page", icon: "square", label: "Page button", sub: "last page", tone: "client", x: 1, y: 0, compact: { x: 1.5, y: 0 } },
+      { id: "m-file", icon: "list", label: "File menu", sub: "Save, Quit", tone: "client", x: 2, y: 0, compact: { x: 0, y: 2.9 } },
+      { id: "m-edit", icon: "list", label: "Edit menu", sub: "Paste, Font, Undo", tone: "client", x: 3, y: 0, compact: { x: 1, y: 2.9 } },
+      { id: "goto", icon: "file", label: "Go to last page", sub: "in the document class", tone: "concrete", x: 0.5, y: 1.6, compact: { x: 1, y: 1.4 } },
+      { id: "save", icon: "file", label: "Save", sub: "in Document", tone: "concrete", x: 2, y: 1.6, compact: { x: 0, y: 4.3 } },
+      { id: "edits", icon: "text", label: "Paste, set font", sub: "Document, Selection", tone: "concrete", x: 3, y: 1.6, compact: { x: 1, y: 4.3 } },
+      { id: "deleted", icon: "undo", label: "A deleted paragraph", sub: "nothing remembers it", tone: "fail", x: 4, y: 1.6, compact: { x: 2, y: 4.3 } },
+    ],
+    arrows: [
+      { from: "m-page", to: "goto", n: 1, tone: "fail", note: "<b>The same operation from two widgets.</b> The menu item <i>Last page</i> and the page button both need it: the code is written (or subclassed) twice." },
+      { from: "b-page", to: "goto", n: 1, tone: "fail" },
+      { from: "m-edit", to: "edits", n: 2, tone: "fail", note: "<b>Every widget knows its operation's class.</b> User-interface classes depend on <code>Document</code>, <code>Selection</code>, … and the other way round." },
+      { from: "m-edit", to: "deleted", n: 3, label: "undo?", style: "blocked", compact: { bend: "hv" }, note: "<b>Undo?</b> A direct call leaves nothing behind: nothing remembers what was deleted, so nothing can bring it back." },
+      { from: "m-file", to: "save", n: 4, label: "no undo", style: "dashed", tone: "plumbing", note: "<b>But never undo Save or Quit.</b> Undo is for most operations, not all." },
+    ],
+    steps: [
+      { title: "The same operation from two widgets", text: "\"Go to the last page\" must work from a menu item <b>and</b> a page button. Wired directly, each widget carries its own copy of the request.", highlight: ["m-page", "b-page", "goto", 1] },
+      { title: "Every widget knows every operation's class", text: "The operations live in many classes. Each widget that triggers one depends on that class: a web of dependencies between the interface and the implementation.", highlight: ["m-page", "b-page", "m-file", "m-edit", "goto", "save", "edits", 1, 2, 4] },
+      { title: "Undo?", text: "A delete can destroy a lot of text by accident. After a direct call there is no record of what was deleted and no object to ask to take it back.", highlight: ["m-edit", "deleted", 3] },
+      { title: "But never undo Save or Quit", text: "Undo and redo are wanted for <b>most</b> operations, with no limit on levels; saving and quitting must not take part." },
+    ],
+  });
+
+  /* ── ① the Command hierarchy (book Fig. 2.11), with mini-Lexi's classes ── */
+  GofLab.classDiagram($("command-hierarchy"), {
+    id: "command-hierarchy", label: "QuitCommand, SaveCommand, FontCommand, PasteCommand, DeleteCommand and InsertCommand inherit from the abstract class Command. PasteCommand owns an InsertCommand. QuitCommand refers to the SaveCommand. FontCommand and DeleteCommand refer to the Composition, the document.",
+    classes: [
+      { id: "command", name: "Command", abstract: true, role: "<b>Command.</b> One interface for every request. <code>execute()</code> does it, <code>unexecute()</code> takes it back, <code>reversible()</code> says whether there is anything to take back, <code>describe()</code> names it for the history.",
+        methods: [{ sig: "execute()", abstract: true }, "unexecute()", "reversible(): bool", { sig: "describe(): string", abstract: true }] },
+      { id: "quit", name: "QuitCommand", role: "<b>ConcreteCommand.</b> <code>execute()</code>: if the document was modified, <code>save_.execute()</code>; then quit. Never reversible.", fields: ["save_: Command&"] },
+      { id: "save", name: "SaveCommand", role: "<b>ConcreteCommand.</b> <code>execute()</code>: keep a copy of the text. The book's pops up a dialog to name the document, then saves. Never reversible.", methods: ["execute()"] },
+      { id: "font", name: "FontCommand", role: "<b>ConcreteCommand.</b> <code>execute()</code>: make the range appear in <code>font_</code>, and remember the fonts it had. <code>unexecute()</code> restores them.", fields: ["font_", "previousFonts_"] },
+      { id: "paste", name: "PasteCommand", role: "<b>ConcreteCommand.</b> <code>execute()</code>: the clipboard's text goes into the document, through an <code>InsertCommand</code> it creates and owns. The book's pastes a buffer it was given.", fields: ["insert_"] },
+      { id: "composition", name: "Composition", kind: "concrete", role: "<b>Receiver.</b> The document. Commands call <code>insertRange</code>, <code>removeRange</code> and the font operations on it.", methods: ["insertRange()", "removeRange()"] },
+      { id: "delete", name: "DeleteCommand", role: "<b>ConcreteCommand</b> (mini-Lexi). <code>execute()</code> takes the glyphs out of the document and <b>keeps</b> them; <code>unexecute()</code> hands the same objects back.", fields: ["removed_"] },
+      { id: "insert", name: "InsertCommand", role: "<b>ConcreteCommand</b> (mini-Lexi). Holds the glyphs while they are not in the document.", fields: ["glyphs_"] },
+    ],
+    relations: [
+      { from: "quit", to: "command", type: "inherits" },
+      { from: "save", to: "command", type: "inherits" },
+      { from: "font", to: "command", type: "inherits" },
+      { from: "paste", to: "command", type: "inherits" },
+      { from: "delete", to: "command", type: "inherits" },
+      { from: "insert", to: "command", type: "inherits" },
+      { from: "paste", to: "insert", type: "composes", label: "insert_" },
+      { from: "quit", to: "save", type: "associates", label: "save_" },
+      { from: "delete", to: "composition", type: "associates", label: "document_" },
+    ],
+    callouts: [{ on: "command", n: 1 }, { on: "font", n: 2 }, { on: "composition", n: 3 }, { on: "paste.insert_", n: 4 }],
+    layout: { rows: [["command"], ["quit", "save", "font", "paste"], ["composition", "delete", "insert"]] },
+    compact: [["command"], ["quit", "save"], ["font", "paste"], ["delete", "insert"], ["composition"]],
+    start: 5,
+    steps: [
+      { title: "One interface for every request", text: "<b>Command</b> is abstract. To whoever issues the request, a command is a command.", highlight: ["command"] },
+      { title: "The book's four", text: "<code>PasteCommand</code>, <code>FontCommand</code>, <code>SaveCommand</code>, <code>QuitCommand</code> (Fig. 2.11). Each implements <code>execute()</code> its own way and keeps the state it needs: a font, the previous fonts.", highlight: ["command", "quit", "save", "font", "paste"], relations: [0, 1, 2, 3] },
+      { title: "mini-Lexi's editing commands", text: "<code>InsertCommand</code> and <code>DeleteCommand</code> hold the glyphs while they are out of the document, so undo can put the <b>same objects</b> back.", highlight: ["command", "delete", "insert"], relations: [4, 5] },
+      { title: "The receiver", text: "Editing commands work on the <b>Composition</b>. They refer to it; they don't own it.", highlight: ["delete", "composition"], relations: [8] },
+      { title: "Delegating all, part or none", text: "<code>PasteCommand</code> owns an <code>InsertCommand</code> and delegates the edit to it. <code>QuitCommand</code> runs the <code>SaveCommand</code> first when the text has changed.", highlight: ["paste", "insert", "quit", "save", "paste.insert_", "quit.save_"], relations: [6, 7] },
+      { title: "The whole hierarchy", text: "A new operation is one new subclass. No widget class changes." },
+    ],
+  });
+
+  /* ── ① MenuItem and Command (book Fig. 2.12) as lanes: `choose Edit Undo` in the stage-6 demo ── */
+  GofLab.lanes($("menuitem-command"), {
+    id: "menuitem-command", title: "<i>Edit › Undo</i>: the menu item knows only \"a command\"", sub: "<code>choose Edit Undo</code> in the stage-6 demo, right after the paste",
+    label: "The user chooses Edit, Undo: the menu item is clicked. The menu item calls execute on its command. The command is an UndoCommand: it asks the history to undo. The history calls unexecute on the command left of the present line, the paste, and moves the line one to the left.",
+    lanes: [
+      { id: "item", label: "menu item", sub: "Undo : MenuItem", kind: "object", icon: "list", short: "item" },
+      { id: "undo", label: "undo", sub: ": UndoCommand", kind: "object", icon: "undo" },
+      { id: "history", label: "history", sub: ": CommandHistory", kind: "object", icon: "clock" },
+      { id: "paste", label: "paste", sub: ": PasteCommand", kind: "object", icon: "copy" },
+    ],
+    messages: [
+      { from: "item", to: "item", kind: "self", tone: "client", label: "clicked()", note: "choose Edit Undo", text: "Choosing the item calls <code>MenuItem::clicked()</code>." },
+      { from: "item", to: "undo", label: "execute()", note: "command_->execute()", text: "The item holds a <code>Command*</code> and calls <code>execute()</code>. It does not know which subclass it is." },
+      { from: "undo", to: "history", label: "undo()", text: "<code>UndoCommand::execute</code> is one line: <code>history_.undo()</code>." },
+      { from: "history", to: "paste", label: "unexecute()", note: "left of the line", text: "The command just left of the present line takes back what it did: the pasted text leaves the document." },
+      { from: "history", to: "history", kind: "self", tone: "state", label: "--present_", note: "one left", text: "The paste is now right of the line: it can be redone." },
+    ],
+    steps: [
+      { title: "1 · The user chooses the item", text: "<code>choose Edit Undo</code> → <code>MenuItem::clicked()</code>.", upto: 1 },
+      { title: "2 · The item executes its command", text: "<code>command_-&gt;execute()</code>. The item knows only \"a Command\". The demo prints <code>Edit &gt; Undo: undo</code>: the command's own description.", upto: 2 },
+      { title: "3 · This command asks the history", text: "<code>UndoCommand::execute</code> calls <code>history.undo()</code>.", upto: 3 },
+      { title: "4 · Unexecute, then move the line", text: "<code>commands_[present − 1]-&gt;unexecute()</code> on the <code>PasteCommand</code>, then the present line moves one to the left.", upto: 5, highlight: [4, 5] },
+      { all: true, title: "A widget, a command, and whatever the command needs", text: "Replace the <code>UndoCommand</code> by any other command and messages ① and ② stay the same. That is the book's Fig. 2.12." },
+    ],
+  });
+
+  /* ── ① the command history and its present line (book pp. 75–77), driven by the stage-6 demo ── */
+  const INSERTED = `insert "Every edit is a command."`;
+  const HISTORY_STEPS = [
+    { done: ["insert", "delete 6 at 0", "font caps 4 at 0"], undone: [], caption: "Three reversible commands, all left of the line.",
+      prints: `> render\nFile v  Edit v  Look v\nEDIT is a\ncommand.\n[Save] [Quit]\n> history\ndone:   ${INSERTED} · delete 6 at 0 · font caps 4 at 0\nundone: (none)` },
+    { done: ["insert", "delete 6 at 0", "font caps 4 at 0"], undone: [], ghost: "font caps 4 at 0, again", caption: "The second <code>font caps 0 4</code> changes nothing: <code>reversible()</code> answers false and it is not recorded.",
+      prints: `> font caps 0 4\n<span class="dim">(prints nothing; the history above is unchanged)</span>` },
+    { done: ["insert", "delete 6 at 0"], undone: ["font caps 4 at 0"], caption: "Undo: <code>unexecute()</code> on the command left of the line, then the line moves left.",
+      prints: `> undo\nundone: font caps 4 at 0` },
+    { done: ["insert"], undone: ["delete 6 at 0", "font caps 4 at 0"], caption: "Undo again. Two commands are right of the line: they may be redone.",
+      prints: `> undo\nundone: delete 6 at 0\n> render\nFile v  Edit v  Look v\nEvery edit is a\ncommand.\n[Save] [Quit]\n> history\ndone:   ${INSERTED}\nundone: delete 6 at 0 · font caps 4 at 0` },
+    { done: ["insert", "delete 6 at 0"], undone: ["font caps 4 at 0"], caption: "Redo: <code>execute()</code> on the command right of the line, then the line moves right.",
+      prints: `> redo\nredone: delete 6 at 0` },
+    { done: ["insert", "delete 6 at 0"], undone: ["font caps 4 at 0"], ghost: "copy 5 at 0", caption: "Copy doesn't change the document: not reversible, not recorded.",
+      prints: `> copy 0 5\nclipboard: "edit "` },
+    { done: ["insert", "delete 6 at 0", `paste "edit " at 10`], undone: [], dropped: "font caps 4 at 0", caption: "A new command drops what was right of the line, then goes in at the line.",
+      prints: `> paste 10\n> render\nFile v  Edit v  Look v\nedit is a edit\ncommand.\n[Save] [Quit]\n> history\ndone:   ${INSERTED} · delete 6 at 0 · paste "edit " at 10\nundone: (none)` },
+  ];
+  const showHistory = (index) => {
+    const state = HISTORY_STEPS[Math.max(0, Math.min(index, HISTORY_STEPS.length - 1))];
+    let number = 0;
+    const circle = (text, cls) => `<span class="lx-cmd ${cls}"><i>${cls === "ghost" ? "–" : cls === "dropped" ? "✗" : ++number}</i>${GofLab.esc(text)}</span>`;
+    $("history-line").innerHTML = state.done.map((c) => circle(c, "done")).join("") + `<span class="lx-present">present</span>` + state.undone.map((c) => circle(c, "undone")).join("")
+      + (state.ghost ? `<span class="lx-gap"></span>` + circle(state.ghost, "ghost") : "") + (state.dropped ? `<span class="lx-gap"></span>` + circle(state.dropped, "dropped") : "");
+    $("history-caption").innerHTML = state.caption + (state.ghost ? " (Dotted: never entered the history.)" : state.dropped ? " (Red: dropped.)" : "");
+    $("history-screen").innerHTML = state.prints.replace(/&/g, "&amp;").replace(/<(?!\/?span)/g, "&lt;").replace(/^> /gm, "&gt; ");
+  };
+  GofLab.infographic($("history-figures"), {
+    id: "history-figures", title: "Three things move the present line", sub: "the stage-6 demo, step by step; the picture below follows",
+    label: "A new command, undo and redo all go to the command history. The history calls execute or unexecute on a command and moves its present line; the commands change the document.",
+    items: [
+      { id: "new", icon: "bolt", label: "A new command", sub: "insert, delete, font, paste", tone: "creation", x: 0, y: 0, compact: { x: 0, y: 0 } },
+      { id: "undo", icon: "undo", label: "undo", sub: "Edit › Undo", tone: "client", x: 0, y: 1, compact: { x: 1, y: 0 } },
+      { id: "redo", icon: "undo", label: "redo", sub: "Edit › Redo", tone: "client", x: 0, y: 2, compact: { x: 2, y: 0 } },
+      { id: "history", icon: "clock", label: "The history", sub: "a list and the present line", tone: "instance", x: 1.6, y: 1, compact: { x: 1, y: 1.5 } },
+      { id: "document", icon: "text", label: "The document", sub: "changed only by commands", tone: "state", x: 3.2, y: 1, compact: { x: 1, y: 2.9 } },
+    ],
+    arrows: [
+      { from: "new", to: "history", n: 1, compact: { bend: "vh" }, note: "<b>A new command:</b> execute it. If it is reversible, drop everything right of the line, append it, and put the line after it." },
+      { from: "undo", to: "history", n: 2, note: "<b>Undo:</b> <code>unexecute()</code> the command just left of the line, then move the line one left." },
+      { from: "redo", to: "history", n: 3, compact: { bend: "vh" }, note: "<b>Redo:</b> <code>execute()</code> the command just right of the line, then move the line one right." },
+      { from: "history", to: "document", style: "fat", label: "execute / unexecute", compact: { label: "" } },
+    ],
+    steps: [
+      { title: "1 · <code>insert</code>, <code>delete 0 6</code>, <code>font caps 0 4</code>", text: "Three commands were executed and recorded. The present line is after the third.", highlight: ["new", "history", "document", 1] },
+      { title: "2 · <code>font caps 0 4</code> again: not recorded", text: "The text is already in caps. The command has no net effect, so <code>reversible()</code> is false and the history ignores it (p. 75).", highlight: ["new", "history", 1] },
+      { title: "3 · <code>undo</code>", text: "<code>font caps</code> is unexecuted and the line moves left of it.", highlight: ["undo", "history", "document", 2] },
+      { title: "4 · <code>undo</code>", text: "<code>delete</code> is unexecuted: the six characters are back. The line is after the first command.", highlight: ["undo", "history", "document", 2] },
+      { title: "5 · <code>redo</code>", text: "<code>delete</code>, just right of the line, is executed again. The line moves right.", highlight: ["redo", "history", "document", 3] },
+      { title: "6 · <code>copy 0 5</code>: not recorded", text: "Copy fills the clipboard and leaves the document alone.", highlight: ["new", "history", 1] },
+      { title: "7 · <code>paste 10</code>: a new command drops the undone ones", text: "<code>font caps</code> was still right of the line. A new command ends its chance to be redone: one line of time, not a tree." },
+    ],
+    onStep: (step, index) => showHistory(index),
+  });
+
+  /* ── ④ refactor: a widget subclass per operation → command objects ── */
+  GofLab.refactor($("command-refactor"), {
+    id: "command-refactor", lang: "cpp",
+    before: { title: "The request is welded to each widget type", code: `
+      // before: the request is welded to each widget type
+      class LastPageMenuItem : public MenuItem {
+      public:
+          explicit LastPageMenuItem(Document& document) : document_(document) {}
+          void clicked() override {
+              document_.goToPage(document_.pageCount() - 1);
+          }
+      private:
+          Document& document_;
+      };
+      class LastPageButton : public Button {
+      public:
+          explicit LastPageButton(Document& document) : document_(document) {}
+          void pressed() override {
+              document_.goToPage(document_.pageCount() - 1);
+          }
+      private:
+          Document& document_;
+      };
+      // widget types × requests classes; nothing can undo it` },
+    after: { title: "One command class; a fresh command per click", code: `
+      // after: one command class; every click makes a fresh one for the history
+      class LastPageCommand : public Command {
+      public:
+          explicit LastPageCommand(Document& document) : document_(document) {}
+          void execute() override {
+              previous_ = document_.page();
+              document_.goToPage(document_.pageCount() - 1);
+          }
+          void unexecute() override { document_.goToPage(previous_); }
+          bool reversible() const override { return previous_ != document_.page(); }
+      private:
+          Document& document_;
+          int previous_ = 0;
+      };
+
+      const auto lastPage = [&document] { return std::make_unique<LastPageCommand>(document); };
+      menuItem.bind(lastPage);     // the menu item and the button share the factory, not a command:
+      button.bind(lastPage);       // each click executes a new LastPageCommand and the history keeps it` },
+    moved: [
+      { from: [11, 19], to: null, kind: "message", label: "One widget subclass per operation, per widget type", text: "<code>LastPageButton</code> repeats what <code>LastPageMenuItem</code> does. The second copy goes." },
+      { from: 6, to: 7, kind: "creation", label: "The request becomes an object", text: "The call that does the work moves into <code>LastPageCommand::execute</code>. The command holds the document it works on." },
+      { from: [2, 10], to: [16, 18], kind: "instance", label: "Widgets hold a command factory", text: "No subclass per widget. The menu item and the button share a <b>factory</b> (a lambda), not a command: every click makes a <b>new</b> <code>LastPageCommand</code> and hands it to the history." },
+      { from: 20, to: [5, 10], kind: "state", label: "And it can be undone", text: "Each command remembers the page <b>its</b> execution left. <code>unexecute()</code> goes back; <code>reversible()</code> says whether anything changed. Because each history entry is its own object, the second click can't overwrite the first one's undo state (the book's rule, pp. 268–269)." },
+    ],
+    note: "One class per request instead of widget types × requests, and a place for undo state. The widgets don't know what they execute. Both panes are one program (<code>examples/02-06/command-refactor</code>): two clicks from pages 1 and 2, two undos back to 1 and 2; and one shared object executed twice undoes to page 2 instead of 1, the bug the rule prevents.",
+  });
+
+  /* ── the lesson in one picture ── */
+  GofLab.onePicture($("one-picture-figure"), "02-06");
+  /* visual-pass:end */
+</script>
+</body>
+</html>

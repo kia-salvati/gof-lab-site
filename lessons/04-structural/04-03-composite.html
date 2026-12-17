@@ -1,0 +1,2746 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>04-03 Composite · GoF Lab</title>
+  <link rel="stylesheet" href="../../assets/style.css">
+  <style>
+    /* page-local: the step badge in a section title, the memory hook */
+    h2 .step { display: inline-block; margin-right: 8px; padding: 1px 9px; border-radius: 99px; font: 700 12px var(--mono); letter-spacing: .06em;
+      text-transform: uppercase; vertical-align: 3px; color: var(--accent); border: 1px solid var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
+    .hook { margin: 18px 0; padding: 16px 20px; border: 1px solid var(--abstract); border-radius: var(--radius); text-align: center;
+      background: color-mix(in srgb, var(--abstract) 8%, var(--bg-raised)); }
+    .hook b { display: block; font-size: 1.25rem; line-height: 1.35; }
+    .hook span { color: var(--text-dim); font-size: 14.5px; }
+    .cd-roles ul { margin: 4px 0 2px; padding-left: 1.15em; }
+    .fields.plain td:first-child { font-family: var(--sans); font-size: 14px; font-weight: 600; }
+    .issue-n { display: inline-block; min-width: 1.7em; margin-right: 6px; padding: 0 6px; border-radius: 6px; text-align: center; font: 700 13px/1.6 var(--mono);
+      color: var(--on-color); background: var(--plumbing); vertical-align: 1px; }
+    .then-now { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); }
+    .then-now > .card { margin: 0; }
+    .card h4 .chip { margin-left: 6px; vertical-align: 1px; }
+  </style>
+  <link rel="manifest" href="../../manifest.webmanifest">
+  <meta name="theme-color" content="#0f1419">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="GoF Lab">
+  <link rel="icon" type="image/svg+xml" href="../../assets/pwa/icon.svg">
+  <link rel="apple-touch-icon" href="../../assets/pwa/apple-touch-icon.png">
+  <link rel="stylesheet" href="../../assets/pwa/pwa.css">
+  <script defer src="../../assets/pwa/pwa.js"></script>
+</head>
+<body>
+<nav class="topbar">
+  <a class="brand" href="../../index.html">GoF Lab</a>
+  <a href="../../index.html#roadmap">Course map</a>
+  <a href="../glossary.html">Glossary</a>
+  <a href="../../index.html#m04">04 Structural patterns</a>
+  <a href="04-03-composite.html">04-03 Composite</a>
+</nav>
+
+<main>
+  <span class="lesson-tag">Module 04 · Lesson 03 · ~60 min</span>
+  <h1>Composite: one interface for a thing and for a tree of things</h1>
+  <p class="lede">A drawing holds shapes and groups of shapes. A folder holds files and folders. A PC holds parts that hold parts.
+    <b>Composite</b> gives the single thing and the whole tree the <b>same interface</b>, so the caller never has to ask which one it got.</p>
+
+  <div class="grid lesson-head">
+    <div class="card"><h4>Goals</h4><ul>
+      <li>Draw the Composite structure from memory and name its four roles</li>
+      <li>Trace one request through a tree: a leaf answers, a composite asks every child</li>
+      <li>Choose where <code>add</code> and <code>remove</code> live (transparent or safe), and say what each costs</li>
+      <li>Write a composite in C++, Java and JavaScript with parent links, ownership and cycle checks</li>
+      <li>Spot when a tree of objects is the wrong tool: flat lists, fixed shallow shapes, shared nodes</li>
+    </ul></div>
+    <div class="card"><h4>Needs</h4><ul>
+      <li><a href="../00-oo-foundations/00-04-composition-and-delegation.html">00-04</a> composition and delegation; owning vs knowing</li>
+      <li><a href="../01-introduction/01-03-template-and-catalog.html">01-03</a> the pattern template</li>
+      <li><a href="../02-lexi/02-01-document-structure.html">02-01</a> Lexi's glyph tree (the first meeting with this pattern)</li>
+    </ul></div>
+    <div class="card"><h4>New words</h4><ul>
+      <li><a href="../glossary.html#composite">Composite</a>: one interface for a single object and a tree of them</li>
+      <li><a href="../glossary.html#component-leaf-composite-roles">Component, Leaf, Composite</a>: the shared interface, the node without children, the node that holds and forwards to children</li>
+      <li><a href="../glossary.html#safe-vs-transparent-composite">safe vs transparent</a>: child management only on Composite, or on Component for everyone</li>
+      <li><a href="../glossary.html#friend-class">friend class</a>: a C++ class given access to another class's private members</li>
+    </ul></div>
+  </div>
+
+  <div class="colorkey">
+    <span class="chip c-client">client code: the caller</span>
+    <span class="chip c-abstract">abstract type / interface: Component</span>
+    <span class="chip c-concrete">concrete class: Leaf, Composite</span>
+    <span class="chip c-message">a call between objects</span>
+    <span class="chip c-instance">a live object</span>
+    <span class="chip c-state">data: a return value</span>
+    <span class="chip c-creation">creation</span>
+    <span class="chip c-fail">what breaks (only in problem steps)</span>
+  </div>
+  <p class="muted small">Replaces the book's Composite chapter (pages 183–195): every section of it is here, in the order <b>① See it → ② Why → ③ Check it → ④ Do it</b>.
+    Code is in C++, Java and JavaScript: pick a tab once and every listing on the page follows.</p>
+
+  <!-- ═══════════════════════════════ ① SEE IT -->
+  <h2 id="problem"><span class="step">① See it</span>The problem: "are you a shape or a group?"</h2>
+  <p>A drawing editor lets you <b>group</b> shapes. A group can go into a bigger group. For the user a group is just one more shape: draw it, move it, delete it.
+    Now write the editor the obvious way: one set of classes for shapes, another class for the group.</p>
+  <div id="problem-picture"></div>
+  <p>The editor's code is a chain of type checks, repeated in <b>every</b> function that touches the drawing. It also does the container's job: opening each picture and walking its contents.</p>
+
+  <h2 id="solution"><span class="step">① See it</span>The solution: one interface, and the group forwards</h2>
+  <p>Give both families <b>one common type</b> that says what a client may ask. Then let the container answer by asking its own contents.</p>
+  <div id="solution-picture"></div>
+  <div class="grid">
+    <div class="card comp c-abstract"><h4>1. One interface</h4><p>A shape and a group answer the <b>same calls</b>. The client names one type.</p></div>
+    <div class="card comp c-message"><h4>2. The group forwards</h4><p>A group answers a call by making the <b>same call on each child</b>. The loop lives in the group, once.</p></div>
+    <div class="card comp c-concrete"><h4>3. A group is a member</h4><p>A group has the interface too, so a group can sit <b>inside a group</b>. That is the tree.</p></div>
+  </div>
+
+  <h2 id="analogy"><span class="step">① See it</span>Real-world analogy: a parcel of boxes in boxes</h2>
+  <p>You insure a parcel. The clerk needs one number: what is it worth? She does not unpack it. She asks the parcel, and the parcel asks what is inside.</p>
+  <div id="analogy-picture"></div>
+  <div class="table-scroll">
+    <table class="fields plain stack">
+      <tr><th>In the picture</th><th>In the code</th><th>Role</th></tr>
+      <tr><td>The clerk, who asks once</td><td>the code that calls <code>worth()</code></td><td><b class="s-client">Client</b></td></tr>
+      <tr><td>"Anything with a value": the one question every item can answer</td><td>the interface <code>Item</code> with <code>worth()</code></td><td><b class="s-abstract">Component</b></td></tr>
+      <tr><td>Laptop, phone, charger: each reads its own price tag</td><td>classes with no children that return a number</td><td><b class="s-concrete">Leaf</b></td></tr>
+      <tr><td>Parcel, small box: ask everything inside, add it up</td><td>a class with a list of <code>Item</code>s that sums <code>worth()</code> over it</td><td><b class="s-concrete">Composite</b></td></tr>
+      <tr><td>A box inside a box</td><td>a Composite in another Composite's list</td><td>the recursion</td></tr>
+    </table>
+  </div>
+  <p class="muted small"><b>Where the analogy stops.</b> A real charger sits in exactly one box, and no box fits into itself. Code has no such physics:
+    one object can be added to two composites, or a composite to its own child. You must refuse both yourself (<a href="#impl-2">issue 2</a>, and the lab's last task).</p>
+
+  <h2 id="motivation"><span class="step">① See it</span>Watch it run: a drawing made of drawings</h2>
+  <p>The same story as a running program: the objects, the calls, and the editor's code at every step.
+    <span class="muted">(The book's Motivation, p. 183–184; it names schematic-capture tools as a second example: circuits built from sub-circuits.)</span></p>
+  <div id="draw-scene"></div>
+
+  <div class="grid">
+    <div class="card"><h4>The naive design</h4><p>One set of classes for primitives (<code>Line</code>, <code>Text</code>) and <b>other</b> classes for containers.
+      Every piece of client code must then tell them apart, although the user treats them the same (<a href="#problem">the problem</a>, <a href="#draw-2">step 2</a>).</p></div>
+    <div class="card"><h4>The key idea</h4><p>One <b>abstract class</b>, <code>Graphic</code>, stands for primitives <b>and</b> containers.
+      It declares what a graphic does (<code>draw</code>) and what every container does (child access and management) (<a href="#draw-3">step 3</a>).</p></div>
+    <div class="card"><h4>Why it recurses</h4><p>A <code>Picture</code> holds <code>Graphic</code>s. A <code>Picture</code> <b>is</b> a <code>Graphic</code>.
+      So a picture can hold pictures, to any depth (<a href="#draw-6">step 6</a>). The book calls this <b>recursive composition</b>.</p></div>
+  </div>
+
+  <h3 id="graphic-classes">The classes behind the scene</h3>
+  <p>Italic = abstract. The hollow triangle reads "is a". The hollow diamond reads "has": a Picture has many Graphics. Tap a class to see its job.</p>
+  <div id="graphic-diagram"></div>
+  <ul>
+    <li><b>Line, Rectangle, Text</b> implement <code>draw()</code> and nothing else. They have no children, so they write no child operations.</li>
+    <li><b>Picture</b> implements <code>draw()</code> by calling <code>draw()</code> on each child, and it implements the child operations.</li>
+    <li>The scene above <b>is</b> the book's "typical object structure": one picture → a line, a rectangle and a picture → a text and a line.</li>
+  </ul>
+
+  <h3 id="graphic-code">The same thing as code</h3>
+  <p>First the component and the leaves.</p>
+  <div class="code-tabs" data-example="04-03/graphics">
+<pre data-lang="cpp">// Composite, the book's Motivation: a drawing made of shapes and of groups of shapes.
+#include &lt;iostream&gt;
+#include &lt;memory&gt;
+#include &lt;string&gt;
+#include &lt;utility&gt;
+#include &lt;vector&gt;
+
+std::string indent(int depth) { return std::string(2 * depth, ' '); }
+
+// Component: the one type the client knows.
+class Graphic {
+public:
+    virtual ~Graphic() = default;
+    // Draws this graphic `depth` levels deep. Returns how many primitive shapes were drawn.
+    virtual int draw(int depth) const = 0;
+};
+
+// Leaves: they draw themselves and have no children.
+class Line : public Graphic {
+public:
+    int draw(int depth) const override {
+        std::cout &lt;&lt; indent(depth) &lt;&lt; "line\n";
+        return 1;
+    }
+};
+
+class Rectangle : public Graphic {
+public:
+    int draw(int depth) const override {
+        std::cout &lt;&lt; indent(depth) &lt;&lt; "rectangle\n";
+        return 1;
+    }
+};
+
+class Text : public Graphic {
+public:
+    explicit Text(std::string words) : words_(std::move(words)) {}
+    int draw(int depth) const override {
+        std::cout &lt;&lt; indent(depth) &lt;&lt; "text \"" &lt;&lt; words_ &lt;&lt; "\"\n";
+        return 1;
+    }
+
+private:
+    std::string words_;
+};</pre>
+<pre data-lang="java">// Composite, the book's Motivation: a drawing made of shapes and of groups of shapes.
+import java.util.ArrayList;
+import java.util.List;
+
+// Component: the one type the client knows.
+interface Graphic {
+    /** Draws this graphic {@code depth} levels deep. Returns how many primitive shapes were drawn. */
+    int draw(int depth);
+
+    static String indent(int depth) { return "  ".repeat(depth); }
+}
+
+// Leaves: they draw themselves and have no children.
+record Line() implements Graphic {
+    @Override public int draw(int depth) {
+        System.out.println(Graphic.indent(depth) + "line");
+        return 1;
+    }
+}
+
+record Rectangle() implements Graphic {
+    @Override public int draw(int depth) {
+        System.out.println(Graphic.indent(depth) + "rectangle");
+        return 1;
+    }
+}
+
+record Text(String words) implements Graphic {
+    @Override public int draw(int depth) {
+        System.out.println(Graphic.indent(depth) + "text \"" + words + "\"");
+        return 1;
+    }
+}</pre>
+<pre data-lang="js">// Composite, the book's Motivation: a drawing made of shapes and of groups of shapes.
+// JavaScript has no interface keyword. A "Graphic" is any object with a draw(depth) method
+// that returns how many primitive shapes it drew.
+const indent = (depth) =&gt; "  ".repeat(depth);
+
+// Leaves: they draw themselves and have no children.
+class Line {
+  draw(depth) {
+    console.log(`${indent(depth)}line`);
+    return 1;
+  }
+}
+
+class Rectangle {
+  draw(depth) {
+    console.log(`${indent(depth)}rectangle`);
+    return 1;
+  }
+}
+
+class Text {
+  #words;
+  constructor(words) { this.#words = words; }
+  draw(depth) {
+    console.log(`${indent(depth)}text "${this.#words}"`);
+    return 1;
+  }
+}</pre>
+  </div>
+  <p>Then the composite and a client. Look at the loop in <code>Picture</code>: one call, no question about what the child is.</p>
+  <div class="code-tabs" data-example="04-03/graphics">
+<pre data-lang="cpp">// Composite: a Graphic that holds Graphics. It owns its children.
+class Picture : public Graphic {
+public:
+    explicit Picture(std::string name) : name_(std::move(name)) {}
+
+    void add(std::unique_ptr&lt;Graphic&gt; child) { children_.push_back(std::move(child)); }
+
+    int draw(int depth) const override {
+        std::cout &lt;&lt; indent(depth) &lt;&lt; "picture \"" &lt;&lt; name_ &lt;&lt; "\"\n";
+        int drawn = 0;
+        for (const auto&amp; child : children_) drawn += child-&gt;draw(depth + 1);   // leaf or picture: same call
+        return drawn;
+    }
+
+private:
+    std::string name_;
+    std::vector&lt;std::unique_ptr&lt;Graphic&gt;&gt; children_;
+};
+
+int main() {
+    auto label = std::make_unique&lt;Picture&gt;("label");
+    label-&gt;add(std::make_unique&lt;Text&gt;("Hello"));
+    label-&gt;add(std::make_unique&lt;Line&gt;());
+
+    Picture scene("scene");
+    scene.add(std::make_unique&lt;Line&gt;());
+    scene.add(std::make_unique&lt;Rectangle&gt;());
+    scene.add(std::move(label));            // a picture inside a picture
+
+    const Graphic&amp; anything = scene;        // the client sees only a Graphic
+    const int drawn = anything.draw(0);
+    std::cout &lt;&lt; "shapes drawn: " &lt;&lt; drawn &lt;&lt; '\n';
+}</pre>
+<pre data-lang="java">// Composite: a Graphic that holds Graphics.
+final class Picture implements Graphic {
+    private final String name;
+    private final List&lt;Graphic&gt; children = new ArrayList&lt;&gt;();
+
+    Picture(String name) { this.name = name; }
+
+    void add(Graphic child) { children.add(child); }
+
+    @Override public int draw(int depth) {
+        System.out.println(Graphic.indent(depth) + "picture \"" + name + "\"");
+        int drawn = 0;
+        for (Graphic child : children) drawn += child.draw(depth + 1);   // leaf or picture: same call
+        return drawn;
+    }
+}
+
+public final class Main {
+    private Main() {}
+
+    public static void main(String[] args) {
+        Picture label = new Picture("label");
+        label.add(new Text("Hello"));
+        label.add(new Line());
+
+        Picture scene = new Picture("scene");
+        scene.add(new Line());
+        scene.add(new Rectangle());
+        scene.add(label);                   // a picture inside a picture
+
+        Graphic anything = scene;           // the client sees only a Graphic
+        int drawn = anything.draw(0);
+        System.out.println("shapes drawn: " + drawn);
+    }
+}</pre>
+<pre data-lang="js">// Composite: a Graphic that holds Graphics.
+class Picture {
+  #name;
+  #children = [];
+  constructor(name) { this.#name = name; }
+
+  add(child) { this.#children.push(child); }
+
+  draw(depth) {
+    console.log(`${indent(depth)}picture "${this.#name}"`);
+    let drawn = 0;
+    for (const child of this.#children) drawn += child.draw(depth + 1);   // leaf or picture: same call
+    return drawn;
+  }
+}
+
+const label = new Picture("label");
+label.add(new Text("Hello"));
+label.add(new Line());
+
+const scene = new Picture("scene");
+scene.add(new Line());
+scene.add(new Rectangle());
+scene.add(label);                           // a picture inside a picture
+
+const anything = scene;                     // the client only calls draw()
+const drawn = anything.draw(0);
+console.log(`shapes drawn: ${drawn}`);</pre>
+  </div>
+  <pre class="out" data-example="04-03/graphics">picture "scene"
+  line
+  rectangle
+  picture "label"
+    text "Hello"
+    line
+shapes drawn: 4</pre>
+  <div class="book-vs"><b>The book; here</b> The book's graphics draw into a window. Here <code>draw</code> prints one line per graphic and returns how many primitives it drew,
+    so the recursion is visible in the output and the three languages can be compared line by line.</div>
+
+  <h2 id="structure"><span class="step">① See it</span>The structure: four roles</h2>
+  <p>Take the editor away and the pattern is left. This is the book's Structure diagram (p. 185). Step through it. The numbers ①–④ are the four roles in the list below.</p>
+  <div id="structure-diagram"></div>
+
+  <h3 id="participants">Participants</h3>
+  <p class="muted small">Point at an entry (or tap it) to find its class in the picture; tap a class to find its entry. In <code>code</code>: who plays the role in the drawing editor.</p>
+  <ol class="cd-roles" data-for="structure">
+    <li><b>Component</b> <code>Graphic</code>
+      <ul>
+        <li>declares the interface of every object in the tree;</li>
+        <li>implements default behavior that all classes share, where that makes sense;</li>
+        <li>declares the interface for reaching and managing children;</li>
+        <li><i>optional:</i> declares (and may implement) a way to reach a component's <b>parent</b>.</li>
+      </ul></li>
+    <li><b>Leaf</b> <code>Rectangle, Line, Text</code>
+      <ul>
+        <li>an object with <b>no children</b>;</li>
+        <li>defines the behavior of the primitive objects: the real work happens here.</li>
+      </ul></li>
+    <li><b>Composite</b> <code>Picture</code>
+      <ul>
+        <li>defines the behavior of components that <b>have children</b>;</li>
+        <li>stores the children;</li>
+        <li>implements the child operations that Component declares.</li>
+      </ul></li>
+    <li><b>Client</b> <code>the editor</code>
+      <ul>
+        <li>works with every object in the tree through the <b>Component</b> interface, and only through it.</li>
+      </ul></li>
+  </ol>
+
+  <h3 id="object-structure">Classes vs objects</h3>
+  <p>The class diagram has <b>4 boxes</b>. A running program has <b>as many objects as you like</b>: a composite holding leaves and composites, which hold leaves and composites.
+    The book draws this as a second picture ("a typical Composite object structure", p. 185). Here it is for a PC: 3 classes of part, 4 objects, 2 levels of nesting.</p>
+  <div id="object-tree"></div>
+
+  <h2 id="collaborations"><span class="step">① See it</span>One call walks the tree</h2>
+  <p>The book's Collaborations in one sentence: a <b>leaf handles the request itself</b>; a <b>composite forwards it to its children</b>, and may do work of its own before or after.
+    The tree above, now in time: the request is <code>netPrice()</code> on the chassis. The numbers are the ones the <a href="#sample-code">sample code</a> prints.</p>
+  <div id="price-lanes"></div>
+  <div class="grid">
+    <div class="card comp c-concrete"><h4>A leaf answers</h4><p>Messages ④ and ⑧: no children, so it returns its own price. Ask the floppy directly and ⑦ ⑧ are the whole exchange: one call, <b>30</b>.</p></div>
+    <div class="card comp c-message"><h4>A composite forwards</h4><p>Messages ② ③ ⑦: the same call, sent to each child. Then its <b>own part</b> (⑤ ⑨): here after forwarding; it could also be before.</p></div>
+    <div class="card comp c-client"><h4>The client cannot tell</h4><p><code>part.netPrice()</code> is the same line for the floppy (1 object answers) and the chassis (4 do). That is "treat them uniformly".</p></div>
+  </div>
+
+  <div class="hook" id="hook">
+    <b>A folder is a file that holds files.</b>
+    <span>Composite = "is a" + "has many" of the same type. Ask the folder its size and it asks everything inside. You never ask "file or folder?".</span>
+  </div>
+
+  <!-- ═══════════════════════════════ ② WHY -->
+  <h2 id="intent"><span class="step">② Why</span>Intent, and when to use it</h2>
+  <div class="callout why">
+    <strong>Intent</strong>
+    Compose objects into <b>trees</b> that model part-whole hierarchies. Let clients treat <b>one object</b> and <b>a composition of objects</b> the same way.
+  </div>
+  <div class="grid">
+    <div class="card"><h4>The problem before</h4><p>Containers and primitives were different types. Every function that walked the structure was a chain of
+      "if it is a line… else if it is a group… ", and every new shape meant editing all of them.</p></div>
+    <div class="card"><h4>Why it was built this way</h4><p>Push the question "what are you?" into the objects. A virtual call already answers it:
+      a leaf's method does the work, a composite's method loops over its children.</p></div>
+    <div class="card"><h4>Also known as</h4><p>The book lists <b>no other name</b> for Composite. You will hear "part-whole hierarchy", "recursive composition", "tree of objects" or "scene graph" for the same shape.</p></div>
+  </div>
+
+  <h3 id="applicability">Use it when</h3>
+  <div class="pair">
+    <div class="card"><h4>✅ Both are true</h4>
+      <ul>
+        <li>You want to represent a <b>part-whole hierarchy</b> of objects: things made of things.</li>
+        <li>You want clients to <b>ignore the difference</b> between a composition and a single object. They treat everything in the structure uniformly.</li>
+      </ul></div>
+    <div class="card"><h4 id="not-for">🚫 Not for</h4>
+      <ul>
+        <li>A <b>flat list</b>. No nesting = no tree: a <code>List&lt;Item&gt;</code> is enough.</li>
+        <li>Parts and wholes that <b>share no operation</b>. If nothing can be asked of both, there is nothing to make uniform.</li>
+        <li>A <b>fixed, shallow</b> shape (an order has lines, a line has a product): plain fields say it better than a generic tree.</li>
+        <li>A <b>graph</b> with shared nodes or cycles. Composite is a tree: one parent each (<a href="#impl-2">issue 2</a>).</li>
+      </ul></div>
+  </div>
+  <div class="book-vs"><b>The book; here</b> The book meets this pattern once before, in the Lexi case study (pp. 48–52): a document is glyphs inside glyphs, and
+    <code>Glyph</code> plays Component. That is lesson 02-01; this lesson is the pattern on its own.</div>
+
+  <h2 id="known-uses"><span class="step">② Why</span>Where it is used</h2>
+  <p>The book says you can find this pattern in almost every object-oriented system. Its list is from 1994. The shape has not changed since; the names have.</p>
+  <h3 id="uses-then">Then: the book's Known Uses (p. 194)</h3>
+  <div class="then-now">
+    <div class="card"><h4>Smalltalk MVC <span class="chip c-plumbing">UI</span></h4><p>The original <code>View</code> class had a set of subviews: <code>View</code> was Component <b>and</b> Composite in one class.
+      Smalltalk-80 release 4.0 split it: <code>VisualComponent</code>, with subclasses <code>View</code> and <code>CompositeView</code>.</p></div>
+    <div class="card"><h4>UI toolkits <span class="chip c-plumbing">UI</span></h4><p>Nearly every UI toolkit and framework followed the Smalltalk view: the book names <b>ET++</b> (its <code>VObject</code>s) and <b>InterViews</b>
+      (<code>Style</code>s, <code>Graphic</code>s and <code>Glyph</code>s).</p></div>
+    <div class="card"><h4>The RTL Smalltalk compiler <span class="chip c-plumbing">compilers</span></h4><p><code>RTLExpression</code> is the Component of parse trees; subclasses such as <code>BinaryExpression</code> hold child expressions.
+      <code>RegisterTransfer</code> is the Component of the program's intermediate form. Its leaves are single assignments: an operation on two registers stored in a third;
+      a source register with no destination (the register is used after the routine returns); a destination with no source (assigned before the routine starts).
+      Its composite, <code>RegisterTransferSet</code>, changes several registers at once.</p>
+      <p class="muted small">Book slip: it writes "Single Static Assignment (SSA)". The usual term is <b>static single assignment</b>.</p></div>
+    <div class="card"><h4>Finance <span class="chip c-plumbing">domain</span></h4><p>A <b>portfolio</b> aggregates assets. Make the portfolio conform to the interface of a single asset and portfolios can hold portfolios.</p></div>
+    <div class="card"><h4>Inside another pattern <span class="chip c-plumbing">GoF</span></h4><p>Command's <code>MacroCommand</code> is a Composite: a command that holds commands and runs them in order (lesson <a href="../05-behavioral/05-02-command.html">05-02</a>).</p></div>
+  </div>
+
+  <h3 id="uses-today">Today</h3>
+  <div class="book-vs"><b>The book; today</b> None of the book's examples is in daily use any more. These are the trees a backend or game programmer touches now.
+    Claims marked <span class="chip c-instance">Unreal</span> were checked against Epic's API reference; what could not be checked says so.</div>
+  <div class="then-now">
+    <div class="card"><h4>The DOM <span class="chip c-plumbing">browser</span></h4><p>Every <code>Node</code> has <code>appendChild</code>, <code>removeChild</code>, <code>childNodes</code> and <code>parentNode</code>: the <b>transparent</b> design.
+      A text node is a leaf: <code>appendChild</code> on it throws <code>HierarchyRequestError</code>. Appending a node to its own descendant throws the same error (no cycles).
+      Appending a node that is already in the tree <b>moves</b> it (one parent only).</p></div>
+    <div class="card"><h4>React element trees <span class="chip c-plumbing">frontend</span></h4><p><code>createElement(type, props, ...children)</code> returns a plain object; its children sit in <code>props.children</code>.
+      A component returns such a tree, and the renderer walks it the same way whether an element is a <code>&lt;div&gt;</code> leaf or a whole page.</p></div>
+    <div class="card"><h4>File systems <span class="chip c-plumbing">OS</span></h4><p>A directory is an entry that holds entries. <code>du</code>, <code>rm -r</code> and <code>chmod -R</code> run one operation over a leaf or a whole tree.
+      To keep it a tree, Linux refuses a hard link to a directory.</p></div>
+    <div class="card"><h4>Scene graphs <span class="chip c-instance">Unreal</span></h4><p>A <code>USceneComponent</code> has a transform and can be attached to another one:
+      <code>SetupAttachment</code> (in a constructor) or <code>AttachToComponent</code>; <code>GetAttachParent</code> and <code>GetAttachChildren</code> walk the tree. Move the parent and the children follow.
+      There is no separate Leaf class: <b>every</b> scene component may have children, like the first Smalltalk <code>View</code>.</p>
+      <p class="muted small">Not verified in the official docs: that attaching a component to its own descendant is refused (forum reports quote the engine warning "would form cycle").</p></div>
+    <div class="card"><h4>Syntax trees <span class="chip c-plumbing">compilers</span></h4><p>The RTL example, everywhere: a JSON value, a SQL plan, the AST of every compiler and linter. A binary expression is an expression that has two expressions.</p></div>
+    <div class="card"><h4>Your backend <span class="chip c-plumbing">services</span></h4><p>Permission groups that contain groups, a bill of materials, an org chart, a menu with sub-menus, a pricing rule made of rules.
+      If you wrote <code>total()</code> that calls <code>total()</code> on its parts, you have used the pattern.</p></div>
+  </div>
+
+  <h2 id="consequences"><span class="step">② Why</span>What you get, and what it costs</h2>
+  <div class="grid">
+    <div class="card comp c-concrete"><h4>✅ Hierarchies of any depth</h4><p>Primitives compose into composites, which compose again, recursively. Wherever code expects a primitive, it also takes a composite.</p></div>
+    <div class="card comp c-concrete"><h4>✅ A simple client</h4><p>The client does not know, and should not care, whether it holds a leaf or a composite.
+      No "tag-and-case-statement" functions that switch over every class in the tree.</p></div>
+    <div class="card comp c-concrete"><h4>✅ New kinds are cheap</h4><p>A new Leaf or Composite subclass works with the existing structures and the existing client code. Nothing else changes (<a href="#draw-8">step 8</a> of the drawing scene).</p></div>
+    <div class="card comp c-fail"><h4>🚫 Overly general</h4><p>The price of "anything can go in": you <b>cannot restrict</b> what a composite holds through the type system.
+      "A bus holds only cards" becomes a <b>run-time check</b> you write yourself.</p></div>
+  </div>
+
+  <p>The second consequence, as a rule with numbers:</p>
+  <div class="formula wrap" id="paths-formula">
+    <span class="eq">client code paths = <span class="s-concrete" data-sym="kinds">kinds of node</span> × <span class="s-client" data-sym="ops">operations</span></span>
+  </div>
+
+  <h3 id="choice">The central decision: where do <code>add()</code> and <code>remove()</code> live?</h3>
+  <p>Only a composite can really add a child. So which class <b>declares</b> the operation? You cannot have both of these at once:</p>
+  <div class="pair">
+    <div><p><b class="s-abstract">Transparency</b>: declare them on Component. Every object has the same interface.</p><div id="transparent-diagram"></div></div>
+    <div><p><b class="s-concrete">Safety</b>: declare them on Composite only. A leaf cannot even be asked; a client that adds must know <code>Composite</code> too.</p><div id="safe-diagram"></div></div>
+  </div>
+  <div id="choice-scene"></div>
+  <div class="table-scroll">
+    <table class="fields plain stack">
+      <tr><th>Design</th><th><code>leaf.add(x)</code></th><th>Client code</th><th>Seen in</th></tr>
+      <tr><td>Transparent</td><td>compiles; must <b>fail at run time</b></td><td>uniform: one type everywhere</td><td>the book's choice; the DOM; this lesson's <code>Equipment</code></td></tr>
+      <tr><td>Safe</td><td><b>does not compile</b> (C++, Java)</td><td>must turn a Component back into a Composite to add</td><td>Java AWT (<code>Container.add</code>; a plain <code>Component</code> has no <code>add</code>), most typed syntax trees</td></tr>
+    </table>
+  </div>
+  <p class="muted small">The code for both designs is in <a href="#impl-4">implementation issue 4</a>.</p>
+
+  <h3 id="overuse">🚫 Over-use</h3>
+  <ul>
+    <li><b>Everything is a node.</b> A generic tree where a schema would do. If only three shapes of tree are legal, say so with types, and keep Composite for the open-ended part.</li>
+    <li><b>A fat Component.</b> Every operation any subclass needs lands on the base class "for transparency". Leaves end up with ten methods that throw.</li>
+    <li><b>Hidden cost.</b> <code>root.total()</code> looks like one call and visits a million nodes. Deep trees also mean deep recursion. Cache or iterate when the tree is big (<a href="#impl-7">issue 7</a>).</li>
+    <li><b>A tree that is not a tree.</b> Shared children or cycles break "each child has one parent"; totals count twice or never end (<a href="#impl-2">issue 2</a>, the lab).</li>
+  </ul>
+
+  <!-- ═══════════════════════════════ ③ CHECK IT -->
+  <h2 id="check"><span class="step">③ Check it</span>Twelve questions</h2>
+  <p>Ten to choose, two to think through. No score. Every option explains itself after you choose.</p>
+  <div id="composite-quiz"></div>
+
+  <!-- ═══════════════════════════════ ④ DO IT -->
+  <h2 id="how-to-implement"><span class="step">④ Do it</span>How to implement it: 8 steps</h2>
+  <p>The order to follow when you apply Composite to your own code. Each step names where this lesson shows it.</p>
+  <ol class="howto">
+    <li class="c-plumbing"><b>Check that your model is a tree</b>
+      <p>Things made of things, to a depth you do not know up front, and one parent each. A flat list, a fixed shape or a graph: stop here (<a href="#not-for">not for</a>).</p></li>
+    <li class="c-abstract"><b>Define the Component interface</b>
+      <p>List what a client asks of a single thing <b>and</b> of a group: <code>draw()</code>, <code>netPrice()</code>, <code>size()</code>. Only those go in. (<a href="#impl-3">issue 3</a>, <a href="#sample-component">code</a>)</p></li>
+    <li class="c-concrete"><b>Write the leaves</b>
+      <p>One class per kind of single thing. Each implements the operations with its own data and holds no children. (<a href="#sample-leaf">code</a>)</p></li>
+    <li class="c-concrete"><b>Write the composite: a child list and forwarding</b>
+      <p>A list typed as <b>Component</b>, never as a concrete class. Each operation calls itself on every child and combines the answers, plus the composite's own part.
+        Several kinds of container: put the list and the loop in one base class. (<a href="#impl-5">issues 5</a>, <a href="#impl-6">6</a>, <a href="#impl-9">9</a>, <a href="#sample-composite">code</a>)</p></li>
+    <li class="c-message"><b>Decide where <code>add</code> and <code>remove</code> are declared</b>
+      <p><b>Transparency</b> (on Component; a leaf's <code>add</code> throws) or <b>safety</b> (on Composite only; builders must know the Composite type). (<a href="#choice">the central decision</a>, <a href="#impl-4">issue 4</a>)</p></li>
+    <li class="c-state"><b>Decide ownership and parent links</b>
+      <p>Who frees a child (C++: the composite, with <code>std::unique_ptr</code>)? Does a child know its parent? If yes, set the link <b>only</b> inside <code>add</code> and <code>remove</code>,
+        and make <code>add</code> refuse a second parent and a cycle. (<a href="#impl-1">issues 1</a>, <a href="#impl-2">2</a>, <a href="#impl-8">8</a>)</p></li>
+    <li class="c-client"><b>Write the client against Component only</b>
+      <p>Hold a Component, call it. Delete every <code>instanceof</code>, <code>dynamic_cast</code> and kind tag from code that <b>reads</b> the tree. (<a href="#refactor">the refactor</a>, <a href="#sample-client">code</a>)</p></li>
+    <li class="c-instance"><b>Test the edges, then measure</b>
+      <p>A leaf alone · an empty composite · two levels of nesting · <code>add</code> on a leaf · a cycle. Add a cache only when a profile shows the walk is slow. (<a href="#impl-7">issue 7</a>, the lab)</p></li>
+  </ol>
+
+  <h2 id="implementation"><span class="step">④ Do it</span>Nine implementation questions</h2>
+  <p>The book lists nine issues (pp. 187–191). Each one is a decision you make when you write a Composite. Short answer first, then the code where it matters.</p>
+  <div class="table-scroll">
+    <table class="fields plain stack">
+      <tr><th>Issue</th><th>The question</th><th>Short answer</th></tr>
+      <tr><td><a href="#impl-1">1 Parent references</a></td><td>Should a child know its parent?</td><td>Often yes. Change the link only inside add and remove.</td></tr>
+      <tr><td><a href="#impl-2">2 Sharing</a></td><td>May one component sit in two parents?</td><td>Not with parent links. Share only what has no parent state (Flyweight).</td></tr>
+      <tr><td><a href="#impl-3">3 Component's interface</a></td><td>How much goes into Component?</td><td>As much as has a sensible default, such as "no children".</td></tr>
+      <tr><td><a href="#impl-4">4 Child management</a></td><td>add / remove on Component or on Composite?</td><td>Transparency vs safety. The book picks transparency.</td></tr>
+      <tr><td><a href="#impl-5">5 The child list</a></td><td>Should Component store it?</td><td>Usually no: every leaf would pay for an empty list.</td></tr>
+      <tr><td><a href="#impl-6">6 Child order</a></td><td>Does order matter?</td><td>Often (drawing order, statement order): design access for it.</td></tr>
+      <tr><td><a href="#impl-7">7 Caching</a></td><td>Can a composite remember a result?</td><td>Yes, if every change clears the caches of all ancestors.</td></tr>
+      <tr><td><a href="#impl-8">8 Deleting</a></td><td>Who frees a component?</td><td>Its composite. Today a type says so: <code>std::unique_ptr</code>.</td></tr>
+      <tr><td><a href="#impl-9">9 Data structure</a></td><td>What holds the children?</td><td>Whatever is efficient: a vector, a map, or one field per child.</td></tr>
+    </table>
+  </div>
+
+  <h3 id="impl-1"><span class="issue-n">1</span>Explicit parent references</h3>
+  <ul>
+    <li><b>What:</b> each component keeps a link to the composite it sits in.</li>
+    <li><b>Why:</b> walking <b>up</b> becomes easy (a path, the root, "who contains me?"), and so does deleting a component. It is also the link a Chain of Responsibility follows.</li>
+    <li><b>Where:</b> declare it in <b>Component</b>, so leaves and composites inherit it and the operations that manage it.</li>
+    <li><b>The invariant:</b> every child of a composite has <b>that composite</b> as its parent. Keep it true by changing the link in <b>one place only</b>:
+      the composite's <code>add</code> and <code>remove</code>. Subclasses inherit them and cannot get it wrong.</li>
+  </ul>
+  <p>The component, with its parent link. Notice who is allowed to write it.</p>
+  <div class="code-tabs" data-example="04-03/parent-cache">
+<pre data-lang="cpp">// Composite with parent links: walk up the tree, refuse cycles, cache a total and clear it on change.
+#include &lt;algorithm&gt;
+#include &lt;concepts&gt;
+#include &lt;iostream&gt;
+#include &lt;memory&gt;
+#include &lt;optional&gt;
+#include &lt;stdexcept&gt;
+#include &lt;string&gt;
+#include &lt;utility&gt;
+#include &lt;vector&gt;
+
+class Composite;
+
+class Component {
+public:
+    virtual ~Component() = default;
+
+    const std::string&amp; name() const { return name_; }
+    virtual int price() const = 0;
+
+    // Non-owning: the parent owns the child, never the other way round. nullptr = this is a root.
+    const Composite* parent() const { return parent_; }
+    bool hasAncestor(const Component&amp; candidate) const;   // walks UP the parent links
+    std::string path() const;                             // "cabinet/chassis/floppy"
+
+protected:
+    explicit Component(std::string name) : name_(std::move(name)) {}
+
+private:
+    friend class Composite;        // the ONLY code that may change parent_: Composite::add and remove
+    std::string name_;
+    Composite* parent_ = nullptr;
+};</pre>
+<pre data-lang="java">// Composite with parent links: walk up the tree, refuse cycles, cache a total and clear it on change.
+import java.util.ArrayList;
+import java.util.List;
+import java.util.OptionalInt;
+
+abstract class Component {
+    private final String name;
+    private Composite parent;      // null = this is a root. Changed ONLY by Composite.add and remove
+
+    protected Component(String name) { this.name = name; }
+
+    String name() { return name; }
+    abstract int price();
+
+    Composite parent() { return parent; }
+    void setParentFromComposite(Composite newParent) { parent = newParent; }
+
+    boolean hasAncestor(Component candidate) {             // walks UP the parent links
+        for (Composite ancestor = parent; ancestor != null; ancestor = ancestor.parent()) {
+            if (ancestor == candidate) return true;
+        }
+        return false;
+    }
+
+    String path() { return parent == null ? name : parent.path() + "/" + name; }   // "cabinet/chassis/floppy"
+}</pre>
+<pre data-lang="js">// Composite with parent links: walk up the tree, refuse cycles, cache a total and clear it on change.
+
+// A key only this module knows: the way Composite (and nobody else) sets a component's parent.
+const setParent = Symbol("setParent");
+
+class Component {
+  #name;
+  #parent = null;                 // null = this is a root. Changed ONLY by Composite add and remove
+  constructor(name) { this.#name = name; }
+
+  get name() { return this.#name; }
+  get parent() { return this.#parent; }
+  [setParent](newParent) { this.#parent = newParent; }
+
+  hasAncestor(candidate) {        // walks UP the parent links
+    for (let ancestor = this.#parent; ancestor !== null; ancestor = ancestor.parent) {
+      if (ancestor === candidate) return true;
+    }
+    return false;
+  }
+
+  path() { return this.#parent === null ? this.#name : `${this.#parent.path()}/${this.#name}`; }
+}</pre>
+  </div>
+  <p>The leaf and the composite. <code>add</code> and <code>remove</code> are the only two places that touch a parent link.
+    <code>add</code> also refuses a child that is this composite or one of its ancestors: that would be a <b>cycle</b>, and a tree with a cycle never finishes <code>price()</code>.</p>
+  <div class="code-tabs" data-example="04-03/parent-cache">
+<pre data-lang="cpp">class Part : public Component {    // leaf
+public:
+    Part(std::string name, int price) : Component(std::move(name)), price_(price) {}
+    int price() const override { return price_; }
+
+private:
+    int price_;
+};
+
+class Composite : public Component {
+public:
+    Composite(std::string name, int ownPrice) : Component(std::move(name)), ownPrice_(ownPrice) {}
+
+    // Takes ownership of `child`, or throws and leaves the caller's pointer untouched.
+    template &lt;std::derived_from&lt;Component&gt; T&gt;
+    T&amp; add(std::unique_ptr&lt;T&gt;&amp;&amp; child) {
+        Component&amp; candidate = *child;
+        if (&amp;candidate == this || hasAncestor(candidate)) {
+            throw std::invalid_argument("would make a cycle");   // nothing has been moved yet
+        }
+        candidate.parent_ = this;
+        T&amp; added = *child;
+        children_.push_back(std::move(child));
+        clearPriceCaches();
+        return added;
+    }
+
+    // Hands the child back: the caller owns it again, and it has no parent.
+    std::unique_ptr&lt;Component&gt; remove(const Component&amp; child) {
+        const auto found = std::ranges::find_if(children_, [&amp;child](const auto&amp; held) { return held.get() == &amp;child; });
+        if (found == children_.end()) throw std::invalid_argument(child.name() + " is not a child of " + name());
+        std::unique_ptr&lt;Component&gt; removed = std::move(*found);
+        children_.erase(found);
+        removed-&gt;parent_ = nullptr;
+        clearPriceCaches();
+        return removed;
+    }
+
+    int price() const override {
+        if (!cachedPrice_) {
+            ++sumsRun_;
+            int total = ownPrice_;
+            for (const auto&amp; child : children_) total += child-&gt;price();
+            cachedPrice_ = total;
+        }
+        return *cachedPrice_;
+    }
+
+    int sumsRun() const { return sumsRun_; }   // how often this node really added its children up
+
+private:
+    // A change down here makes every total above it stale: clear them all the way to the root.
+    void clearPriceCaches() {
+        for (Composite* node = this; node != nullptr; node = node-&gt;parent_) node-&gt;cachedPrice_.reset();
+    }
+
+    int ownPrice_;
+    std::vector&lt;std::unique_ptr&lt;Component&gt;&gt; children_;
+    mutable std::optional&lt;int&gt; cachedPrice_;
+    mutable int sumsRun_ = 0;
+};
+
+bool Component::hasAncestor(const Component&amp; candidate) const {
+    for (const Composite* ancestor = parent_; ancestor != nullptr; ancestor = ancestor-&gt;parent_) {
+        if (ancestor == &amp;candidate) return true;
+    }
+    return false;
+}
+
+std::string Component::path() const { return parent_ ? parent_-&gt;path() + "/" + name_ : name_; }</pre>
+<pre data-lang="java">final class Part extends Component {                       // leaf
+    private final int price;
+
+    Part(String name, int price) {
+        super(name);
+        this.price = price;
+    }
+
+    @Override int price() { return price; }
+}
+
+final class Composite extends Component {
+    private final int ownPrice;
+    private final List&lt;Component&gt; children = new ArrayList&lt;&gt;();
+    private OptionalInt cachedPrice = OptionalInt.empty();
+    private int sumsRun;
+
+    Composite(String name, int ownPrice) {
+        super(name);
+        this.ownPrice = ownPrice;
+    }
+
+    &lt;T extends Component&gt; T add(T child) {
+        if (child == this || hasAncestor(child)) throw new IllegalArgumentException("would make a cycle");
+        if (child.parent() != null) throw new IllegalStateException(child.name() + " already has a parent");
+        child.setParentFromComposite(this);
+        children.add(child);
+        clearPriceCaches();
+        return child;
+    }
+
+    void remove(Component child) {
+        if (!children.remove(child)) throw new IllegalArgumentException(child.name() + " is not a child of " + name());
+        child.setParentFromComposite(null);
+        clearPriceCaches();
+    }
+
+    @Override int price() {
+        if (cachedPrice.isEmpty()) {
+            sumsRun++;
+            cachedPrice = OptionalInt.of(ownPrice + children.stream().mapToInt(Component::price).sum());
+        }
+        return cachedPrice.getAsInt();
+    }
+
+    int sumsRun() { return sumsRun; }                      // how often this node really added its children up
+
+    // A change down here makes every total above it stale: clear them all the way to the root.
+    private void clearPriceCaches() {
+        for (Composite node = this; node != null; node = node.parent()) node.cachedPrice = OptionalInt.empty();
+    }
+}</pre>
+<pre data-lang="js">class Part extends Component {    // leaf
+  #price;
+  constructor(name, price) {
+    super(name);
+    this.#price = price;
+  }
+  price() { return this.#price; }
+}
+
+class Composite extends Component {
+  #ownPrice;
+  #children = [];
+  #cachedPrice = null;
+  #sumsRun = 0;
+  constructor(name, ownPrice) {
+    super(name);
+    this.#ownPrice = ownPrice;
+  }
+
+  add(child) {
+    if (child === this || this.hasAncestor(child)) throw new Error("would make a cycle");
+    if (child.parent !== null) throw new Error(`${child.name} already has a parent`);
+    child[setParent](this);
+    this.#children.push(child);
+    this.#clearPriceCaches();
+    return child;
+  }
+
+  remove(child) {
+    const index = this.#children.indexOf(child);
+    if (index &lt; 0) throw new Error(`${child.name} is not a child of ${this.name}`);
+    this.#children.splice(index, 1);
+    child[setParent](null);
+    this.#clearPriceCaches();
+  }
+
+  price() {
+    if (this.#cachedPrice === null) {
+      this.#sumsRun++;
+      this.#cachedPrice = this.#children.reduce((total, child) =&gt; total + child.price(), this.#ownPrice);
+    }
+    return this.#cachedPrice;
+  }
+
+  get sumsRun() { return this.#sumsRun; }   // how often this node really added its children up
+
+  // A change down here makes every total above it stale: clear them all the way to the root.
+  #clearPriceCaches() {
+    for (let node = this; node !== null; node = node.parent) node.#cachedPrice = null;
+  }
+}</pre>
+  </div>
+  <p class="muted small">The client and its output are under <a href="#impl-7">issue 7</a>, which uses the same file.</p>
+
+  <h3 id="impl-2"><span class="issue-n">2</span>Sharing components</h3>
+  <ul>
+    <li><b>Why you would:</b> to save memory. The same icon, glyph or sub-assembly appears in many places.</li>
+    <li><b>The problem:</b> a component with one parent link cannot sit in two parents. Give it several parents and a request that travels <b>up</b> no longer knows which way to go.</li>
+    <li><b>The way out:</b> Flyweight (lesson <a href="04-06-flyweight.html">04-06</a>). Move the state that depends on the place (position, parent) out of the object, so it needs no parent link and can be shared.</li>
+  </ul>
+  <div class="book-vs"><b>The book; today</b> The book leaves "may it be shared?" to convention. In C++ the child's type now answers it: a <code>std::unique_ptr</code> child has exactly one owner and cannot be shared;
+    a <code>std::shared_ptr&lt;const Leaf&gt;</code> child may be, and being <code>const</code> it has no parent link to get wrong. Java and JavaScript have no such type: check in <code>add</code> (the lab's reference code does).</div>
+
+  <h3 id="impl-3"><span class="issue-n">3</span>Maximizing the Component interface</h3>
+  <ul>
+    <li><b>The goal:</b> clients should not know which Leaf or Composite class they use. So Component declares <b>as many common operations as possible</b>, with default implementations that subclasses override.</li>
+    <li><b>The conflict:</b> a class should only declare operations that mean something for its subclasses. What does "get child 3" mean for a leaf?</li>
+    <li><b>The trick:</b> treat a leaf as <b>a component whose child list is always empty</b>. Then child <i>access</i> has an honest default in Component: "none". Leaves inherit it; composites override it.</li>
+    <li>Child <i>management</i> (add, remove) has no such honest default. That is issue 4.</li>
+  </ul>
+  <p class="muted small">In the sample code this default is <code>parts()</code>: an empty <code>std::span</code>, <code>List.of()</code>, or <code>[]</code>.</p>
+
+  <h3 id="impl-4"><span class="issue-n">4</span>Declaring the child management operations</h3>
+  <p>The <a href="#choice">central decision</a>, now as code. First the <b>transparent</b> design. The default <code>add</code> has to do <i>something</i> for a leaf. The book weighs three options:</p>
+  <div class="table-scroll">
+    <table class="fields plain stack">
+      <tr><th>Default <code>add</code> on a leaf</th><th>What happens</th><th>Verdict</th></tr>
+      <tr><td>do nothing</td><td>the call "works", the child is silently dropped</td><td>hides a bug: adding to a leaf is almost always a mistake</td></tr>
+      <tr><td>delete the argument</td><td>the child is destroyed</td><td>not what a caller expects</td></tr>
+      <tr><td><b>fail</b> (throw)</td><td>the caller hears about it at once</td><td>the book's advice. Same for <code>remove</code> of something that is not a child</td></tr>
+    </table>
+  </div>
+  <div class="code-tabs" data-example="04-03/safety">
+<pre data-lang="cpp">// Composite's central choice: where do add() and remove() live?
+//   transparent: on Component  -&gt; one interface, but a leaf can be asked to add (fails at run time)
+//   safe:        on Composite  -&gt; a leaf has no add (compile error), but the client must ask "are you a composite?"
+#include &lt;iostream&gt;
+#include &lt;memory&gt;
+#include &lt;stdexcept&gt;
+#include &lt;vector&gt;
+
+namespace transparent {
+
+class Component {
+public:
+    virtual ~Component() = default;
+    // Declared for everyone. The default fails: adding to a leaf is a bug, so say so.
+    virtual void add(std::unique_ptr&lt;Component&gt;) { throw std::logic_error("a leaf cannot have children"); }
+    virtual std::size_t childCount() const { return 0; }
+};
+
+class Leaf : public Component {};
+
+class Composite : public Component {
+public:
+    void add(std::unique_ptr&lt;Component&gt; child) override { children_.push_back(std::move(child)); }
+    std::size_t childCount() const override { return children_.size(); }
+
+private:
+    std::vector&lt;std::unique_ptr&lt;Component&gt;&gt; children_;
+};
+
+}  // namespace transparent</pre>
+<pre data-lang="java">// Composite's central choice: where do add() and remove() live?
+//   transparent: on Component  -&gt; one interface, but a leaf can be asked to add (fails at run time)
+//   safe:        on Composite  -&gt; a leaf has no add (compile error), but the client must ask "are you a composite?"
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Optional;
+
+final class Transparent {
+    private Transparent() {}
+
+    interface Component {
+        // Declared for everyone. The default fails: adding to a leaf is a bug, so say so.
+        default void add(Component child) { throw new UnsupportedOperationException("a leaf cannot have children"); }
+        default int childCount() { return 0; }
+    }
+
+    static final class Leaf implements Component {}
+
+    static final class Composite implements Component {
+        private final List&lt;Component&gt; children = new ArrayList&lt;&gt;();
+        @Override public void add(Component child) { children.add(child); }
+        @Override public int childCount() { return children.size(); }
+    }
+}</pre>
+<pre data-lang="js">// Composite's central choice: where do add() and remove() live?
+//   transparent: on Component  -&gt; one interface, but a leaf can be asked to add (fails at run time)
+//   safe:        on Composite  -&gt; a leaf has no add, but the client must ask "are you a composite?"
+// JavaScript has no compile step: in the safe design, leaf.add(...) fails at run time too
+// ("leaf.add is not a function"). A type checker (TypeScript, or JSDoc types) gives the compile-time error back.
+
+const transparent = (() =&gt; {
+  class Component {
+    // Declared for everyone. The default fails: adding to a leaf is a bug, so say so.
+    add(_child) { throw new Error("a leaf cannot have children"); }
+    get childCount() { return 0; }
+  }
+  class Leaf extends Component {}
+  class Composite extends Component {
+    #children = [];
+    add(child) { this.#children.push(child); }
+    get childCount() { return this.#children.length; }
+  }
+  return { Leaf, Composite };
+})();</pre>
+  </div>
+  <p>Now the <b>safe</b> design. <code>add</code> exists on Composite only. A client that holds a plain Component must first get the Composite back, without an unsafe cast.
+    The book's answer is an operation on Component, <code>GetComposite()</code>: by default it returns <code>nullptr</code> ("I am not one"), and a Composite returns itself.</p>
+  <div class="code-tabs" data-example="04-03/safety">
+<pre data-lang="cpp">namespace safe {
+
+class Composite;
+
+class Component {
+public:
+    virtual ~Component() = default;
+    // No add() here. Instead: "if you are a composite, hand me yourself" (the book's GetComposite).
+    virtual Composite* asComposite() { return nullptr; }
+};
+
+class Leaf : public Component {};
+
+class Composite : public Component {
+public:
+    void add(std::unique_ptr&lt;Component&gt; child) { children_.push_back(std::move(child)); }
+    std::size_t childCount() const { return children_.size(); }
+    Composite* asComposite() override { return this; }
+
+private:
+    std::vector&lt;std::unique_ptr&lt;Component&gt;&gt; children_;
+};
+
+}  // namespace safe</pre>
+<pre data-lang="java">final class Safe {
+    private Safe() {}
+
+    interface Component {
+        // No add() here. Instead: "if you are a composite, hand me yourself" (the book's GetComposite).
+        default Optional&lt;Composite&gt; asComposite() { return Optional.empty(); }
+    }
+
+    static final class Leaf implements Component {}
+
+    static final class Composite implements Component {
+        private final List&lt;Component&gt; children = new ArrayList&lt;&gt;();
+        void add(Component child) { children.add(child); }
+        int childCount() { return children.size(); }
+        @Override public Optional&lt;Composite&gt; asComposite() { return Optional.of(this); }
+    }
+}</pre>
+<pre data-lang="js">const safe = (() =&gt; {
+  class Component {
+    // No add() here. Instead: "if you are a composite, hand me yourself" (the book's GetComposite).
+    asComposite() { return null; }
+  }
+  class Leaf extends Component {}
+  class Composite extends Component {
+    #children = [];
+    add(child) { this.#children.push(child); }
+    get childCount() { return this.#children.length; }
+    asComposite() { return this; }
+  }
+  return { Leaf, Composite };
+})();</pre>
+  </div>
+  <p>The client, both ways. In the safe half it is back to asking "what are you?" before it acts: that is the transparency it gave up.</p>
+  <div class="code-tabs" data-example="04-03/safety">
+<pre data-lang="cpp">int main() {
+    {
+        using namespace transparent;
+        Composite group;
+        Leaf leaf;
+        Component&amp; first = group;
+        Component&amp; second = leaf;
+
+        first.add(std::make_unique&lt;Leaf&gt;());                    // same call on both ...
+        std::cout &lt;&lt; "transparent: add to a composite -&gt; " &lt;&lt; first.childCount() &lt;&lt; " child\n";
+        try {
+            second.add(std::make_unique&lt;Leaf&gt;());               // ... compiles, fails when it runs
+        } catch (const std::logic_error&amp; error) {
+            std::cout &lt;&lt; "transparent: add to a leaf -&gt; error: " &lt;&lt; error.what() &lt;&lt; '\n';
+        }
+    }
+    {
+        using namespace safe;
+        Composite group;
+        Leaf leaf;
+        Component&amp; first = group;
+        Component&amp; second = leaf;
+
+        // second.add(std::make_unique&lt;Leaf&gt;());                // does not compile: Component has no add()
+        if (Composite* composite = first.asComposite()) {
+            composite-&gt;add(std::make_unique&lt;Leaf&gt;());
+            std::cout &lt;&lt; "safe: asComposite() on a composite -&gt; added, " &lt;&lt; composite-&gt;childCount() &lt;&lt; " child\n";
+        }
+        if (second.asComposite() == nullptr) {
+            std::cout &lt;&lt; "safe: asComposite() on a leaf -&gt; no composite, nothing added\n";
+        }
+        // The language's own type test does the same job as asComposite():
+        if (auto* composite = dynamic_cast&lt;Composite*&gt;(&amp;first)) {
+            composite-&gt;add(std::make_unique&lt;Leaf&gt;());
+            std::cout &lt;&lt; "safe: type test on a composite -&gt; added, " &lt;&lt; composite-&gt;childCount() &lt;&lt; " children\n";
+        }
+    }
+}</pre>
+<pre data-lang="java">public final class Main {
+    private Main() {}
+
+    public static void main(String[] args) {
+        Transparent.Component first = new Transparent.Composite();
+        Transparent.Component second = new Transparent.Leaf();
+
+        first.add(new Transparent.Leaf());                      // same call on both ...
+        System.out.println("transparent: add to a composite -&gt; " + first.childCount() + " child");
+        try {
+            second.add(new Transparent.Leaf());                 // ... compiles, fails when it runs
+        } catch (UnsupportedOperationException error) {
+            System.out.println("transparent: add to a leaf -&gt; error: " + error.getMessage());
+        }
+
+        Safe.Component safeFirst = new Safe.Composite();
+        Safe.Component safeSecond = new Safe.Leaf();
+
+        // safeSecond.add(new Safe.Leaf());                     // does not compile: Component has no add()
+        safeFirst.asComposite().ifPresent(composite -&gt; {
+            composite.add(new Safe.Leaf());
+            System.out.println("safe: asComposite() on a composite -&gt; added, " + composite.childCount() + " child");
+        });
+        if (safeSecond.asComposite().isEmpty()) {
+            System.out.println("safe: asComposite() on a leaf -&gt; no composite, nothing added");
+        }
+        // The language's own type test does the same job as asComposite():
+        if (safeFirst instanceof Safe.Composite composite) {
+            composite.add(new Safe.Leaf());
+            System.out.println("safe: type test on a composite -&gt; added, " + composite.childCount() + " children");
+        }
+    }
+}</pre>
+<pre data-lang="js">{
+  const first = new transparent.Composite();
+  const second = new transparent.Leaf();
+
+  first.add(new transparent.Leaf());                            // same call on both ...
+  console.log(`transparent: add to a composite -&gt; ${first.childCount} child`);
+  try {
+    second.add(new transparent.Leaf());                         // ... fails when it runs
+  } catch (error) {
+    console.log(`transparent: add to a leaf -&gt; error: ${error.message}`);
+  }
+}
+{
+  const first = new safe.Composite();
+  const second = new safe.Leaf();
+
+  const composite = first.asComposite();
+  if (composite) {
+    composite.add(new safe.Leaf());
+    console.log(`safe: asComposite() on a composite -&gt; added, ${composite.childCount} child`);
+  }
+  if (second.asComposite() === null) {
+    console.log("safe: asComposite() on a leaf -&gt; no composite, nothing added");
+  }
+  // The language's own type test does the same job as asComposite():
+  if (first instanceof safe.Composite) {
+    first.add(new safe.Leaf());
+    console.log(`safe: type test on a composite -&gt; added, ${first.childCount} children`);
+  }
+}</pre>
+  </div>
+  <pre class="out" data-example="04-03/safety">transparent: add to a composite -&gt; 1 child
+transparent: add to a leaf -&gt; error: a leaf cannot have children
+safe: asComposite() on a composite -&gt; added, 1 child
+safe: asComposite() on a leaf -&gt; no composite, nothing added
+safe: type test on a composite -&gt; added, 2 children</pre>
+  <ul>
+    <li><b>One more option from the book:</b> with a parent link, <code>remove()</code> can mean "<b>remove me from my parent</b>". That makes sense for leaves too. There is no matching meaning for <code>add</code>.
+      <span class="muted">(The DOM has exactly this: <code>element.remove()</code>.)</span></li>
+  </ul>
+  <div class="book-vs"><b>The book; today</b> The book's type test is <code>GetComposite()</code> or <code>dynamic_cast</code>. Today the languages help more:
+    Java has <code>instanceof</code> with a pattern variable, and <code>sealed</code> interfaces whose <code>switch</code> the compiler checks for completeness (Java 21);
+    C++17 has <code>std::variant</code> + <code>std::visit</code> for a closed set of node kinds. They make the safe design cheaper. They do not make it uniform.</div>
+
+  <h3 id="impl-5"><span class="issue-n">5</span>Should Component store the child list?</h3>
+  <ul>
+    <li><b>Tempting:</b> the child operations are declared in Component, so put the list there too and write add / remove once.</li>
+    <li><b>The cost:</b> every <b>leaf</b> then carries an empty list it never uses. An empty <code>std::vector</code> is typically 24 bytes; a tree is mostly leaves.</li>
+    <li><b>Worth it only</b> when the structure has relatively few children (few leaves to pay the penalty).</li>
+  </ul>
+  <p class="muted small">Every example in this lesson keeps the list in the Composite. The DOM and Unreal's scene components keep it in the base class: there, any node may have children.</p>
+
+  <h3 id="impl-6"><span class="issue-n">6</span>Child ordering</h3>
+  <ul>
+    <li><b>Where order means something:</b> graphics are drawn back to front, so the order of a picture's children decides what covers what. In a parse tree, the children of a block are statements: their order <b>is</b> the program.</li>
+    <li><b>Then:</b> design child access and management for a sequence: insert <i>at</i> a place, move, iterate in order. A plain <code>add</code> at the end is not enough.</li>
+    <li>The Iterator pattern (lesson <a href="../05-behavioral/05-04-iterator.html">05-04</a>) is the guide for that interface.</li>
+  </ul>
+  <p class="muted small">Every example here uses an ordered list, so the output order is the insertion order.</p>
+
+  <h3 id="impl-7"><span class="issue-n">7</span>Caching to improve performance</h3>
+  <ul>
+    <li><b>What:</b> a composite remembers something about its children: a finished result, or just enough to <b>skip</b> a traversal.</li>
+    <li><b>The book's example:</b> a <code>Picture</code> caches the <b>bounding box</b> of its children. When that box is outside the window, the picture skips drawing and hit-testing all of them.</li>
+    <li><b>The catch:</b> a change to a component makes the caches of <b>all its ancestors</b> wrong. So components need parent links (issue 1), and composites need an operation that says "your cache is invalid".</li>
+  </ul>
+  <p>Here the cached value is a price. Watch "sums run": how often the cabinet really added its children up.</p>
+  <div class="code-tabs" data-example="04-03/parent-cache">
+<pre data-lang="cpp">int main() {
+    auto cabinet = std::make_unique&lt;Composite&gt;("cabinet", 80);
+    Composite&amp; chassis = cabinet-&gt;add(std::make_unique&lt;Composite&gt;("chassis", 200));
+    Composite&amp; bus = chassis.add(std::make_unique&lt;Composite&gt;("bus", 45));
+    Part&amp; floppy = chassis.add(std::make_unique&lt;Part&gt;("floppy", 30));
+
+    std::cout &lt;&lt; "path: " &lt;&lt; floppy.path() &lt;&lt; '\n';
+    std::cout &lt;&lt; "cabinet price " &lt;&lt; cabinet-&gt;price() &lt;&lt; ", sums run " &lt;&lt; cabinet-&gt;sumsRun() &lt;&lt; '\n';
+    std::cout &lt;&lt; "cabinet price " &lt;&lt; cabinet-&gt;price() &lt;&lt; ", sums run " &lt;&lt; cabinet-&gt;sumsRun() &lt;&lt; '\n';
+
+    bus.add(std::make_unique&lt;Part&gt;("card", 120));
+    std::cout &lt;&lt; "after adding a card to the bus: cabinet price " &lt;&lt; cabinet-&gt;price()
+              &lt;&lt; ", sums run " &lt;&lt; cabinet-&gt;sumsRun() &lt;&lt; '\n';
+
+    const std::unique_ptr&lt;Component&gt; looseFloppy = chassis.remove(floppy);
+    std::cout &lt;&lt; "after removing the floppy: cabinet price " &lt;&lt; cabinet-&gt;price() &lt;&lt; ", sums run " &lt;&lt; cabinet-&gt;sumsRun()
+              &lt;&lt; ", floppy's parent: " &lt;&lt; (looseFloppy-&gt;parent() ? looseFloppy-&gt;parent()-&gt;name() : "none") &lt;&lt; '\n';
+
+    try {
+        chassis.add(std::move(cabinet));       // the cabinet is the chassis's own ancestor
+    } catch (const std::invalid_argument&amp; error) {
+        std::cout &lt;&lt; "chassis.add(cabinet): rejected, " &lt;&lt; error.what() &lt;&lt; '\n';
+    }
+    std::cout &lt;&lt; "cabinet is still a root that main owns: " &lt;&lt; (cabinet &amp;&amp; cabinet-&gt;parent() == nullptr ? "yes" : "no") &lt;&lt; '\n';
+}</pre>
+<pre data-lang="java">public final class Main {
+    private Main() {}
+
+    public static void main(String[] args) {
+        Composite cabinet = new Composite("cabinet", 80);
+        Composite chassis = cabinet.add(new Composite("chassis", 200));
+        Composite bus = chassis.add(new Composite("bus", 45));
+        Part floppy = chassis.add(new Part("floppy", 30));
+
+        System.out.println("path: " + floppy.path());
+        System.out.println("cabinet price " + cabinet.price() + ", sums run " + cabinet.sumsRun());
+        System.out.println("cabinet price " + cabinet.price() + ", sums run " + cabinet.sumsRun());
+
+        bus.add(new Part("card", 120));
+        System.out.println("after adding a card to the bus: cabinet price " + cabinet.price()
+            + ", sums run " + cabinet.sumsRun());
+
+        chassis.remove(floppy);
+        System.out.println("after removing the floppy: cabinet price " + cabinet.price() + ", sums run " + cabinet.sumsRun()
+            + ", floppy's parent: " + (floppy.parent() == null ? "none" : floppy.parent().name()));
+
+        try {
+            chassis.add(cabinet);                          // the cabinet is the chassis's own ancestor
+        } catch (IllegalArgumentException error) {
+            System.out.println("chassis.add(cabinet): rejected, " + error.getMessage());
+        }
+        System.out.println("cabinet is still a root that main owns: " + (cabinet.parent() == null ? "yes" : "no"));
+    }
+}</pre>
+<pre data-lang="js">const cabinet = new Composite("cabinet", 80);
+const chassis = cabinet.add(new Composite("chassis", 200));
+const bus = chassis.add(new Composite("bus", 45));
+const floppy = chassis.add(new Part("floppy", 30));
+
+console.log(`path: ${floppy.path()}`);
+console.log(`cabinet price ${cabinet.price()}, sums run ${cabinet.sumsRun}`);
+console.log(`cabinet price ${cabinet.price()}, sums run ${cabinet.sumsRun}`);
+
+bus.add(new Part("card", 120));
+console.log(`after adding a card to the bus: cabinet price ${cabinet.price()}, sums run ${cabinet.sumsRun}`);
+
+chassis.remove(floppy);
+console.log(`after removing the floppy: cabinet price ${cabinet.price()}, sums run ${cabinet.sumsRun}`
+  + `, floppy's parent: ${floppy.parent === null ? "none" : floppy.parent.name}`);
+
+try {
+  chassis.add(cabinet);           // the cabinet is the chassis's own ancestor
+} catch (error) {
+  console.log(`chassis.add(cabinet): rejected, ${error.message}`);
+}
+console.log(`cabinet is still a root that main owns: ${cabinet.parent === null ? "yes" : "no"}`);</pre>
+  </div>
+  <pre class="out" data-example="04-03/parent-cache">path: cabinet/chassis/floppy
+cabinet price 355, sums run 1
+cabinet price 355, sums run 1
+after adding a card to the bus: cabinet price 475, sums run 2
+after removing the floppy: cabinet price 445, sums run 3, floppy's parent: none
+chassis.add(cabinet): rejected, would make a cycle
+cabinet is still a root that main owns: yes</pre>
+  <p class="muted small">Line 2 computes, line 3 answers from the cache. Adding a card three levels down clears the cache at the bus, the chassis <b>and</b> the cabinet.</p>
+
+  <h3 id="impl-8"><span class="issue-n">8</span>Who deletes the components?</h3>
+  <ul>
+    <li><b>The book:</b> in a language without garbage collection, make the <b>Composite responsible for deleting its children</b> when it is destroyed.</li>
+    <li><b>The exception:</b> leaves that are immutable and therefore shared (issue 2). The composite must not delete what it does not own alone.</li>
+  </ul>
+  <div class="book-vs"><b>The book; today</b> In the book this is a convention you keep by hand: a destructor that loops and calls <code>delete</code>. Since C++11 it is a type:
+    children are <code>std::vector&lt;std::unique_ptr&lt;Component&gt;&gt;</code>. The composite's destructor frees them without a line of code, <code>add</code> takes ownership by <code>std::move</code>,
+    and <code>remove</code> hands it back. Course rule: no raw <code>new</code> / <code>delete</code>. Java and JavaScript collect garbage, but a parent's list still keeps a child alive:
+    forgetting to <code>remove</code> is their version of the leak.</div>
+
+  <h3 id="impl-9"><span class="issue-n">9</span>The best data structure for the children</h3>
+  <ul>
+    <li><b>Any</b> that is efficient for your use: linked list, tree, array, hash table (children by name: a directory).</li>
+    <li><b>Or none:</b> a composite can have <b>one variable per child</b>. A binary expression has exactly <code>left</code> and <code>right</code>. Then each Composite subclass writes its own child management. The Interpreter pattern (lesson <a href="../05-behavioral/05-03-interpreter.html">05-03</a>) does this.</li>
+  </ul>
+  <p class="muted small">Today's default: <code>std::vector</code> / <code>ArrayList</code> / an array. One field per child is how typed syntax trees are written (a Java <code>record Add(Expr left, Expr right)</code>).</p>
+
+  <h2 id="sample-code"><span class="step">④ Do it</span>Sample code: a PC made of equipment</h2>
+  <p>The book's sample (pp. 191–194) is a parts list. A <b>chassis</b> holds drives and boards, a <b>bus</b> holds cards, a <b>cabinet</b> holds chassis and buses.
+    Ask any piece for its price or its power draw. The classes, then the code piece by piece.</p>
+  <div id="equipment-diagram"></div>
+  <div class="book-vs"><b>The book; here</b> The "C++98, as in the book" tab is <b>this course's code</b> in the book's style, with the book's class names. The book shows declarations and one function body;
+    the prices, watts and the remaining bodies are ours. The book's <code>List</code> and <code>Iterator</code> are its foundation classes (Appendix C, lesson <a href="../05-behavioral/05-04-iterator.html">05-04</a>).
+    The modern tabs use <code>parts()</code> instead of <code>CreateIterator()</code>, and the filled diamond instead of the book's hollow one: with <code>std::unique_ptr</code> the composite <b>owns</b> its parts.</div>
+
+  <h4 id="sample-component">1. The Component: <code>Equipment</code></h4>
+  <p>It declares what every piece can answer (name, power, net price, discount price) and the child operations.
+    In the book, <code>CreateIterator()</code> returns a <code>NullIterator</code> by default: an iterator over nothing. That is issue 3's "a leaf is a component with no children".</p>
+  <div class="code-tabs" data-example="04-03/equipment">
+<pre data-lang="cpp">// Composite, the book's Sample Code (pp. 191-194) in C++20: a PC is equipment made of equipment.
+#include &lt;algorithm&gt;
+#include &lt;iostream&gt;
+#include &lt;memory&gt;
+#include &lt;span&gt;
+#include &lt;stdexcept&gt;
+#include &lt;string&gt;
+#include &lt;utility&gt;
+#include &lt;vector&gt;
+
+using Watt = int;       // whole watts
+using Currency = int;   // whole dollars
+
+class Equipment;
+using EquipmentPtr = std::unique_ptr&lt;Equipment&gt;;   // "I own this piece of equipment"
+
+// Component: the interface of every piece of equipment, simple or built from parts.
+class Equipment {
+public:
+    virtual ~Equipment() = default;
+
+    const std::string&amp; name() const { return name_; }
+
+    virtual Watt power() const = 0;
+    virtual Currency netPrice() const = 0;
+    virtual Currency discountPrice() const = 0;
+
+    // Child management is declared here, so every piece has ONE interface (transparency).
+    // A piece that cannot hold parts refuses loudly instead of doing nothing.
+    virtual void add(EquipmentPtr) { throw std::logic_error(name_ + " cannot hold parts"); }
+    virtual EquipmentPtr remove(const Equipment&amp;) { throw std::logic_error(name_ + " has no parts"); }
+
+    // Child access: the default is "no parts", so a leaf writes no code for it.
+    virtual std::span&lt;const EquipmentPtr&gt; parts() const { return {}; }
+
+protected:
+    explicit Equipment(std::string name) : name_(std::move(name)) {}
+
+private:
+    std::string name_;
+};</pre>
+<pre data-lang="java">// Composite, the book's Sample Code (pp. 191-194) in modern Java: a PC is equipment made of equipment.
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+
+// Component: the interface of every piece of equipment, simple or built from parts.
+interface Equipment {
+    String name();
+    int power();           // watts
+    int netPrice();        // dollars
+    int discountPrice();   // dollars
+
+    // Child management is declared here, so every piece has ONE interface (transparency).
+    // A piece that cannot hold parts refuses loudly instead of doing nothing.
+    default void add(Equipment part) { throw new UnsupportedOperationException(name() + " cannot hold parts"); }
+    default void remove(Equipment part) { throw new UnsupportedOperationException(name() + " has no parts"); }
+
+    // Child access: the default is "no parts", so a leaf writes no code for it.
+    default List&lt;Equipment&gt; parts() { return List.of(); }
+}</pre>
+<pre data-lang="js">// Composite, the book's Sample Code (pp. 191-194) in modern JavaScript: a PC is equipment made of equipment.
+
+// Component: the defaults that every piece of equipment shares.
+class Equipment {
+  #name;
+  constructor(name) { this.#name = name; }
+
+  get name() { return this.#name; }
+
+  // Child management is declared here, so every piece has ONE interface (transparency).
+  // A piece that cannot hold parts refuses loudly instead of doing nothing.
+  add(_part) { throw new Error(`${this.name} cannot hold parts`); }
+  remove(_part) { throw new Error(`${this.name} has no parts`); }
+
+  // Child access: the default is "no parts", so a leaf writes no code for it.
+  get parts() { return []; }
+}</pre>
+<pre data-lang="book-cpp" data-label="C++98, as in the book (p. 191)">// ---- Component -----------------------------------------------------------------
+class Equipment {
+public:
+    virtual ~Equipment() {}
+
+    const char* Name() { return _name; }
+
+    virtual Watt Power() { return 0; }
+    virtual Currency NetPrice() { return 0; }
+    virtual Currency DiscountPrice() { return 0; }
+
+    virtual void Add(Equipment*) {}         // the book shows no body. Doing nothing hides bugs:
+    virtual void Remove(Equipment*) {}      // today this default would throw (Implementation, issue 4)
+    virtual Iterator* CreateIterator() { return new NullIterator; }
+protected:
+    Equipment(const char* name) : _name(name) {}
+private:
+    const char* _name;
+};</pre>
+  </div>
+
+  <h4 id="sample-leaf">2. Leaves: <code>FloppyDisk</code>, <code>Card</code></h4>
+  <p>The book names disk drives, integrated circuits and switches as leaves, and shows <code>FloppyDisk</code>. A leaf answers the three questions and nothing else.</p>
+  <div class="code-tabs" data-example="04-03/equipment">
+<pre data-lang="cpp">// Leaves
+class FloppyDisk : public Equipment {
+public:
+    explicit FloppyDisk(std::string name) : Equipment(std::move(name)) {}
+    Watt power() const override { return 10; }
+    Currency netPrice() const override { return 30; }
+    Currency discountPrice() const override { return 27; }
+};
+
+class Card : public Equipment {
+public:
+    explicit Card(std::string name) : Equipment(std::move(name)) {}
+    Watt power() const override { return 5; }
+    Currency netPrice() const override { return 120; }
+    Currency discountPrice() const override { return 108; }
+};</pre>
+<pre data-lang="java">// Leaves: plain data, so records fit.
+record FloppyDisk(String name) implements Equipment {
+    @Override public int power() { return 10; }
+    @Override public int netPrice() { return 30; }
+    @Override public int discountPrice() { return 27; }
+}
+
+record Card(String name) implements Equipment {
+    @Override public int power() { return 5; }
+    @Override public int netPrice() { return 120; }
+    @Override public int discountPrice() { return 108; }
+}</pre>
+<pre data-lang="js">// Leaves
+class FloppyDisk extends Equipment {
+  power() { return 10; }          // watts
+  netPrice() { return 30; }       // dollars
+  discountPrice() { return 27; }
+}
+
+class Card extends Equipment {
+  power() { return 5; }
+  netPrice() { return 120; }
+  discountPrice() { return 108; }
+}</pre>
+<pre data-lang="book-cpp" data-label="C++98, as in the book (p. 192)">// ---- Leaves --------------------------------------------------------------------
+class FloppyDisk : public Equipment {
+public:
+    FloppyDisk(const char* name) : Equipment(name) {}
+
+    virtual Watt Power() { return 10; }
+    virtual Currency NetPrice() { return 30; }
+    virtual Currency DiscountPrice() { return 27; }
+};
+
+class Card : public Equipment {
+public:
+    Card(const char* name) : Equipment(name) {}
+
+    virtual Watt Power() { return 5; }
+    virtual Currency NetPrice() { return 120; }
+    virtual Currency DiscountPrice() { return 108; }
+};</pre>
+  </div>
+
+  <h4 id="sample-composite">3. The Composite: <code>CompositeEquipment</code></h4>
+  <p>The base class of all equipment that contains equipment. It stores the parts, implements add / remove / access, and gives <code>netPrice()</code> a default: the sum of the parts.</p>
+  <div class="code-tabs" data-example="04-03/equipment">
+<pre data-lang="cpp">// Composite: equipment that contains equipment. It owns its parts.
+class CompositeEquipment : public Equipment {
+public:
+    Watt power() const override {
+        Watt total = 0;
+        for (const auto&amp; part : parts_) total += part-&gt;power();
+        return total;
+    }
+    Currency netPrice() const override {
+        Currency total = 0;
+        for (const auto&amp; part : parts_) total += part-&gt;netPrice();
+        return total;
+    }
+    Currency discountPrice() const override {
+        Currency total = 0;
+        for (const auto&amp; part : parts_) total += part-&gt;discountPrice();
+        return total;
+    }
+
+    void add(EquipmentPtr part) override { parts_.push_back(std::move(part)); }
+
+    // Hands the part back: the caller owns it again.
+    EquipmentPtr remove(const Equipment&amp; part) override {
+        const auto found = std::ranges::find_if(parts_, [&amp;part](const EquipmentPtr&amp; held) { return held.get() == &amp;part; });
+        if (found == parts_.end()) throw std::invalid_argument(part.name() + " is not a part of " + name());
+        EquipmentPtr removed = std::move(*found);
+        parts_.erase(found);
+        return removed;
+    }
+
+    std::span&lt;const EquipmentPtr&gt; parts() const override { return parts_; }
+
+protected:
+    explicit CompositeEquipment(std::string name) : Equipment(std::move(name)) {}
+
+private:
+    std::vector&lt;EquipmentPtr&gt; parts_;
+};</pre>
+<pre data-lang="java">// Composite: equipment that contains equipment.
+abstract class CompositeEquipment implements Equipment {
+    private final String name;
+    private final List&lt;Equipment&gt; parts = new ArrayList&lt;&gt;();
+
+    protected CompositeEquipment(String name) { this.name = name; }
+
+    @Override public String name() { return name; }
+    @Override public int power() { return parts.stream().mapToInt(Equipment::power).sum(); }
+    @Override public int netPrice() { return parts.stream().mapToInt(Equipment::netPrice).sum(); }
+    @Override public int discountPrice() { return parts.stream().mapToInt(Equipment::discountPrice).sum(); }
+
+    @Override public void add(Equipment part) { parts.add(part); }
+
+    @Override public void remove(Equipment part) {
+        boolean wasPart = parts.removeIf(held -&gt; held == part);   // identity, not equals(): records compare by value
+        if (!wasPart) throw new IllegalArgumentException(part.name() + " is not a part of " + name);
+    }
+
+    @Override public List&lt;Equipment&gt; parts() { return Collections.unmodifiableList(parts); }
+}</pre>
+<pre data-lang="js">// Composite: equipment that contains equipment.
+class CompositeEquipment extends Equipment {
+  #parts = [];
+
+  power() { return this.#parts.reduce((total, part) =&gt; total + part.power(), 0); }
+  netPrice() { return this.#parts.reduce((total, part) =&gt; total + part.netPrice(), 0); }
+  discountPrice() { return this.#parts.reduce((total, part) =&gt; total + part.discountPrice(), 0); }
+
+  add(part) { this.#parts.push(part); }
+
+  remove(part) {
+    const index = this.#parts.indexOf(part);
+    if (index &lt; 0) throw new Error(`${part.name} is not a part of ${this.name}`);
+    this.#parts.splice(index, 1);
+  }
+
+  get parts() { return [...this.#parts]; }   // a copy: callers cannot change the list behind our back
+}</pre>
+<pre data-lang="book-cpp" data-label="C++98, as in the book (pp. 192–193)">// ---- Composite -----------------------------------------------------------------
+class CompositeEquipment : public Equipment {
+public:
+    virtual ~CompositeEquipment();
+
+    virtual Watt Power();
+    virtual Currency NetPrice();
+    virtual Currency DiscountPrice();
+
+    virtual void Add(Equipment* part) { _equipment.Append(part); }
+    virtual void Remove(Equipment* part) { _equipment.Remove(part); }
+    virtual Iterator* CreateIterator() { return new ListIterator(&amp;_equipment); }
+protected:
+    CompositeEquipment(const char* name) : Equipment(name) {}
+private:
+    List _equipment;
+};
+
+CompositeEquipment::~CompositeEquipment() {     // the composite deletes its children
+    Iterator* i = CreateIterator();
+    for (i-&gt;First(); !i-&gt;IsDone(); i-&gt;Next()) {
+        delete i-&gt;CurrentItem();
+    }
+    delete i;
+}
+
+Currency CompositeEquipment::NetPrice() {
+    Iterator* i = CreateIterator();
+    Currency total = 0;
+
+    for (i-&gt;First(); !i-&gt;IsDone(); i-&gt;Next()) {
+        total += i-&gt;CurrentItem()-&gt;NetPrice();
+    }
+    delete i;                                   // easy to forget: then every call leaks an iterator
+    return total;
+}
+
+Currency CompositeEquipment::DiscountPrice() {
+    Iterator* i = CreateIterator();
+    Currency total = 0;
+
+    for (i-&gt;First(); !i-&gt;IsDone(); i-&gt;Next()) {
+        total += i-&gt;CurrentItem()-&gt;DiscountPrice();
+    }
+    delete i;
+    return total;
+}
+
+Watt CompositeEquipment::Power() {
+    Iterator* i = CreateIterator();
+    Watt total = 0;
+
+    for (i-&gt;First(); !i-&gt;IsDone(); i-&gt;Next()) {
+        total += i-&gt;CurrentItem()-&gt;Power();
+    }
+    delete i;
+    return total;
+}</pre>
+  </div>
+  <div class="book-vs"><b>The book; today</b> The book's <code>NetPrice</code> creates an iterator with <code>new</code> and must <code>delete</code> it at the end. Its own footnote admits that this is easy to forget
+    (and points to a guard class on p. 299). Today the loop is a range-<code>for</code> over the vector: there is no iterator object to leak.</div>
+
+  <h4 id="sample-concrete">4. Concrete composites: <code>Chassis</code>, <code>Cabinet</code>, <code>Bus</code></h4>
+  <p>A chassis <b>is</b> composite equipment, so it inherits all the child operations. It only adds what it costs and draws itself. This is "work before or after forwarding" from the Collaborations.</p>
+  <div class="code-tabs" data-example="04-03/equipment">
+<pre data-lang="cpp">// Concrete composites: their own cost and power, plus their parts'.
+class Chassis : public CompositeEquipment {
+public:
+    explicit Chassis(std::string name) : CompositeEquipment(std::move(name)) {}
+    Watt power() const override { return 28 + CompositeEquipment::power(); }
+    Currency netPrice() const override { return 200 + CompositeEquipment::netPrice(); }
+    Currency discountPrice() const override { return 200 + CompositeEquipment::discountPrice(); }
+};
+
+class Cabinet : public CompositeEquipment {
+public:
+    explicit Cabinet(std::string name) : CompositeEquipment(std::move(name)) {}
+    Currency netPrice() const override { return 80 + CompositeEquipment::netPrice(); }
+    Currency discountPrice() const override { return 80 + CompositeEquipment::discountPrice(); }
+};
+
+class Bus : public CompositeEquipment {
+public:
+    explicit Bus(std::string name) : CompositeEquipment(std::move(name)) {}
+    Watt power() const override { return 2 + CompositeEquipment::power(); }
+    Currency netPrice() const override { return 45 + CompositeEquipment::netPrice(); }
+    Currency discountPrice() const override { return 45 + CompositeEquipment::discountPrice(); }
+};</pre>
+<pre data-lang="java">// Concrete composites: their own cost and power, plus their parts'.
+final class Chassis extends CompositeEquipment {
+    Chassis(String name) { super(name); }
+    @Override public int power() { return 28 + super.power(); }
+    @Override public int netPrice() { return 200 + super.netPrice(); }
+    @Override public int discountPrice() { return 200 + super.discountPrice(); }
+}
+
+final class Cabinet extends CompositeEquipment {
+    Cabinet(String name) { super(name); }
+    @Override public int netPrice() { return 80 + super.netPrice(); }
+    @Override public int discountPrice() { return 80 + super.discountPrice(); }
+}
+
+final class Bus extends CompositeEquipment {
+    Bus(String name) { super(name); }
+    @Override public int power() { return 2 + super.power(); }
+    @Override public int netPrice() { return 45 + super.netPrice(); }
+    @Override public int discountPrice() { return 45 + super.discountPrice(); }
+}</pre>
+<pre data-lang="js">// Concrete composites: their own cost and power, plus their parts'.
+class Chassis extends CompositeEquipment {
+  power() { return 28 + super.power(); }
+  netPrice() { return 200 + super.netPrice(); }
+  discountPrice() { return 200 + super.discountPrice(); }
+}
+
+class Cabinet extends CompositeEquipment {
+  netPrice() { return 80 + super.netPrice(); }
+  discountPrice() { return 80 + super.discountPrice(); }
+}
+
+class Bus extends CompositeEquipment {
+  power() { return 2 + super.power(); }
+  netPrice() { return 45 + super.netPrice(); }
+  discountPrice() { return 45 + super.discountPrice(); }
+}</pre>
+<pre data-lang="book-cpp" data-label="C++98, as in the book (p. 193)">class Chassis : public CompositeEquipment {
+public:
+    Chassis(const char* name) : CompositeEquipment(name) {}
+
+    virtual Watt Power() { return 28 + CompositeEquipment::Power(); }
+    virtual Currency NetPrice() { return 200 + CompositeEquipment::NetPrice(); }
+    virtual Currency DiscountPrice() { return 200 + CompositeEquipment::DiscountPrice(); }
+};
+
+class Cabinet : public CompositeEquipment {
+public:
+    Cabinet(const char* name) : CompositeEquipment(name) {}
+
+    virtual Currency NetPrice() { return 80 + CompositeEquipment::NetPrice(); }
+    virtual Currency DiscountPrice() { return 80 + CompositeEquipment::DiscountPrice(); }
+};
+
+class Bus : public CompositeEquipment {
+public:
+    Bus(const char* name) : CompositeEquipment(name) {}
+
+    virtual Watt Power() { return 2 + CompositeEquipment::Power(); }
+    virtual Currency NetPrice() { return 45 + CompositeEquipment::NetPrice(); }
+    virtual Currency DiscountPrice() { return 45 + CompositeEquipment::DiscountPrice(); }
+};</pre>
+  </div>
+
+  <h4 id="sample-client">5. The client assembles a PC</h4>
+  <p>The same assembly as the book's: a cabinet holds a chassis; the chassis holds a bus (with a token-ring card) and a floppy drive. Then it asks the chassis for its net price.</p>
+  <div class="code-tabs" data-example="04-03/equipment">
+<pre data-lang="cpp">// Client code: it only knows Equipment.
+void printPriceList(const Equipment&amp; equipment, int depth = 0) {
+    std::cout &lt;&lt; std::string(2 * depth, ' ') &lt;&lt; equipment.name() &lt;&lt; ": " &lt;&lt; equipment.netPrice() &lt;&lt; '\n';
+    for (const auto&amp; part : equipment.parts()) printPriceList(*part, depth + 1);
+}
+
+int main() {
+    auto cabinet = std::make_unique&lt;Cabinet&gt;("PC Cabinet");
+    auto chassis = std::make_unique&lt;Chassis&gt;("PC Chassis");
+    auto bus = std::make_unique&lt;Bus&gt;("MCA Bus");
+    auto floppyDisk = std::make_unique&lt;FloppyDisk&gt;("3.5in Floppy");
+
+    Equipment&amp; pcChassis = *chassis;            // non-owning: a way to talk to the chassis later
+    const Equipment&amp; floppy = *floppyDisk;
+
+    bus-&gt;add(std::make_unique&lt;Card&gt;("16Mbs Token Ring"));
+    chassis-&gt;add(std::move(bus));               // the chassis owns the bus now
+    chassis-&gt;add(std::move(floppyDisk));
+    cabinet-&gt;add(std::move(chassis));           // the cabinet owns everything
+
+    std::cout &lt;&lt; "The net price is " &lt;&lt; pcChassis.netPrice() &lt;&lt; '\n';
+    std::cout &lt;&lt; "The discount price is " &lt;&lt; pcChassis.discountPrice() &lt;&lt; '\n';
+    std::cout &lt;&lt; "The power draw is " &lt;&lt; pcChassis.power() &lt;&lt; " W\n";
+    printPriceList(*cabinet);
+
+    const EquipmentPtr removedFloppy = pcChassis.remove(floppy);   // ownership comes back to us
+    std::cout &lt;&lt; "Without the floppy the net price is " &lt;&lt; pcChassis.netPrice() &lt;&lt; '\n';
+
+    try {
+        removedFloppy-&gt;add(std::make_unique&lt;Card&gt;("Sound Card"));  // a leaf cannot hold parts
+    } catch (const std::logic_error&amp; error) {
+        std::cout &lt;&lt; "error: " &lt;&lt; error.what() &lt;&lt; '\n';
+    }
+}</pre>
+<pre data-lang="java">public final class Main {
+    private Main() {}
+
+    // Client code: it only knows Equipment.
+    static void printPriceList(Equipment equipment, int depth) {
+        System.out.println("  ".repeat(depth) + equipment.name() + ": " + equipment.netPrice());
+        for (Equipment part : equipment.parts()) printPriceList(part, depth + 1);
+    }
+
+    public static void main(String[] args) {
+        Equipment cabinet = new Cabinet("PC Cabinet");
+        Equipment chassis = new Chassis("PC Chassis");
+        Equipment bus = new Bus("MCA Bus");
+        Equipment floppy = new FloppyDisk("3.5in Floppy");
+
+        bus.add(new Card("16Mbs Token Ring"));
+        chassis.add(bus);
+        chassis.add(floppy);
+        cabinet.add(chassis);
+
+        System.out.println("The net price is " + chassis.netPrice());
+        System.out.println("The discount price is " + chassis.discountPrice());
+        System.out.println("The power draw is " + chassis.power() + " W");
+        printPriceList(cabinet, 0);
+
+        chassis.remove(floppy);                 // we still hold a reference: the garbage collector keeps it alive
+        System.out.println("Without the floppy the net price is " + chassis.netPrice());
+
+        try {
+            floppy.add(new Card("Sound Card")); // a leaf cannot hold parts
+        } catch (UnsupportedOperationException error) {
+            System.out.println("error: " + error.getMessage());
+        }
+    }
+}</pre>
+<pre data-lang="js">// Client code: it only uses the Equipment methods.
+function printPriceList(equipment, depth = 0) {
+  console.log(`${"  ".repeat(depth)}${equipment.name}: ${equipment.netPrice()}`);
+  for (const part of equipment.parts) printPriceList(part, depth + 1);
+}
+
+const cabinet = new Cabinet("PC Cabinet");
+const chassis = new Chassis("PC Chassis");
+const bus = new Bus("MCA Bus");
+const floppy = new FloppyDisk("3.5in Floppy");
+
+bus.add(new Card("16Mbs Token Ring"));
+chassis.add(bus);
+chassis.add(floppy);
+cabinet.add(chassis);
+
+console.log(`The net price is ${chassis.netPrice()}`);
+console.log(`The discount price is ${chassis.discountPrice()}`);
+console.log(`The power draw is ${chassis.power()} W`);
+printPriceList(cabinet);
+
+chassis.remove(floppy);                       // we still hold a reference: the garbage collector keeps it alive
+console.log(`Without the floppy the net price is ${chassis.netPrice()}`);
+
+try {
+  floppy.add(new Card("Sound Card"));         // a leaf cannot hold parts
+} catch (error) {
+  console.log(`error: ${error.message}`);
+}</pre>
+<pre data-lang="book-cpp" data-label="C++98, as in the book (pp. 193–194)">// ---- Client ----------------------------------------------------------------------
+int main() {
+    Cabinet* cabinet = new Cabinet("PC Cabinet");
+    Chassis* chassis = new Chassis("PC Chassis");
+
+    cabinet-&gt;Add(chassis);
+
+    Bus* bus = new Bus("MCA Bus");
+    bus-&gt;Add(new Card("16Mbs Token Ring"));
+
+    chassis-&gt;Add(bus);
+    chassis-&gt;Add(new FloppyDisk("3.5in Floppy"));
+
+    cout &lt;&lt; "The net price is " &lt;&lt; chassis-&gt;NetPrice() &lt;&lt; endl;
+    cout &lt;&lt; "The discount price is " &lt;&lt; chassis-&gt;DiscountPrice() &lt;&lt; endl;
+    cout &lt;&lt; "The power draw is " &lt;&lt; chassis-&gt;Power() &lt;&lt; " W" &lt;&lt; endl;
+
+    delete cabinet;                             // deletes the whole tree, top down
+    return 0;
+}</pre>
+  </div>
+  <pre class="out" data-example="04-03/equipment">The net price is 395
+The discount price is 380
+The power draw is 45 W
+PC Cabinet: 475
+  PC Chassis: 395
+    MCA Bus: 165
+      16Mbs Token Ring: 120
+    3.5in Floppy: 30
+Without the floppy the net price is 365
+error: 3.5in Floppy cannot hold parts</pre>
+  <p class="muted small" id="book-output"><b>Which tab prints what.</b> The output above is the modern tabs' (C++20, Java, JavaScript): 10 lines.
+    The "C++98, as in the book" tab prints only its <b>first 3</b> (net price, discount price, power draw). The book's own client prints just the first one,
+    the net price (p. 194); the parts listing, removing the floppy and the error are this course's additions.</p>
+
+  <h2 id="across-languages"><span class="step">④ Do it</span>🔀 Across languages</h2>
+  <p>The pattern is the same in all three. What changes is <b>who keeps the tree honest</b>: the compiler, or you.</p>
+  <div class="table-scroll">
+    <table class="fields plain stack" style="min-width: 760px">
+      <tr><th>Question</th><th>C++20</th><th>Java 21+</th><th>JavaScript</th></tr>
+      <tr><td>What is Component?</td><td>an abstract class: pure <code>virtual</code> functions and a <code>virtual</code> destructor</td><td>an <code>interface</code> (its <code>default</code> methods are the book's default implementations), or an abstract class when it holds state</td><td>nothing you declare: <b>duck typing</b>. Any object with the right methods fits. A base class only shares defaults</td></tr>
+      <tr><td>Who owns a child?</td><td>its parent: <code>vector&lt;unique_ptr&lt;Component&gt;&gt;</code>. Destroy the root and the tree is gone</td><td>nobody: the garbage collector keeps what is reachable</td><td>the same as Java</td></tr>
+      <tr><td>The parent link</td><td>a <b>raw, non-owning</b> pointer. Never an owning one: parent and child would own each other and never be freed</td><td>a plain reference. The collector copes with the loop</td><td>a plain reference</td></tr>
+      <tr><td><code>add</code></td><td><b>moves</b> ownership in (<code>std::move</code>); your pointer is empty afterwards</td><td>stores a reference; yours still works</td><td>the same as Java</td></tr>
+      <tr><td><code>remove</code></td><td>returns the <code>unique_ptr</code>: you own the piece again</td><td>clears the parent link; the piece lives while you hold it</td><td>the same as Java</td></tr>
+      <tr><td>One child, two parents</td><td><b>does not compile</b>: a <code>unique_ptr</code> cannot be copied</td><td>allowed unless <code>add</code> checks <code>parent != null</code></td><td>allowed unless <code>add</code> checks</td></tr>
+      <tr><td>A cycle (an ancestor added as a child)</td><td>you must check. Unchecked: the loop owns itself (a leak) and recursion never ends</td><td>you must check. Unchecked: <code>StackOverflowError</code> on the next traversal</td><td>you must check. Unchecked: <code>RangeError</code> (call stack size)</td></tr>
+      <tr><td><code>leaf.add()</code> in the safe design</td><td>compile error</td><td>compile error</td><td>fails only when it runs (<code>TypeError</code>). A type checker such as TypeScript gives the compile-time error back</td></tr>
+      <tr><td>"Are you a composite?"</td><td><code>dynamic_cast</code>, or a virtual <code>asComposite()</code></td><td><code>instanceof</code> with a pattern; <code>sealed</code> + <code>switch</code></td><td><code>instanceof</code>, or <code>typeof x.add === "function"</code></td></tr>
+      <tr><td>Leaves as plain data</td><td>a small class or struct</td><td>a <code>record</code> that implements the interface</td><td>a class, or an object literal with the methods</td></tr>
+    </table>
+  </div>
+  <div class="callout">
+    <strong>Heading to Unreal C++?</strong>
+    Unreal's objects are garbage-collected <code>UObject</code>s, so scene components are attached with engine calls, not <code>std::unique_ptr</code>. The <b>questions</b> are the same ones:
+    who owns the child, where is the parent link, what happens on detach. <span class="chip c-instance">Unreal</span> <span class="muted small">Module 07 goes there.</span>
+  </div>
+
+  <h2 id="refactor"><span class="step">④ Do it</span>Refactor: type checks → one interface</h2>
+  <p>The smell that asks for Composite: functions that <b>test the type of a node</b> and then recurse by hand. Here it is in each language's own words
+    (<code>dynamic_cast</code>, <code>instanceof</code>, a <code>kind</code> tag in a <code>switch</code>; a <code>typeof</code> test is the same smell).</p>
+  <div class="code-tabs" data-example="04-03/type-switch">
+<pre data-lang="cpp">// Refactor: a client full of type checks -&gt; one Equipment interface (Composite).
+#include &lt;iostream&gt;
+#include &lt;memory&gt;
+#include &lt;stdexcept&gt;
+#include &lt;string&gt;
+#include &lt;utility&gt;
+#include &lt;vector&gt;
+
+// BEFORE: classes with nothing in common but a base. Every operation asks "what are you?" and recurses by hand.
+namespace before {
+
+struct Item {
+    virtual ~Item() = default;
+};
+using Items = std::vector&lt;std::unique_ptr&lt;Item&gt;&gt;;
+
+struct Part : Item {
+    Part(int price, int watts) : price(price), watts(watts) {}
+    int price;
+    int watts;
+};
+struct Box : Item {
+    Box(int price, int watts) : price(price), watts(watts) {}
+    int price;
+    int watts;
+    Items contents;
+};
+struct Rack : Item {               // added later: nobody told the functions below
+    explicit Rack(int price) : price(price) {}
+    int price;
+    Items contents;
+};
+
+int netPrice(const Item&amp; item) {
+    if (const auto* part = dynamic_cast&lt;const Part*&gt;(&amp;item)) return part-&gt;price;
+    if (const auto* box = dynamic_cast&lt;const Box*&gt;(&amp;item)) {
+        int total = box-&gt;price;
+        for (const auto&amp; inside : box-&gt;contents) total += netPrice(*inside);
+        return total;
+    }
+    throw std::invalid_argument("unknown kind of equipment");
+}
+
+int power(const Item&amp; item) {
+    if (const auto* part = dynamic_cast&lt;const Part*&gt;(&amp;item)) return part-&gt;watts;
+    if (const auto* box = dynamic_cast&lt;const Box*&gt;(&amp;item)) {
+        int total = box-&gt;watts;
+        for (const auto&amp; inside : box-&gt;contents) total += power(*inside);
+        return total;
+    }
+    throw std::invalid_argument("unknown kind of equipment");
+}
+
+}  // namespace before</pre>
+<pre data-lang="java">// Refactor: a client full of type checks -&gt; one Equipment interface (Composite).
+import java.util.List;
+
+// BEFORE: two unrelated classes. Every operation asks "what are you?" and recurses by hand.
+final class Before {
+    private Before() {}
+
+    record Part(String name, int price, int watts) {}
+    record Box(String name, int price, int watts, List&lt;Object&gt; contents) {}
+    record Rack(String name, int price, List&lt;Object&gt; contents) {}   // added later: nobody told the functions below
+
+    static int netPrice(Object item) {
+        if (item instanceof Part part) return part.price();
+        if (item instanceof Box box) {
+            int total = box.price();
+            for (Object inside : box.contents()) total += netPrice(inside);
+            return total;
+        }
+        throw new IllegalArgumentException("unknown kind of equipment");
+    }
+
+    static int power(Object item) {
+        if (item instanceof Part part) return part.watts();
+        if (item instanceof Box box) {
+            int total = box.watts();
+            for (Object inside : box.contents()) total += power(inside);
+            return total;
+        }
+        throw new IllegalArgumentException("unknown kind of equipment");
+    }
+}</pre>
+<pre data-lang="js">// Refactor: a client full of kind checks -&gt; one Equipment "interface" (Composite).
+
+// BEFORE: plain data with a `kind` tag. Every operation switches on the tag and recurses by hand.
+const before = {
+  netPrice(item) {
+    switch (item.kind) {
+      case "part": return item.price;
+      case "box": return item.contents.reduce((total, inside) =&gt; total + before.netPrice(inside), item.price);
+      default: throw new Error("unknown kind of equipment");
+    }
+  },
+  power(item) {
+    switch (item.kind) {
+      case "part": return item.watts;
+      case "box": return item.contents.reduce((total, inside) =&gt; total + before.power(inside), item.watts);
+      default: throw new Error("unknown kind of equipment");
+    }
+  },
+};</pre>
+  </div>
+  <p>The move, step by step (Java; the other two change in the same way):</p>
+  <div id="type-switch-refactor"></div>
+  <p>The result in all three languages, then a client that runs both versions and adds a new kind, <code>Rack</code>, to each.</p>
+  <div class="code-tabs" data-example="04-03/type-switch">
+<pre data-lang="cpp">// AFTER: one interface. Each class answers for itself; a box asks its contents.
+namespace after {
+
+class Equipment {
+public:
+    virtual ~Equipment() = default;
+    virtual int netPrice() const = 0;
+    virtual int power() const = 0;
+};
+using Contents = std::vector&lt;std::unique_ptr&lt;Equipment&gt;&gt;;
+
+class Part : public Equipment {
+public:
+    Part(int price, int watts) : price_(price), watts_(watts) {}
+    int netPrice() const override { return price_; }
+    int power() const override { return watts_; }
+
+private:
+    int price_;
+    int watts_;
+};
+
+class Box : public Equipment {
+public:
+    Box(int ownPrice, int ownWatts) : ownPrice_(ownPrice), ownWatts_(ownWatts) {}
+    void add(std::unique_ptr&lt;Equipment&gt; inside) { contents_.push_back(std::move(inside)); }
+    int netPrice() const override {
+        int total = ownPrice_;
+        for (const auto&amp; inside : contents_) total += inside-&gt;netPrice();
+        return total;
+    }
+    int power() const override {
+        int total = ownWatts_;
+        for (const auto&amp; inside : contents_) total += inside-&gt;power();
+        return total;
+    }
+
+private:
+    int ownPrice_;
+    int ownWatts_;
+    Contents contents_;
+};
+
+class Rack : public Box {          // added later: no client changes
+public:
+    explicit Rack(int ownPrice) : Box(ownPrice, 0) {}
+};
+
+std::string quote(const Equipment&amp; equipment) {             // the whole client
+    return "net price " + std::to_string(equipment.netPrice()) + ", power " + std::to_string(equipment.power()) + " W";
+}
+
+}  // namespace after</pre>
+<pre data-lang="java">// AFTER: one interface. Each class answers for itself; a box asks its contents.
+final class After {
+    private After() {}
+
+    interface Equipment {
+        int netPrice();
+        int power();
+    }
+
+    record Part(String name, int netPrice, int power) implements Equipment {}
+
+    record Box(String name, int ownPrice, int ownPower, List&lt;Equipment&gt; contents) implements Equipment {
+        @Override public int netPrice() { return ownPrice + contents.stream().mapToInt(Equipment::netPrice).sum(); }
+        @Override public int power() { return ownPower + contents.stream().mapToInt(Equipment::power).sum(); }
+    }
+
+    record Rack(String name, int ownPrice, List&lt;Equipment&gt; contents) implements Equipment {   // added later: no client changes
+        @Override public int netPrice() { return ownPrice + contents.stream().mapToInt(Equipment::netPrice).sum(); }
+        @Override public int power() { return contents.stream().mapToInt(Equipment::power).sum(); }
+    }
+
+    static String quote(Equipment equipment) {              // the whole client
+        return "net price " + equipment.netPrice() + ", power " + equipment.power() + " W";
+    }
+}</pre>
+<pre data-lang="js">// AFTER: every object answers netPrice() and power() itself; a box asks its contents.
+class Part {
+  #price; #watts;
+  constructor(price, watts) { this.#price = price; this.#watts = watts; }
+  netPrice() { return this.#price; }
+  power() { return this.#watts; }
+}
+
+class Box {
+  #ownPrice; #ownWatts; #contents;
+  constructor(ownPrice, ownWatts, contents) {
+    this.#ownPrice = ownPrice;
+    this.#ownWatts = ownWatts;
+    this.#contents = contents;
+  }
+  netPrice() { return this.#contents.reduce((total, inside) =&gt; total + inside.netPrice(), this.#ownPrice); }
+  power() { return this.#contents.reduce((total, inside) =&gt; total + inside.power(), this.#ownWatts); }
+}
+
+class Rack extends Box {            // added later: no client changes
+  constructor(ownPrice, contents) { super(ownPrice, 0, contents); }
+}
+
+const quote = (equipment) =&gt; `net price ${equipment.netPrice()}, power ${equipment.power()} W`;   // the whole client</pre>
+  </div>
+  <div class="code-tabs" data-example="04-03/type-switch">
+<pre data-lang="cpp">int main() {
+    auto oldBus = std::make_unique&lt;before::Box&gt;(45, 2);
+    oldBus-&gt;contents.push_back(std::make_unique&lt;before::Part&gt;(120, 5));
+    auto oldChassis = std::make_unique&lt;before::Box&gt;(200, 28);
+    oldChassis-&gt;contents.push_back(std::move(oldBus));
+    oldChassis-&gt;contents.push_back(std::make_unique&lt;before::Part&gt;(30, 10));
+    std::cout &lt;&lt; "before (type checks): net price " &lt;&lt; before::netPrice(*oldChassis)
+              &lt;&lt; ", power " &lt;&lt; before::power(*oldChassis) &lt;&lt; " W\n";
+
+    auto bus = std::make_unique&lt;after::Box&gt;(45, 2);
+    bus-&gt;add(std::make_unique&lt;after::Part&gt;(120, 5));
+    auto chassis = std::make_unique&lt;after::Box&gt;(200, 28);
+    chassis-&gt;add(std::move(bus));
+    chassis-&gt;add(std::make_unique&lt;after::Part&gt;(30, 10));
+    std::cout &lt;&lt; "after (one interface): " &lt;&lt; after::quote(*chassis) &lt;&lt; '\n';
+
+    before::Rack oldRack(100);
+    oldRack.contents.push_back(std::move(oldChassis));
+    try {
+        before::netPrice(oldRack);
+    } catch (const std::invalid_argument&amp; error) {
+        std::cout &lt;&lt; "new kind, before: error: " &lt;&lt; error.what() &lt;&lt; '\n';
+    }
+    after::Rack rack(100);
+    rack.add(std::move(chassis));
+    std::cout &lt;&lt; "new kind, after: " &lt;&lt; after::quote(rack) &lt;&lt; '\n';
+}</pre>
+<pre data-lang="java">public final class Main {
+    private Main() {}
+
+    public static void main(String[] args) {
+        Object oldBus = new Before.Box("bus", 45, 2, List.of(new Before.Part("card", 120, 5)));
+        Object oldChassis = new Before.Box("chassis", 200, 28, List.of(oldBus, new Before.Part("floppy", 30, 10)));
+        System.out.println("before (type checks): net price " + Before.netPrice(oldChassis)
+            + ", power " + Before.power(oldChassis) + " W");
+
+        After.Equipment bus = new After.Box("bus", 45, 2, List.of(new After.Part("card", 120, 5)));
+        After.Equipment chassis = new After.Box("chassis", 200, 28, List.of(bus, new After.Part("floppy", 30, 10)));
+        System.out.println("after (one interface): " + After.quote(chassis));
+
+        try {
+            Before.netPrice(new Before.Rack("rack", 100, List.of(oldChassis)));
+        } catch (IllegalArgumentException error) {
+            System.out.println("new kind, before: error: " + error.getMessage());
+        }
+        System.out.println("new kind, after: " + After.quote(new After.Rack("rack", 100, List.of(chassis))));
+    }
+}</pre>
+<pre data-lang="js">const oldBus = { kind: "box", price: 45, watts: 2, contents: [{ kind: "part", price: 120, watts: 5 }] };
+const oldChassis = { kind: "box", price: 200, watts: 28, contents: [oldBus, { kind: "part", price: 30, watts: 10 }] };
+console.log(`before (type checks): net price ${before.netPrice(oldChassis)}, power ${before.power(oldChassis)} W`);
+
+const bus = new Box(45, 2, [new Part(120, 5)]);
+const chassis = new Box(200, 28, [bus, new Part(30, 10)]);
+console.log(`after (one interface): ${quote(chassis)}`);
+
+try {
+  before.netPrice({ kind: "rack", price: 100, contents: [oldChassis] });   // added later: nobody told the switches
+} catch (error) {
+  console.log(`new kind, before: error: ${error.message}`);
+}
+console.log(`new kind, after: ${quote(new Rack(100, [chassis]))}`);</pre>
+  </div>
+  <pre class="out" data-example="04-03/type-switch">before (type checks): net price 395, power 45 W
+after (one interface): net price 395, power 45 W
+new kind, before: error: unknown kind of equipment
+new kind, after: net price 495, power 45 W</pre>
+  <p class="muted small">Line 3 is the cost of the type checks: a new class and two functions nobody remembered to edit. Line 4 is the pattern's third consequence.</p>
+
+  <h2 id="related"><span class="step">④ Do it</span>Related patterns</h2>
+  <p>Three patterns look alike on paper: an object that holds objects <b>of its own interface</b> and passes a call along. They differ in <b>how many</b> receive it, and <b>why</b>.
+    Press <b>≠ Highlight the differences</b>.</p>
+  <div id="related-compare"></div>
+
+  <h3 id="related-book">How the book connects them (p. 195)</h3>
+  <div class="grid">
+    <div class="card"><h4>Chain of Responsibility <span class="muted small"><a href="../05-behavioral/05-01-chain-of-responsibility.html">05-01</a></span></h4><p>The child → parent link is often the chain: a request nobody handles at the bottom climbs toward the root.</p></div>
+    <div class="card"><h4>Decorator <span class="muted small"><a href="04-04-decorator.html">04-04</a></span></h4><p>Often used together. Decorators and composites then share one parent class, so a decorator must support the Component interface too: <code>add</code>, <code>remove</code>, <code>getChild</code>.</p></div>
+    <div class="card"><h4>Flyweight <span class="muted small"><a href="04-06-flyweight.html">04-06</a></span></h4><p>Lets you <b>share</b> components. The price: shared components can no longer point to a parent.</p></div>
+    <div class="card"><h4>Iterator <span class="muted small"><a href="../05-behavioral/05-04-iterator.html">05-04</a></span></h4><p>Traverses a composite without showing how the children are stored.</p></div>
+    <div class="card"><h4>Visitor <span class="muted small"><a href="../05-behavioral/05-11-visitor.html">05-11</a></span></h4><p>Collects an operation that would otherwise be spread over every Leaf and Composite class into one object.</p></div>
+    <div class="card"><h4>Also met in this lesson</h4><p>Command's <code>MacroCommand</code> is a Composite (<a href="../05-behavioral/05-02-command.html">05-02</a>). Interpreter's syntax tree is one, with a field per child (<a href="../05-behavioral/05-03-interpreter.html">05-03</a>).</p></div>
+  </div>
+
+  <!-- ═══════════════════════════════ one picture -->
+  <h2 id="one-picture">One picture</h2>
+  <p>The whole lesson on one page. Screenshot it or print it. Each number is a step of the scene <a href="#motivation">Watch it run</a>.</p>
+  <div id="one-picture-figure"></div>
+
+  <div class="recap">
+    <h2>Recap</h2>
+    <ul>
+      <li><b>Composite</b> = a tree where the whole and the part share one interface. A composite <b>is a</b> Component and <b>has many</b> Components.</li>
+      <li><b>Four roles:</b> Component (the interface), Leaf (does the work), Composite (stores children, forwards to them), Client (knows only Component).</li>
+      <li><b>One call walks the tree:</b> a leaf answers; a composite asks every child and may add its own part before or after.</li>
+      <li><b>You get:</b> any depth, a client without type checks, new kinds for free. <b>You pay:</b> the type system no longer limits what goes into what.</li>
+      <li><b>The central choice:</b> <code>add</code> / <code>remove</code> on Component (transparent; a leaf must fail at run time) or on Composite (safe; the client must test types). The book picks transparency.</li>
+      <li><b>Nine issues:</b> parent links (set only in add / remove) · sharing · a wide Component with honest defaults · where to declare child management · where the list lives · order · caches cleared up to the root · who deletes · which container.</li>
+      <li><b>Across languages:</b> C++ children are <code>std::unique_ptr</code> (the parent owns; the parent link is a raw pointer). Java and JS rely on the collector, so <code>add</code> must refuse a second parent. All three must refuse a cycle.</li>
+      <li><b>Not for:</b> flat lists, fixed shallow shapes, graphs with shared nodes.</li>
+    </ul>
+  </div>
+
+  <div class="callout">
+    <strong>🧪 Lab: <code>labs/04-03_composite/</code></strong>
+    You write the equipment tree in C++20: a leaf and a composite that total <code>price()</code> and <code>power()</code>, <code>add</code> and <code>remove</code> that move ownership with <code>std::unique_ptr</code>,
+    and the check that refuses a cycle. On the way one test turns ✗ on purpose and the sanitizer shows you the tree that owns itself: break it → fix it.
+    Finished Java and JavaScript versions sit next to yours. Check it with <code>node tools/check-code.mjs labs --only 04-03</code>: ⏳ until done, ✓ when right.
+    <p class="muted small lab-private">The labs and the runnable example projects are part of the private course repo and aren't included on this site. Every example's code is on the page.</p>
+  </div>
+
+  <div class="callout book">
+    <strong>The book: Composite (pages 183–195)</strong>
+    This lesson covers every section: Intent, Motivation, Applicability, Structure, Participants, Collaborations, Consequences, the nine Implementation issues, Sample Code, Known Uses and Related Patterns.
+    The book has no "Also Known As" for this pattern. Lexi's use of it (pp. 48–52) is lesson 02-01.
+    Added here, beyond the book: the problem → solution pictures, the parcel analogy, the how-to steps, the side-by-side comparison with Decorator and Chain of Responsibility, today's known uses, ownership with <code>std::unique_ptr</code>, cycle prevention, the price cache as running code, Java and JavaScript versions of everything, the over-use list.
+    <p class="small"><b>Sources.</b> Gamma, Helm, Johnson, Vlissides, <i>Design Patterns</i> (1994), pp. 183–195 and 48–52 ·
+      <a href="https://developer.mozilla.org/en-US/docs/Web/API/Node/appendChild">MDN: Node.appendChild()</a> (moves an existing node; <code>HierarchyRequestError</code>) ·
+      <a href="https://react.dev/reference/react/createElement">react.dev: createElement</a> ·
+      <a href="https://dev.epicgames.com/documentation/en-us/unreal-engine/API/Runtime/Engine/USceneComponent">Epic: USceneComponent API reference</a> ·
+      <a href="https://dev.epicgames.com/documentation/en-us/unreal-engine/components-in-unreal-engine">Epic: Components in Unreal Engine</a> ·
+      <a href="https://en.cppreference.com/w/cpp/memory/unique_ptr">cppreference: std::unique_ptr</a> ·
+      <a href="https://openjdk.org/jeps/441">JEP 441: Pattern Matching for switch</a> · <a href="https://openjdk.org/jeps/409">JEP 409: Sealed Classes</a>.</p>
+    <p class="small">Page numbers follow the electronic edition of the book; printed editions number pages differently.</p>
+  </div>
+  <div class="next-prev">
+    <a href="04-02-bridge.html"><small>◀ Back</small>04-02 · Bridge</a>
+    <a class="next" href="04-04-decorator.html"><small>Next ▶</small>04-04 · Decorator</a>
+  </div>
+</main>
+
+<script src="../../assets/lab.js"></script>
+<script src="04-03-picture.js"></script>
+<script>
+  GofLab.markCurrentNav();
+  const { $ } = GofLab;
+  const ln = (text, cls = "") => `<span class="ln${cls ? " " + cls : ""}">${text}</span>`;
+  const code = (...lines) => lines.join("\n");
+
+  /* ── ① Problem → Solution → analogy: flat pictures ── */
+  GofLab.infographic($("problem-picture"), {
+    start: 4,                           /* the whole picture first: readable without playing (like the lanes) */
+    id: "problem-picture", title: "The problem: the editor asks every object what it is", sub: "primitives and containers are different classes",
+    label: "A drawing editor asks each object whether it is a line, a text or a picture, and has no branch for a new circle class",
+    items: [
+      { id: "editor", icon: "laptop", label: "Editor", sub: "client code", tone: "client", x: 1.5, y: 1.35, compact: { x: 0, y: 1.5 } },
+      { id: "line", icon: "line", label: "Line", sub: "a primitive", tone: "concrete", x: 0, y: 0, compact: { x: 1.7, y: 0 } },
+      { id: "text", icon: "text", label: "Text", sub: "a primitive", tone: "concrete", x: 1, y: 0, compact: { x: 1.7, y: 1 } },
+      { id: "picture", icon: "picture", label: "Picture", sub: "holds shapes and pictures", tone: "concrete", x: 2, y: 0, compact: { x: 1.7, y: 2 } },
+      { id: "circle", icon: "circle", label: "Circle", sub: "new next month", tone: "creation", x: 3, y: 0, compact: { x: 1.7, y: 3 } },
+    ],
+    frames: [
+      { id: "primitives", label: "Primitives", tone: "plumbing", items: ["line", "text"] },
+      { id: "containers", label: "Containers", tone: "plumbing", items: ["picture"] },
+    ],
+    arrows: [
+      { from: "editor", to: "line", n: 1, label: "Line?", tone: "fail", at: 0.45, compact: { bend: "vh", at: 0.8, shift: -14 }, note: "<b>Is it a Line?</b> Then call the line's own drawing code." },
+      { from: "editor", to: "text", n: 2, label: "Text?", tone: "fail", compact: { bend: "vh", at: 0.75, shift: 14 }, note: "<b>Is it a Text?</b> Another branch, another method." },
+      { from: "editor", to: "picture", n: 3, label: "Picture?", tone: "fail", compact: { bend: "vh", at: 0.75, shift: 14 }, note: "<b>Is it a Picture?</b> Then open it and ask the same questions about everything inside, by hand. A picture in a picture: again." },
+      { from: "editor", to: "circle", n: 4, label: "no branch", style: "blocked", at: 0.45, compact: { bend: "vh", at: 0.8, shift: -14 }, note: "<b>A new class arrives.</b> No branch knows it. Every function that walks the drawing (draw, move, delete, save) must be found and edited." },
+    ],
+    badges: [{ on: "editor", mark: "no" }, { on: "circle", mark: "warn" }],
+    steps: [
+      { title: "Two families of classes", text: "The simple design: classes for <b>primitives</b> (Line, Text) and a different class for the <b>container</b> (Picture). They share no type.", highlight: ["primitives", "containers"] },
+      { title: "So the client must ask", text: "The editor holds a mixed bag of objects. Before it can draw one, it asks <i>what are you?</i> One branch per class.", highlight: ["editor", "line", "text", 1, 2] },
+      { title: "…and walk the containers itself", text: "A Picture is not drawn, it is <b>opened</b>: the editor loops over its contents and asks the same questions again. The recursion lives in the client.", highlight: ["editor", "picture", 3] },
+      { title: "A new kind breaks it", text: "Add <code>Circle</code>. Nothing tells you which functions to edit. Miss one and it fails at run time, or silently skips the circle.", highlight: ["editor", "circle", 4] },
+      { title: "The whole problem", text: "The user treats a group exactly like a shape. The code cannot: <b>kinds × operations</b> branches, and the count grows with every class." },
+    ],
+  });
+  GofLab.infographic($("solution-picture"), {
+    start: 5,
+    id: "solution-picture", title: "The solution: every object is a Graphic", sub: "one interface; the group forwards",
+    label: "The editor calls draw once on a Graphic; a picture forwards draw to each of its children; a new circle class needs no change",
+    items: [
+      { id: "editor", icon: "laptop", label: "Editor", sub: "client code", tone: "client", x: 0, y: 1, compact: { x: 1, y: 0 } },
+      { id: "scene", icon: "picture", label: "Picture", sub: "the whole drawing", tone: "concrete", x: 1.5, y: 1, compact: { x: 1, y: 1.3 } },
+      { id: "line", icon: "line", label: "Line", sub: "draws itself", tone: "concrete", x: 2.7, y: 0, compact: { x: 0, y: 2.5 } },
+      { id: "circle", icon: "circle", label: "Circle", sub: "the new class", tone: "creation", x: 2.7, y: 1, compact: { x: 2, y: 2.5 } },
+      { id: "group", icon: "picture", label: "Picture", sub: "a group", tone: "concrete", x: 2.7, y: 2, compact: { x: 1, y: 2.5 } },
+      { id: "text", icon: "text", label: "Text", sub: "draws itself", tone: "concrete", x: 3.9, y: 1.5, compact: { x: 0.5, y: 3.7 } },
+      { id: "line2", icon: "line", label: "Line", sub: "draws itself", tone: "concrete", x: 3.9, y: 2.5, compact: { x: 1.5, y: 3.7 } },
+    ],
+    frames: [{ id: "graphic", label: "Graphic: draw()", tone: "abstract", items: ["scene", "line", "circle", "group", "text", "line2"] }],
+    arrows: [
+      { from: "editor", to: "graphic", n: 1, label: "draw()", style: "fat", note: "<b>One call.</b> The editor holds one <b>Graphic</b> and calls <code>draw()</code>. No question first." },
+      { from: "scene", to: "line", n: 2, bend: "vh", at: 0.8, compact: { bend: "hv", at: 0.25 }, note: "<b>The group forwards.</b> A Picture's <code>draw()</code> is a loop: <code>draw()</code> on each child. It does not ask what a child is either." },
+      { from: "scene", to: "circle", n: 2, compact: { bend: "hv", at: 0.25 } },
+      { from: "scene", to: "group", n: 2, bend: "vh", at: 0.8, compact: { bend: "", at: 0.5 } },
+      { from: "group", to: "text", n: 3, bend: "vh", at: 0.8, compact: { bend: "", at: 0.5 }, note: "<b>The same code, one level down.</b> A child that is a Picture runs the same loop. Leaves draw themselves." },
+      { from: "group", to: "line2", n: 3, bend: "vh", at: 0.8, compact: { bend: "", at: 0.5 } },
+    ],
+    badges: [{ on: "editor", mark: "ok" }, { on: "circle", mark: "ok" }],
+    steps: [
+      { title: "One interface for both families", text: "<b>Graphic</b> declares <code>draw()</code>. Line, Text <b>and Picture</b> all implement it. This is the pattern's <b>Component</b>.", highlight: ["graphic"] },
+      { title: "The client makes one call", text: "The editor knows one type. It calls <code>draw()</code> on whatever it holds: a single line or the whole drawing.", highlight: ["editor", "graphic", 1] },
+      { title: "The group forwards", text: "A Picture answers <code>draw()</code> by calling <code>draw()</code> on each child. The loop moved <b>out of the client, into the container</b>.", highlight: ["scene", "line", "circle", "group", 2] },
+      { title: "It recurses by itself", text: "A child that is a Picture does the same. Any depth, no extra code.", highlight: ["group", "text", "line2", 3] },
+      { title: "A new kind changes nothing", text: "<code>Circle</code> implements <code>draw()</code> and joins the tree. The editor and <code>Picture</code> stay as they are.", highlight: ["editor", "graphic", "circle", 1] },
+      { title: "The whole solution", text: "Four questions became one call. The objects answer \"what are you?\" themselves, through a virtual call." },
+    ],
+  });
+  GofLab.infographic($("analogy-picture"), {
+    start: 3,
+    id: "analogy-picture", title: "Real-world analogy: insuring a parcel", sub: "\"what is it worth?\" travels down; the sums travel up", compact: "same",
+    label: "A clerk asks a parcel what it is worth; the box asks everything inside it; a smaller box inside does the same",
+    items: [
+      { id: "clerk", icon: "person", label: "Clerk", sub: "asks once", tone: "client", x: 1, y: 0 },
+      { id: "parcel", icon: "box", label: "Parcel", sub: "sum: 1220", tone: "concrete", x: 1, y: 1.2 },
+      { id: "laptop", icon: "laptop", label: "Laptop", sub: "worth 900", tone: "concrete", x: 0, y: 2.4 },
+      { id: "small", icon: "box", label: "Small box", sub: "sum: 320", tone: "concrete", x: 2, y: 2.4 },
+      { id: "phone", icon: "phone", label: "Phone", sub: "worth 300", tone: "concrete", x: 1, y: 3.6 },
+      { id: "charger", icon: "plug", label: "Charger", sub: "worth 20", tone: "concrete", x: 2, y: 3.6 },
+    ],
+    frames: [{ id: "items", label: "Anything with a value", tone: "abstract", items: ["parcel", "laptop", "small", "phone", "charger"] }],
+    arrows: [
+      { from: "clerk", to: "items", n: 1, label: "worth?", style: "fat", note: "The clerk asks the parcel <b>one question</b>: what are you worth? She does not open it." },
+      { from: "parcel", to: "laptop", n: 2, note: "A box has no value of its own here. It <b>asks everything inside</b> the same question." },
+      { from: "parcel", to: "small", n: 2 },
+      { from: "small", to: "phone", n: 3, note: "A box inside the box does the same. A product just <b>answers</b>: it reads its own price tag." },
+      { from: "small", to: "charger", n: 3 },
+    ],
+    steps: [
+      { title: "One question at the top", text: "The clerk needs one number for the insurance form. She asks the parcel, not every item in it.", highlight: ["clerk", "items", 1] },
+      { title: "A box asks what is inside", text: "The parcel is a <b>composite</b>: it passes the same question to each thing it holds, then adds the answers.", highlight: ["parcel", "laptop", "small", 2] },
+      { title: "Boxes in boxes", text: "The small box is asked like any item. It is a box, so it asks <b>its</b> contents. A product is a <b>leaf</b>: it answers itself.", highlight: ["small", "phone", "charger", 3] },
+      { title: "The whole parcel", text: "300 + 20 = 320 for the small box; 900 + 320 = <b>1220</b> for the parcel. The clerk asked once and never learned how deep the boxes go." },
+    ],
+  });
+
+  /* ── ① the drawing editor: the book's Motivation as a scene ── */
+  GofLab.scene($("draw-scene"), {
+    id: "draw", label: "A drawing editor draws a picture that holds a line, a rectangle and another picture", narrow: "column", labelFit: "wrap",
+    size: { w: 620, h: 510 },
+    nodes: [
+      { id: "editor", x: 70, y: 215, type: "client", label: "Editor", sub: "client code" },
+      { id: "scene", x: 215, y: 215, type: "object", icon: "tree", label: "scene", sub: ": Picture" },
+      { id: "line", x: 385, y: 75, type: "object", label: "line", sub: ": Line" },
+      { id: "rect", x: 385, y: 215, type: "object", label: "rect", sub: ": Rectangle" },
+      { id: "label", x: 385, y: 375, type: "object", icon: "tree", label: "label", sub: ": Picture" },
+      { id: "text", x: 545, y: 300, type: "object", label: "text", sub: ": Text" },
+      { id: "line2", x: 545, y: 445, type: "object", label: "line", sub: ": Line" },
+      { id: "circle", x: 545, y: 130, type: "object", label: "circle", sub: ": Circle" },
+    ],
+    wires: [
+      { id: "e-s", from: "editor", to: "scene", both: true },
+      { id: "s-l", from: "scene", to: "line", both: true },
+      { id: "s-r", from: "scene", to: "rect", both: true },
+      { id: "s-g", from: "scene", to: "label", both: true },
+      { id: "g-t", from: "label", to: "text", both: true },
+      { id: "g-l", from: "label", to: "line2", both: true },
+      { id: "l-c", from: "scene", to: "circle", both: true, via: [[290, 22], [545, 22]], narrow: { via: [] } },
+    ],
+    groups: [{ id: "tree", label: "The drawing", members: ["scene", "line", "rect", "label", "text", "line2", "circle"], narrow: { label: "The drawing" } }],
+    packets: { call: { kind: "message", label: "a call: draw()" }, ret: { kind: "state", label: "a return value" } },
+    metrics: [
+      { id: "kinds", label: "Types the editor knows", digits: 0, kind: "client" },
+      { id: "calls", label: "draw() calls", digits: 0, kind: "message" },
+      { id: "drawn", label: "Shapes drawn", digits: 0, kind: "state" },
+    ],
+    detailTitle: "The editor's code", detailClass: "code",
+    state: { nodes: { circle: { hidden: true } } },
+    steps: [
+      { name: "Group", title: "The user groups shapes",
+        body: ["The drawing <b>scene</b> holds a line, a rectangle and a group called <b>label</b>.", "The group holds a text and a line. A group inside a group: a <b>part-whole hierarchy</b>."],
+        metrics: { kinds: "–", calls: 0, drawn: 0 }, changes: [["+", "4 shapes in 2 pictures"]],
+        detail: code(ln("// to do: draw the whole scene")),
+        state: { nodes: { label: { badge: "a group", badgeTone: "instance" }, scene: { badge: "the drawing", badgeTone: "instance" } } } },
+      { name: "Two kinds", tag: "problem", title: "Separate classes for shapes and for containers",
+        body: ["The simple design: classes for primitives, <b>other</b> classes for containers.", "Now every function of the editor must ask each object what it is, and walk the containers by hand."],
+        tip: "The user treats a group like a shape. The code cannot.",
+        metrics: { kinds: { value: 4, tone: "fail" }, calls: 0, drawn: 0 }, changes: [["!", "the editor names Line, Rectangle, Text and Picture"]],
+        detail: code(ln("for (Object item : scene.items()) {"), ln("  if (item instanceof Line line) line.render();", "bad"), ln("  else if (item instanceof Rectangle r) r.render();", "bad"),
+          ln("  else if (item instanceof Text text) text.render();", "bad"), ln("  else if (item instanceof Picture p) drawAll(p);   // by hand", "bad"), ln("}")),
+        state: { nodes: { editor: { tone: "fail", badge: "what are you?" } }, wires: { "e-s": { tone: "fail", label: "Line? Picture?" } },
+          flows: [{ wire: "e-s", packet: "call", count: 3 }] } },
+      { name: "Graphic", tag: "fix", title: "One abstract class for both: Graphic",
+        body: ["<b>Graphic</b> declares <code>draw()</code> and the child operations.", "Line, Rectangle, Text <b>and Picture</b> are all Graphics. The editor needs one type."],
+        metrics: { kinds: 1, calls: 0, drawn: 0 }, changes: [["~", "types the editor knows 4 → 1"], ["+", "the abstract class Graphic"]],
+        detail: code(ln("Graphic drawing = scene;      // leaf or picture: the editor cannot tell", "new")),
+        state: { groups: { tree: { lit: true, label: "The drawing · every node is a Graphic", narrow: { label: "all Graphics" } } }, nodes: { editor: { badge: "knows Graphic", badgeTone: "abstract" } } } },
+      { name: "draw()", title: "The editor calls <code>draw()</code> once",
+        body: ["It holds one <b>Graphic</b> and sends it one message.", "It does not know that this Graphic is a whole tree."],
+        metrics: { kinds: 1, calls: 1, drawn: 0 }, changes: [["+", "1 call: <code>drawing.draw()</code>"]],
+        detail: code(ln("Graphic drawing = scene;"), ln("drawing.draw();", "on")),
+        state: { focus: ["editor", "scene"], wires: { "e-s": { label: "draw()" } }, flows: [{ wire: "e-s", packet: "call", once: true, period: 1.4 }], cycle: 4 } },
+      { name: "Forward", title: "The picture forwards to its children",
+        body: ["<code>Picture.draw()</code> is a loop: for each child, <code>child.draw()</code>.", "It does not ask what a child is either."],
+        metrics: { kinds: 1, calls: 4, drawn: 0 }, changes: [["~", "draw() calls 1 → 4"]],
+        detail: code(ln("// inside Picture.draw()"), ln("for (Graphic child : children) child.draw();", "on")),
+        state: { focus: ["scene", "line", "rect", "label"],
+          flows: [{ wire: "s-l", packet: "call", once: true, period: 1.2 }, { wire: "s-r", packet: "call", once: true, delay: 0.5, period: 1.2 }, { wire: "s-g", packet: "call", once: true, delay: 1, period: 1.2 }], cycle: 5 } },
+      { name: "Recurse", title: "A child that is a picture does the same",
+        body: ["<b>label</b> is a Picture, so its <code>draw()</code> is the same loop, one level down.", "This is the recursion: the same code runs at every depth."],
+        metrics: { kinds: 1, calls: 6, drawn: 0 }, changes: [["~", "draw() calls 4 → 6"]],
+        detail: code(ln("// inside Picture.draw(), now for \"label\""), ln("for (Graphic child : children) child.draw();", "on")),
+        state: { focus: ["label", "text", "line2"],
+          flows: [{ wire: "g-t", packet: "call", once: true, period: 1.2 }, { wire: "g-l", packet: "call", once: true, delay: 0.6, period: 1.2 }], cycle: 4 } },
+      { name: "Return", title: "Leaves draw themselves; the answers add up",
+        body: ["A leaf has no children. It draws and returns <b>1</b>.", "Each picture adds up what its children returned: label 2, scene 4."],
+        metrics: { kinds: 1, calls: 6, drawn: 4 }, changes: [["~", "shapes drawn 0 → 4"]],
+        detail: code(ln("int drawn = drawing.draw();   // 4", "on")),
+        state: { nodes: { line: { badge: "returns 1", badgeTone: "state" }, rect: { badge: "returns 1", badgeTone: "state" }, text: { badge: "returns 1", badgeTone: "state" },
+            line2: { badge: "returns 1", badgeTone: "state" }, label: { badge: "returns 2", badgeTone: "state" }, scene: { badge: "returns 4", badgeTone: "state" } },
+          flows: [{ wire: "-g-t", packet: "ret", once: true, period: 1 }, { wire: "-g-l", packet: "ret", once: true, period: 1 }, { wire: "-s-g", packet: "ret", once: true, delay: 1, period: 1 },
+            { wire: "-s-l", packet: "ret", once: true, delay: 1, period: 1 }, { wire: "-s-r", packet: "ret", once: true, delay: 1, period: 1 }, { wire: "-e-s", packet: "ret", once: true, delay: 2, period: 1.2 }], cycle: 6 } },
+      { name: "New kind", tag: "idea", title: "A new kind of shape changes nothing in the editor",
+        body: ["Someone writes <b>Circle</b>, a new Graphic, and adds one to the scene.", "The editor's code is the same line as before. So is <code>Picture.draw()</code>."],
+        metrics: { kinds: 1, calls: 7, drawn: 5 }, changes: [["+", "class Circle, 1 object"], ["~", "editor code: 0 lines changed"]],
+        detail: code(ln("scene.add(new Circle());", "new"), ln("int drawn = drawing.draw();   // 5")),
+        state: { nodes: { circle: { hidden: false, badge: "new class", badgeTone: "creation" }, scene: { badge: "returns 5", badgeTone: "state" } },
+          wires: { "e-s": { label: "draw()" } },
+          flows: [{ wire: "e-s", packet: "call", once: true, period: 1.2 }, { wire: "l-c", packet: "call", once: true, delay: 1.2, period: 1.6 }], cycle: 5 } },
+    ],
+  });
+
+  /* ── ① the Motivation's classes (the book's first figure) ── */
+  GofLab.classDiagram($("graphic-diagram"), {
+    id: "graphic", label: "The drawing editor's classes: Graphic, with Line, Rectangle, Text and Picture",
+    classes: [
+      { id: "graphic", name: "Graphic", abstract: true, role: "<b>Component.</b> The one abstract class for primitives <i>and</i> containers. It declares <code>draw()</code> and the child operations.",
+        methods: [{ sig: "draw()", abstract: true }, "add(g: Graphic)", "remove(g: Graphic)", "getChild(i: int)"] },
+      { id: "line", name: "Line", role: "<b>Leaf.</b> Draws a line. Implements <code>draw()</code> only: it has no children.", methods: ["draw()"] },
+      { id: "rectangle", name: "Rectangle", role: "<b>Leaf.</b> Draws a rectangle. No child operations.", methods: ["draw()"] },
+      { id: "text", name: "Text", role: "<b>Leaf.</b> Draws text. No child operations.", methods: ["draw()"] },
+      { id: "picture", name: "Picture", role: "<b>Composite.</b> Holds Graphics. Its <code>draw()</code> calls <code>draw()</code> on every child, and it implements the child operations.",
+        methods: [{ sig: "draw()", note: "for every <code>g</code> in graphics: <code>g.draw()</code>" }, "add(g: Graphic)", "remove(g: Graphic)", "getChild(i: int)"] },
+    ],
+    relations: [
+      { from: "line", to: "graphic", type: "inherits" },
+      { from: "rectangle", to: "graphic", type: "inherits" },
+      { from: "text", to: "graphic", type: "inherits" },
+      { from: "picture", to: "graphic", type: "inherits" },
+      { from: "picture", to: "graphic", type: "aggregates", label: "graphics", many: true },
+    ],
+    layout: { rows: [["graphic"], ["line", "rectangle", "text", "picture"]], gapX: 28 },
+    compact: [["line", "rectangle"], ["graphic"], ["text", "picture"]],
+  });
+
+  /* ── ① Structure (the book's second figure), in steps ── */
+  GofLab.classDiagram($("structure-diagram"), {
+    id: "structure", label: "Composite: Client, Component, Leaf and Composite",
+    classes: [
+      { id: "client", name: "Client", kind: "client", role: "<b>Client.</b> Works with every object in the tree through the <b>Component</b> interface, and only through it." },
+      { id: "component", name: "Component", abstract: true,
+        role: "<b>Component</b> (Graphic). Declares the interface of all objects in the tree, default behavior where it makes sense, the child operations, and optionally access to the parent.",
+        methods: [{ sig: "operation()", abstract: true }, "add(c: Component)", "remove(c: Component)", "getChild(i: int)"] },
+      { id: "leaf", name: "Leaf", role: "<b>Leaf</b> (Rectangle, Line, Text). Has no children. Defines the behavior of the primitive objects.", methods: ["operation()"] },
+      { id: "composite", name: "Composite", role: "<b>Composite</b> (Picture). Defines the behavior of components with children, stores them, and implements the child operations.",
+        methods: ["operation()", "add(c: Component)", "remove(c: Component)", "getChild(i: int)"] },      /* no member note: its ① mark would read like a role number; the UML note "loop" says it */
+    ],
+    relations: [
+      { from: "client", to: "component", type: "associates" },
+      { from: "leaf", to: "component", type: "inherits" },
+      { from: "composite", to: "component", type: "inherits" },
+      { from: "composite", to: "component", type: "aggregates", label: "children", many: true },
+    ],
+    notes: [{ id: "loop", on: "composite.operation", text: "for each child g:\n  g.operation()" }],
+    callouts: [{ on: "component", n: 1 }, { on: "leaf", n: 2 }, { on: "composite", n: 3 }, { on: "client", n: 4 }],
+    layout: { rows: [["client", "component"], ["leaf", "composite"], [null, "loop"]] },
+    compact: [["client", "component"], ["leaf", "composite"], [null, "loop"]],
+    steps: [
+      { title: "The client sees one type", text: "<b>Client</b> refers to a <b>Component</b>. That is the only type it names.", highlight: ["client", "component"], relations: [0] },
+      { title: "A leaf is a Component", text: "<b>Leaf</b> inherits the interface and implements <code>operation()</code> itself: the real work.", highlight: ["leaf", "component", "leaf.operation", "component.operation"], relations: [1] },
+      { title: "A composite is a Component too", text: "<b>Composite</b> inherits the same interface. So a composite can stand wherever a leaf can.", highlight: ["composite", "component"], relations: [2] },
+      { title: "…and it has Components", text: "It holds many <b>Component</b> children: leaves or more composites. This arrow back up to the parent class is what makes the tree recursive.",
+        highlight: ["composite", "component"], relations: [3] },
+      { title: "The child operations", text: "<code>add</code>, <code>remove</code> and <code>getChild</code> are declared on Component and implemented by Composite. Whether a Leaf should have them at all is <a href=\"#choice\">the central decision</a>.",
+        highlight: ["component", "composite", "component.add", "component.remove", "component.getChild", "composite.add", "composite.remove", "composite.getChild"], relations: [2] },
+      { title: "The whole pattern", text: "<code>operation()</code> on a composite calls <code>operation()</code> on every child. The client cannot tell which one it called.",
+        highlight: ["client", "component", "leaf", "composite", "composite.operation"], relations: [0, 1, 2, 3], notes: ["loop"] },
+    ],
+  });
+
+  /* ── ① the object structure (the book's second Structure figure), then Collaborations as lanes: netPrice() through that tree ── */
+  GofLab.infographic($("object-tree"), {
+    id: "object-tree", title: "The objects at run time: one PC chassis", sub: "each box shows the object's own price", compact: "same",
+    label: "A price list holds a chassis; the chassis holds a bus and a floppy drive; the bus holds a card",
+    items: [
+      { id: "client", icon: "list", label: "Price list", sub: "client code", tone: "client", x: 1, y: 0 },
+      { id: "chassis", icon: "cabinet", label: "chassis", sub: "composite · own 200", tone: "instance", x: 1, y: 1.2 },
+      { id: "bus", icon: "layers", label: "bus", sub: "composite · own 45", tone: "instance", x: 0, y: 2.4 },
+      { id: "floppy", icon: "file", label: "floppy", sub: "leaf · 30", tone: "instance", x: 2, y: 2.4 },
+      { id: "card", icon: "chip", label: "card", sub: "leaf · 120", tone: "instance", x: 0, y: 3.6 },
+    ],
+    frames: [{ id: "tree", label: "Every object is an Equipment", tone: "abstract", items: ["chassis", "bus", "floppy", "card"] }],
+    arrows: [
+      { from: "client", to: "tree", n: 1, note: "The client holds <b>one</b> Equipment: the root." },
+      { from: "chassis", to: "bus", n: 2, note: "A composite holds its parts. A part can be a composite again…" },
+      { from: "bus", to: "card", n: 3, note: "…down to the leaves." },
+      { from: "chassis", to: "floppy", n: 7, note: "The numbers are the calls in the lanes below: ①②③ go down the left branch before ⑦ starts the right one." },
+    ],
+  });
+  GofLab.lanes($("price-lanes"), {
+    id: "price-lanes", title: "Collaborations: one netPrice() walks the tree", label: "A price list asks a chassis for its net price; the chassis asks its bus, the bus asks its card, the chassis asks its floppy drive; the sums return",
+    lanes: [
+      { id: "client", label: "Price list", sub: "client code", kind: "client", icon: "list", short: "client" },
+      { id: "chassis", label: "chassis", sub: ": Chassis", kind: "object", icon: "cabinet" },
+      { id: "bus", label: "bus", sub: ": Bus", kind: "object", icon: "layers" },
+      { id: "card", label: "card", sub: ": Card", kind: "object", icon: "chip" },
+      { id: "floppy", label: "floppy", sub: ": FloppyDisk", kind: "object", icon: "file" },
+    ],
+    messages: [
+      { from: "client", to: "chassis", label: "netPrice()", text: "The client calls <code>netPrice()</code> on one <b>Equipment</b>. It does not know that this one is a composite with a tree under it." },
+      { from: "chassis", to: "bus", label: "netPrice()", text: "A <b>composite forwards</b> the request to its children. First part: the bus." },
+      { from: "bus", to: "card", label: "netPrice()", text: "The bus is a composite too, so it forwards again. Same call, one level down." },
+      { from: "card", to: "bus", kind: "return", label: "120", text: "A <b>leaf handles the request itself</b>: the card returns its own price." },
+      { from: "bus", to: "bus", kind: "self", label: "+ own 45", note: "45 + 120", text: "Work <b>after</b> forwarding: the bus adds its own price to what its card returned." },
+      { from: "bus", to: "chassis", kind: "return", label: "165", text: "The bus answers for its whole subtree with one number." },
+      { from: "chassis", to: "floppy", label: "netPrice()", text: "Next part of the chassis. The chassis does not ask what kind of part it is." },
+      { from: "floppy", to: "chassis", kind: "return", label: "30", text: "Another leaf: it answers at once." },
+      { from: "chassis", to: "chassis", kind: "self", label: "+ own 200", note: "200 + 165 + 30", text: "The chassis adds its own price to its parts' answers." },
+      { from: "chassis", to: "client", kind: "return", label: "395", text: "One answer for one call. The client wrote <b>one line</b> and made no type check." },
+    ],
+    groups: [{ from: 2, to: 8, kind: "loop", label: "for each part" }],
+    doneTitle: "The whole exchange",
+    done: "4 <code>netPrice()</code> calls, 1 of them written by the client. Leaves answer (④ ⑧); composites forward, then add their own part (⑤ ⑨). The answer, <b>395</b>, is the first line the sample code prints.",
+  });
+
+  /* ── ② a simple client: the rule with numbers ── */
+  GofLab.explain($("paths-formula"), {
+    says: "Every operation the client offers needs its own branch for every kind of node, unless all kinds share one interface.",
+    readAloud: ["client code paths", "equals", { say: "kinds of node", key: "kinds" }, "times", { say: "operations", key: "ops" }],
+    parts: [
+      { key: "kinds", means: "how many classes the client must tell apart (Line, Rectangle, Text, Picture)", depends: "1 when they share an interface" },
+      { key: "ops", means: "what the client does with them (draw, move, delete, select, save)" },
+    ],
+    figure: { kind: "ladder", data: () => ({ kinds: 4, ops: 5 }), digits: 0,
+      rows: [
+        { key: "kinds", label: "kinds of node", kind: "concrete", calc: (d) => d.kinds },
+        { key: "ops", label: "operations", kind: "client", calc: (d) => d.ops },
+        { key: "paths", label: "type checks", kind: "fail", total: true, calc: (d) => d.kinds * d.ops, how: (d, v, t) => `${t(d.kinds)} × ${t(d.ops)}` },
+        { key: "one", label: "with Composite", kind: "abstract", calc: (d) => d.ops, how: (d, v, t) => `1 × ${t(d.ops)}` },
+      ],
+      results: [{ token: "paths", label: "without the pattern", kind: "fail" }, { token: "one", label: "with Composite", kind: "abstract" }] },
+    steps: [
+      { title: "Count the kinds", html: "The editor must tell {kinds} classes apart.", stage: "kinds" },
+      { title: "Count the operations", html: "It does {ops} things with them.", stage: "ops" },
+      { title: "Multiply", html: "{kinds} × {ops} = <b>{paths}</b> branches to write and to keep in step.", stage: "paths" },
+      { title: "With one interface", html: "Every kind answers the same call: <b>{one}</b> code paths.", stage: "all" },
+    ],
+    whatIf: [{ label: "Add a 5th kind (Circle)", set: { kinds: 5 }, html: "Without the pattern: {paths.before} → <b>{paths}</b> branches, in {ops} functions. With Composite: still {one}.", step: 3 }],
+    why: ["The cost of a type check grows with every class you add. The cost of an interface call does not."],
+  });
+
+  /* ── ② the central decision: two static diagrams and a two-case scene ── */
+  GofLab.classDiagram($("transparent-diagram"), {
+    id: "transparent", label: "Transparent design: add and remove are declared on Component",
+    classes: [
+      { id: "component", name: "Component", stereotype: "interface", kind: "abstract", role: "Declares the child operations for <b>everyone</b>, leaves included.",
+        methods: [{ sig: "operation()", abstract: true }, "add(c: Component)", "remove(c: Component)", "getChild(i: int)"] },
+      { id: "leaf", name: "Leaf", role: "Inherits <code>add</code> and <code>remove</code>. They can only fail.", methods: ["operation()"] },
+      { id: "composite", name: "Composite", role: "Implements the child operations for real.", methods: ["operation()", "add(c: Component)", "remove(c: Component)", "getChild(i: int)"] },
+    ],
+    relations: [
+      { from: "leaf", to: "component", type: "implements" },
+      { from: "composite", to: "component", type: "implements" },
+      { from: "composite", to: "component", type: "aggregates", label: "children", many: true },
+    ],
+    layout: { rows: [["component"], ["leaf", "composite"]] },
+    compact: [["component"], ["leaf", "composite"]],
+  });
+  GofLab.classDiagram($("safe-diagram"), {
+    id: "safe", label: "Safe design: add and remove are declared on Composite only",
+    classes: [
+      { id: "client", name: "Client", kind: "client", role: "Refers to Component. To add a child it also needs the <b>Composite</b> type (the dashed arrow): it depends on two types now." },
+      { id: "component", name: "Component", stereotype: "interface", kind: "abstract", role: "No child management here. <code>getComposite()</code> answers \"are you a composite?\" without a cast.",
+        methods: [{ sig: "operation()", abstract: true }, "getComposite()"] },
+      { id: "leaf", name: "Leaf", role: "Has no <code>add</code> at all: calling it does not compile.", methods: ["operation()"] },
+      { id: "composite", name: "Composite", role: "The only class with <code>add</code> and <code>remove</code>. <code>getComposite()</code> returns itself.",
+        methods: ["operation()", "add(c: Component)", "remove(c: Component)", "getChild(i: int)", "getComposite()"] },
+    ],
+    relations: [
+      { from: "client", to: "component", type: "associates" },
+      { from: "leaf", to: "component", type: "implements" },
+      { from: "composite", to: "component", type: "implements" },
+      { from: "composite", to: "component", type: "aggregates", label: "children", many: true, compact: { labelOffset: [12, 0] } },
+      { from: "client", to: "composite", type: "uses", label: "add()" },
+    ],
+    layout: { rows: [["client", "component"], ["leaf", "composite"]] },
+    compact: [["client", "component"], ["leaf", "composite"]],
+  });
+
+  GofLab.scene($("choice-scene"), {
+    id: "choice", label: "A client calls add on a leaf and on a composite, in the transparent design and in the safe design", narrow: "column", labelFit: "wrap",
+    size: { w: 620, h: 380 },
+    nodes: [
+      { id: "client", x: 110, y: 190, type: "client", label: "Client", sub: "holds Components" },
+      { id: "group", x: 430, y: 95, type: "object", icon: "tree", label: "group", sub: ": Composite" },
+      { id: "leaf", x: 430, y: 290, type: "object", label: "leaf", sub: ": Leaf" },
+    ],
+    wires: [
+      { id: "c-g", from: "client", to: "group", labelSide: "above" },
+      { id: "c-l", from: "client", to: "leaf", labelSide: "below" },
+    ],
+    packets: { call: { kind: "message", label: "a call: add(child)" } },
+    legend: [{ kind: "plumbing", label: "stopped by the compiler", shape: "stop" }],
+    metrics: [
+      { id: "where", label: "add() declared on" },
+      { id: "caught", label: "leaf.add() caught" },
+      { id: "tests", label: "Type tests in client", digits: 0 },
+    ],
+    detailTitle: "The client's code", detailClass: "code",
+    steps: [
+      { name: "Question", title: "Only a composite can add. Who declares <code>add()</code>?",
+        body: ["The client holds two Components: a composite and a leaf.", "<code>add(child)</code> only makes sense for one of them. Two designs follow."],
+        metrics: { where: "?", caught: "?", tests: 0 },
+        detail: code(ln("Component first = group;"), ln("Component second = leaf;")),
+        state: {} },
+      { name: "Transparent", title: "Transparent: <code>add()</code> is on Component",
+        body: ["Every Component has <code>add</code>. The client calls it without knowing what it holds.", "On a composite it works. <b>One interface</b>: this is the point of the pattern."],
+        metrics: { where: "Component", caught: "?", tests: 0 }, changes: [["+", "add() on every Component"]],
+        detail: code(ln("first.add(child);      // a composite: fine", "on")),
+        state: { focus: ["client", "group"], nodes: { group: { badge: "1 child", badgeTone: "concrete" } }, wires: { "c-g": { label: "add(child)" } }, flows: [{ wire: "c-g", packet: "call", once: true, period: 1.4 }], cycle: 4 } },
+      { name: "Leaf.add", tag: "problem", title: "…so a leaf can be asked to add",
+        body: ["The same call on the leaf <b>compiles</b>. It is meaningless, and almost surely a bug in the caller.", "The best a leaf can do is <b>fail loudly</b>: throw. Doing nothing would hide the bug."],
+        metrics: { where: "Component", caught: { value: "at run time", tone: "fail" }, tests: 0 }, changes: [["!", "an error only when the line runs"]],
+        detail: code(ln("first.add(child);      // a composite: fine"), ln("second.add(child);     // compiles. Throws: a leaf cannot have children", "bad")),
+        state: { focus: ["client", "leaf"], nodes: { leaf: { tone: "fail", badge: "throws" } }, wires: { "c-l": { tone: "fail", label: "add(child)" } }, flows: [{ wire: "c-l", packet: "call", once: true, period: 1.4 }], cycle: 4 } },
+      { name: "Safe", tag: "fix", title: "Safe: <code>add()</code> is on Composite only",
+        body: ["Component has no <code>add</code>. The call on the leaf <b>does not compile</b>.", "The bug is found before the program ever runs (in C++ and Java; JavaScript has no compile step)."],
+        metrics: { where: "Composite", caught: "at compile time", tests: 0 }, changes: [["~", "leaf.add() caught: run time → compile time"]],
+        detail: code(ln("second.add(child);     // error: Component has no member 'add'", "cut")),
+        state: { focus: ["client", "leaf"], wires: { "c-l": { blocked: true, label: "does not compile" } } } },
+      { name: "Type test", tag: "problem", title: "…so the client must ask what it holds",
+        body: ["The client has a Component and wants to add to it. First it must get the Composite back: <code>getComposite()</code>, <code>dynamic_cast</code>, <code>instanceof</code>.", "Leaves and composites now have <b>different interfaces</b>. The type test the pattern removed is back."],
+        metrics: { where: "Composite", caught: "at compile time", tests: { value: 1, tone: "fail" } }, changes: [["!", "the client names two types and tests for one"]],
+        detail: code(ln("if (Composite* c = first.getComposite()) {", "bad"), ln("    c->add(child);"), ln("}")),
+        state: { focus: ["client", "group"], nodes: { client: { tone: "fail", badge: "are you a Composite?" }, group: { badge: "yes: here I am", badgeTone: "concrete" } },
+          wires: { "c-g": { tone: "fail", label: "getComposite()" } }, flows: [{ wire: "c-g", packet: "call", count: 2 }] } },
+      { name: "Choose", tag: "idea", title: "You cannot have both. Choose for your client",
+        body: ["<b>The book chooses transparency</b>: uniform clients are what Composite is for, and a throwing <code>add</code> is an acceptable price.",
+          "Choose <b>safety</b> when few clients build trees and many only read them, or when a wrong <code>add</code> must never ship."],
+        tip: "Either way, the code that <i>reads</i> the tree (draw, price, power) stays uniform. The choice is only about the code that <i>builds</i> it.",
+        metrics: { where: "your call", caught: "run or compile", tests: "0 or 1" },
+        detail: code(ln("// transparent: one type, add() may throw"), ln("// safe:        two types, add() cannot be misused")),
+        state: {} },
+    ],
+  });
+
+  /* ── ③ the quiz ── */
+  /* In the data the right option is written first. PLACES[k] = where question k shows it (0 = A, 1 = B, 2 = C). */
+  const PLACES = [1, 0, 2, 1, 2, 0, 2, 1, 0, 1];
+  const placed = (questions) => { let k = 0; return questions.map((q) => { if (!q.options) return q; const [right, ...rest] = q.options; const at = PLACES[k++ % PLACES.length]; rest.splice(at, 0, right); return { ...q, options: rest }; }); };
+  GofLab.quiz($("composite-quiz"), placed([
+    { tag: "what", prompt: "Which sentence describes a Composite class?", options: [
+      { text: "It is a Component, and it holds Components.", correct: true, explain: "Both arrows: it inherits the interface (so it can stand in for a leaf) and it has many children of that same interface (so it can nest)." },
+      { text: "It is a class with two parent classes.", explain: "That is multiple inheritance, a language feature. Composite needs one parent: Component." },
+      { text: "It is a container class with a different interface from its elements.", explain: "That is the naive design the pattern replaces: the client would have to tell container from element." }] },
+    { tag: "what", prompt: "What does a <b>Leaf</b> do when it receives <code>operation()</code>?", options: [
+      { text: "It handles the request itself.", correct: true, explain: "A leaf has no children. The real work happens here." },
+      { text: "It forwards the request to its parent.", explain: "Requests travel down a composite, not up. Going up is Chain of Responsibility." },
+      { text: "It throws, because only composites have operations.", explain: "Only the <i>child management</i> operations are doubtful for a leaf. <code>operation()</code> is the leaf's whole job." }] },
+    { tag: "why", prompt: "Why give primitives and containers one common abstract class?", options: [
+      { text: "So client code does not have to tell them apart.", correct: true, explain: "No type checks, no hand-written recursion in the client. It holds a Component and calls it." },
+      { text: "So containers use less memory.", explain: "Memory is not the point. If anything, a wide Component interface costs a little." },
+      { text: "So leaves can be created faster.", explain: "The pattern says nothing about creation." }] },
+    { tag: "why", prompt: "Why should a default <code>add()</code> on a leaf throw instead of doing nothing?", options: [
+      { text: "Adding to a leaf is almost surely a bug; silence would hide it.", correct: true, explain: "The book's reasoning: a call that \"works\" and drops the child produces garbage later, far from the mistake." },
+      { text: "Because exceptions are faster than empty functions.", explain: "They are much slower. The reason is to make the mistake visible." },
+      { text: "Because C++ forbids empty virtual functions.", explain: "It does not. An empty default is legal, just a bad idea here." }] },
+    { tag: "where", prompt: "Which of these is a Composite you already use?", options: [
+      { text: "The DOM: every Node has <code>appendChild</code> and <code>childNodes</code>.", correct: true, explain: "The transparent design: even a text node has <code>appendChild</code>, and it throws <code>HierarchyRequestError</code>." },
+      { text: "A <code>HashMap&lt;String, Integer&gt;</code>.", explain: "A container, but its values are not maps of the same interface. No part-whole tree." },
+      { text: "A database connection pool.", explain: "A set of equal resources handed out one at a time. Nothing contains anything of its own kind." }] },
+    { tag: "where", prompt: "In the sample code, where does <code>Chassis</code> get its <code>add()</code> from?", options: [
+      { text: "It inherits it from <code>CompositeEquipment</code>.", correct: true, explain: "Child storage and management are written once, in the Composite base class. Chassis only adds its own price and power." },
+      { text: "It implements its own.", explain: "It could, but then Cabinet and Bus would repeat it. The base class is there to avoid that." },
+      { text: "From <code>FloppyDisk</code>.", explain: "A leaf. It has no working <code>add</code> to give." }] },
+    { tag: "how", prompt: "<code>chassis.netPrice()</code>: the chassis costs 200 and holds a bus (45, with a card of 120) and a floppy (30). What happens?", options: [
+      { text: "4 <code>netPrice()</code> calls run; the answer is 395.", correct: true, explain: "chassis → bus → card, and chassis → floppy. 200 + (45 + 120) + 30 = 395." },
+      { text: "1 call runs; the chassis keeps a list of all prices.", explain: "The chassis knows only its direct children. Each of them answers for its own subtree." },
+      { text: "3 calls run; the card is not asked because it is not a child of the chassis.", explain: "The chassis does not ask the card, but the bus does. That is the recursion." }] },
+    { tag: "how", prompt: "With parent links, where should a component's parent be changed?", options: [
+      { text: "Only inside the composite's <code>add</code> and <code>remove</code>.", correct: true, explain: "One place keeps the invariant \"my parent is the composite that holds me\". Subclasses inherit it." },
+      { text: "In a public <code>setParent()</code> that clients call after <code>add</code>.", explain: "Then every client can forget it, or set a parent that does not hold the child." },
+      { text: "In each leaf's constructor.", explain: "A new leaf has no parent yet, and it can move later." }] },
+    { tag: "notfor", prompt: "When is Composite the <b>wrong</b> tool?", options: [
+      { text: "The data is a flat list of items with no nesting.", correct: true, explain: "No tree, no pattern. A list and a loop are simpler and say more." },
+      { text: "A menu has sub-menus that have sub-menus.", explain: "A part-whole tree of unknown depth: the textbook fit." },
+      { text: "A document has sections that contain sections and paragraphs.", explain: "Also a fit. This is the Lexi case study." }] },
+    { tag: "notfor", prompt: "\"A <code>Bus</code> may hold only <code>Card</code>s.\" What does Composite offer for this rule?", options: [
+      { text: "Nothing at compile time: you write a run-time check in <code>Bus.add()</code>.", correct: true, explain: "The pattern's stated liability: <code>add(Component)</code> accepts every Component, so the type system cannot restrict the children." },
+      { text: "The compiler enforces it, because Bus is a Composite.", explain: "<code>add</code> takes any Component. That generality is exactly what the pattern buys, and what it costs." },
+      { text: "It is impossible to enforce.", explain: "It is possible, only not by types: check in <code>add</code> and fail." }] },
+    { tag: "scenario", prompt: "Your service has permission <b>groups</b>. A group contains users and other groups. <code>can(user, action)</code> is slow, and last week an admin put group A into group B and B into A: a request never returned. What do you change?",
+      hint: "Two different problems: one is implementation issue 7, the other is what the lab's last TODO prevents.",
+      reveal: "<p><b>The loop:</b> a tree must stay a tree. In <code>add</code>, refuse a child that is the group itself or one of its ancestors (walk the parent links, or search the child's subtree if you keep no parent links).</p><p><b>The speed:</b> cache each group's flattened member set. On every add or remove, clear the cache of that group <b>and of all its ancestors</b>, which again needs parent links. Since a user can be in several groups, this is really a graph of shared leaves: keep the users out of the parent-link scheme (they are shared, immutable from the tree's point of view) and give only groups a parent.</p>" },
+    { tag: "scenario", prompt: "A teammate proposes: \"Put <code>add</code> / <code>remove</code> only on <code>Folder</code>, not on <code>Entry</code>. Then nobody can add to a <code>File</code>.\" The code base has 3 places that build trees and about 60 that walk them. Good idea?",
+      hint: "Which code loses its uniform interface, and which does not?",
+      reveal: "<p>Yes, here it is. The 60 walkers call <code>size()</code>, <code>name()</code>, <code>children()</code>: those stay on <code>Entry</code> and stay uniform. Only the 3 builders need the <code>Folder</code> type, and they usually have it already, because they just created the folder.</p><p>That is the <b>safe</b> design. It would be the wrong call if generic code had to add to \"whatever entry the user clicked\": then every such place needs a type test, and the transparent design (with an <code>add</code> that throws on a file) reads better.</p>" },
+  ]));
+
+  /* ── ④ the sample code's classes ── */
+  GofLab.classDiagram($("equipment-diagram"), {
+    id: "equipment", label: "The sample code: Equipment, its leaves, CompositeEquipment and its subclasses",
+    classes: [
+      { id: "main", name: "main()", kind: "client", role: "<b>Client.</b> Creates the concrete pieces, assembles them, then talks to them as <code>Equipment</code>." },
+      { id: "equipment", name: "Equipment", abstract: true, role: "<b>Component.</b> What every piece can answer, plus the child operations with defaults: <code>add</code> fails, <code>parts()</code> is empty.",
+        methods: ["name()", { sig: "power()", abstract: true }, { sig: "netPrice()", abstract: true }, { sig: "discountPrice()", abstract: true }, "add(part)", "remove(part)", "parts()"] },
+      { id: "floppy", name: "FloppyDisk", role: "<b>Leaf.</b> A drive: its own power and prices.", methods: ["power()", "netPrice()", "discountPrice()"] },
+      { id: "card", name: "Card", role: "<b>Leaf.</b> A card on the bus.", methods: ["power()", "netPrice()", "discountPrice()"] },
+      { id: "compositeEq", name: "CompositeEquipment", abstract: true, role: "<b>Composite.</b> Owns the parts, implements add / remove / parts once, and sums the parts by default.",
+        fields: ["parts: Equipment[]"],
+        methods: [{ sig: "netPrice()", note: "the sum of <code>part.netPrice()</code> over all parts" }, "power()", "discountPrice()", "add(part)", "remove(part)", "parts()"] },
+      { id: "chassis", name: "Chassis", role: "<b>Concrete composite.</b> Its own 200 and 28 W, plus its parts'.", methods: ["netPrice()", "power()", "discountPrice()"] },
+      { id: "cabinet", name: "Cabinet", role: "<b>Concrete composite.</b> Its own 80, plus its parts'. Draws no power itself.", methods: ["netPrice()", "discountPrice()"] },
+      { id: "bus", name: "Bus", role: "<b>Concrete composite.</b> Its own 45 and 2 W, plus its cards'.", methods: ["netPrice()", "power()", "discountPrice()"] },
+    ],
+    relations: [
+      { from: "main", to: "equipment", type: "uses" },
+      { from: "floppy", to: "equipment", type: "inherits" },
+      { from: "card", to: "equipment", type: "inherits" },
+      { from: "compositeEq", to: "equipment", type: "inherits" },
+      { from: "compositeEq", to: "equipment", type: "composes", label: "parts", many: true },
+      { from: "chassis", to: "compositeEq", type: "inherits" },
+      { from: "cabinet", to: "compositeEq", type: "inherits" },
+      { from: "bus", to: "compositeEq", type: "inherits" },
+      { from: "main", to: "floppy", type: "creates" },
+    ],
+    layout: { rows: [["main", "equipment"], ["floppy", "card", "compositeEq"], ["chassis", "cabinet", "bus"]] },
+    compact: [["floppy", "card"], ["main", "equipment"], ["compositeEq"], ["chassis", "cabinet"], ["bus"]],
+    steps: [
+      { title: "The Component", text: "<b>Equipment</b>: name, power, net price, discount price, and the child operations.", highlight: ["equipment"] },
+      { title: "Two leaves", text: "<b>FloppyDisk</b> and <b>Card</b> answer the three questions for themselves.", highlight: ["equipment", "floppy", "card"], relations: [1, 2] },
+      { title: "The Composite", text: "<b>CompositeEquipment</b> is Equipment and <b>owns</b> many Equipment parts (filled diamond: the parts die with it). Its <code>netPrice()</code> sums them.",
+        highlight: ["equipment", "compositeEq", "compositeEq.parts", "compositeEq.netPrice"], relations: [3, 4], notes: ["compositeEq.netPrice"] },
+      { title: "Three concrete composites", text: "<b>Chassis</b>, <b>Cabinet</b> and <b>Bus</b> inherit the child operations and add their own cost and power.", highlight: ["compositeEq", "chassis", "cabinet", "bus"], relations: [5, 6, 7] },
+      { title: "The client", text: "<code>main()</code> <b>creates</b> the concrete pieces (one amber arrow stands for all five classes) and afterwards <b>uses</b> them only as Equipment.",
+        highlight: ["main", "equipment", "floppy"], relations: [0, 8] },
+      { title: "The whole sample", text: "Eight classes, one interface. Ask any of them for <code>netPrice()</code>." },
+    ],
+  });
+
+  /* ── ④ refactor: type checks → one interface ── */
+  GofLab.refactor($("type-switch-refactor"), {
+    id: "type-switch", lang: "java",
+    before: { title: "The client checks types", code: `
+      record Part(String name, int price, int watts) {}
+      record Box(String name, int price, int watts, List<Object> contents) {}
+
+      static int netPrice(Object item) {
+          if (item instanceof Part part) return part.price();
+          if (item instanceof Box box) {
+              int total = box.price();
+              for (Object inside : box.contents()) total += netPrice(inside);
+              return total;
+          }
+          throw new IllegalArgumentException("unknown kind of equipment");
+      }
+
+      static int power(Object item) {
+          if (item instanceof Part part) return part.watts();
+          if (item instanceof Box box) {
+              int total = box.watts();
+              for (Object inside : box.contents()) total += power(inside);
+              return total;
+          }
+          throw new IllegalArgumentException("unknown kind of equipment");
+      }` },
+    after: { title: "Every piece is Equipment", code: `
+      interface Equipment {
+          int netPrice();
+          int power();
+      }
+
+      record Part(String name, int netPrice, int power) implements Equipment {}
+
+      record Box(String name, int ownPrice, int ownPower, List<Equipment> contents) implements Equipment {
+          @Override public int netPrice() { return ownPrice + contents.stream().mapToInt(Equipment::netPrice).sum(); }
+          @Override public int power() { return ownPower + contents.stream().mapToInt(Equipment::power).sum(); }
+      }
+
+      static String quote(Equipment equipment) {
+          return "net price " + equipment.netPrice() + ", power " + equipment.power() + " W";
+      }` },
+    moved: [
+      { from: null, to: [1, 4], label: "A shared interface appears", text: "<code>Equipment</code> names what the client asks: the two operations. This is the Component." },
+      { from: 5, to: 6, label: "The leaf branch becomes the leaf", text: "\"If it is a Part, return its price\" is now simply <code>Part.netPrice()</code>. The record's accessor implements the interface." },
+      { from: [6, 10], to: 9, label: "The loop moves into the composite", text: "The recursion was the client's job. Now <code>Box.netPrice()</code> does it, and calls <code>netPrice()</code> without asking what is inside." },
+      { from: [16, 20], to: 10, label: "…and the same for power", text: "Every operation had its own copy of the type checks. Each copy becomes one method on the composite." },
+      { from: 11, to: null, label: "\"Unknown kind\" cannot happen", text: "A class that implements <code>Equipment</code> must have both methods, or it does not compile. The run-time error is gone (line 21 too)." },
+      { from: null, to: [13, 15], label: "The client is one call per question", text: "No <code>instanceof</code>, no loop. It works for a part, a box, and for kinds that do not exist yet." },
+    ],
+    note: "22 lines of client logic became 3. A new kind of equipment is now one new class, and no existing function changes.",
+  });
+
+  /* ── ④ Related patterns: three look-alikes side by side ── */
+  const mini = (items, arrows) => ({ compact: "same", items, arrows });
+  GofLab.compare($("related-compare"), {
+    id: "related-compare", title: "Composite · Decorator · Chain of Responsibility",
+    cards: [
+      { title: "Composite", sub: "this lesson: a tree of parts", tone: "concrete", icon: "tree",
+        mini: mini([{ id: "c", label: "Composite", tone: "concrete", x: 0.5, y: 0 }, { id: "a", label: "Leaf", tone: "concrete", x: 0, y: 1 }, { id: "b", label: "Leaf", tone: "concrete", x: 1, y: 1 }],
+          [{ from: "c", to: "a" }, { from: "c", to: "b" }]),
+        rows: [
+          { label: "Purpose", items: ["Treat one object and a whole group of objects the same way"] },
+          { label: "Passes the call to", items: ["<b>All</b> of its children, then combines their answers", "Direction: down the tree", "The receiver has the sender's own interface"] },
+          { label: "Use when", items: ["The data is a part-whole tree of unknown depth: drawings, folders, menus"] },
+          { label: "Watch out", items: ["The types cannot limit what goes into what", "<code>add()</code> on a leaf makes no sense"] },
+        ], link: { href: "#structure", label: "Structure (this lesson)" } },
+      { title: "Decorator", sub: "04-04: a wrapper that adds", tone: "message", icon: "gift",
+        mini: mini([{ id: "d", label: "Decorator", tone: "message", x: 0, y: 0.5 }, { id: "c", label: "Component", tone: "abstract", x: 1, y: 0.5 }], [{ from: "d", to: "c" }]),
+        rows: [
+          { label: "Purpose", items: ["Add a responsibility to one object at run time, without a subclass"] },
+          { label: "Passes the call to", items: ["Exactly <b>one</b> wrapped object, with its own extra work before or after", "Direction: inward, layer by layer", "The receiver has the sender's own interface"] },
+          { label: "Use when", items: ["Features must combine in any order: borders, scrolling, buffering, compression"] },
+          { label: "Watch out", items: ["Many small objects that look alike", "A wrapped object is not identical to the bare one"] },
+        ], link: { href: "04-04-decorator.html", label: "04-04 Decorator" } },
+      { title: "Chain of Responsibility", sub: "05-01: pass it on until handled", tone: "creation", icon: "branch",
+        mini: mini([{ id: "a", label: "Handler", tone: "creation", x: 0, y: 0.5 }, { id: "b", label: "Handler", tone: "creation", x: 1, y: 0.5 }], [{ from: "a", to: "b", style: "dashed" }]),
+        rows: [
+          { label: "Purpose", items: ["Give several objects a chance to handle a request; the sender does not know which one will"] },
+          { label: "Passes the call to", items: ["At most <b>one</b> successor, and only if it does not handle the request itself", "Direction: along the chain (in a tree: up, child → parent)", "The receiver has the sender's own interface"] },
+          { label: "Use when", items: ["The handler is not known up front: context help, event bubbling, middleware"] },
+          { label: "Watch out", items: ["A request can reach the end of the chain unhandled"] },
+        ], link: { href: "../05-behavioral/05-01-chain-of-responsibility.html", label: "05-01 Chain of Responsibility" } },
+    ],
+  });
+
+  /* ── one picture ── */
+  GofLab.onePicture($("one-picture-figure"), "04-03");
+</script>
+</body>
+</html>

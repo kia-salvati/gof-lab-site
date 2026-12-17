@@ -1,0 +1,1970 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>03-02 Builder · GoF Lab</title>
+  <link rel="stylesheet" href="../../assets/style.css">
+  <style>
+    /* page-local: the step badge in a section title, the memory hook, roles, issue numbers, then/now cards */
+    h2 .step { display: inline-block; margin-right: 8px; padding: 1px 9px; border-radius: 99px; font: 700 12px var(--mono); letter-spacing: .06em;
+      text-transform: uppercase; vertical-align: 3px; color: var(--accent); border: 1px solid var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
+    .hook { margin: 18px 0; padding: 16px 20px; border: 1px solid var(--abstract); border-radius: var(--radius); text-align: center;
+      background: color-mix(in srgb, var(--abstract) 8%, var(--bg-raised)); }
+    .hook b { display: block; font-size: 1.25rem; line-height: 1.35; }
+    .hook span { color: var(--text-dim); font-size: 14.5px; }
+    .cd-roles ul { margin: 4px 0 2px; padding-left: 1.15em; }
+    .fields.plain td:first-child { font-family: var(--sans); font-size: 14px; font-weight: 600; }
+    .issue-n { display: inline-block; min-width: 1.7em; margin-right: 6px; padding: 0 6px; border-radius: 6px; text-align: center; font: 700 13px/1.6 var(--mono);
+      color: var(--on-color); background: var(--plumbing); vertical-align: 1px; }
+    .then-now { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); }
+    .then-now > .card { margin: 0; }
+    .card h4 .chip { margin-left: 6px; vertical-align: 1px; }
+  </style>
+  <link rel="manifest" href="../../manifest.webmanifest">
+  <meta name="theme-color" content="#0f1419">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="GoF Lab">
+  <link rel="icon" type="image/svg+xml" href="../../assets/pwa/icon.svg">
+  <link rel="apple-touch-icon" href="../../assets/pwa/apple-touch-icon.png">
+  <link rel="stylesheet" href="../../assets/pwa/pwa.css">
+  <script defer src="../../assets/pwa/pwa.js"></script>
+</head>
+<body>
+<nav class="topbar">
+  <a class="brand" href="../../index.html">GoF Lab</a>
+  <a href="../../index.html#roadmap">Course map</a>
+  <a href="../glossary.html">Glossary</a>
+  <a href="../../index.html#m03">03 Creational patterns</a>
+  <a href="03-02-builder.html">03-02 Builder</a>
+</nav>
+
+<main>
+  <span class="lesson-tag">Module 03 · Lesson 02 · ~60 min</span>
+  <h1>Builder: one construction process, many results</h1>
+  <p class="lede">A parser reads a document once, token by token. One run should produce plain text, another a TeX file, a third an editable widget.
+    <b>Builder</b> splits the job in two: a <b>director</b> that knows the <b>steps</b>, and a <b>builder</b> that knows what each step <b>makes</b>. Swap the builder and the same steps build something else.</p>
+
+  <div class="grid lesson-head">
+    <div class="card"><h4>Goals</h4><ul>
+      <li>Draw the Builder structure and the director → builder conversation from memory</li>
+      <li>Explain why the client takes the product from the builder, not from the director</li>
+      <li>Write a maze builder and a counting builder that the same <code>createMaze</code> drives</li>
+      <li>Choose between Builder and Abstract Factory for a creation problem</li>
+      <li>Spot the difference between the book's Builder and today's fluent builders</li>
+    </ul></div>
+    <div class="card"><h4>Needs</h4><ul>
+      <li><a href="03-01-abstract-factory.html#maze">03-01</a> the maze classes and the hard-coded <code>createMaze</code></li>
+      <li><a href="03-01-abstract-factory.html#structure">03-01</a> Abstract Factory, to compare with</li>
+      <li><a href="../00-oo-foundations/00-04-composition-and-delegation.html">00-04</a> composition and delegation</li>
+    </ul></div>
+    <div class="card"><h4>New words</h4><ul>
+      <li><a href="../glossary.html#builder">builder</a>: an object that creates and assembles the parts of one product, step by step</li>
+      <li><a href="../glossary.html#director">director</a>: the object that knows the order of the steps and calls the builder</li>
+      <li><a href="../glossary.html#product">product</a>: the complex object a builder makes; each builder has its own kind</li>
+      <li><a href="../glossary.html#representation-builder">representation</a>: the form a product takes: plain text, TeX, a widget, a maze, two counts</li>
+      <li><a href="../glossary.html#fluent-builder">fluent builder</a>: today's builder with chained setters and a final <code>build()</code></li>
+    </ul></div>
+  </div>
+
+  <div class="colorkey">
+    <span class="chip c-client">client code: picks the builder, takes the product</span>
+    <span class="chip c-abstract">abstract type: TextConverter, MazeBuilder</span>
+    <span class="chip c-concrete">concrete class: TeXConverter, StandardMazeBuilder…</span>
+    <span class="chip c-message">a call: the director's step requests</span>
+    <span class="chip c-creation">creation: a part being made</span>
+    <span class="chip c-instance">a live object</span>
+    <span class="chip c-state">data: the product, a return value</span>
+    <span class="chip c-fail">what breaks (only in problem steps)</span>
+  </div>
+  <p class="muted small">Replaces the book's Builder chapter (pages 110–120): every section of it is here, in the order <b>① See it → ② Why → ③ Check it → ④ Do it</b>.
+    Code is in C++, Java and JavaScript: pick a tab once and every listing on the page follows.</p>
+
+  <!-- ═══════════════════════════════ ① SEE IT -->
+  <h2 id="problem"><span class="step">① See it</span>The problem: one parser, an open-ended list of outputs</h2>
+  <p>A reader for RTF (Rich Text Format, a document exchange format) must turn RTF into other text formats: plain ASCII text today, an editable text widget tomorrow.
+    Nobody can list every future conversion, so adding one must not mean editing the reader.</p>
+  <p>Written the obvious way, the parser asks "which output?" at <b>every</b> token:</p>
+  <div id="problem-picture"></div>
+  <ul>
+    <li><b>The parser knows every format.</b> Parsing RTF and writing TeX are two jobs in one class.</li>
+    <li><b>Every new format edits the parser</b>, in every branch, and the reader can't be reused for a format it was not written for.</li>
+    <li><b>The result is built inside the parser</b>, so the parser also holds every representation's half-built state.</li>
+  </ul>
+
+  <h2 id="solution"><span class="step">① See it</span>The solution: the reader directs, a converter builds</h2>
+  <p>Give the reader <b>one</b> object to talk to, through an abstract interface with one operation per kind of token. The reader parses and calls it; the object converts and keeps the result.</p>
+  <div id="solution-picture"></div>
+  <div class="grid">
+    <div class="card comp c-client"><h4>1. The director knows the steps</h4><p>The reader parses and says "a character", "bold from here", "new paragraph". It never knows what is being made.</p></div>
+    <div class="card comp c-abstract"><h4>2. The builder knows the parts</h4><p>Each converter turns steps into <b>its</b> representation and keeps it while it grows.</p></div>
+    <div class="card comp c-state"><h4>3. The product comes last</h4><p>When the director is done, the client asks the builder for the finished product. Products need not share a type.</p></div>
+  </div>
+
+  <h2 id="analogy"><span class="step">① See it</span>Real-world analogy: one house plan, three crews</h2>
+  <p>An architect's plan is a list of steps: lay the floor, raise four walls, put a door here. Hand the same plan to a timber crew, a brick crew, or a surveyor who only <b>counts</b> materials.</p>
+  <div id="analogy-picture"></div>
+  <div class="table-scroll">
+    <table class="fields plain stack">
+      <tr><th>In the picture</th><th>In the code</th><th>Role</th></tr>
+      <tr><td>The architect reading the plan</td><td><code>RTFReader</code> · <code>MazeGame::createMaze</code></td><td><b class="s-client">Director</b></td></tr>
+      <tr><td>"What a crew must be able to do"</td><td><code>TextConverter</code> · <code>MazeBuilder</code></td><td><b class="s-abstract">Builder</b></td></tr>
+      <tr><td>Timber crew, brick crew, surveyor</td><td><code>TeXConverter</code> · <code>StandardMazeBuilder</code>, <code>CountingMazeBuilder</code></td><td><b class="s-concrete">ConcreteBuilder</b></td></tr>
+      <tr><td>The house, the bill of materials</td><td>TeX text, a widget · a <code>Maze</code>, two counts</td><td><b class="s-state">Product</b></td></tr>
+      <tr><td>You, hiring a crew and collecting the result</td><td><code>main</code></td><td><b class="s-client">Client</b></td></tr>
+    </table>
+  </div>
+  <p class="muted small"><b>Where the analogy stops.</b> A real crew can refuse a step or improvise. A builder that ignores a step does so silently (the ASCII converter drops fonts), and nothing tells the director.</p>
+
+  <h2 id="motivation"><span class="step">① See it</span>Watch it run: the RTF reader and three converters</h2>
+  <p>The book's motivation as a running program. <code>RTFReader</code> is configured with a <code>TextConverter</code>. Whenever it recognizes a token (plain text or an RTF control word),
+    it sends one request to the converter. A converter does two jobs: it converts the data and it represents the token in its own format.</p>
+  <div id="rtf-lanes"></div>
+  <div class="code-tabs" data-example="03-02/rtf-converter">
+<pre data-lang="cpp">enum class Font { Regular, Bold, Italic };
+
+// ---- Builder: TextConverter. One operation per kind of token; each does nothing by default. ----
+
+class TextConverter {
+public:
+    virtual ~TextConverter() = default;
+    virtual void convertCharacter(char) {}
+    virtual void convertFontChange(Font) {}
+    virtual void convertParagraph() {}
+};
+
+// ---- Concrete builders, each with its own product ----
+
+// ASCIIConverter: keeps the plain text only. Product: ASCIIText (here a std::string).
+class ASCIIConverter : public TextConverter {
+public:
+    void convertCharacter(char c) override { text_ += c; }
+    const std::string&amp; getASCIIText() const { return text_; }
+
+private:
+    std::string text_;
+};
+
+// TeXConverter: keeps every stylistic detail, as TeX markup. Product: TeXText.
+class TeXConverter : public TextConverter {
+public:
+    void convertCharacter(char c) override {
+        if (atParagraphStart_ &amp;&amp; c == ' ') return;      // TeX ignores spaces that start a paragraph line
+        atParagraphStart_ = false;
+        text_ += c;
+    }
+    void convertFontChange(Font font) override {
+        if (font_ != Font::Regular) text_ += '}';
+        if (font == Font::Bold) text_ += "\\textbf{";
+        if (font == Font::Italic) text_ += "\\textit{";
+        font_ = font;
+    }
+    void convertParagraph() override {
+        text_ += "\n\n";
+        atParagraphStart_ = true;
+    }
+    const std::string&amp; getTeXText() const { return text_; }
+
+private:
+    std::string text_;
+    Font font_ = Font::Regular;
+    bool atParagraphStart_ = true;
+};
+
+// TextWidgetConverter: builds an object a user could see and edit. Product: TextWidget, paragraphs of styled runs.
+struct TextWidget {
+    struct Run {
+        Font font;
+        std::string text;
+    };
+    std::vector&lt;std::vector&lt;Run&gt;&gt; paragraphs{{}};
+
+    void print() const {
+        for (std::size_t p = 0; p &lt; paragraphs.size(); ++p) {
+            std::cout &lt;&lt; "  paragraph " &lt;&lt; p + 1 &lt;&lt; ':';
+            for (const Run&amp; run : paragraphs[p]) {
+                const char* style = run.font == Font::Bold ? "bold" : run.font == Font::Italic ? "italic" : "regular";
+                std::cout &lt;&lt; " [" &lt;&lt; style &lt;&lt; " \"" &lt;&lt; run.text &lt;&lt; "\"]";
+            }
+            std::cout &lt;&lt; '\n';
+        }
+    }
+};
+
+class TextWidgetConverter : public TextConverter {
+public:
+    void convertCharacter(char c) override {
+        auto&amp; runs = widget_.paragraphs.back();
+        if (runs.empty() &amp;&amp; c == ' ') return;
+        if (runs.empty() || runs.back().font != font_) runs.push_back({font_, ""});
+        runs.back().text += c;
+    }
+    void convertFontChange(Font font) override { font_ = font; }
+    void convertParagraph() override { widget_.paragraphs.emplace_back(); }
+    const TextWidget&amp; getTextWidget() const { return widget_; }
+
+private:
+    TextWidget widget_;
+    Font font_ = Font::Regular;
+};</pre>
+<pre data-lang="java">enum Font { REGULAR, BOLD, ITALIC }
+
+// ---- Builder: TextConverter. One operation per kind of token; each does nothing by default. ----
+
+abstract class TextConverter {
+    void convertCharacter(char c) {}
+    void convertFontChange(Font font) {}
+    void convertParagraph() {}
+}
+
+// ---- Concrete builders, each with its own product ----
+
+/** ASCIIConverter: keeps the plain text only. Product: ASCIIText (here a String). */
+class ASCIIConverter extends TextConverter {
+    private final StringBuilder text = new StringBuilder();
+
+    @Override void convertCharacter(char c) { text.append(c); }
+    String getASCIIText() { return text.toString(); }
+}
+
+/** TeXConverter: keeps every stylistic detail, as TeX markup. Product: TeXText. */
+class TeXConverter extends TextConverter {
+    private final StringBuilder text = new StringBuilder();
+    private Font font = Font.REGULAR;
+    private boolean atParagraphStart = true;
+
+    @Override void convertCharacter(char c) {
+        if (atParagraphStart &amp;&amp; c == ' ') return;      // TeX ignores spaces that start a paragraph line
+        atParagraphStart = false;
+        text.append(c);
+    }
+    @Override void convertFontChange(Font newFont) {
+        if (font != Font.REGULAR) text.append('}');
+        if (newFont == Font.BOLD) text.append("\\textbf{");
+        if (newFont == Font.ITALIC) text.append("\\textit{");
+        font = newFont;
+    }
+    @Override void convertParagraph() {
+        text.append("\n\n");
+        atParagraphStart = true;
+    }
+    String getTeXText() { return text.toString(); }
+}
+
+/** TextWidgetConverter: builds an object a user could see and edit. Product: TextWidget, paragraphs of styled runs. */
+final class TextWidget {
+    static final class Run {
+        final Font font;
+        final StringBuilder text = new StringBuilder();
+        Run(Font font) { this.font = font; }
+    }
+    final List&lt;List&lt;Run&gt;&gt; paragraphs = new ArrayList&lt;&gt;(List.of(new ArrayList&lt;&gt;()));
+
+    void print() {
+        for (int p = 0; p &lt; paragraphs.size(); p++) {
+            StringBuilder line = new StringBuilder("  paragraph " + (p + 1) + ":");
+            for (Run run : paragraphs.get(p)) line.append(" [").append(run.font.name().toLowerCase()).append(" \"").append(run.text).append("\"]");
+            System.out.println(line);
+        }
+    }
+}
+
+class TextWidgetConverter extends TextConverter {
+    private final TextWidget widget = new TextWidget();
+    private Font font = Font.REGULAR;
+
+    @Override void convertCharacter(char c) {
+        List&lt;TextWidget.Run&gt; runs = widget.paragraphs.get(widget.paragraphs.size() - 1);
+        if (runs.isEmpty() &amp;&amp; c == ' ') return;
+        if (runs.isEmpty() || runs.get(runs.size() - 1).font != font) runs.add(new TextWidget.Run(font));
+        runs.get(runs.size() - 1).text.append(c);
+    }
+    @Override void convertFontChange(Font newFont) { font = newFont; }
+    @Override void convertParagraph() { widget.paragraphs.add(new ArrayList&lt;&gt;()); }
+    TextWidget getTextWidget() { return widget; }
+}</pre>
+<pre data-lang="js">const Font = Object.freeze({ Regular: "regular", Bold: "bold", Italic: "italic" });
+
+// ---- Builder: TextConverter. One operation per kind of token; each does nothing by default. ----
+
+class TextConverter {
+  convertCharacter(_c) {}
+  convertFontChange(_font) {}
+  convertParagraph() {}
+}
+
+// ---- Concrete builders, each with its own product ----
+
+/** ASCIIConverter: keeps the plain text only. Product: ASCIIText (here a string). */
+class ASCIIConverter extends TextConverter {
+  #text = "";
+  convertCharacter(c) { this.#text += c; }
+  getASCIIText() { return this.#text; }
+}
+
+/** TeXConverter: keeps every stylistic detail, as TeX markup. Product: TeXText. */
+class TeXConverter extends TextConverter {
+  #text = "";
+  #font = Font.Regular;
+  #atParagraphStart = true;
+
+  convertCharacter(c) {
+    if (this.#atParagraphStart &amp;&amp; c === " ") return;  // TeX ignores spaces that start a paragraph line
+    this.#atParagraphStart = false;
+    this.#text += c;
+  }
+  convertFontChange(font) {
+    if (this.#font !== Font.Regular) this.#text += "}";
+    if (font === Font.Bold) this.#text += "\\textbf{";
+    if (font === Font.Italic) this.#text += "\\textit{";
+    this.#font = font;
+  }
+  convertParagraph() {
+    this.#text += "\n\n";
+    this.#atParagraphStart = true;
+  }
+  getTeXText() { return this.#text; }
+}
+
+/** TextWidgetConverter: builds an object a user could see and edit. Product: TextWidget, paragraphs of styled runs. */
+class TextWidget {
+  paragraphs = [[]];
+
+  print() {
+    this.paragraphs.forEach((runs, p) =&gt; {
+      console.log(`  paragraph ${p + 1}:${runs.map((run) =&gt; ` [${run.font} "${run.text}"]`).join("")}`);
+    });
+  }
+}
+
+class TextWidgetConverter extends TextConverter {
+  #widget = new TextWidget();
+  #font = Font.Regular;
+
+  convertCharacter(c) {
+    const runs = this.#widget.paragraphs.at(-1);
+    if (runs.length === 0 &amp;&amp; c === " ") return;
+    if (runs.length === 0 || runs.at(-1).font !== this.#font) runs.push({ font: this.#font, text: "" });
+    runs.at(-1).text += c;
+  }
+  convertFontChange(font) { this.#font = font; }
+  convertParagraph() { this.#widget.paragraphs.push([]); }
+  getTextWidget() { return this.#widget; }
+}</pre>
+  </div>
+  <p>The director: a tiny RTF subset (plain text and <code>\b</code>, <code>\b0</code>, <code>\i</code>, <code>\i0</code>, <code>\par</code>). It calls the builder and nothing else.
+    Then a <b>second director</b> for another format (the book's example is an SGML reader) that reuses the same converters.</p>
+  <div class="code-tabs" data-example="03-02/rtf-converter">
+<pre data-lang="cpp">// ---- Director: RTFReader. It parses; it never knows what the converter makes. ----
+
+// A tiny subset of RTF: plain text and the control words \b \b0 \i \i0 \par (a control word ends at one space).
+class RTFReader {
+public:
+    explicit RTFReader(TextConverter&amp; converter) : builder_(converter) {}
+
+    void parseRTF(std::string_view rtf) {
+        for (std::size_t at = 0; at &lt; rtf.size();) {
+            if (rtf[at] != '\\') {
+                builder_.convertCharacter(rtf[at++]);
+                continue;
+            }
+            std::size_t end = at + 1;
+            while (end &lt; rtf.size() &amp;&amp; std::isalnum(static_cast&lt;unsigned char&gt;(rtf[end]))) ++end;
+            const std::string_view word = rtf.substr(at + 1, end - at - 1);
+            if (end &lt; rtf.size() &amp;&amp; rtf[end] == ' ') ++end;   // the delimiter space belongs to the control word
+            if (word == "b") builder_.convertFontChange(Font::Bold);
+            else if (word == "i") builder_.convertFontChange(Font::Italic);
+            else if (word == "b0" || word == "i0") builder_.convertFontChange(Font::Regular);
+            else if (word == "par") builder_.convertParagraph();
+            at = end;
+        }
+    }
+
+private:
+    TextConverter&amp; builder_;
+};
+
+// ---- A second director: the same converters read another format (book: an SGMLReader) ----
+
+// Tags &lt;b&gt; &lt;/b&gt; &lt;i&gt; &lt;/i&gt; &lt;p&gt;, everything else is text.
+class SGMLReader {
+public:
+    explicit SGMLReader(TextConverter&amp; converter) : builder_(converter) {}
+
+    void parseSGML(std::string_view sgml) {
+        for (std::size_t at = 0; at &lt; sgml.size();) {
+            if (sgml[at] != '&lt;') {
+                builder_.convertCharacter(sgml[at++]);
+                continue;
+            }
+            const std::size_t end = sgml.find('&gt;', at);
+            const std::string_view tag = sgml.substr(at + 1, end - at - 1);
+            if (tag == "b") builder_.convertFontChange(Font::Bold);
+            else if (tag == "i") builder_.convertFontChange(Font::Italic);
+            else if (tag == "/b" || tag == "/i") builder_.convertFontChange(Font::Regular);
+            else if (tag == "p") builder_.convertParagraph();
+            at = end + 1;
+        }
+    }
+
+private:
+    TextConverter&amp; builder_;
+};
+
+int main() {
+    const std::string_view rtf = "The \\b same\\b0  reader.\\par It makes \\i many\\i0  texts.";
+
+    ASCIIConverter ascii;                               // the client picks the builder...
+    RTFReader(ascii).parseRTF(rtf);                     // ...the director drives it...
+    std::cout &lt;&lt; "ASCIIText: " &lt;&lt; ascii.getASCIIText() &lt;&lt; '\n';   // ...and the client takes the product from the builder
+
+    TeXConverter tex;
+    RTFReader(tex).parseRTF(rtf);
+    std::cout &lt;&lt; "TeXText:\n" &lt;&lt; tex.getTeXText() &lt;&lt; '\n';
+
+    TextWidgetConverter widget;
+    RTFReader(widget).parseRTF(rtf);
+    std::cout &lt;&lt; "TextWidget:\n";
+    widget.getTextWidget().print();
+
+    TeXConverter texFromSgml;
+    SGMLReader(texFromSgml).parseSGML("The &lt;b&gt;same&lt;/b&gt; reader.&lt;p&gt;It makes &lt;i&gt;many&lt;/i&gt; texts.");
+    std::cout &lt;&lt; "TeXText from SGML is the same: " &lt;&lt; std::boolalpha &lt;&lt; (texFromSgml.getTeXText() == tex.getTeXText()) &lt;&lt; '\n';
+}</pre>
+<pre data-lang="java">// ---- Director: RTFReader. It parses; it never knows what the converter makes. ----
+
+/** A tiny subset of RTF: plain text and the control words \b \b0 \i \i0 \par (a control word ends at one space). */
+final class RTFReader {
+    private final TextConverter builder;
+
+    RTFReader(TextConverter converter) { this.builder = converter; }
+
+    void parseRTF(String rtf) {
+        int at = 0;
+        while (at &lt; rtf.length()) {
+            if (rtf.charAt(at) != '\\') {
+                builder.convertCharacter(rtf.charAt(at++));
+                continue;
+            }
+            int end = at + 1;
+            while (end &lt; rtf.length() &amp;&amp; Character.isLetterOrDigit(rtf.charAt(end))) end++;
+            String word = rtf.substring(at + 1, end);
+            if (end &lt; rtf.length() &amp;&amp; rtf.charAt(end) == ' ') end++;   // the delimiter space belongs to the control word
+            switch (word) {
+                case "b" -&gt; builder.convertFontChange(Font.BOLD);
+                case "i" -&gt; builder.convertFontChange(Font.ITALIC);
+                case "b0", "i0" -&gt; builder.convertFontChange(Font.REGULAR);
+                case "par" -&gt; builder.convertParagraph();
+                default -&gt; { }
+            }
+            at = end;
+        }
+    }
+}
+
+// ---- A second director: the same converters read another format (book: an SGMLReader) ----
+
+/** Tags &lt;b&gt; &lt;/b&gt; &lt;i&gt; &lt;/i&gt; &lt;p&gt;, everything else is text. */
+final class SGMLReader {
+    private final TextConverter builder;
+
+    SGMLReader(TextConverter converter) { this.builder = converter; }
+
+    void parseSGML(String sgml) {
+        int at = 0;
+        while (at &lt; sgml.length()) {
+            if (sgml.charAt(at) != '&lt;') {
+                builder.convertCharacter(sgml.charAt(at++));
+                continue;
+            }
+            int end = sgml.indexOf('&gt;', at);
+            switch (sgml.substring(at + 1, end)) {
+                case "b" -&gt; builder.convertFontChange(Font.BOLD);
+                case "i" -&gt; builder.convertFontChange(Font.ITALIC);
+                case "/b", "/i" -&gt; builder.convertFontChange(Font.REGULAR);
+                case "p" -&gt; builder.convertParagraph();
+                default -&gt; { }
+            }
+            at = end + 1;
+        }
+    }
+}
+
+public class Main {
+    public static void main(String[] args) {
+        String rtf = "The \\b same\\b0  reader.\\par It makes \\i many\\i0  texts.";
+
+        ASCIIConverter ascii = new ASCIIConverter();    // the client picks the builder...
+        new RTFReader(ascii).parseRTF(rtf);             // ...the director drives it...
+        System.out.println("ASCIIText: " + ascii.getASCIIText());   // ...and the client takes the product from the builder
+
+        TeXConverter tex = new TeXConverter();
+        new RTFReader(tex).parseRTF(rtf);
+        System.out.println("TeXText:\n" + tex.getTeXText());
+
+        TextWidgetConverter widget = new TextWidgetConverter();
+        new RTFReader(widget).parseRTF(rtf);
+        System.out.println("TextWidget:");
+        widget.getTextWidget().print();
+
+        TeXConverter texFromSgml = new TeXConverter();
+        new SGMLReader(texFromSgml).parseSGML("The &lt;b&gt;same&lt;/b&gt; reader.&lt;p&gt;It makes &lt;i&gt;many&lt;/i&gt; texts.");
+        System.out.println("TeXText from SGML is the same: " + texFromSgml.getTeXText().equals(tex.getTeXText()));
+    }
+}</pre>
+<pre data-lang="js">// ---- Director: RTFReader. It parses; it never knows what the converter makes. ----
+
+/** A tiny subset of RTF: plain text and the control words \b \b0 \i \i0 \par (a control word ends at one space). */
+class RTFReader {
+  #builder;
+  constructor(converter) { this.#builder = converter; }
+
+  parseRTF(rtf) {
+    let at = 0;
+    while (at &lt; rtf.length) {
+      if (rtf[at] !== "\\") {
+        this.#builder.convertCharacter(rtf[at++]);
+        continue;
+      }
+      let end = at + 1;
+      while (end &lt; rtf.length &amp;&amp; /[A-Za-z0-9]/.test(rtf[end])) end++;
+      const word = rtf.slice(at + 1, end);
+      if (rtf[end] === " ") end++;                       // the delimiter space belongs to the control word
+      if (word === "b") this.#builder.convertFontChange(Font.Bold);
+      else if (word === "i") this.#builder.convertFontChange(Font.Italic);
+      else if (word === "b0" || word === "i0") this.#builder.convertFontChange(Font.Regular);
+      else if (word === "par") this.#builder.convertParagraph();
+      at = end;
+    }
+  }
+}
+
+// ---- A second director: the same converters read another format (book: an SGMLReader) ----
+
+/** Tags &lt;b&gt; &lt;/b&gt; &lt;i&gt; &lt;/i&gt; &lt;p&gt;, everything else is text. */
+class SGMLReader {
+  #builder;
+  constructor(converter) { this.#builder = converter; }
+
+  parseSGML(sgml) {
+    let at = 0;
+    while (at &lt; sgml.length) {
+      if (sgml[at] !== "&lt;") {
+        this.#builder.convertCharacter(sgml[at++]);
+        continue;
+      }
+      const end = sgml.indexOf("&gt;", at);
+      const tag = sgml.slice(at + 1, end);
+      if (tag === "b") this.#builder.convertFontChange(Font.Bold);
+      else if (tag === "i") this.#builder.convertFontChange(Font.Italic);
+      else if (tag === "/b" || tag === "/i") this.#builder.convertFontChange(Font.Regular);
+      else if (tag === "p") this.#builder.convertParagraph();
+      at = end + 1;
+    }
+  }
+}
+
+const rtf = "The \\b same\\b0  reader.\\par It makes \\i many\\i0  texts.";
+
+const ascii = new ASCIIConverter();                     // the client picks the builder...
+new RTFReader(ascii).parseRTF(rtf);                     // ...the director drives it...
+console.log(`ASCIIText: ${ascii.getASCIIText()}`);      // ...and the client takes the product from the builder
+
+const tex = new TeXConverter();
+new RTFReader(tex).parseRTF(rtf);
+console.log(`TeXText:\n${tex.getTeXText()}`);
+
+const widget = new TextWidgetConverter();
+new RTFReader(widget).parseRTF(rtf);
+console.log("TextWidget:");
+widget.getTextWidget().print();
+
+const texFromSgml = new TeXConverter();
+new SGMLReader(texFromSgml).parseSGML("The &lt;b&gt;same&lt;/b&gt; reader.&lt;p&gt;It makes &lt;i&gt;many&lt;/i&gt; texts.");
+console.log(`TeXText from SGML is the same: ${texFromSgml.getTeXText() === tex.getTeXText()}`);</pre>
+  </div>
+  <pre class="out" data-example="03-02/rtf-converter">ASCIIText: The same reader.It makes many texts.
+TeXText:
+The \textbf{same} reader.
+
+It makes \textit{many} texts.
+TextWidget:
+  paragraph 1: [regular "The "] [bold "same"] [regular " reader."]
+  paragraph 2: [regular "It makes "] [italic "many"] [regular " texts."]
+TeXText from SGML is the same: true</pre>
+  <ul>
+    <li><b>ASCIIConverter</b> ignores every request except plain text. Even the paragraph break is gone (line 1: "reader.It"): exactly the book's rule, and a reminder that a builder decides what a step means.</li>
+    <li><b>TeXConverter</b> implements every request, so the TeX keeps all the styling.</li>
+    <li><b>TextWidgetConverter</b> builds a complex user-interface object, paragraphs of styled runs, that a user could see and edit.</li>
+    <li>The last line is <b>consequence 2</b>: a different director reused the converters unchanged.</li>
+  </ul>
+  <div class="book-vs"><b>The book; here</b> The book names the classes and the three converter operations (<code>ConvertCharacter</code>, <code>ConvertFontChange</code>, <code>ConvertParagraph</code>) in its diagram;
+    the RTF subset, the TeX and widget output and the SGML reader's tags are ours. Each converter class hides behind an abstract interface the way it <b>creates and assembles</b> a complex object;
+    in the book's words the converter is the <b>builder</b> and the reader is the <b>director</b>.</div>
+
+  <h2 id="structure"><span class="step">① See it</span>The structure: four roles</h2>
+  <p>This is the book's Structure diagram (p. 112). The director's one operation, <code>construct()</code>, loops over its input and calls <code>buildPart()</code> for each piece. The numbers ①–④ are the roles below.</p>
+  <div id="structure-diagram"></div>
+  <p class="muted small">The book draws an aggregation diamond from Director to Builder (p. 112). Here it is a plain "knows" line: the client creates the builder and keeps it, and the director only refers to it.</p>
+
+  <h3 id="participants">Participants</h3>
+  <p class="muted small">In <code>code</code>: who plays the role in the RTF example, then in the maze.</p>
+  <ol class="cd-roles" data-for="structure">
+    <li><b>Builder</b> <code>TextConverter</code> · <code>MazeBuilder</code>
+      <ul><li>declares an abstract interface for making the parts of a Product.</li></ul></li>
+    <li><b>ConcreteBuilder</b> <code>ASCIIConverter, TeXConverter, TextWidgetConverter</code> · <code>StandardMazeBuilder, CountingMazeBuilder</code>
+      <ul><li>makes and assembles the product's parts by implementing the Builder interface;</li>
+        <li>defines the representation it makes, and keeps track of it while it grows;</li>
+        <li>offers a way to get the product out (<code>getASCIIText</code>, <code>getTextWidget</code>, <code>getMaze</code>).</li></ul></li>
+    <li><b>Director</b> <code>RTFReader</code> · <code>MazeGame</code>
+      <ul><li>builds an object using only the Builder interface.</li></ul></li>
+    <li><b>Product</b> <code>ASCIIText, TeXText, TextWidget</code> · <code>Maze</code>
+      <ul><li>the complex object being built; the ConcreteBuilder makes its internal representation and decides how it is assembled;</li>
+        <li>includes the classes of its parts, with the interfaces used to put them together into the final result.</li></ul></li>
+  </ol>
+
+  <h2 id="collaborations"><span class="step">① See it</span>Collaborations: who talks to whom, in order</h2>
+  <p>Four rules. The <b>client</b> creates the director and configures it with the builder it wants. The <b>director</b> tells the builder each time a part should be built.
+    The <b>builder</b> handles those requests and adds parts to the product. The <b>client</b> takes the product from the builder. The book draws this as an interaction diagram (p. 113):</p>
+  <div id="builder-lanes"></div>
+  <div class="grid">
+    <div class="card comp c-message"><h4>The director drives</h4><p>The order of the steps lives in one place. Here <code>createMaze</code> owns the layout: two rooms, then a door.</p></div>
+    <div class="card comp c-concrete"><h4>The builder accumulates</h4><p>Each step adds to the product it keeps. Nothing is handed out until the end.</p></div>
+    <div class="card comp c-client"><h4>The client collects</h4><p>Only the client knows which concrete builder it made, so only it knows what kind of product to expect. (In our maze code the director also passes the result back, for convenience.)</p></div>
+  </div>
+
+  <div class="hook" id="hook">
+    <b>The director knows the steps. The builder knows the parts.</b>
+    <span>Same steps + another builder = another product. Collect it from the builder, at the end.</span>
+  </div>
+
+  <!-- ═══════════════════════════════ ② WHY -->
+  <h2 id="intent"><span class="step">② Why</span>Intent, and when to use it</h2>
+  <div class="callout why">
+    <strong>Intent</strong>
+    Split the <b>steps that put a complex object together</b> from the form it ends up in (its <b>representation</b>), so that one unchanged building process can turn out <b>different representations</b>.
+  </div>
+  <div class="grid">
+    <div class="card"><h4>The problem before</h4><p>The code that decided the steps also decided what to make, so every new output meant editing the step code, and the step code could not be reused.</p></div>
+    <div class="card"><h4>Why it was built this way</h4><p>The steps are stable, the outputs are open-ended. Put the steps in a director, each output in a builder, and connect them through an abstract step interface.</p></div>
+    <div class="card"><h4>Also known as</h4><p>The book lists <b>no other name</b>. Today "builder" usually means the fluent builder of <a href="#fluent">this section</a>, a related but different idea.</p></div>
+  </div>
+
+  <h3 id="applicability">Use it when</h3>
+  <div class="pair">
+    <div class="card"><h4>✅ Either is true</h4>
+      <ul>
+        <li>The <b>algorithm</b> that creates a complex object should not depend on the <b>parts</b> it is made of or on how they are <b>assembled</b>.</li>
+        <li>The construction process must <b>allow different representations</b> of the object it constructs.</li>
+      </ul></div>
+    <div class="card"><h4 id="not-for">🚫 Not for</h4>
+      <ul>
+        <li><b>Simple objects.</b> Three fields and one representation: a constructor (or named arguments) is clearer.</li>
+        <li><b>One representation that will never change.</b> A director with one builder is a function split in two.</li>
+        <li><b>Families of products handed out one by one.</b> That is Abstract Factory (<a href="03-01-abstract-factory.html">03-01</a>).</li>
+        <li><b>Steps that only some builders can follow.</b> If half the builders throw on half the steps, the step interface is wrong.</li>
+      </ul></div>
+  </div>
+
+  <h2 id="known-uses"><span class="step">② Why</span>Where it is used</h2>
+  <h3 id="uses-then">Then: the book's Known Uses (pp. 119–120)</h3>
+  <div class="then-now">
+    <div class="card"><h4>ET++ <span class="chip c-plumbing">text</span></h4><p>The RTF converter of the motivation comes from ET++: its text building block processes RTF text through a builder.</p></div>
+    <div class="card"><h4>Smalltalk-80 compiler <span class="chip c-plumbing">compilers</span></h4><p><code>Parser</code> is a director that takes a <code>ProgramNodeBuilder</code>. It notifies the builder at each syntactic construct it recognizes; at the end it collects the finished parse tree from the builder and gives it back to the client.</p></div>
+    <div class="card"><h4>Smalltalk-80 <code>ClassBuilder</code> <span class="chip c-plumbing">language</span></h4><p>Classes use it to create their subclasses. Here one object, the <b>class</b>, is both the director and the product.</p></div>
+    <div class="card"><h4>Smalltalk-80 <code>ByteCodeStream</code> <span class="chip c-plumbing">compilers</span></h4><p>Builds a compiled method as a <b>byte array</b>. Unusual, because the product is not an ordinary object, but its interface is a typical builder's: a class that built programs as a composite object could replace it.</p></div>
+    <div class="card"><h4>ACE Service Configurator <span class="chip c-plumbing">networking</span></h4><p>Assembles the network service components that a server links in while it runs. A configuration language describes them; an LALR(1) parser reads it, and the parser's semantic actions call the builder. The parser is the director.</p></div>
+  </div>
+  <h3 id="uses-today">Today</h3>
+  <div class="book-vs"><b>The book; today</b> Drift D-K5. The director + builder shape lives on in parsers and serializers. Most code called "builder" today is the <a href="#fluent">fluent builder</a>, which has no director.
+    Claims marked <span class="chip c-instance">Unreal</span> were not verified against official documentation here.</div>
+  <div class="then-now">
+    <div class="card"><h4>SAX and StAX parsers <span class="chip c-plumbing">Java</span></h4><p>A SAX parser is a director: it calls <code>startElement</code>, <code>characters</code>, <code>endElement</code> on your <code>ContentHandler</code>. One handler builds a DOM, another counts tags, another writes JSON: the RTF reader, today.</p></div>
+    <div class="card"><h4>Compilers and linters <span class="chip c-plumbing">tools</span></h4><p>Parsers that call "builder" or "listener" callbacks (ANTLR listeners, the Smalltalk <code>ProgramNodeBuilder</code>'s descendants) let one grammar produce trees, highlights or metrics.</p></div>
+    <div class="card"><h4>String builders <span class="chip c-plumbing">all</span></h4><p>Java's <code>StringBuilder</code>, C#'s <code>StringBuilder</code>, Unreal's <code>TStringBuilder</code> <span class="chip c-instance">Unreal</span>: a product (a string) assembled by appending, then taken out. The "append model" of issue 1, with you as the director.</p></div>
+    <div class="card"><h4>Fluent builders <span class="chip c-plumbing">APIs</span></h4><p><code>java.net.http.HttpRequest.newBuilder()</code>, protobuf message builders, Lombok's <code>@Builder</code>: many optional fields, one immutable result, checked at <code>build()</code>. See <a href="#fluent">below</a>.</p></div>
+  </div>
+
+  <h2 id="consequences"><span class="step">② Why</span>What you get, and what it costs</h2>
+  <div class="grid">
+    <div class="card comp c-concrete"><h4>✅ 1. Vary the product's representation</h4><p>The director sees only the abstract builder interface, which hides the product's representation, its internal structure and how it is assembled. A new representation is just a new builder.</p></div>
+    <div class="card comp c-concrete"><h4>✅ 2. Construction and representation code are isolated</h4><p>Clients don't know the classes of the product's internals: they are not in the builder's interface. Each builder holds all the code for one kind of product, written once; other directors reuse it (an SGML reader with the same converters).</p></div>
+    <div class="card comp c-concrete"><h4>✅ 3. Finer control over construction</h4><p>Other creational patterns make a product in one shot. A builder makes it step by step under the director's control and hands it out only when it is finished, so its interface mirrors the construction process, and you control the product's internal structure.</p></div>
+    <div class="card comp c-fail"><h4>🚫 The costs</h4><p>One more pair of classes per product family, and a step interface that must suit <b>every</b> builder (issue 1). The client must know the concrete builder to get a typed product back (issue 2).</p></div>
+  </div>
+
+  <h3 id="overuse">🚫 Over-use</h3>
+  <ul>
+    <li><b>A builder for a plain record.</b> A builder class that copies every field of a three-field object adds code and hides nothing. Use a constructor; in Java a <code>record</code>.</li>
+    <li><b>A director with one builder</b>, "for later". Until a second representation exists, it is one algorithm cut in two.</li>
+    <li><b>Half-built objects escaping.</b> If the client can reach the product before the last step, the "finished only at the end" guarantee is gone. Hand it out once (our <code>getMaze</code> moves it out).</li>
+    <li><b>Fat step interfaces.</b> Steps added for one builder that every other builder ignores. Group them, or give that builder its own director.</li>
+  </ul>
+
+  <!-- ═══════════════════════════════ ③ CHECK IT -->
+  <h2 id="check"><span class="step">③ Check it</span>Twelve questions</h2>
+  <p>Ten to choose, two to think through. No score. Every option explains itself after you choose.</p>
+  <div id="builder-quiz"></div>
+
+  <!-- ═══════════════════════════════ ④ DO IT -->
+  <h2 id="how-to-implement"><span class="step">④ Do it</span>How to implement it: 7 steps</h2>
+  <p>The order to follow when you apply Builder to your own code. Each step names where this lesson shows it.</p>
+  <ol class="howto">
+    <li class="c-plumbing"><b>Check for two representations of one process</b>
+      <p>One input or one plan, several outputs. If there is one output, write a function (<a href="#not-for">not for</a>).</p></li>
+    <li class="c-abstract"><b>List the steps every representation needs</b>
+      <p>They become the Builder interface: <code>buildRoom</code>, <code>buildDoor</code>; <code>convertCharacter</code>, <code>convertParagraph</code>. Name parts, not classes. (<a href="#impl-1">issue 1</a>)</p></li>
+    <li class="c-abstract"><b>Give every step an empty default</b>
+      <p>So a builder overrides only what it cares about (<a href="#impl-3">issue 3</a>, <a href="#sample-builder">code</a>).</p></li>
+    <li class="c-concrete"><b>Write one concrete builder per representation</b>
+      <p>It keeps the product while it grows, and offers its own typed getter. No common Product base unless the products really share one (<a href="#impl-2">issue 2</a>).</p></li>
+    <li class="c-message"><b>Move the step order into a director</b>
+      <p>A function or class that takes the builder and calls only its steps: <code>createMaze(builder)</code>. (<a href="#sample-director">code</a>)</p></li>
+    <li class="c-client"><b>The client picks the builder and collects the product</b>
+      <p>Create the builder, run the director, then ask the builder. Hand the product out once. (<a href="#sample-client">code</a>)</p></li>
+    <li class="c-instance"><b>Test with a builder that only records</b>
+      <p>A counting or logging builder checks the director's steps without building anything (<code>CountingMazeBuilder</code>, the lab).</p></li>
+  </ol>
+
+  <h2 id="implementation"><span class="step">④ Do it</span>Three implementation questions</h2>
+  <p>The usual shape first (p. 114): an abstract Builder class with one operation per component a director may ask for, each doing <b>nothing</b> by default;
+    a ConcreteBuilder overrides the operations for the components it wants to create. Then the book's three issues.</p>
+  <div class="table-scroll">
+    <table class="fields plain stack">
+      <tr><th>Issue</th><th>The question</th><th>Short answer</th></tr>
+      <tr><td><a href="#impl-1">1 Assembly and construction interface</a></td><td>How general must the steps be?</td><td>General enough for every builder; usually "append", sometimes "refer to earlier parts".</td></tr>
+      <tr><td><a href="#impl-2">2 No abstract Product</a></td><td>Why no common base for products?</td><td>They differ too much, and the client knows its builder anyway.</td></tr>
+      <tr><td><a href="#impl-3">3 Empty default methods</a></td><td>Pure virtual or empty?</td><td>Empty, so builders override only what they need.</td></tr>
+    </table>
+  </div>
+
+  <h3 id="impl-1"><span class="issue-n">1</span>Assembly and construction interface</h3>
+  <p>Builders build step by step, so the Builder interface must be general enough for <b>every</b> kind of concrete builder. The key design choice is the model of construction and assembly:</p>
+  <ul>
+    <li><b>Append</b> is usually enough: each request's result is added to the end of the product. The RTF converters append the next converted token to what they have so far.</li>
+    <li><b>Refer to earlier parts</b> is sometimes needed. The maze's <code>buildDoor(1, 2)</code> connects rooms built before (<a href="#sample-builder">code</a>).
+      Parse trees built <b>bottom-up</b> are the other example: the builder returns child nodes to the director, which passes them back to the builder to build their parent.</li>
+  </ul>
+
+  <h3 id="impl-2"><span class="issue-n">2</span>Why no abstract class for products?</h3>
+  <p>Usually the products of different builders differ so much that a common parent class gains little. An ASCII string and a text widget have no shared interface, and need none.
+    And since the <b>client</b> configured the director with a concrete builder, the client already knows which builder it used and can handle that builder's product. That is why
+    <code>MazeBuilder::getMaze</code> is only a convenience: <code>CountingMazeBuilder</code>'s product is two numbers, fetched with its own <code>getCounts</code>.</p>
+
+  <h3 id="impl-3"><span class="issue-n">3</span>Empty default methods</h3>
+  <p>In C++ the steps are deliberately <b>not</b> pure virtual. They are empty, so a builder overrides only the operations it is interested in. <code>CountingMazeBuilder</code>
+    overrides two of four; <code>ASCIIConverter</code> one of three. Java's equivalent: a class with empty methods, or an interface with empty <code>default</code> methods.</p>
+
+  <h2 id="sample-code"><span class="step">④ Do it</span>Sample code: building the maze</h2>
+  <p>The book's sample (pp. 115–118) gives <code>createMaze</code> a <code>MazeBuilder</code> parameter. The maze classes are those of lesson <a href="03-01-abstract-factory.html#maze-code">03-01</a>.</p>
+  <div id="maze-builder-diagram"></div>
+  <div class="book-vs"><b>The book; here</b> The "C++98, as in the book" tab is <b>this course's code</b> in the book's style, with the book's class names; the book shows every function used here except <code>CommonWall</code>.
+    Ours: <code>CommonWall</code> (rooms stand in a row ordered by number, so a lower number is to the west), and printing the maze. Modern tabs hand the maze out as a <code>std::unique_ptr</code> (drift D-C1)
+    and refuse a step before <code>buildMaze()</code>.</div>
+
+  <h4 id="sample-builder">1. The builders</h4>
+  <p><code>MazeBuilder</code> can create three things: the maze, a room with a given number, and a door between two numbered rooms. <code>getMaze</code> returns the maze to the client;
+    subclasses override it to return what they built. Every step does nothing by default (issue 3), and the constructor is protected: <code>MazeBuilder</code> only defines the interface; subclasses do the work.</p>
+  <ul>
+    <li><b>StandardMazeBuilder</b> keeps the maze it is building in <code>currentMaze</code>. <code>buildMaze</code> creates it; <code>buildRoom</code> creates a room (if it does not exist yet) and puts up its four walls;
+      <code>buildDoor</code> looks up both rooms and puts one door on the wall they share, found by the helper <code>commonWall</code>.</li>
+    <li><b>CountingMazeBuilder</b>, "more exotic", creates no maze at all: it counts the rooms and doors that would have been created.</li>
+  </ul>
+  <div class="code-tabs" data-example="03-02/maze-builder">
+<pre data-lang="cpp">// ---- Builder ----
+
+// MazeBuilder: the interface for building a maze, step by step. Every step does nothing by default.
+class MazeBuilder {
+public:
+    virtual ~MazeBuilder() = default;
+    virtual void buildMaze() {}
+    virtual void buildRoom(int /*room*/) {}
+    virtual void buildDoor(int /*roomFrom*/, int /*roomTo*/) {}
+    virtual std::unique_ptr&lt;Maze&gt; getMaze() { return nullptr; }
+
+protected:
+    MazeBuilder() = default;                            // only subclasses are real builders
+};
+
+// StandardMazeBuilder: builds real mazes. Rooms stand in a row, ordered by number (ours: the book never shows CommonWall).
+class StandardMazeBuilder : public MazeBuilder {
+public:
+    void buildMaze() override { currentMaze_ = std::make_unique&lt;Maze&gt;(); }
+
+    void buildRoom(int n) override {
+        if (maze().roomNo(n) != nullptr) return;        // already built
+        Room&amp; room = maze().addRoom(std::make_unique&lt;Room&gt;(n));
+        room.setSide(Direction::North, std::make_shared&lt;Wall&gt;());
+        room.setSide(Direction::South, std::make_shared&lt;Wall&gt;());
+        room.setSide(Direction::East, std::make_shared&lt;Wall&gt;());
+        room.setSide(Direction::West, std::make_shared&lt;Wall&gt;());
+    }
+
+    void buildDoor(int n1, int n2) override {
+        Room* r1 = maze().roomNo(n1);
+        Room* r2 = maze().roomNo(n2);
+        auto door = std::make_shared&lt;Door&gt;(r1, r2);
+        r1-&gt;setSide(commonWall(*r1, *r2), door);        // the door replaces the wall both rooms share
+        r2-&gt;setSide(commonWall(*r2, *r1), door);
+    }
+
+    std::unique_ptr&lt;Maze&gt; getMaze() override { return std::move(currentMaze_); }
+
+private:
+    static Direction commonWall(const Room&amp; from, const Room&amp; to) {
+        return from.roomNo() &lt; to.roomNo() ? Direction::East : Direction::West;
+    }
+    Maze&amp; maze() {                                      // ours: fail loudly instead of using a null maze (book slip S10)
+        if (!currentMaze_) throw std::logic_error("build a room or door before buildMaze()");
+        return *currentMaze_;
+    }
+
+    std::unique_ptr&lt;Maze&gt; currentMaze_;
+};
+
+// CountingMazeBuilder: builds no maze at all. It only counts what would have been built.
+class CountingMazeBuilder : public MazeBuilder {
+public:
+    struct Counts {
+        int rooms = 0;
+        int doors = 0;
+    };
+
+    void buildRoom(int) override { ++counts_.rooms; }
+    void buildDoor(int, int) override { ++counts_.doors; }
+    Counts getCounts() const { return counts_; }       // book: void GetCounts(int&amp;, int&amp;) const
+
+private:
+    Counts counts_;
+};</pre>
+<pre data-lang="java">// ---- Builder ----
+
+/** MazeBuilder: the interface for building a maze, step by step. Every step does nothing by default. */
+abstract class MazeBuilder {
+    void buildMaze() {}
+    void buildRoom(int room) {}
+    void buildDoor(int roomFrom, int roomTo) {}
+    Maze getMaze() { return null; }
+}
+
+/** StandardMazeBuilder: builds real mazes. Rooms stand in a row, ordered by number (ours: the book never shows CommonWall). */
+class StandardMazeBuilder extends MazeBuilder {
+    private Maze currentMaze;
+
+    @Override void buildMaze() { currentMaze = new Maze(); }
+
+    @Override void buildRoom(int n) {
+        if (maze().roomNo(n) != null) return;           // already built
+        Room room = maze().addRoom(new Room(n));
+        room.setSide(Direction.NORTH, new Wall());
+        room.setSide(Direction.SOUTH, new Wall());
+        room.setSide(Direction.EAST, new Wall());
+        room.setSide(Direction.WEST, new Wall());
+    }
+
+    @Override void buildDoor(int n1, int n2) {
+        Room r1 = maze().roomNo(n1);
+        Room r2 = maze().roomNo(n2);
+        Door door = new Door(r1, r2);
+        r1.setSide(commonWall(r1, r2), door);           // the door replaces the wall both rooms share
+        r2.setSide(commonWall(r2, r1), door);
+    }
+
+    /** Hands the maze over: the builder keeps nothing. */
+    @Override Maze getMaze() {
+        Maze built = currentMaze;
+        currentMaze = null;
+        return built;
+    }
+
+    private static Direction commonWall(Room from, Room to) {
+        return from.roomNo() &lt; to.roomNo() ? Direction.EAST : Direction.WEST;
+    }
+    private Maze maze() {                               // ours: fail loudly instead of using a null maze (book slip S10)
+        if (currentMaze == null) throw new IllegalStateException("build a room or door before buildMaze()");
+        return currentMaze;
+    }
+}
+
+/** CountingMazeBuilder: builds no maze at all. It only counts what would have been built. */
+class CountingMazeBuilder extends MazeBuilder {
+    record Counts(int rooms, int doors) {}
+
+    private int rooms;
+    private int doors;
+
+    @Override void buildRoom(int room) { rooms++; }
+    @Override void buildDoor(int roomFrom, int roomTo) { doors++; }
+    Counts getCounts() { return new Counts(rooms, doors); }   // book: void GetCounts(int&amp;, int&amp;) const
+}</pre>
+<pre data-lang="js">// ---- Builder ----
+
+/** MazeBuilder: the interface for building a maze, step by step. Every step does nothing by default. */
+class MazeBuilder {
+  buildMaze() {}
+  buildRoom(_room) {}
+  buildDoor(_roomFrom, _roomTo) {}
+  getMaze() { return null; }
+}
+
+/** StandardMazeBuilder: builds real mazes. Rooms stand in a row, ordered by number (ours: the book never shows CommonWall). */
+class StandardMazeBuilder extends MazeBuilder {
+  #currentMaze = null;
+
+  buildMaze() { this.#currentMaze = new Maze(); }
+
+  buildRoom(n) {
+    if (this.#maze().roomNo(n) !== null) return;      // already built
+    const room = this.#maze().addRoom(new Room(n));
+    room.setSide(Direction.North, new Wall());
+    room.setSide(Direction.South, new Wall());
+    room.setSide(Direction.East, new Wall());
+    room.setSide(Direction.West, new Wall());
+  }
+
+  buildDoor(n1, n2) {
+    const r1 = this.#maze().roomNo(n1);
+    const r2 = this.#maze().roomNo(n2);
+    const door = new Door(r1, r2);
+    r1.setSide(StandardMazeBuilder.#commonWall(r1, r2), door);   // the door replaces the wall both rooms share
+    r2.setSide(StandardMazeBuilder.#commonWall(r2, r1), door);
+  }
+
+  /** Hands the maze over: the builder keeps nothing. */
+  getMaze() {
+    const built = this.#currentMaze;
+    this.#currentMaze = null;
+    return built;
+  }
+
+  static #commonWall(from, to) { return from.roomNo() &lt; to.roomNo() ? Direction.East : Direction.West; }
+
+  #maze() {                                             // ours: fail loudly instead of using a null maze (book slip S10)
+    if (!this.#currentMaze) throw new Error("build a room or door before buildMaze()");
+    return this.#currentMaze;
+  }
+}
+
+/** CountingMazeBuilder: builds no maze at all. It only counts what would have been built. */
+class CountingMazeBuilder extends MazeBuilder {
+  #rooms = 0;
+  #doors = 0;
+
+  buildRoom(_room) { this.#rooms++; }
+  buildDoor(_roomFrom, _roomTo) { this.#doors++; }
+  getCounts() { return { rooms: this.#rooms, doors: this.#doors }; }   // book: void GetCounts(int&amp;, int&amp;) const
+}</pre>
+<pre data-lang="book-cpp" data-label="C++98, as in the book (pp. 115–119)">// ---- the builders --------------------------------------------------------------
+class MazeBuilder {
+public:
+    virtual ~MazeBuilder() { }                          // ours: the book's has none
+    virtual void BuildMaze() { }
+    virtual void BuildRoom(int /*room*/) { }
+    virtual void BuildDoor(int /*roomFrom*/, int /*roomTo*/) { }
+
+    virtual Maze* GetMaze() { return 0; }
+protected:
+    MazeBuilder() { }
+};
+
+class StandardMazeBuilder : public MazeBuilder {
+public:
+    StandardMazeBuilder();
+
+    virtual void BuildMaze();
+    virtual void BuildRoom(int);
+    virtual void BuildDoor(int, int);
+
+    virtual Maze* GetMaze();
+private:
+    Direction CommonWall(Room*, Room*);
+    Maze* _currentMaze;
+};
+
+StandardMazeBuilder::StandardMazeBuilder () {
+    _currentMaze = 0;
+}
+
+void StandardMazeBuilder::BuildMaze () {
+    _currentMaze = new Maze;
+}
+
+Maze* StandardMazeBuilder::GetMaze () {
+    return _currentMaze;
+}
+
+void StandardMazeBuilder::BuildRoom (int n) {
+    if (!_currentMaze-&gt;RoomNo(n)) {
+        Room* room = new Room(n);
+        _currentMaze-&gt;AddRoom(room);
+
+        room-&gt;SetSide(North, new Wall);
+        room-&gt;SetSide(South, new Wall);
+        room-&gt;SetSide(East, new Wall);
+        room-&gt;SetSide(West, new Wall);
+    }
+}
+
+void StandardMazeBuilder::BuildDoor (int n1, int n2) {
+    Room* r1 = _currentMaze-&gt;RoomNo(n1);
+    Room* r2 = _currentMaze-&gt;RoomNo(n2);
+    Door* d = new Door(r1, r2);
+
+    r1-&gt;SetSide(CommonWall(r1,r2), d);
+    r2-&gt;SetSide(CommonWall(r2,r1), d);
+}
+
+Direction StandardMazeBuilder::CommonWall (Room* from, Room* to) {   // ours: rooms in a row, by number
+    return from-&gt;RoomNo() &lt; to-&gt;RoomNo() ? East : West;
+}
+
+class CountingMazeBuilder : public MazeBuilder {
+public:
+    CountingMazeBuilder();
+
+    virtual void BuildMaze() { }
+    virtual void BuildRoom(int);
+    virtual void BuildDoor(int, int);
+    // the book also declares  virtual void AddWall(int, Direction);  MazeBuilder has no AddWall (slip S11)
+
+    void GetCounts(int&amp;, int&amp;) const;
+private:
+    int _doors;
+    int _rooms;
+};
+
+CountingMazeBuilder::CountingMazeBuilder () {
+    _rooms = _doors = 0;
+}
+
+void CountingMazeBuilder::BuildRoom (int) {
+    _rooms++;
+}
+
+void CountingMazeBuilder::BuildDoor (int, int) {
+    _doors++;
+}
+
+void CountingMazeBuilder::GetCounts (
+    int&amp; rooms, int&amp; doors
+) const {
+    rooms = _rooms;
+    doors = _doors;
+}</pre>
+  </div>
+  <div class="book-vs"><b>Book slip S11</b> The book's <code>CountingMazeBuilder</code> also declares <code>AddWall(int, Direction)</code>. <code>MazeBuilder</code> has no such step, so it overrides nothing and no director would ever call it.
+    In C++11 and later, writing <code>override</code> turns this into a compile error: "marked 'override', but does not override" (tested with g++; the lab's break-it 3). Java's <code>@Override</code> catches it the same way.</div>
+
+  <h4 id="sample-director">2. The director</h4>
+  <p>Compare <code>createMaze</code> with the original in <a href="03-01-abstract-factory.html">03-01</a>: the builder hides the maze's internal representation, the classes of rooms, doors and walls, and how they are assembled.
+    You might guess there are classes for rooms and doors; there is <b>no hint</b> of walls. So the maze's representation can change without changing any client of <code>MazeBuilder</code>.
+    And the same interface builds other mazes: <code>createComplexMaze</code> makes 1001 rooms.</p>
+  <div class="code-tabs" data-example="03-02/maze-builder">
+<pre data-lang="cpp">// ---- The director ----
+
+class MazeGame {
+public:
+    // The same two rooms and a door. No room, wall or door class is named; walls are not even mentioned.
+    std::unique_ptr&lt;Maze&gt; createMaze(MazeBuilder&amp; builder) const {
+        builder.buildMaze();
+        builder.buildRoom(1);
+        builder.buildRoom(2);
+        builder.buildDoor(1, 2);
+        return builder.getMaze();
+    }
+
+    // The same builder makes a much bigger maze: 1001 rooms in a row, a door between neighbours.
+    std::unique_ptr&lt;Maze&gt; createComplexMaze(MazeBuilder&amp; builder) const {
+        builder.buildMaze();                            // the book's version forgets this call (slip S10)
+        for (int n = 1; n &lt;= 1001; ++n) builder.buildRoom(n);
+        for (int n = 1; n &lt; 1001; ++n) builder.buildDoor(n, n + 1);
+        return builder.getMaze();
+    }
+
+    // As the book prints it: rooms first, no buildMaze().
+    std::unique_ptr&lt;Maze&gt; createComplexMazeAsPrinted(MazeBuilder&amp; builder) const {
+        builder.buildRoom(1);
+        builder.buildRoom(1001);
+        return builder.getMaze();
+    }
+};</pre>
+<pre data-lang="java">// ---- The director ----
+
+class MazeGame {
+    /** The same two rooms and a door. No room, wall or door class is named; walls are not even mentioned. */
+    Maze createMaze(MazeBuilder builder) {
+        builder.buildMaze();
+        builder.buildRoom(1);
+        builder.buildRoom(2);
+        builder.buildDoor(1, 2);
+        return builder.getMaze();
+    }
+
+    /** The same builder makes a much bigger maze: 1001 rooms in a row, a door between neighbours. */
+    Maze createComplexMaze(MazeBuilder builder) {
+        builder.buildMaze();                            // the book's version forgets this call (slip S10)
+        for (int n = 1; n &lt;= 1001; n++) builder.buildRoom(n);
+        for (int n = 1; n &lt; 1001; n++) builder.buildDoor(n, n + 1);
+        return builder.getMaze();
+    }
+
+    /** As the book prints it: rooms first, no buildMaze(). */
+    Maze createComplexMazeAsPrinted(MazeBuilder builder) {
+        builder.buildRoom(1);
+        builder.buildRoom(1001);
+        return builder.getMaze();
+    }
+}</pre>
+<pre data-lang="js">// ---- The director ----
+
+class MazeGame {
+  /** The same two rooms and a door. No room, wall or door class is named; walls are not even mentioned. */
+  createMaze(builder) {
+    builder.buildMaze();
+    builder.buildRoom(1);
+    builder.buildRoom(2);
+    builder.buildDoor(1, 2);
+    return builder.getMaze();
+  }
+
+  /** The same builder makes a much bigger maze: 1001 rooms in a row, a door between neighbours. */
+  createComplexMaze(builder) {
+    builder.buildMaze();                                // the book's version forgets this call (slip S10)
+    for (let n = 1; n &lt;= 1001; n++) builder.buildRoom(n);
+    for (let n = 1; n &lt; 1001; n++) builder.buildDoor(n, n + 1);
+    return builder.getMaze();
+  }
+
+  /** As the book prints it: rooms first, no buildMaze(). */
+  createComplexMazeAsPrinted(builder) {
+    builder.buildRoom(1);
+    builder.buildRoom(1001);
+    return builder.getMaze();
+  }
+}</pre>
+<pre data-lang="book-cpp" data-label="C++98, as in the book (pp. 115–116)">// ---- the director ---------------------------------------------------------------
+class MazeGame {
+public:
+    Maze* CreateMaze(MazeBuilder&amp; builder);
+    Maze* CreateComplexMaze(MazeBuilder&amp; builder);
+};
+
+Maze* MazeGame::CreateMaze (MazeBuilder&amp; builder) {
+    builder.BuildMaze();
+
+    builder.BuildRoom(1);
+    builder.BuildRoom(2);
+    builder.BuildDoor(1, 2);
+
+    return builder.GetMaze();
+}
+
+Maze* MazeGame::CreateComplexMaze (MazeBuilder&amp; builder) {
+    builder.BuildMaze();                                // missing in the book (slip S10)
+    builder.BuildRoom(1);
+    // ...
+    builder.BuildRoom(1001);
+
+    return builder.GetMaze();
+}</pre>
+  </div>
+  <div class="book-vs"><b>Book slip S10</b> The book's <code>CreateComplexMaze</code> starts with <code>BuildRoom(1)</code> and never calls <code>BuildMaze()</code>. With its <code>StandardMazeBuilder</code>,
+    <code>_currentMaze</code> is still 0 and <code>BuildRoom</code> would call <code>RoomNo</code> through a null pointer: undefined behavior. Our versions call <code>buildMaze()</code> first,
+    and our modern builders check, so the copy "as printed" fails with a clear error (last output line).</div>
+
+  <h4 id="sample-client">3. The client</h4>
+  <p>The client picks a builder, runs the director, and collects the product. With <code>StandardMazeBuilder</code> that is a maze; with <code>CountingMazeBuilder</code> it is two counts.</p>
+  <div class="code-tabs" data-example="03-02/maze-builder">
+<pre data-lang="cpp">int main() {
+    MazeGame game;
+
+    std::cout &lt;&lt; "-- StandardMazeBuilder --\n";
+    StandardMazeBuilder builder;
+    auto maze = game.createMaze(builder);
+    maze-&gt;print();
+    std::cout &lt;&lt; "getMaze() again: " &lt;&lt; (builder.getMaze() ? "a maze" : "empty, the maze was handed over") &lt;&lt; '\n';
+
+    std::cout &lt;&lt; "-- CountingMazeBuilder --\n";
+    CountingMazeBuilder counter;
+    game.createMaze(counter);
+    auto [rooms, doors] = counter.getCounts();
+    std::cout &lt;&lt; "The maze has " &lt;&lt; rooms &lt;&lt; " rooms and " &lt;&lt; doors &lt;&lt; " doors\n";
+
+    std::cout &lt;&lt; "-- createComplexMaze --\n";
+    auto big = game.createComplexMaze(builder);
+    std::cout &lt;&lt; "standard: " &lt;&lt; big-&gt;roomCount() &lt;&lt; " rooms; room 1001, west: " &lt;&lt; big-&gt;roomNo(1001)-&gt;getSide(Direction::West)-&gt;describe() &lt;&lt; '\n';
+    CountingMazeBuilder bigCounter;
+    game.createComplexMaze(bigCounter);
+    std::cout &lt;&lt; "counting: " &lt;&lt; bigCounter.getCounts().rooms &lt;&lt; " rooms and " &lt;&lt; bigCounter.getCounts().doors &lt;&lt; " doors\n";
+
+    std::cout &lt;&lt; "-- createComplexMaze as printed in the book --\n";
+    StandardMazeBuilder fresh;
+    try {
+        game.createComplexMazeAsPrinted(fresh);
+    } catch (const std::logic_error&amp; error) {
+        std::cout &lt;&lt; "error: " &lt;&lt; error.what() &lt;&lt; '\n';
+    }
+}</pre>
+<pre data-lang="java">public class Main {
+    public static void main(String[] args) {
+        MazeGame game = new MazeGame();
+
+        System.out.println("-- StandardMazeBuilder --");
+        StandardMazeBuilder builder = new StandardMazeBuilder();
+        Maze maze = game.createMaze(builder);
+        maze.print();
+        System.out.println("getMaze() again: " + (builder.getMaze() != null ? "a maze" : "empty, the maze was handed over"));
+
+        System.out.println("-- CountingMazeBuilder --");
+        CountingMazeBuilder counter = new CountingMazeBuilder();
+        game.createMaze(counter);
+        CountingMazeBuilder.Counts counts = counter.getCounts();
+        System.out.println("The maze has " + counts.rooms() + " rooms and " + counts.doors() + " doors");
+
+        System.out.println("-- createComplexMaze --");
+        Maze big = game.createComplexMaze(builder);
+        System.out.println("standard: " + big.roomCount() + " rooms; room 1001, west: " + big.roomNo(1001).getSide(Direction.WEST).describe());
+        CountingMazeBuilder bigCounter = new CountingMazeBuilder();
+        game.createComplexMaze(bigCounter);
+        System.out.println("counting: " + bigCounter.getCounts().rooms() + " rooms and " + bigCounter.getCounts().doors() + " doors");
+
+        System.out.println("-- createComplexMaze as printed in the book --");
+        try {
+            game.createComplexMazeAsPrinted(new StandardMazeBuilder());
+        } catch (IllegalStateException error) {
+            System.out.println("error: " + error.getMessage());
+        }
+    }
+}</pre>
+<pre data-lang="js">const game = new MazeGame();
+
+console.log("-- StandardMazeBuilder --");
+const builder = new StandardMazeBuilder();
+const maze = game.createMaze(builder);
+maze.print();
+console.log(`getMaze() again: ${builder.getMaze() ? "a maze" : "empty, the maze was handed over"}`);
+
+console.log("-- CountingMazeBuilder --");
+const counter = new CountingMazeBuilder();
+game.createMaze(counter);
+const { rooms, doors } = counter.getCounts();
+console.log(`The maze has ${rooms} rooms and ${doors} doors`);
+
+console.log("-- createComplexMaze --");
+const big = game.createComplexMaze(builder);
+console.log(`standard: ${big.roomCount()} rooms; room 1001, west: ${big.roomNo(1001).getSide(Direction.West).describe()}`);
+const bigCounter = new CountingMazeBuilder();
+game.createComplexMaze(bigCounter);
+console.log(`counting: ${bigCounter.getCounts().rooms} rooms and ${bigCounter.getCounts().doors} doors`);
+
+console.log("-- createComplexMaze as printed in the book --");
+try {
+  game.createComplexMazeAsPrinted(new StandardMazeBuilder());
+} catch (error) {
+  console.log(`error: ${error.message}`);
+}</pre>
+<pre data-lang="book-cpp" data-label="C++98, as in the book (pp. 118–119)">int main() {
+    Maze* maze;
+    MazeGame game;
+    StandardMazeBuilder builder;
+
+    cout &lt;&lt; "-- StandardMazeBuilder --\n";
+    game.CreateMaze(builder);
+    maze = builder.GetMaze();
+    maze-&gt;Print();
+    delete maze;
+
+    cout &lt;&lt; "-- CountingMazeBuilder --\n";
+    int rooms, doors;
+    CountingMazeBuilder counter;
+
+    game.CreateMaze(counter);
+    counter.GetCounts(rooms, doors);
+
+    cout &lt;&lt; "The maze has "
+         &lt;&lt; rooms &lt;&lt; " rooms and "
+         &lt;&lt; doors &lt;&lt; " doors" &lt;&lt; endl;
+    return 0;
+}</pre>
+  </div>
+  <pre class="out" data-example="03-02/maze-builder">-- StandardMazeBuilder --
+room 1: north wall, south wall, east door 1-2, west wall
+room 2: north wall, south wall, east wall, west door 1-2
+getMaze() again: empty, the maze was handed over
+-- CountingMazeBuilder --
+The maze has 2 rooms and 1 doors
+-- createComplexMaze --
+standard: 1001 rooms; room 1001, west: door 1000-1001
+counting: 1001 rooms and 1000 doors
+-- createComplexMaze as printed in the book --
+error: build a room or door before buildMaze()</pre>
+  <p class="muted small" id="book-output"><b>Which tab prints what.</b> The output above is the modern tabs' (11 lines). The "C++98, as in the book" tab prints lines 1–3 and 5–6: its <code>GetMaze</code> returns the same raw pointer every time, so there is no "handed over" line,
+    and it builds no complex maze. "The maze has 2 rooms and 1 doors" is the book's own client message, grammar included.</p>
+  <ul>
+    <li><b>Why not let <code>Maze</code> build itself?</b> All of <code>StandardMazeBuilder</code>'s operations could live in <code>Maze</code>. But a smaller <code>Maze</code> is easier to understand and change,
+      the builder separates from it easily, and above all, separating them allows <b>many</b> builders, each with different classes for rooms, walls and doors.</li>
+    <li><b>Line 4: the product is handed out once.</b> The book's raw <code>GetMaze</code> could return the same pointer twice and left open who deletes it. A <code>std::unique_ptr</code> moved out says it in the type.</li>
+  </ul>
+
+  <h3 id="fluent">Today's "builder": fluent builders (beyond the book)</h3>
+  <p>Most code you will meet called a builder solves another problem: an object with <b>many optional fields</b> that should be <b>immutable</b> once made. Constructors with ten parameters
+    ("telescoping constructors") are unreadable; setters leave the object half-built and mutable. The answer: a builder object whose setters return the builder, and a final <code>build()</code> that checks everything once.</p>
+  <div class="code-tabs" data-example="03-02/fluent-builder">
+<pre data-lang="cpp">// Beyond the book: today's "builder", a fluent builder for an immutable object (no director, one representation).
+#include &lt;iostream&gt;
+#include &lt;stdexcept&gt;
+#include &lt;string&gt;
+#include &lt;utility&gt;
+#include &lt;vector&gt;
+
+// The product: immutable once built. Its only constructor is private, so a Request is always valid.
+class Request {
+public:
+    class Builder;
+
+    void print() const {
+        std::cout &lt;&lt; method_ &lt;&lt; ' ' &lt;&lt; url_ &lt;&lt; " (timeout " &lt;&lt; timeoutSeconds_ &lt;&lt; " s, ";
+        if (headers_.empty()) std::cout &lt;&lt; "no headers";
+        for (std::size_t i = 0; i &lt; headers_.size(); ++i)
+            std::cout &lt;&lt; (i == 0 ? "headers: " : ", ") &lt;&lt; headers_[i].first &lt;&lt; '=' &lt;&lt; headers_[i].second;
+        std::cout &lt;&lt; ")\n";
+    }
+
+private:
+    using Headers = std::vector&lt;std::pair&lt;std::string, std::string&gt;&gt;;
+    Request(std::string method, std::string url, Headers headers, int timeoutSeconds)
+        : method_(std::move(method)), url_(std::move(url)), headers_(std::move(headers)), timeoutSeconds_(timeoutSeconds) {}
+
+    std::string method_;
+    std::string url_;
+    Headers headers_;
+    int timeoutSeconds_;
+};
+
+// The builder: every setter returns *this, so calls chain. build() checks the whole object once.
+class Request::Builder {
+public:
+    Builder&amp; url(std::string value) { url_ = std::move(value); return *this; }
+    Builder&amp; method(std::string value) { method_ = std::move(value); return *this; }
+    Builder&amp; header(std::string name, std::string value) { headers_.emplace_back(std::move(name), std::move(value)); return *this; }
+    Builder&amp; timeoutSeconds(int value) { timeoutSeconds_ = value; return *this; }
+
+    Request build() const {
+        if (url_.empty()) throw std::invalid_argument("a request needs a url");
+        if (timeoutSeconds_ &lt;= 0) throw std::invalid_argument("the timeout must be positive");
+        return Request(method_, url_, headers_, timeoutSeconds_);
+    }
+
+private:
+    std::string url_;
+    std::string method_ = "GET";                        // defaults: you set only what differs
+    Headers headers_;
+    int timeoutSeconds_ = 30;
+};
+
+int main() {
+    Request::Builder().url("https://example.org/rooms").build().print();
+
+    Request::Builder()
+        .url("https://example.org/rooms")
+        .method("POST")
+        .header("Content-Type", "application/json")
+        .header("Accept", "application/json")
+        .timeoutSeconds(5)
+        .build()
+        .print();
+
+    try {
+        Request::Builder().method("DELETE").build();
+    } catch (const std::invalid_argument&amp; error) {
+        std::cout &lt;&lt; "error: " &lt;&lt; error.what() &lt;&lt; '\n';
+    }
+}</pre>
+<pre data-lang="java">// Beyond the book: today's "builder", a fluent builder for an immutable object (no director, one representation).
+import java.util.ArrayList;
+import java.util.List;
+
+/** The product: immutable once built. Its only constructor is private, so a Request is always valid. */
+final class Request {
+    record Header(String name, String value) {}
+
+    private final String method;
+    private final String url;
+    private final List&lt;Header&gt; headers;
+    private final int timeoutSeconds;
+
+    private Request(Builder builder) {
+        this.method = builder.method;
+        this.url = builder.url;
+        this.headers = List.copyOf(builder.headers);
+        this.timeoutSeconds = builder.timeoutSeconds;
+    }
+
+    static Builder builder() { return new Builder(); }
+
+    void print() {
+        StringBuilder line = new StringBuilder(method + " " + url + " (timeout " + timeoutSeconds + " s, ");
+        if (headers.isEmpty()) line.append("no headers");
+        for (int i = 0; i &lt; headers.size(); i++)
+            line.append(i == 0 ? "headers: " : ", ").append(headers.get(i).name()).append('=').append(headers.get(i).value());
+        System.out.println(line.append(')'));
+    }
+
+    /** The builder: every setter returns this, so calls chain. build() checks the whole object once. */
+    static final class Builder {
+        private String url = "";
+        private String method = "GET";                  // defaults: you set only what differs
+        private final List&lt;Header&gt; headers = new ArrayList&lt;&gt;();
+        private int timeoutSeconds = 30;
+
+        private Builder() {}
+
+        Builder url(String value) { url = value; return this; }
+        Builder method(String value) { method = value; return this; }
+        Builder header(String name, String value) { headers.add(new Header(name, value)); return this; }
+        Builder timeoutSeconds(int value) { timeoutSeconds = value; return this; }
+
+        Request build() {
+            if (url.isEmpty()) throw new IllegalArgumentException("a request needs a url");
+            if (timeoutSeconds &lt;= 0) throw new IllegalArgumentException("the timeout must be positive");
+            return new Request(this);
+        }
+    }
+}
+
+public class Main {
+    public static void main(String[] args) {
+        Request.builder().url("https://example.org/rooms").build().print();
+
+        Request.builder()
+            .url("https://example.org/rooms")
+            .method("POST")
+            .header("Content-Type", "application/json")
+            .header("Accept", "application/json")
+            .timeoutSeconds(5)
+            .build()
+            .print();
+
+        try {
+            Request.builder().method("DELETE").build();
+        } catch (IllegalArgumentException error) {
+            System.out.println("error: " + error.getMessage());
+        }
+    }
+}</pre>
+<pre data-lang="js">// Beyond the book: today's "builder", a fluent builder for an immutable object (no director, one representation).
+
+/** The product: frozen once built. Only the builder creates one, so a Request is always valid. */
+class Request {
+  static #building = false;
+
+  constructor({ method, url, headers, timeoutSeconds }) {
+    if (!Request.#building) throw new TypeError("use Request.builder()");
+    Object.assign(this, { method, url, headers: Object.freeze([...headers]), timeoutSeconds });
+    Object.freeze(this);
+  }
+
+  static builder() { return new RequestBuilder(); }
+
+  /** Lets only the builder call the constructor. */
+  static create(fields) {
+    Request.#building = true;
+    try {
+      return new Request(fields);
+    } finally {
+      Request.#building = false;
+    }
+  }
+
+  print() {
+    const headers = this.headers.length === 0
+      ? "no headers"
+      : `headers: ${this.headers.map(([name, value]) =&gt; `${name}=${value}`).join(", ")}`;
+    console.log(`${this.method} ${this.url} (timeout ${this.timeoutSeconds} s, ${headers})`);
+  }
+}
+
+/** The builder: every setter returns this, so calls chain. build() checks the whole object once. */
+class RequestBuilder {
+  #url = "";
+  #method = "GET";                                      // defaults: you set only what differs
+  #headers = [];
+  #timeoutSeconds = 30;
+
+  url(value) { this.#url = value; return this; }
+  method(value) { this.#method = value; return this; }
+  header(name, value) { this.#headers.push([name, value]); return this; }
+  timeoutSeconds(value) { this.#timeoutSeconds = value; return this; }
+
+  build() {
+    if (this.#url === "") throw new RangeError("a request needs a url");
+    if (this.#timeoutSeconds &lt;= 0) throw new RangeError("the timeout must be positive");
+    return Request.create({ method: this.#method, url: this.#url, headers: this.#headers, timeoutSeconds: this.#timeoutSeconds });
+  }
+}
+
+Request.builder().url("https://example.org/rooms").build().print();
+
+Request.builder()
+  .url("https://example.org/rooms")
+  .method("POST")
+  .header("Content-Type", "application/json")
+  .header("Accept", "application/json")
+  .timeoutSeconds(5)
+  .build()
+  .print();
+
+try {
+  Request.builder().method("DELETE").build();
+} catch (error) {
+  console.log(`error: ${error.message}`);
+}</pre>
+  </div>
+  <pre class="out" data-example="03-02/fluent-builder">GET https://example.org/rooms (timeout 30 s, no headers)
+POST https://example.org/rooms (timeout 5 s, headers: Content-Type=application/json, Accept=application/json)
+error: a request needs a url</pre>
+  <div class="table-scroll">
+    <table class="fields plain stack">
+      <tr><th></th><th>GoF Builder (the book)</th><th>Fluent builder (today)</th></tr>
+      <tr><td>Problem</td><td>one construction process, <b>many representations</b></td><td>one representation, <b>many optional fields</b></td></tr>
+      <tr><td>Director</td><td>yes: it owns the order of the steps</td><td>no: the caller chains calls in any order</td></tr>
+      <tr><td>Builders</td><td>several, behind an abstract interface</td><td>usually one concrete class, often nested in the product</td></tr>
+      <tr><td>Product</td><td>taken from the builder at the end; products need no common type</td><td>returned by <code>build()</code>; one type, often immutable</td></tr>
+      <tr><td>Seen in</td><td>parsers, SAX handlers, compilers</td><td><code>HttpRequest.newBuilder()</code>, protobuf, Lombok <code>@Builder</code></td></tr>
+    </table>
+  </div>
+  <p class="muted small">Both share the idea of "assemble step by step, hand out at the end". The fluent form is popular in Java largely because Java has no named or default arguments;
+    in languages with them (Kotlin, Python, C# with object initializers) it is needed less. In C++20, designated initializers on an aggregate do some of the same job.</p>
+
+  <h2 id="across-languages"><span class="step">④ Do it</span>🔀 Across languages</h2>
+  <div class="table-scroll">
+    <table class="fields plain stack" style="min-width: 760px">
+      <tr><th>Question</th><th>C++20</th><th>Java 21+</th><th>JavaScript</th></tr>
+      <tr><td>Builder with empty defaults</td><td>a class with empty <code>virtual</code> bodies and a <code>protected</code> constructor</td><td>an <code>abstract class</code> with empty methods, or an interface with empty <code>default</code> methods</td><td>a base class with empty methods; or any object with the step methods (duck typing)</td></tr>
+      <tr><td>A step that overrides nothing (S11)</td><td>compile error with <code>override</code></td><td>compile error with <code>@Override</code></td><td>nothing notices</td></tr>
+      <tr><td>Handing the product out</td><td><code>std::unique_ptr</code> moved out: one owner, once</td><td>a reference; reset the field if it must be once</td><td>the same as Java</td></tr>
+      <tr><td>A step before <code>buildMaze()</code> (S10)</td><td>undefined behavior unless you check</td><td><code>NullPointerException</code> unless you check</td><td><code>TypeError</code> unless you check</td></tr>
+      <tr><td>Fluent setters</td><td>return <code>*this</code> by reference</td><td>return <code>this</code></td><td>return <code>this</code></td></tr>
+      <tr><td>Only the builder may construct</td><td>a private constructor; a nested class can call it</td><td>a private constructor taking the builder</td><td>no private constructors: a private static flag or a factory function</td></tr>
+    </table>
+  </div>
+
+  <h2 id="refactor"><span class="step">④ Do it</span>Refactor: a factory-driven <code>createMaze</code> → a builder-driven one</h2>
+  <p>With Abstract Factory (<a href="03-01-abstract-factory.html">03-01</a>) the client still <b>assembled</b> the maze: it called <code>setSide</code> for every wall. With Builder, assembly moves into the builder too, and the client only states the layout.</p>
+  <div id="builder-refactor"></div>
+<pre id="builder-refactor-after" hidden>    std::unique_ptr&lt;Maze&gt; createMaze(MazeBuilder&amp; builder) const {
+        builder.buildMaze();
+        builder.buildRoom(1);
+        builder.buildRoom(2);
+        builder.buildDoor(1, 2);
+        return builder.getMaze();
+    }</pre>
+
+  <h2 id="related"><span class="step">④ Do it</span>Related patterns</h2>
+  <p>Two patterns the book sets next to Builder. Press <b>≠ Highlight the differences</b>.</p>
+  <div id="related-compare"></div>
+  <h3 id="related-book">How the book connects them (p. 120)</h3>
+  <div class="grid">
+    <div class="card"><h4>Abstract Factory <span class="muted small"><a href="03-01-abstract-factory.html">03-01</a></span></h4><p>Also may construct complex objects. The difference: Builder constructs <b>one complex object step by step</b> and returns it as a <b>final step</b>;
+      Abstract Factory emphasizes <b>families</b> of products, simple or complex, and returns each one <b>immediately</b>.</p></div>
+    <div class="card"><h4>Composite <span class="muted small">04-03</span></h4><p>What a builder often builds: the text widget's paragraphs of runs, a parse tree, the maze's rooms.</p></div>
+    <div class="card"><h4>Also met in this lesson</h4><p>A builder can use another creational pattern to choose its parts (<a href="03-01-abstract-factory.html">03-01</a>): a <code>StandardMazeBuilder</code> could take a <code>MazeFactory</code>. Lexi's compositors (02-02) build rows the way a builder appends.</p></div>
+  </div>
+
+  <!-- ═══════════════════════════════ one picture -->
+  <h2 id="one-picture">One picture</h2>
+  <p>The whole lesson on one page. Screenshot it or print it. The numbers are the reading order of the list under the picture.</p>
+  <div id="one-picture-figure"></div>
+
+  <div class="recap">
+    <h2>Recap</h2>
+    <ul>
+      <li><b>Builder</b> keeps the construction of a complex object apart from its representation, so one process makes different representations.</li>
+      <li><b>Four roles:</b> Builder (the step interface), ConcreteBuilder (makes, assembles and keeps one representation, and hands it out), Director (calls the steps), Product (the result).</li>
+      <li><b>Conversation:</b> the client configures the director with a builder; the director calls a step per part; the builder adds parts; the client takes the product from the builder.</li>
+      <li><b>You get:</b> new representations as new builders, construction code reusable by other directors, step-by-step control. <b>You pay:</b> more classes, and a step interface general enough for every builder.</li>
+      <li><b>Issues:</b> append is usually enough, but some builders must reach earlier parts (doors between rooms); products rarely share a base; steps are empty by default.</li>
+      <li><b>The book's slips:</b> <code>CreateComplexMaze</code> forgets <code>BuildMaze()</code> (S10); <code>CountingMazeBuilder</code>'s <code>AddWall</code> overrides nothing (S11). <code>override</code> and a guard catch both today.</li>
+      <li><b>Today:</b> parsers with handlers keep the book's shape; "builder" in APIs usually means a fluent builder: optional fields, one immutable product, no director.</li>
+    </ul>
+  </div>
+
+  <div class="callout">
+    <strong>🧪 Lab: <code>labs/03-02_builder/</code></strong>
+    One director, three builders, in C++20: a standard builder (rooms with four walls, a door on the common wall, the product handed out once), a counting builder,
+    and a builder whose product is a text map such as <code>[1]D[2]|[3]</code>. Break it → fix it: the book's missing <code>BuildMaze()</code> under the sanitizers, two doors where one was meant,
+    and the book's <code>AddWall</code> meeting <code>override</code>. Finished Java and JavaScript versions sit next to yours. Check it with <code>node tools/check-code.mjs labs --only 03-02</code>: ⏳ until done, ✓ when right.
+    <p class="muted small lab-private">The labs and the runnable example projects are part of the private course repo and aren't included on this site. Every example's code is on the page.</p>
+  </div>
+
+  <div class="callout book">
+    <strong>The book: Builder (pages 110–120)</strong>
+    This lesson covers every section: Intent, Motivation (the RTF reader and its three converters), Applicability, Structure, Participants, Collaborations and the interaction diagram, the three Consequences,
+    the Implementation introduction and its three issues, the Sample Code (MazeBuilder, CreateMaze with a builder, CreateComplexMaze, StandardMazeBuilder with CommonWall, BuildMaze, GetMaze, BuildRoom, BuildDoor,
+    the client, why Maze does not build itself, CountingMazeBuilder and its client), Known Uses and Related Patterns. The book has no "Also Known As" for this pattern.
+    Book slips S10 and S11 and drift items D-C1 and D-K5 are labeled.
+    Added here, beyond the book: the problem → solution pictures, the house-plan analogy, the how-to steps, running RTF converters and a second (SGML) director, CommonWall's rule, the product handed out once,
+    the fluent builder and how it differs, today's known uses, the over-use list.
+    <p class="small"><b>Sources.</b> Gamma, Helm, Johnson, Vlissides, <i>Design Patterns</i> (1994), pp. 110–120 ·
+      <a href="https://docs.oracle.com/en/java/javase/21/docs/api/java.net.http/java/net/http/HttpRequest.html">Java SE 21: java.net.http.HttpRequest (newBuilder)</a> ·
+      <a href="https://docs.oracle.com/en/java/javase/21/docs/api/java.xml/org/xml/sax/ContentHandler.html">Java SE 21: org.xml.sax.ContentHandler</a> ·
+      <a href="https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/StringBuilder.html">Java SE 21: StringBuilder</a> ·
+      <a href="https://en.cppreference.com/w/cpp/language/override">cppreference: override specifier</a> ·
+      <a href="https://en.cppreference.com/w/cpp/language/aggregate_initialization">cppreference: aggregate initialization (designated initializers)</a>.</p>
+    <p class="small">Page numbers follow the electronic edition of the book; printed editions number pages differently.</p>
+  </div>
+  <div class="next-prev">
+    <a href="03-01-abstract-factory.html"><small>◀ Back</small>03-01 · The maze + Abstract Factory</a>
+    <a class="next" href="03-03-factory-method.html"><small>Next ▶</small>03-03 · Factory Method</a>
+  </div>
+</main>
+
+<script src="../../assets/lab.js"></script>
+<script src="03-02-picture.js"></script>
+<script>
+  GofLab.markCurrentNav();
+  const { $ } = GofLab;
+
+  /* ═══ visuals ═══ */
+  /* ── ① the problem: every token branch asks "which output?" ── */
+  GofLab.infographic($("problem-picture"), {
+    id: "problem-picture", title: "The problem: the parser asks \"which output?\" at every token", sub: "3 kinds of token × 3 outputs, all inside one parse loop",
+    label: "One parse loop with a branch per kind of token; every branch checks the output format; a new format has to be added to every branch, and the parser holds every half-built result",
+    items: [
+      { id: "parser", icon: "code", label: "RTF parser", sub: "one parse loop", tone: "client", x: 0, y: 1, compact: { x: 0, y: 1 } },
+      { id: "char", icon: "text", label: "a character", sub: "ASCII? TeX? widget?", tone: "plumbing", x: 1.6, y: 0, compact: { x: 1.15, y: 0 } },
+      { id: "font", icon: "brush", label: "a font change", sub: "ASCII? TeX? widget?", tone: "plumbing", x: 1.6, y: 1, compact: { x: 1.15, y: 1 } },
+      { id: "par", icon: "list", label: "a paragraph", sub: "ASCII? TeX? widget?", tone: "plumbing", x: 1.6, y: 2, compact: { x: 1.15, y: 2 } },
+      { id: "html", icon: "file", label: "HTML", sub: "a new format", tone: "concrete", x: 3.2, y: 1, compact: { x: 2.3, y: 1 } },
+      { id: "state", icon: "layers", label: "3 half-built results", sub: "kept in the parser", tone: "state", x: 0, y: 2.3, compact: { x: 0, y: 2.4 } },
+    ],
+    frames: [{ id: "branches", label: "if … else", tone: "fail", items: ["char", "font", "par"] }],
+    badges: [{ on: "html", mark: "warn" }],
+    arrows: [
+      { from: "parser", to: "char", n: 1, route: "fan", tone: "fail", note: "<b>A character:</b> three branches, one per output format." },
+      { from: "parser", to: "font", n: 2, route: "fan", tone: "fail", note: "<b>A font change:</b> the same three branches again." },
+      { from: "parser", to: "par", n: 3, route: "fan", tone: "fail", note: "<b>A paragraph:</b> and again." },
+      { from: "html", to: "branches", n: 4, style: "blocked", note: "<b>A new format</b> (HTML) has no place to go: it means editing every branch of the parser." },
+      { from: "parser", to: "state", n: 5, tone: "fail", style: "dashed", note: "<b>And the parser holds</b> every output's half-built result while it parses." },
+    ],
+    steps: [
+      { title: "A character", text: "The parser found plain text. Before it can do anything it asks: ASCII, TeX or widget?", highlight: ["parser", "char", 1] },
+      { title: "A font change", text: "A control word such as <code>\\b</code>. The same question, the same three branches.", highlight: ["parser", "font", 2] },
+      { title: "A paragraph", text: "<code>\\par</code>: three branches again. The chain of <code>if</code>s is copied into every kind of token.", highlight: ["parser", "par", 3] },
+      { title: "A new format", text: "HTML output means a fourth branch in <b>every</b> token case. The reader can't be reused for a format it was not written for.", highlight: ["html", "branches", 4] },
+      { title: "The whole problem", text: "Parsing RTF and writing each format are tangled in one class, which also carries every half-built result." },
+    ],
+  });
+
+  /* ── ① the solution: the reader directs, a converter builds ── */
+  GofLab.infographic($("solution-picture"), {
+    id: "solution-picture", title: "The solution: one interface between parsing and converting", sub: "the reader sends steps; the converter that is plugged in builds its own product",
+    label: "RTFReader calls a TextConverter; an ASCIIConverter, a TeXConverter or a TextWidgetConverter is plugged in and builds its own product; the client takes the product from the converter",
+    items: [
+      { id: "reader", icon: "code", label: "RTFReader", sub: "director: the steps", tone: "client", x: 0, y: 1, compact: { x: 0, y: 0 } },
+      { id: "socket", icon: "plug", label: "TextConverter", sub: "3 convert operations", tone: "abstract", x: 1.5, y: 1, compact: { x: 0, y: 1.35 } },
+      { id: "ascii", label: "ASCIIConverter", sub: "keeps characters", tone: "concrete", x: 3, y: 0, compact: { x: 0, y: 2.9 } },
+      { id: "tex", label: "TeXConverter", sub: "writes TeX commands", tone: "concrete", x: 3, y: 1, compact: { x: 1, y: 2.9 } },
+      { id: "widget", label: "Widget converter", sub: "TextWidgetConverter", tone: "concrete", x: 3, y: 2, compact: { x: 0.5, y: 4.05 } },
+      { id: "client", icon: "person", label: "Client", sub: "takes the product", tone: "client", x: 4.5, y: 1, compact: { x: 1, y: 0 } },
+      { id: "out", label: "what the program prints", tone: "state", x: 0.75, y: 3.1, span: 3, compact: { x: 0, y: 5.6, span: 2 },
+        screen: [
+          [{ text: "ASCIIText:", tone: "state", id: "a" }, " The same reader.It …"],
+          [{ text: "TeXText:", tone: "state", id: "t" }],
+          "The \\textbf{same} reader.",
+          [{ text: "TextWidget:", tone: "state", id: "w" }],
+          "  paragraph 1: [regular \"The \"] …",
+        ] },
+    ],
+    frames: [{ id: "builders", label: "Converters", tone: "concrete", items: ["ascii", "tex", "widget"] }],
+    arrows: [
+      { from: "reader", to: "socket", n: 1, style: "fat", note: "<b>One request per token:</b> <code>convertCharacter</code>, <code>convertFontChange</code>, <code>convertParagraph</code>. The reader calls nothing else." },
+      { from: "socket", to: "builders", n: 2, style: "dashed", note: "<b>Any converter fits.</b> Each one turns the requests into its own representation and keeps it while it grows." },
+      { from: "builders", to: "out", n: 3, tone: "state", note: "<b>Three products</b> from the same RTF text. The ASCII converter ignores font changes and paragraphs." },
+      { from: "client", to: "builders", n: 4, note: "<b>The client collects</b> the product from the converter it created: <code>getASCIIText()</code>, <code>getTeXText()</code>, <code>getTextWidget()</code>. The reader never sees it." },
+    ],
+    steps: [
+      { title: "One interface", text: "<code>TextConverter</code> declares one operation per kind of token. That is all the reader knows.", highlight: ["reader", "socket"], screen: { out: 0 } },
+      { title: "The reader only calls it", text: "No <code>if</code> on the output format is left in the parser. It reports tokens.", highlight: ["reader", "socket", 1], screen: { out: 0 } },
+      { title: "Swap the converter", text: "Three converters fit. A fourth (HTML) is one new class, and the reader does not change.", highlight: ["socket", "builders", 2], screen: { out: 0 } },
+      { title: "The client takes the product", text: "Each converter built its own product from the same steps. The client asks the converter for it at the end. The lines are the program's output." },
+    ],
+  });
+
+  /* ── ① analogy ── */
+  GofLab.infographic($("analogy-picture"), {
+    id: "analogy-picture", title: "Real-world analogy: one plan, three crews", sub: "the architect reads out the steps; each crew builds what it builds",
+    label: "An architect reads the same plan to a timber crew, a brick crew or a surveyor; the results are a wooden house, a brick house and a bill of materials, and you collect the result from the crew",
+    items: [
+      { id: "architect", icon: "person", label: "Architect", sub: "reads the plan", tone: "client", x: 0, y: 1, compact: { x: 0, y: 0 } },
+      { id: "crew", icon: "team", label: "A crew", sub: "floor, walls, door", tone: "abstract", x: 1.5, y: 1, compact: { x: 0, y: 1.35 } },
+      { id: "timber", icon: "tree", label: "Timber crew", sub: "a wooden house", tone: "concrete", x: 3, y: 0, compact: { x: 0, y: 2.9 } },
+      { id: "brick", icon: "home", label: "Brick crew", sub: "a brick house", tone: "concrete", x: 3, y: 1, compact: { x: 1, y: 2.9 } },
+      { id: "surveyor", icon: "list", label: "Surveyor", sub: "4 walls, 1 door, 1 floor", tone: "concrete", x: 3, y: 2, compact: { x: 0.5, y: 4.05 } },
+      { id: "you", icon: "key", label: "You", sub: "collect the result", tone: "client", x: 4.5, y: 1, compact: { x: 1, y: 0 } },
+    ],
+    frames: [{ id: "crews", label: "Crews", tone: "concrete", items: ["timber", "brick", "surveyor"] }],
+    arrows: [
+      { from: "architect", to: "crew", n: 1, style: "fat", note: "<b>The plan, read aloud:</b> lay the floor, raise four walls, put a door here. Steps, not materials." },
+      { from: "crew", to: "crews", n: 2, style: "dashed", note: "<b>Any crew can follow the steps.</b> Timber and brick build a house each; the surveyor only counts: 4 walls, 1 door, 1 floor." },
+      { from: "you", to: "crews", n: 3, note: "<b>You collect from the crew</b> you hired: a house or a sheet of paper. The architect has neither." },
+    ],
+    steps: [
+      { title: "The plan is a list of steps", text: "The architect says what comes next. Wood or brick is not in the plan.", highlight: ["architect", "crew", 1] },
+      { title: "The same steps, three crews", text: "Each crew answers the same three steps in its own way.", highlight: ["crew", "crews", 2] },
+      { title: "Three results", text: "A wooden house, a brick house, a bill of materials. They have nothing in common but the plan.", highlight: ["crews"] },
+      { title: "Collect it from the crew", text: "The result stays with the crew until it is finished. Then you take it from them, not from the architect." },
+    ],
+  });
+
+  /* ── ① the Motivation as a conversation ── */
+  GofLab.lanes($("rtf-lanes"), {
+    id: "rtf-lanes", title: "Watch it run: the reader, a TeX converter, and the text that grows",
+    sub: "input: <code>The \\b same\\b0  reader.\\par It makes \\i many\\i0  texts.</code>",
+    label: "The client creates a TeX converter and a reader; the reader sends one request per token; the converter appends TeX to its text; at the end the client asks the converter for the text",
+    lanes: [
+      { id: "client", label: "client", sub: "main", kind: "client", icon: "laptop" },
+      { id: "reader", label: "reader", sub: ": RTFReader", kind: "client", icon: "code" },
+      { id: "conv", label: "converter", sub: ": TeXConverter", kind: "object", short: "conv" },
+      { id: "text", label: "TeX text", sub: "the product", kind: "data", icon: "file", short: "text" },
+    ],
+    messages: [
+      { from: "client", to: "conv", kind: "create", label: "", text: "The client decides the output: it creates a <code>TeXConverter</code>. Nobody else will name that class." },
+      { from: "client", to: "reader", label: "parseRTF(rtf)", text: "The reader was made with the converter, typed as <code>TextConverter&amp;</code>. Now it parses the input above." },
+      { from: "reader", to: "conv", label: "convertCharacter", note: "× 4: \"The \"", text: "Plain text: one request per character." },
+      { from: "reader", to: "conv", label: "convertFontChange", note: "Bold (token \\b)", text: "A control word. The reader reports it; what bold <b>means</b> in the output is the converter's business. An <code>ASCIIConverter</code> does nothing here." },
+      { from: "conv", to: "text", label: "\\textbf{", note: "appended", text: "The TeX converter opens a bold group in its text." },
+      { from: "reader", to: "conv", label: "convertCharacter", note: "× 4: \"same\"", text: "Four more characters, appended inside the group." },
+      { from: "reader", to: "conv", label: "convertFontChange", note: "Regular (token \\b0)", text: "Back to regular: the converter closes the group with <code>}</code>." },
+      { from: "reader", to: "conv", label: "convertCharacter", note: "× 8: \" reader.\"", text: "The rest of the first paragraph." },
+      { from: "reader", to: "conv", label: "convertParagraph()", note: "token \\par", text: "A new paragraph. In TeX that is a blank line, so the converter appends two newlines." },
+      { from: "reader", to: "conv", label: "convert…", note: "to the end", text: "The second paragraph in the same way: 9 characters, italic on, 4 characters, italic off, 7 characters." },
+      { from: "client", to: "conv", label: "getTeXText()", text: "The reader is done. The client asks <b>the converter</b> for the product." },
+      { from: "conv", to: "client", kind: "return", label: "TeX text", note: "2 paragraphs", text: "<code>The \\textbf{same} reader.</code>, a blank line, <code>It makes \\textit{many} texts.</code>" },
+    ],
+    doneTitle: "One request per token, one product at the end",
+    done: "The reader made requests ③–⑩ without knowing what they build. Plug in an <code>ASCIIConverter</code>: the same requests, and the product is <code>The same reader.It makes many texts.</code>",
+  });
+
+  /* ── ① Structure (the book's figure, p. 112), in steps ── */
+  GofLab.classDiagram($("structure-diagram"), {
+    id: "structure", label: "Builder: a Director knows a Builder; ConcreteBuilder implements Builder and creates the Product",
+    classes: [
+      { id: "director", name: "Director", kind: "client", role: "<b>Director.</b> Builds an object using only the Builder interface.", methods: ["construct()"] },
+      { id: "builder", name: "Builder", abstract: true, role: "<b>Builder.</b> An abstract interface for making the parts of a Product.", methods: [{ sig: "buildPart()", abstract: true }] },
+      { id: "cb", name: "ConcreteBuilder", role: "<b>ConcreteBuilder.</b> Makes and assembles the parts, keeps the representation while it grows, and hands the product out.", methods: ["buildPart()", "getResult()"] },
+      { id: "product", name: "Product", kind: "state", role: "<b>Product.</b> The complex object being built. Products of different builders need no common base class." },
+    ],
+    relations: [
+      { from: "director", to: "builder", type: "associates", label: "builder" },
+      { from: "cb", to: "builder", type: "inherits" },
+      { from: "cb", to: "product", type: "creates" },
+    ],
+    notes: [{ id: "loop", on: "director.construct", text: "for all objects in structure:\n  builder.buildPart()" }],
+    callouts: [{ on: "builder", n: 1 }, { on: "cb", n: 2 }, { on: "director", n: 3 }, { on: "product", n: 4 }],
+    legend: { associates: "knows (does not own)" },
+    layout: { rows: [["director", "builder", null], ["loop", "cb", "product"]], grid: true, gapX: 56 },
+    compact: [["director", "builder"], ["loop", "cb"], [null, "product"]],
+    steps: [
+      { title: "① Builder", text: "The interface of the steps: one operation per kind of part.", highlight: ["builder"] },
+      { title: "② ConcreteBuilder", text: "Implements the steps for one representation, and adds <code>getResult()</code>, which is <b>not</b> in the Builder interface.", highlight: ["builder", "cb"], relations: [1] },
+      { title: "③ Director", text: "It is configured with a builder and sees it as a <b>Builder</b>. It never names a ConcreteBuilder.", highlight: ["director", "builder"], relations: [0] },
+      { title: "④ Product", text: "Only the ConcreteBuilder knows the product's class and creates it. No line leads from the Director to the Product.", highlight: ["cb", "product"], relations: [2] },
+      { title: "construct() is a loop", text: "The director walks its input (a token stream, a layout) and calls <code>buildPart()</code> for each piece.", highlight: ["director", "builder", "director.construct", "builder.buildPart"], relations: [0], notes: ["loop"] },
+      { title: "The whole pattern", text: "The steps on the left, the parts on the right, one abstract interface between them." },
+    ],
+  });
+
+  /* ── ① Collaborations (the book's interaction diagram, p. 113), with the maze ── */
+  GofLab.lanes($("builder-lanes"), {
+    id: "builder-lanes", title: "Collaborations: the client, the director, the builder",
+    label: "The client creates a builder and passes it to the director; the director calls buildMaze, buildRoom twice and buildDoor; the maze comes back from the builder",
+    lanes: [
+      { id: "client", label: "aClient", sub: "main", kind: "client", icon: "laptop", short: "client" },
+      { id: "director", label: "aDirector", sub: ": MazeGame", kind: "client", icon: "code", short: "director" },
+      { id: "builder", label: "aBuilder", sub: ": StandardMazeBuilder", kind: "object", short: "builder" },
+      { id: "maze", label: "the maze", sub: "the product", kind: "data", icon: "box", short: "maze" },
+    ],
+    messages: [
+      { from: "client", to: "builder", kind: "create", label: "", text: "<b>The client creates the builder.</b> This choice decides what will be built." },
+      { from: "client", to: "director", label: "createMaze(b)", note: "b: the builder", text: "The client hands the builder to the director. In the book: <code>new Director(aConcreteBuilder)</code>, then <code>Construct()</code>." },
+      { from: "director", to: "builder", label: "buildMaze()", text: "The director's first step." },
+      { from: "builder", to: "maze", kind: "create", label: "", text: "The builder starts an empty maze and keeps it." },
+      { from: "director", to: "builder", label: "buildRoom(1)", note: "a room + 4 walls", text: "The director says \"room 1\". The builder creates the room and puts a wall on each side." },
+      { from: "director", to: "builder", label: "buildRoom(2)", note: "a room + 4 walls", text: "The same for room 2." },
+      { from: "director", to: "builder", label: "buildDoor(1, 2)", note: "replaces 2 walls", text: "The builder finds the two rooms by number and puts one door where they share a wall." },
+      { from: "director", to: "builder", label: "getMaze()", text: "The steps are over. The product leaves the builder for the first time." },
+      { from: "builder", to: "director", kind: "return", label: "the maze", text: "In our maze code the director fetches the result and passes it on. In the book's diagram the client calls <code>GetResult()</code> on the builder itself." },
+      { from: "director", to: "client", kind: "return", label: "the maze", text: "The client has the finished maze: <code>room 1: north wall, south wall, east door 1-2, west wall</code>." },
+    ],
+    doneTitle: "Create the builder, direct it, collect the product",
+    done: "The book's diagram uses the role names: <code>new ConcreteBuilder</code>, <code>new Director(aConcreteBuilder)</code>, <code>Construct()</code>, <code>BuildPartA()</code>, <code>BuildPartB()</code>, <code>BuildPartC()</code>, <code>GetResult()</code>.",
+  });
+
+  /* ── ④ the sample code's classes ── */
+  GofLab.classDiagram($("maze-builder-diagram"), {
+    id: "maze-builder", label: "The maze builders: MazeBuilder with StandardMazeBuilder and CountingMazeBuilder; MazeGame uses only MazeBuilder; StandardMazeBuilder keeps the maze and creates its parts",
+    classes: [
+      { id: "game", name: "MazeGame", kind: "client", role: "<b>Director.</b> Both operations know a layout and the <code>MazeBuilder</code> interface, nothing else.",
+        methods: ["createMaze(builder)", "createComplexMaze(builder)"] },
+      { id: "mb", name: "MazeBuilder", kind: "abstract", role: "<b>Builder.</b> A concrete class whose steps are empty virtual functions; its constructor is protected, so only subclasses exist.",
+        methods: ["buildMaze()", "buildRoom(room)", "buildDoor(from, to)", "getMaze(): Maze"] },
+      { id: "smb", name: "StandardMazeBuilder", role: "<b>ConcreteBuilder.</b> Builds a real maze and keeps it until <code>getMaze()</code> hands it over.",
+        fields: ["currentMaze: Maze"], methods: ["buildMaze()", "buildRoom(n)", "buildDoor(n1, n2)", "getMaze(): Maze", { sig: "commonWall(Room, Room)", static: true }] },
+      { id: "CountingMazeBuilder", name: "CountingMazeBuilder", role: "<b>ConcreteBuilder.</b> Builds no maze at all: it counts the steps it is given.",
+        fields: ["counts: rooms, doors"], methods: ["buildRoom(n)", "buildDoor(n1, n2)",
+          { sig: "getCounts()", note: "the book's class also declares <code>AddWall(int, Direction)</code>, which overrides nothing (book slip S11)" }] },
+      { id: "maze", name: "Maze", kind: "state", role: "<b>Product.</b> The maze of lesson 03-01." },
+      { id: "parts", name: "Room, Wall, Door", role: "<b>The product's parts</b> (three classes of lesson 03-01). Only the standard builder names them." },
+    ],
+    relations: [
+      { from: "smb", to: "mb", type: "inherits" },
+      { from: "CountingMazeBuilder", to: "mb", type: "inherits" },
+      { from: "game", to: "mb", type: "uses" },
+      { from: "smb", to: "maze", type: "composes", label: "currentMaze", compact: { label: "" } },
+      { from: "smb", to: "parts", type: "creates" },
+    ],
+    callouts: [{ on: "mb", n: 1 }, { on: "smb", n: 2 }, { on: "CountingMazeBuilder", n: 2 }, { on: "game", n: 3 }, { on: "maze", n: 4 }],
+    legend: { composes: "owns (until it is handed over)" },
+    layout: { rows: [["game", "mb", null], ["CountingMazeBuilder", "smb", "maze"], [null, "parts", null]], grid: true, gapX: 50 },
+    compact: [["game", "mb"], ["CountingMazeBuilder"], ["smb"], ["parts", "maze"]],
+    steps: [
+      { title: "① The builder interface", text: "<code>MazeBuilder</code>: three steps and <code>getMaze()</code>. Every body is empty, so a subclass overrides only what it needs.", highlight: ["mb"] },
+      { title: "② Two builders", text: "<code>StandardMazeBuilder</code> overrides all four. <code>CountingMazeBuilder</code> overrides two and adds <code>getCounts()</code>: its product is two numbers, not a maze.", highlight: ["mb", "smb", "CountingMazeBuilder"], relations: [0, 1] },
+      { title: "③ The director", text: "<code>MazeGame</code> uses <code>MazeBuilder</code> only. Walls are not even mentioned in it.", highlight: ["game", "mb"], relations: [2] },
+      { title: "④ The product and its parts", text: "The standard builder creates rooms, walls and doors, wires them, and owns the maze until the client takes it.", highlight: ["smb", "maze", "parts"], relations: [3, 4] },
+      { title: "All of the sample code", text: "The numbers are the roles of the <a href=\"#participants\">Participants</a> list: ① builder, ② concrete builders, ③ director, ④ product." },
+    ],
+  });
+
+  /* ── ④ refactor ── */
+  GofLab.refactor($("builder-refactor"), {
+    id: "builder-refactor", lang: "cpp", start: 0,
+    before: { title: "The client assembles the maze <span class=\"muted small\">(03-01/maze-factory)</span>", code: `
+      std::unique_ptr<Maze> createMaze(const MazeFactory& factory) const {
+          auto aMaze = factory.makeMaze();
+          Room& r1 = aMaze->addRoom(factory.makeRoom(1));
+          Room& r2 = aMaze->addRoom(factory.makeRoom(2));
+          std::shared_ptr<Door> aDoor = factory.makeDoor(r1, r2);
+
+          r1.setSide(Direction::North, factory.makeWall());
+          r1.setSide(Direction::East, aDoor);
+          r1.setSide(Direction::South, factory.makeWall());
+          r1.setSide(Direction::West, factory.makeWall());
+
+          r2.setSide(Direction::North, factory.makeWall());
+          r2.setSide(Direction::East, factory.makeWall());
+          r2.setSide(Direction::South, factory.makeWall());
+          r2.setSide(Direction::West, aDoor);
+
+          return aMaze;
+      }` },
+    /* the "after" code is the hidden <pre id="builder-refactor-after"> next to the widget: its five calls are the book's own sequence of
+       steps (p. 115), and code belongs in a <pre>, where the copy check and the snippet check both read it as code */
+    after: { title: "The client states the layout: the book's <code>CreateMaze</code> (p. 115) in C++20 <span class=\"muted small\">(03-02/maze-builder)</span>", code: $("builder-refactor-after").textContent },
+    moved: [
+      { from: [7, 15], to: null, label: "The client wires every side", text: "Eight <code>setSide</code> lines and six <code>makeWall()</code> calls: with a factory the client still <b>assembles</b> the maze. All of it leaves the client; the builder does it inside <code>buildRoom</code> and <code>buildDoor</code>.", kind: "plumbing" },
+      { from: 1, to: 1, label: "A builder instead of a factory", text: "The parameter is no longer <code>const</code>: a builder changes with every step, because it keeps the product.", kind: "abstract" },
+      { from: [2, 5], to: [2, 5], label: "Say what, not how", text: "Four requests remain: a maze, room 1, room 2, a door between 1 and 2. Rooms are named by <b>number</b>; the client holds no <code>Room&amp;</code> any more.", kind: "message" },
+      { from: 17, to: 6, label: "The product comes from the builder", text: "Before, the client held the maze from the first line. Now it sees it only at the end.", kind: "state" },
+    ],
+    note: "Fourteen lines that create parts and wire sides became four step calls and a <code>getMaze()</code>. Walls vanished from the client: how a room is closed in is the builder's decision.",
+  });
+
+  /* ── ④ Related patterns ── */
+  const mini = (items, arrows) => ({ compact: "same", items, arrows });
+  GofLab.compare($("related-compare"), {
+    id: "related-compare", title: "Builder · Abstract Factory · Composite",
+    cards: [
+      { title: "Builder", sub: "this lesson: one product, step by step", tone: "message", icon: "list", picked: "This lesson",
+        mini: mini([{ id: "d", label: "Director", tone: "client", x: 0, y: 0.5 }, { id: "b", label: "Builder", sub: "buildPart()", tone: "abstract", x: 1, y: 0 },
+          { id: "p", label: "Product", sub: "at the end", tone: "state", x: 1, y: 1 }], [{ from: "d", to: "b" }, { from: "b", to: "p", style: "dashed" }]),
+        rows: [
+          { label: "Purpose", items: ["One building process, different representations: the steps stay, the builder decides what each step makes"] },
+          { label: "What it makes", items: ["<b>One complex object</b>, step by step under a director"] },
+          { label: "The product comes back", items: ["As the <b>final step</b>"] },
+          { label: "Use when", items: ["The same construction steps must give different representations"] },
+          { label: "Watch out", items: ["A step the builder ignores is ignored silently"] },
+        ], link: { href: "#structure", label: "Structure" } },
+      { title: "Abstract Factory", sub: "03-01: a family, part by part", tone: "abstract", icon: "factory",
+        mini: mini([{ id: "c", label: "Client", tone: "client", x: 0, y: 0.5 }, { id: "f", label: "Factory", sub: "makeA(), makeB()", tone: "abstract", x: 1, y: 0 },
+          { id: "p", label: "A, B", sub: "one family", tone: "instance", x: 1, y: 1 }], [{ from: "c", to: "f" }, { from: "f", to: "p", style: "dashed" }]),
+        rows: [
+          { label: "Purpose", items: ["Create families of related products without naming their classes"] },
+          { label: "What it makes", items: ["<b>Families</b> of products, simple or complex"] },
+          { label: "The product comes back", items: ["<b>Immediately</b>, from each call"] },
+          { label: "Use when", items: ["Several kinds of product must match; the client assembles them itself"] },
+          { label: "Watch out", items: ["A new kind of product edits every factory"] },
+        ], link: { href: "03-01-abstract-factory.html", label: "03-01 The maze + Abstract Factory" } },
+      { title: "Composite", sub: "04-03: what a builder often builds", tone: "concrete", icon: "tree",
+        mini: mini([{ id: "c", label: "Component", tone: "abstract", x: 0.5, y: 0 }, { id: "l", label: "Leaf", tone: "concrete", x: 0, y: 1 }, { id: "o", label: "Composite", tone: "concrete", x: 1, y: 1 }],
+          [{ from: "l", to: "c" }, { from: "o", to: "c" }]),
+        rows: [
+          { label: "Purpose", items: ["Treat a single object and a tree of objects through one interface"] },
+          { label: "What it makes", items: ["Nothing: it is a <b>structure</b>. Builders often produce one: paragraphs of runs, a parse tree, a maze of rooms"] },
+          { label: "The product comes back", items: ["—"] },
+          { label: "Use when", items: ["The thing being built is a part-whole tree"] },
+          { label: "Watch out", items: ["A tree built bottom-up: the builder must hand child nodes back to the director (issue 1)"] },
+        ], link: { href: "../04-structural/04-03-composite.html", label: "04-03 Composite" } },
+    ],
+  });
+
+  /* ── one picture ── */
+  GofLab.onePicture($("one-picture-figure"), "03-02");
+  /* ═══ end of visuals ═══ */
+
+  /* ── ③ the quiz ── */
+  /* In the data the right option is written first. PLACES[k] = where question k shows it (0 = A, 1 = B, 2 = C). */
+  const PLACES = [2, 0, 1, 1, 0, 2, 0, 2, 1, 0];
+  const placed = (questions) => { let k = 0; return questions.map((q) => { if (!q.options) return q; const [right, ...rest] = q.options; const at = PLACES[k++ % PLACES.length]; rest.splice(at, 0, right); return { ...q, options: rest }; }); };
+  GofLab.quiz($("builder-quiz"), placed([
+    { tag: "what", prompt: "In the RTF example, which object is the <b>director</b>?", options: [
+      { text: "<code>RTFReader</code>: it parses and calls the converter.", correct: true, explain: "It knows the steps (tokens) and nothing about the output." },
+      { text: "<code>TeXConverter</code>.", explain: "A concrete builder: it knows how to make TeX." },
+      { text: "The TeX text.", explain: "That is a product." }] },
+    { tag: "what", prompt: "Who does the client ask for the finished product?", options: [
+      { text: "The builder.", correct: true, explain: "Only the client knows which concrete builder it made, so it knows what product type to expect." },
+      { text: "The director.", explain: "The director only knows the abstract builder; it can't return a typed product." },
+      { text: "A factory.", explain: "No factory here: the builder made the product." }] },
+    { tag: "what", prompt: "What does <code>CountingMazeBuilder</code> build?", options: [
+      { text: "No maze at all: it counts the rooms and doors that would have been built.", correct: true, explain: "Its product is two numbers. Same director, another representation." },
+      { text: "A smaller maze.", explain: "It creates no rooms." },
+      { text: "A maze plus a count.", explain: "It never calls <code>new</code> on a maze part." }] },
+    { tag: "why", prompt: "Why are <code>MazeBuilder</code>'s steps empty instead of pure virtual?", options: [
+      { text: "So each builder overrides only the steps it cares about.", correct: true, explain: "Issue 3. <code>CountingMazeBuilder</code> skips <code>buildMaze</code> and <code>getMaze</code>." },
+      { text: "Because pure virtual functions are slower.", explain: "Not the reason; dispatch costs the same." },
+      { text: "So <code>MazeBuilder</code> can build mazes by itself.", explain: "It builds nothing; its constructor is even protected." }] },
+    { tag: "why", prompt: "Why do the products (ASCII text, a widget) have no common base class?", options: [
+      { text: "They differ too much to share an interface, and the client knows its builder anyway.", correct: true, explain: "Issue 2." },
+      { text: "C++ forbids it.", explain: "It doesn't; it just gains little." },
+      { text: "The director would have to know it.", explain: "The director never touches the product." }] },
+    { tag: "why", prompt: "In the builder version of <code>createMaze</code>, why don't walls appear at all?", options: [
+      { text: "Building walls is the builder's job: the director asks for rooms and doors, and the builder decides what surrounds them.", correct: true, explain: "The representation, including whether walls exist as objects, is hidden." },
+      { text: "Because the maze has no walls.", explain: "<code>StandardMazeBuilder</code> builds four walls per room." },
+      { text: "Because walls are created by Abstract Factory.", explain: "Not in this version." }] },
+    { tag: "how", prompt: "The book's <code>CreateComplexMaze</code> never calls <code>BuildMaze()</code>. What happens with its <code>StandardMazeBuilder</code>?", options: [
+      { text: "<code>BuildRoom</code> uses the null <code>_currentMaze</code>: undefined behavior, usually a crash.", correct: true, explain: "Slip S10. Our modern builder throws a clear error instead." },
+      { text: "It builds the rooms into a new maze automatically.", explain: "Nothing creates the maze except <code>BuildMaze</code>." },
+      { text: "It fails to compile.", explain: "It compiles fine; it fails at run time." }] },
+    { tag: "how", prompt: "How does <code>StandardMazeBuilder::buildDoor(1, 2)</code> know where the door goes?", options: [
+      { text: "It looks up both rooms already built and asks <code>commonWall</code> which side they share.", correct: true, explain: "A builder that refers to earlier parts (issue 1), not one that only appends." },
+      { text: "The director passes a <code>Direction</code>.", explain: "The book's interface has only room numbers." },
+      { text: "It always uses North.", explain: "Then rooms 1 and 2 would not be joined." }] },
+    { tag: "where", prompt: "Which of these has the book's director + builder shape?", options: [
+      { text: "A SAX parser calling your <code>ContentHandler</code>.", correct: true, explain: "The parser drives; your handler builds whatever it wants." },
+      { text: "<code>Math.max</code>.", explain: "No steps, no product." },
+      { text: "A <code>switch</code> statement.", explain: "That is what a builder replaces in a parser." }] },
+    { tag: "notfor", prompt: "When is a GoF Builder <b>overkill</b>?", options: [
+      { text: "One simple object with one representation.", correct: true, explain: "A constructor says it all; a director with one builder is a function cut in two." },
+      { text: "One parser, several output formats.", explain: "The book's motivating case." },
+      { text: "A product that must be assembled step by step under control.", explain: "Consequence 3: a good use." }] },
+    { tag: "scenario", prompt: "A report generator walks the same data and must produce HTML, CSV and a PDF. Sketch the Builder design.",
+      hint: "Which object knows the order, which knows the format?",
+      reveal: "<p>Director: <code>ReportWriter.write(data, builder)</code> calls <code>title()</code>, <code>startTable(columns)</code>, <code>row(values)</code>, <code>endTable()</code>, <code>footnote()</code>. Builders: <code>HtmlReportBuilder</code> (a string), <code>CsvReportBuilder</code> (ignores title and footnote, like the ASCII converter), <code>PdfReportBuilder</code> (a document object). The client picks one and takes <code>getHtml()</code> / <code>getCsv()</code> / <code>getPdf()</code> from it. A test builder can record the calls.</p>" },
+    { tag: "scenario", prompt: "A colleague adds an <code>HttpRequest.Builder</code> with chained setters and calls it \"the Builder pattern\". Is it?",
+      hint: "Count directors and representations.",
+      reveal: "<p>It shares the idea of assembling step by step and handing out at the end, but it is the <b>fluent builder</b>: no director, one representation, its goal is many optional fields and an immutable, validated result. The book's Builder is about <b>one process, many representations</b>. Both names are fine; just know which problem you are solving.</p>" },
+  ]));
+</script>
+</body>
+</html>

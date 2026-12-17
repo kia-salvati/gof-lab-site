@@ -1,0 +1,1330 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>02-08 Lexi 8: spelling checking and hyphenation, and the eight patterns · GoF Lab</title>
+  <link rel="stylesheet" href="../../assets/style.css">
+  <style>
+    /* page-local: the step badge in a section title, the memory hook, the term list, the page's own pictures (.lx-…) */
+    h2 .step { display: inline-block; margin-right: 8px; padding: 1px 9px; border-radius: 99px; font: 700 12px var(--mono); letter-spacing: .06em;
+      text-transform: uppercase; vertical-align: 3px; color: var(--accent); border: 1px solid var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
+    .hook { margin: 18px 0; padding: 16px 20px; border: 1px solid var(--abstract); border-radius: var(--radius); text-align: center;
+      background: color-mix(in srgb, var(--abstract) 8%, var(--bg-raised)); }
+    .hook b { display: block; font-size: 1.25rem; line-height: 1.35; }
+    .hook span { color: var(--text-dim); font-size: 14.5px; }
+    .fields.plain td:first-child { font-family: var(--sans); font-size: 14px; font-weight: 600; }
+    /* the page's own pictures: terminal screens (.lx-term), glyph cells (.lx-cells), small grids (.lx-grid) */
+    .lx-fig { margin: 14px 0; padding: 14px 16px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg-sunken); }
+    .lx-two { display: grid; gap: 14px 22px; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); align-items: start; }
+    .lx-panel { margin: 0; min-width: 0; }
+    .lx-panel figcaption, .lx-cap { margin: 0 0 8px; font: 600 12px var(--mono); letter-spacing: .04em; color: var(--text-dim); }
+    .lx-term { margin: 0; padding: 10px 12px; font: 13px/1.45 var(--mono); white-space: pre; overflow-x: auto; max-width: 100%; color: var(--text);
+      background: var(--bg); border: 1px solid var(--line); border-radius: 8px; }
+    .lx-term .hi { border-radius: 3px; background: color-mix(in srgb, var(--accent) 22%, transparent); }
+    .lx-term .dim { color: var(--text-dim); }
+    .lx-term.mini { padding: 7px 9px; font-size: 11.5px; }
+    .lx-cells { --cell: 21px; display: block; max-width: 100%; }
+    .lx-col, .lx-row { position: relative; border: 1.5px dashed var(--plumbing); border-radius: 6px; }
+    .lx-col { display: inline-flex; flex-direction: column; align-items: flex-start; gap: 16px; padding: 30px 8px 8px; max-width: 100%; box-sizing: border-box; }
+    .lx-row { display: flex; flex-wrap: wrap; align-items: flex-start; padding: 4px; }
+    .lx-tag { position: absolute; top: -9px; left: 8px; padding: 0 5px; font: 600 11px/16px var(--mono); color: var(--text-dim); background: var(--bg-sunken); }
+    .lx-col > .lx-tag { top: 3px; background: none; }
+    .lx-cell { box-sizing: border-box; flex: none; width: var(--cell); height: var(--cell); font: 600 12px/calc(var(--cell) - 2px) var(--mono); text-align: center;
+      border: 1px solid color-mix(in srgb, var(--instance) 55%, transparent); background: color-mix(in srgb, var(--instance) 12%, transparent); }
+    .lx-cell.sp { color: var(--text-dim); font-weight: 400; }
+    .lx-cell.seen { opacity: .5; }
+    .lx-cell.at { border: 2px solid var(--state); background: color-mix(in srgb, var(--state) 22%, transparent); line-height: calc(var(--cell) - 4px); }
+    .lx-cell.disc { width: 7px; border: 1.5px dashed var(--creation); background: none; color: var(--creation); }
+    .lx-cell.disc.end { width: var(--cell); background: color-mix(in srgb, var(--creation) 18%, transparent); }
+    .lx-cells[data-show="mid"] .lx-cell:not(.disc), .lx-cells[data-show="mid"] .lx-cell.disc.end,
+    .lx-cells[data-show="end"] .lx-cell:not(.end), .lx-cells[data-show="points"] .lx-cell:not(.disc) { opacity: .45; }
+    .lx-sizes { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 10px 0 0; font-size: 13.5px; color: var(--text-dim); min-height: 26px; }
+    .lx-grid { display: grid; gap: 4px; align-items: center; font: 600 11px var(--mono); }
+    .lx-grid .h { color: var(--text-dim); text-align: center; overflow-wrap: anywhere; } .lx-grid .r { color: var(--text-dim); padding-right: 4px; }
+    .lx-grid .c { height: 22px; line-height: 20px; text-align: center; border-radius: 5px; box-sizing: border-box; border: 1px solid var(--line); color: var(--text-dim); }
+    .lx-grid .add { border-color: var(--concrete); background: color-mix(in srgb, var(--concrete) 16%, transparent); color: var(--text); }
+    .lx-grid .edit { border-color: var(--creation); background: color-mix(in srgb, var(--creation) 16%, transparent); color: var(--text); }
+    .lx-theme { margin: 10px 0 0; padding: 8px 14px; border-radius: 99px; text-align: center; font-weight: 700; border: 1px solid var(--abstract); background: color-mix(in srgb, var(--abstract) 10%, transparent); }
+    @media (max-width: 480px) { .lx-cells { --cell: 16px; } .lx-col { padding: 30px 4px 6px; } .lx-row { padding: 3px; } .lx-fig { padding: 12px 10px; } }
+    dl.terms { display: grid; grid-template-columns: minmax(0, 12em) minmax(0, 1fr); gap: 6px 14px; }
+    dl.terms dt { font-weight: 700; } dl.terms dd { margin: 0; color: var(--text-dim); }
+    @media (max-width: 560px) { dl.terms { grid-template-columns: minmax(0, 1fr); } dl.terms dd { margin-bottom: 6px; } }
+  </style>
+  <link rel="manifest" href="../../manifest.webmanifest">
+  <meta name="theme-color" content="#0f1419">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="GoF Lab">
+  <link rel="icon" type="image/svg+xml" href="../../assets/pwa/icon.svg">
+  <link rel="apple-touch-icon" href="../../assets/pwa/apple-touch-icon.png">
+  <link rel="stylesheet" href="../../assets/pwa/pwa.css">
+  <script defer src="../../assets/pwa/pwa.js"></script>
+</head>
+<body>
+<nav class="topbar">
+  <a class="brand" href="../../index.html">GoF Lab</a>
+  <a href="../../index.html#roadmap">Course map</a>
+  <a href="../glossary.html">Glossary</a>
+  <a href="../../index.html#m02">02 Lexi case study</a>
+  <a href="02-08-analysis.html">02-08 Analysis</a>
+</nav>
+
+<main>
+  <span class="lesson-tag">Module 02 · Lesson 08 · ~65 min</span>
+  <h1>Lexi 8: spelling checking and hyphenation — Visitor, and the eight patterns</h1>
+  <p class="lede">Iterators (lesson 02-07) reach every glyph. Now something must <b>happen</b> at each one: check a word, find a hyphenation point, count. Analyses keep coming, and they care about different kinds of glyph.
+    The fix: put each analysis in an object, a <b>visitor</b>, and give every glyph one operation, <code>Accept(Visitor&amp;)</code>, which tells the visitor exactly what kind of glyph it is. That is the <b>Visitor</b> pattern.
+    Then the chapter's summary: eight design problems, eight patterns, one recurring idea.</p>
+
+  <div class="grid lesson-head">
+    <div class="card"><h4>Goals</h4><ul>
+      <li>Explain why an operation per analysis in Glyph, or a chain of type tests and downcasts, does not scale</li>
+      <li>Write a visitor: one <code>visit…</code> per glyph class, and a one-line <code>accept</code> in each glyph</li>
+      <li>Trace double dispatch: <code>accept(visitor)</code>, then <code>visitor.visitCharacter(*this)</code></li>
+      <li>Choose between Visitor and a plain operation by asking which class hierarchy changes most often</li>
+      <li>Name Lexi's eight design problems and the pattern that solved each one</li>
+    </ul></div>
+    <div class="card"><h4>Needs</h4><ul>
+      <li><a href="02-07-traversal.html">02-07</a> iterators and the preorder walk</li>
+      <li><a href="02-01-document-structure.html">02-01</a> to <a href="02-06-user-operations.html">02-06</a> the first six Lexi stages (for the summary)</li>
+      <li><a href="../00-oo-foundations/00-01-objects-interfaces-dispatch.html">00-01</a> dynamic binding</li>
+    </ul></div>
+    <div class="card"><h4>New words</h4><ul>
+      <li><a href="../glossary.html#visitor">Visitor</a>: an analysis in its own object, with one visit operation per element class</li>
+      <li><a href="../glossary.html#double-dispatch">double dispatch</a>: choosing the code from the run-time types of two objects</li>
+      <li><a href="../glossary.html#discretionary-glyph">discretionary glyph</a>: a possible hyphen that shows only at the end of a line</li>
+    </ul></div>
+  </div>
+
+  <div class="colorkey">
+    <span class="chip c-client">client code: the editor, the driver loop</span>
+    <span class="chip c-abstract">abstract type: Visitor, Glyph</span>
+    <span class="chip c-concrete">concrete class: SpellingCheckingVisitor, Character…</span>
+    <span class="chip c-message">a call: accept → visitCharacter (double dispatch)</span>
+    <span class="chip c-instance">a live visitor or glyph</span>
+    <span class="chip c-state">state: what a visitor accumulates (the current word…)</span>
+    <span class="chip c-fail">what breaks (only in problem steps)</span>
+  </div>
+  <p class="muted small">Replaces the book's pages 83–92 (section 2.8 from "Traversal versus Traversal Actions", section 2.9 "Summary", and the chapter's footnotes 10–12). Code is in C++, Java and JavaScript; mini-Lexi itself is C++20.</p>
+
+  <!-- ═══════════════════════════════ ① SEE IT -->
+  <h2 id="problem"><span class="step">① See it</span>The design problem: where does the analysis go?</h2>
+  <p>Both analyses <b>accumulate information</b> during the traversal (p. 83): letters into words, words into a list of misspellings or of hyphenation points. Where should that responsibility live?</p>
+  <p><b>Not in the iterators.</b> Analysis could be folded into the walk, but keeping the <b>walk</b> apart from <b>what is done at each stop</b> is more flexible and more reusable (p. 83–84): many analyses want the very same walk.
+    A preorder walk alone is what a spell checker, a hyphenator, a forward search and a word counter all need. So iterators walk; something else analyzes.</p>
+  <p>And analyses <b>care about different glyphs</b> (p. 84). Spelling and hyphenation look at characters, not at graphics such as drawn lines and bitmapped images. Making color separations (splitting a page into one layer per printing ink) would look at visible glyphs and not invisible ones.
+    So an analysis must be able to <b>tell kinds of glyph apart</b>.</p>
+  <div id="problem-picture"></div>
+
+  <h2 id="alternatives"><span class="step">① See it</span>What the book rules out, and why</h2>
+  <div class="table-scroll">
+    <table class="fields plain stack">
+      <tr><th>Design</th><th>Why not</th></tr>
+      <tr><td><b>One abstract operation per analysis in Glyph</b> (<code>CheckSpelling()</code>, <code>Hyphenate()</code>, …), implemented by each subclass for its role (p. 84)</td><td>Every glyph class changes with every new analysis. A default in Glyph helps when few classes take part, but Glyph's interface still <b>grows with every analysis</b>; over time the analytical operations obscure the basic interface, and it becomes hard to see that a glyph is about appearance and shape.</td></tr>
+      <tr><td><b>Type tests and downcasts</b> in the analysis: <code>if (c = dynamic_cast&lt;Character*&gt;(glyph)) … else if (r = dynamic_cast&lt;Row*&gt;(glyph)) … else if (i = dynamic_cast&lt;Image*&gt;(glyph)) …</code> (p. 85)</td><td>"Pretty ugly": it relies on esoteric features (type-safe casts, new in C++ then), it's hard to extend, and the body must be edited whenever the Glyph hierarchy changes. It is the kind of code object-oriented languages were meant to eliminate.</td></tr>
+    </table>
+  </div>
+  <div class="book-vs"><b>The book; today</b> Drift item D-C5. <code>dynamic_cast</code> is no longer esoteric. And when the set of kinds is <b>closed</b> (known in full, owned by you), languages now do this dispatch safely: C++17's <code>std::variant</code> + <code>std::visit</code>, and Java 21's <code>switch</code> with type patterns over a <b>sealed</b> interface (JEP 441, sealed classes JEP 409); a C++ <code>std::visit</code> without an overload for some alternative, and a Java pattern-matching <code>switch</code> (a <code>switch</code> expression, or a statement with type patterns) that misses a permitted subtype, both fail to compile.
+    The example <code>02-08/closed-visit</code> below shows both. The choice between them and the classic Visitor is <b>not</b> about which kinds can change: all three make new <b>operations</b> cheap and new <b>kinds</b> expensive, so each fits a <b>stable</b> set of element kinds with many operations (p. 90).
+    The classic Visitor still fits a <b>class hierarchy of polymorphic objects</b> with identity and ownership, like Lexi's glyphs (a tree of <code>unique_ptr</code>s with a virtual <code>draw</code>), languages or versions without an exhaustive switch (C++ before 17, Java before 21), and visitors that are objects in their own right (state, subclasses). <code>std::variant</code> suits <b>value</b> types.</div>
+
+  <h2 id="solution"><span class="step">① See it</span>The solution: encapsulate the analysis</h2>
+  <p>Put the machinery of each analysis in a separate class, and use an instance of it with an iterator (p. 84). The iterator <b>carries</b> the analysis object to each glyph; at each point the analysis does a piece of its work and <b>accumulates</b> what it needs (characters, for spelling).</p>
+  <div id="analyzer-picture"></div>
+  <div class="lx-fig">
+    <p class="lx-cap">The first 14 glyphs of the stage-8 demo's text, and what the analyzer holds</p>
+    <div class="lx-cells" id="analyzer-cells" role="img" aria-label="The characters of Visitors chek, one cell per glyph. A pink cell marks the glyph the iterator is at; it follows the steps above."></div>
+    <div class="lx-sizes" id="analyzer-state"></div>
+  </div>
+  <p>The fundamental question (p. 85): how does the analysis object tell kinds of glyph apart <b>without type tests or downcasts</b>?</p>
+
+  <h3 id="checkme">Step 1: let the glyph say what it is (CheckMe)</h3>
+  <p>Add one abstract operation to Glyph, <code>void CheckMe(SpellingChecker&amp;)</code>, and define it in every subclass as a call back to the checker with the subclass's name in it: <code>Character::CheckMe</code> calls <code>checker.CheckCharacter(this)</code> (p. 85–86).
+    When <code>CheckMe</code> runs, the glyph's class is known: we're inside one of its operations. So the checker has an operation per glyph class (<code>CheckCharacter</code>, <code>CheckRow</code>, <code>CheckImage</code>, …), and the right one is called with the right type.
+    (They could all be called <code>Check</code>, overloaded on the parameter type; the book keeps distinct names for clarity, especially at the call site, fn 10.)</p>
+  <div class="table-scroll">
+    <table class="fields plain stack">
+      <tr><th>SpellingChecker (book p. 86)</th><th>What it does</th></tr>
+      <tr><td><code>CheckCharacter(Character*)</code>, <code>CheckRow(Row*)</code>, <code>CheckImage(Image*)</code>, …</td><td>one operation per glyph class</td></tr>
+      <tr><td><code>GetMisspellings()</code></td><td>the list of misspelled words, after the traversal</td></tr>
+      <tr><td><code>IsMisspelled(const char*)</code> (protected, virtual)</td><td>the spelling algorithm itself</td></tr>
+      <tr><td><code>_currentWord</code> (a fixed-size <code>char</code> array), <code>_misspellings</code> (a <code>List&lt;char*&gt;</code>)</td><td>what it accumulates</td></tr>
+    </table>
+  </div>
+  <p><code>CheckCharacter</code> (p. 86–87) gets the code with <code>GetCharCode()</code>, an operation <b>only Character has</b>. If it's a letter, it appends it to <code>_currentWord</code>; any other character ends the word: if <code>IsMisspelled</code> says so, a copy of the word goes on the list, and the buffer is cleared for the next word.
+    The checker uses a subclass-specific operation <b>without a cast</b>: it treats each kind of glyph specially. And the spelling algorithm in <code>IsMisspelled</code> is independent of Lexi's design: change it in a subclass, or with Strategy (lesson 02-02), fn 11.</p>
+  <div class="book-vs"><b>The book; today</b> Drift item D-C2: the book's <code>char _currentWord[MAX_WORD_SIZE]</code> and <code>strdup</code> become <code>std::string</code> and <code>std::vector&lt;std::string&gt;</code> in mini-Lexi: no maximum word size, no manual freeing.</div>
+  <div class="book-vs"><b>The book; here</b> The book's <code>CheckCharacter</code> checks a word only when a non-letter follows it, so a text that <b>ends with a letter</b> never gets its last word checked. mini-Lexi's checker has <code>endOfText()</code>, called after the walk.</div>
+  <p>The driver (p. 87): a <code>PreorderIterator</code> over the composition, calling <code>g-&gt;CheckMe(spellingChecker)</code> on every glyph. Each call identifies the glyph to the checker and prompts it to do the next piece of the check.</p>
+  <div id="checkme-lanes"></div>
+
+  <h3 id="visitor">Step 2: one interface for every analysis (Visitor)</h3>
+  <p>That works for spelling, but a new analysis would need its own <code>CheckMe</code>-like operation in every glyph class (p. 88). Not if all analysis classes share <b>one interface</b>: then they can be used polymorphically, and the analysis-specific <code>CheckMe(SpellingChecker&amp;)</code>
+    becomes one analysis-<b>independent</b> operation with a more general parameter.</p>
+  <p>Call such objects <b>visitors</b>: as the walk passes each object, the visitor "visits" it and does whatever that kind of object calls for. ("Visit" is just a slightly more general word for "analyze"; it anticipates the pattern's name, fn 12.)
+    The abstract class <b>Visitor</b> has <code>VisitCharacter(Character*)</code>, <code>VisitRow(Row*)</code>, <code>VisitImage(Image*)</code>, … with <b>empty default bodies</b>, so a visitor overrides only what it cares about (p. 88).
+    Concrete subclasses perform analyses: <b>SpellingCheckingVisitor</b> is the SpellingChecker with Visitor names (<code>CheckCharacter</code> → <code>VisitCharacter</code>), and <b>HyphenationVisitor</b> does hyphenation (p. 89).</p>
+  <p><code>CheckMe</code> is the wrong name for visitors that check nothing, so it becomes <b>Accept</b>, and its argument a <code>Visitor&amp;</code>: it accepts any visitor. Now a new analysis is just a new Visitor subclass: <b>no glyph class changes</b>. All future analyses are supported by this one operation added to Glyph and its subclasses.</p>
+  <div id="visitor-diagram"></div>
+  <ol class="cd-roles" data-for="visitor-diagram">
+    <li><b>Visitor</b> = <code>Visitor</code>: one visit operation per glyph class, each with an empty default body. The book: <code>VisitCharacter</code>, <code>VisitRow</code>, <code>VisitImage</code>. mini-Lexi has eight, also <code>visitColumn</code>, <code>visitComposition</code>, <code>visitEmbellishment</code>, <code>visitWidget</code>.</li>
+    <li><b>ConcreteVisitor</b> = <code>SpellingCheckingVisitor</code>, <code>HyphenationVisitor</code> (the book's two), <code>WordCountVisitor</code> and <code>GlyphFactsVisitor</code> (mini-Lexi): each is one analysis and keeps what it accumulates.</li>
+    <li><b>Element</b> = <code>Glyph</code> with <code>accept(Visitor&amp;)</code>, the book's <code>Accept</code>: the one operation all analyses share.</li>
+    <li><b>ConcreteElement</b> = <code>Character</code>, <code>Rectangle</code> (the book's <code>Image</code>), <code>Discretionary</code>, <code>Row</code>, … Each <code>accept</code> is one line: <code>visitor.visitCharacter(*this)</code>, with its own class in the name.</li>
+  </ol>
+  <p class="muted small">The pattern's fifth participant, the <b>ObjectStructure</b>, is the document itself, walked by a <code>PreorderIterator</code> (lesson 02-07) that carries the visitor to every glyph.</p>
+  <div class="book-vs"><b>The book; here</b> mini-Lexi's visit operations take <code>const</code> references and <code>accept</code> is <code>const</code>: its analyses only read glyphs (hyphenation <b>collects</b> positions; a command inserts afterwards). <code>Glyph::accept</code> is pure virtual, so a new glyph class that forgets it doesn't compile.
+    The book's <code>VisitImage</code> is <code>visitRectangle</code> (mini-Lexi's graphic); embellishments and widgets get <code>visitEmbellishment</code> and <code>visitWidget</code>.</div>
+
+  <h3 id="hyphenation">Hyphenation and the Discretionary glyph</h3>
+  <p><code>HyphenationVisitor</code> accumulates text the same way (p. 89). But once it has a whole word, it applies a <b>hyphenation algorithm</b> to find the word's possible hyphenation points, and at each one it inserts a <b>discretionary</b> glyph into the composition: an instance of <code>Discretionary</code>, a Glyph subclass.</p>
+  <div class="grid">
+    <div class="card"><h4>Two appearances</h4><p>As the <b>last glyph on its line</b> a discretionary looks like a hyphen; anywhere else it has <b>no appearance at all</b>.</p></div>
+    <div class="card"><h4>It asks its parent</h4><p>It checks its parent (a Row) to see whether it is the last child, every time it draws itself or computes its size.</p></div>
+    <div class="card"><h4>Like whitespace</h4><p>The formatting strategy treats discretionaries like <b>whitespace</b>: candidates for ending a line.</p></div>
+  </div>
+  <div id="discretionary-picture"></div>
+  <div class="lx-fig">
+    <div class="lx-two">
+      <figure class="lx-panel">
+        <figcaption>The last three rows after <code>hyphenate</code> (width 15): one cell per glyph</figcaption>
+        <div class="lx-cells" id="discretionary-cells" role="img" aria-label="Three rows of glyph cells: num, a discretionary, ber every; pat, a discretionary, tern in win and a discretionary that is last in its row and shows a hyphen; dows and a period. Discretionaries in the middle of a row are thin dashed slivers with no width."></div>
+        <p class="muted small" style="margin: 10px 0 0">Dashed amber = a <code>Discretionary</code>. Mid-row it is 0 wide (drawn as a sliver here so you can see it); last in its row it is 1 wide and draws <code>-</code>.</p>
+      </figure>
+      <figure class="lx-panel">
+        <figcaption>The screen before and after (stage-8 demo)</figcaption>
+<pre class="lx-term">&gt; render
+<span class="dim">File v  Edit v  Look v
+Visitors chek
+spelling and
+number every</span>
+pattern in
+windows.
+<span class="dim">[Save] [Quit]</span>
+&gt; hyphenate
+hyphenation points: 4 (spel-ling num-ber pat-tern win-dows)
+&gt; render
+<span class="dim">File v  Edit v  Look v
+Visitors chek
+spelling and
+number every</span>
+pattern in win<span class="hi">-</span>
+dows.
+<span class="dim">[Save] [Quit]</span></pre>
+      </figure>
+    </div>
+  </div>
+  <div class="book-vs"><b>The book; here</b> mini-Lexi's <code>HyphenationVisitor</code> doesn't insert while it is being carried around: inserting under a live iterator would rebuild the rows the iterator stands on (lesson 02-07). It records <b>content positions</b>; <code>HyphenateCommand</code> inserts the discretionaries after the walk (last first, so earlier positions stay right) and can undo it.
+    Its hyphenation algorithm is a toy (break between two consonants that stand between vowels: <i>win-dow</i>, <i>pat-tern</i>); real hyphenators use pattern tables. Words that already contain a discretionary are skipped, so hyphenating twice adds nothing.</div>
+
+  <h3 id="visitor-pattern">The pattern: Visitor, and the question to ask first</h3>
+  <p>This is the <b>Visitor</b> pattern (p. 90): an open-ended number of analyses of the glyph structure without changing the glyph classes. Visitors also work on any object structure, not only composites (sets, lists, even directed acyclic graphs),
+    and the classes a visitor visits needn't share a parent class: visitors work <b>across class hierarchies</b>. Full lesson: <a href="../05-behavioral/05-11-visitor.html">05-11</a> Visitor.</p>
+  <p>The question to ask before applying it: <b>which class hierarchy changes most often?</b> Visitor suits doing many different things to objects whose class structure is <b>stable</b>.</p>
+  <div class="pair">
+    <div class="card"><h4>A new visitor: cheap</h4><p>It changes nothing in that structure (which matters when the structure is large).</p></div>
+    <div class="card"><h4>A new element class: expensive</h4><p>It means a new <code>Visit…</code> operation in Visitor <b>and, in the worst case, every subclass</b>: adding a glyph class <code>Foo</code> means adding <code>VisitFoo</code> to <code>Visitor</code> and to every visitor that must treat a <code>Foo</code> (with empty default bodies, only those that care).</p></div>
+  </div>
+  <p>Lexi is far more likely to gain analyses than glyph kinds, so Visitor fits.</p>
+  <div id="which-changes-compare"></div>
+
+  <h3 id="footnote-7">Paying back footnote 7</h3>
+  <p>In lesson 02-02 the compositor needed character codes to find word breaks, and the book promised (fn 7) to get them in section 2.8 without a character-specific operation on Glyph. mini-Lexi peeked with one <code>dynamic_cast</code> until now (<code>formatting::isSpace</code>).
+    Stage 8 replaces it with a tiny visitor, <code>GlyphFactsVisitor</code>: <code>visitCharacter</code> reads the code (only Character has one), <code>visitDiscretionary</code> marks a break opportunity, <code>visitRectangle</code> marks a graphic. mini-Lexi has no <code>dynamic_cast</code> left.</p>
+
+  <div class="hook" id="hook">
+    <b>Don't ask a glyph what it is. Hand it the visitor; it calls the visit operation named after itself.</b>
+    <span>New analysis = new visitor. The glyph classes only ever learned one operation: accept.</span>
+  </div>
+
+  <!-- ═══════════════════════════════ ① SUMMARY -->
+  <h2 id="summary"><span class="step">① See it</span>Summary of the case study: eight problems, eight patterns</h2>
+  <p>The chapter applied eight patterns to Lexi's design (p. 90–91). Each solved one design problem; mini-Lexi now has all eight, one per stage.</p>
+  <div class="table-scroll">
+    <table class="fields plain stack" style="min-width: 760px">
+      <tr><th>#</th><th>Design problem (section)</th><th>Pattern</th><th>What varies, and where it was put</th><th>mini-Lexi</th><th>Full lesson</th></tr>
+      <tr><td>1</td><td>document structure (2.2)</td><td>Composite</td><td>simple vs composite elements, treated alike: <code>Glyph</code> with <code>Row</code>, <code>Column</code>, <code>Character</code></td><td>stage 1, <code>glyph.hpp</code></td><td>04-03</td></tr>
+      <tr><td>2</td><td>formatting (2.3)</td><td>Strategy</td><td>the linebreaking <b>algorithm</b>: <code>Compositor</code></td><td>stage 2, <code>compositor.hpp</code></td><td><a href="../05-behavioral/05-09-strategy.html">05-09</a></td></tr>
+      <tr><td>3</td><td>embellishing the interface (2.4)</td><td>Decorator</td><td>the <b>embellishments</b>: <code>MonoGlyph</code> (<code>Border</code>, <code>Scroller</code>)</td><td>stage 3, <code>monoglyph.hpp</code></td><td><a href="../04-structural/04-04-decorator.html">04-04</a></td></tr>
+      <tr><td>4</td><td>multiple look-and-feel standards (2.5)</td><td>Abstract Factory</td><td>the <b>creation</b> of widgets: <code>GUIFactory</code></td><td>stage 4, <code>gui_factory.hpp</code></td><td><a href="../03-creational/03-01-abstract-factory.html">03-01</a></td></tr>
+      <tr><td>5</td><td>multiple window systems (2.6)</td><td>Bridge</td><td>the window-system <b>implementation</b>: <code>WindowImp</code></td><td>stage 5, <code>window_imp.hpp</code></td><td><a href="../04-structural/04-02-bridge.html">04-02</a></td></tr>
+      <tr><td>6</td><td>user operations (2.7)</td><td>Command</td><td>the <b>request</b>: <code>Command</code></td><td>stage 6, <code>command.hpp</code></td><td><a href="../05-behavioral/05-02-command.html">05-02</a></td></tr>
+      <tr><td>7</td><td>accessing scattered information (2.8)</td><td>Iterator</td><td>the access and <b>traversal</b>: <code>Iterator</code></td><td>stage 7, <code>iterator.hpp</code></td><td><a href="../05-behavioral/05-04-iterator.html">05-04</a></td></tr>
+      <tr><td>8</td><td>textual analysis (2.8)</td><td>Visitor</td><td>the <b>analysis</b>: <code>Visitor</code></td><td>stage 8, <code>visitor.hpp</code>, <code>analysis.hpp</code></td><td><a href="../05-behavioral/05-11-visitor.html">05-11</a></td></tr>
+    </table>
+  </div>
+  <div id="eight-patterns-compare"></div>
+  <p class="lx-theme">Encapsulate the concept that varies.</p>
+  <h3 id="theme">The recurring idea: encapsulate the concept that varies</h3>
+  <p>Read down the table's fourth column. From section 2.3 on, every design move is the same one: find what <b>varies</b> (an algorithm, an embellishment, how objects are created, an implementation, a request, a traversal, an analysis), put it in an object with an interface of its own,
+    and let the rest of the design depend only on that interface. Composite (2.2) is the one about <b>structure</b>: it lets simple and composite objects be treated alike, so the other seven can work on any glyph tree.</p>
+
+  <h3 id="elsewhere">Not just document editors</h3>
+  <p>None of these problems is specific to Lexi (p. 91). Most nontrivial applications use many of these patterns, perhaps for other things: a financial application might use <b>Composite</b> for investment portfolios made of sub-portfolios and accounts;
+    a compiler might use <b>Strategy</b> for register allocation schemes per target machine; and practically every program with a graphical user interface ends up using <b>Decorator</b> and <b>Command</b> somewhere, as Lexi did.
+    The chapter covered several major problems but left many others, and the catalog has more than eight patterns: as you study the rest, think how each could be used in Lexi, or better, in your own designs.
+    In this course, the capstone (Module 09) does exactly that to mini-Lexi: Flyweight characters, Observer-driven redraw, a Memento save point and an Interpreter for its command language.</p>
+
+  <!-- ═══════════════════════════════ ② WHY -->
+  <h2 id="why"><span class="step">② Why</span>Why Visitor, where you meet it, what it is not for</h2>
+  <div class="grid">
+    <div class="card"><h4>Why it exists</h4><p>To add operations over a stable set of classes without editing those classes, and to keep each operation's code together in one class instead of spread over every element class. Double dispatch picks the code by the element's class, with no casts.</p></div>
+    <div class="card"><h4>Where you meet it</h4><p>Compilers and linters: abstract syntax tree visitors (javac's <code>TreeVisitor</code>, Clang's <code>RecursiveASTVisitor</code>, Babel and ESLint plugins). File-tree walks: Java's <code>FileVisitor</code> with <code>Files.walkFileTree</code>. Document and scene-graph exporters.
+      (Drift D-K23: these names are not checked against their docs in this pass.)</p></div>
+    <div class="card"><h4>What it costs</h4><p>A new element class touches every visitor. Visitors often need access to elements' internals, which pushes elements to expose more than they would otherwise. And double dispatch is harder to follow than one virtual call.</p></div>
+  </div>
+  <h3 id="not-for">🚫 Not for</h3>
+  <ul>
+    <li><b>Element classes that keep changing</b>: every new class edits every visitor (the <code>VisitFoo</code> problem, p. 90).</li>
+    <li><b>A closed set of kinds you own</b>, in a modern language: <code>std::variant</code> + <code>std::visit</code> or a sealed interface + <code>switch</code> does the same dispatch with less ceremony, and the compiler checks coverage (drift D-C5).</li>
+    <li><b>One or two operations</b> that belong to the objects anyway (<code>draw</code>, <code>extent</code>): plain virtual functions are simpler.</li>
+    <li><b>Changing the structure while visiting it</b>: collect first, change afterwards (mini-Lexi's hyphenation).</li>
+  </ul>
+
+  <!-- ═══════════════════════════════ ③ CHECK IT -->
+  <h2 id="check"><span class="step">③ Check it</span>Twelve questions</h2>
+  <p>Ten to choose, two to think through; the last two choice questions are about the whole case study. No score. Every option explains itself after you choose.</p>
+  <div id="visitor-quiz"></div>
+
+  <!-- ═══════════════════════════════ ④ DO IT -->
+  <h2 id="code"><span class="step">④ Do it</span>Visitors in three languages</h2>
+  <p>Two analyses over the same small structure: a spelling checker and a counter, with no change to the glyph classes for either. The Java and JavaScript versions are <b>reference</b> versions of mini-Lexi's visitors.</p>
+  <div class="code-tabs" data-example="02-08/glyph-visitor">
+<pre data-lang="cpp">// Visitor: each glyph class accepts a visitor by calling the visit operation for its own class (double dispatch).
+// Two analyses, a spelling checker and a word counter, and no glyph class changes for either.
+// (mini-Lexi's src/visitor.hpp and src/analysis.hpp are the full version.)
+#include &lt;cctype&gt;
+#include &lt;iostream&gt;
+#include &lt;memory&gt;
+#include &lt;set&gt;
+#include &lt;string&gt;
+#include &lt;utility&gt;
+#include &lt;vector&gt;
+
+class Character;
+class Image;
+class Row;
+
+class Visitor {
+public:
+    virtual ~Visitor() = default;
+    virtual void visitCharacter(const Character&amp;) {}
+    virtual void visitImage(const Image&amp;) {}
+    virtual void visitRow(const Row&amp;) {}
+};
+
+class Glyph {
+public:
+    virtual ~Glyph() = default;
+    virtual void accept(Visitor&amp; visitor) const = 0;
+    virtual const std::vector&lt;std::unique_ptr&lt;Glyph&gt;&gt;* children() const { return nullptr; }
+};
+
+class Character : public Glyph {
+public:
+    explicit Character(char code) : code_(code) {}
+    char code() const { return code_; }    // only Character has a code
+    void accept(Visitor&amp; visitor) const override { visitor.visitCharacter(*this); }
+
+private:
+    char code_;
+};
+
+class Image : public Glyph {
+public:
+    void accept(Visitor&amp; visitor) const override { visitor.visitImage(*this); }
+};
+
+class Row : public Glyph {
+public:
+    void add(std::unique_ptr&lt;Glyph&gt; glyph) { children_.push_back(std::move(glyph)); }
+    void accept(Visitor&amp; visitor) const override { visitor.visitRow(*this); }
+    const std::vector&lt;std::unique_ptr&lt;Glyph&gt;&gt;* children() const override { return &amp;children_; }
+
+private:
+    std::vector&lt;std::unique_ptr&lt;Glyph&gt;&gt; children_;
+};
+
+// The traversal: preorder, carrying the visitor to every glyph (an iterator in mini-Lexi; recursion here).
+void visitAll(const Glyph&amp; glyph, Visitor&amp; visitor) {
+    glyph.accept(visitor);
+    if (const auto* kids = glyph.children()) {
+        for (const auto&amp; kid : *kids) visitAll(*kid, visitor);
+    }
+}
+
+class SpellingCheckingVisitor : public Visitor {
+public:
+    explicit SpellingCheckingVisitor(std::set&lt;std::string&gt; words) : words_(std::move(words)) {}
+    void visitCharacter(const Character&amp; c) override {
+        if (std::isalpha(static_cast&lt;unsigned char&gt;(c.code()))) word_ += static_cast&lt;char&gt;(std::tolower(static_cast&lt;unsigned char&gt;(c.code())));
+        else endWord();
+    }
+    void visitImage(const Image&amp;) override { endWord(); }
+    std::vector&lt;std::string&gt; misspellings() {
+        endWord();    // the last word, if the text ends with a letter
+        return misspelled_;
+    }
+
+private:
+    void endWord() {
+        if (!word_.empty() &amp;&amp; !words_.contains(word_)) misspelled_.push_back(word_);
+        word_.clear();
+    }
+    std::set&lt;std::string&gt; words_;
+    std::string word_;
+    std::vector&lt;std::string&gt; misspelled_;
+};
+
+class CountingVisitor : public Visitor {
+public:
+    void visitCharacter(const Character&amp;) override { ++characters; }
+    void visitImage(const Image&amp;) override { ++images; }
+    void visitRow(const Row&amp;) override { ++rows; }
+    int characters = 0, images = 0, rows = 0;
+};
+
+std::unique_ptr&lt;Row&gt; rowOf(const std::string&amp; text) {
+    auto row = std::make_unique&lt;Row&gt;();
+    for (const char code : text) row-&gt;add(std::make_unique&lt;Character&gt;(code));
+    return row;
+}
+
+int main() {
+    Row page;
+    page.add(rowOf("a visiter walks "));
+    page.add(std::make_unique&lt;Image&gt;());
+    page.add(rowOf(" the glyfs"));
+
+    SpellingCheckingVisitor spelling({"a", "the", "walks", "visitor", "glyphs"});
+    visitAll(page, spelling);
+    std::cout &lt;&lt; "misspelled:";
+    for (const std::string&amp; word : spelling.misspellings()) std::cout &lt;&lt; " " &lt;&lt; word;
+    std::cout &lt;&lt; "\n";
+
+    CountingVisitor counter;
+    visitAll(page, counter);
+    std::cout &lt;&lt; "characters " &lt;&lt; counter.characters &lt;&lt; ", images " &lt;&lt; counter.images &lt;&lt; ", rows " &lt;&lt; counter.rows &lt;&lt; "\n";
+}</pre>
+<pre data-lang="java">// Visitor (reference version in Java): accept(visitor) calls the visit method for the glyph's own class.
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Set;
+
+public class Main {
+    interface Visitor {
+        default void visitCharacter(Character c) {}
+        default void visitImage(Image i) {}
+        default void visitRow(Row r) {}
+    }
+
+    interface Glyph {
+        void accept(Visitor visitor);
+        default List&lt;Glyph&gt; children() { return List.of(); }
+    }
+
+    record Character(char code) implements Glyph {    // only Character has a code
+        public void accept(Visitor visitor) { visitor.visitCharacter(this); }
+    }
+
+    record Image() implements Glyph {
+        public void accept(Visitor visitor) { visitor.visitImage(this); }
+    }
+
+    static final class Row implements Glyph {
+        private final List&lt;Glyph&gt; children = new ArrayList&lt;&gt;();
+        Row add(Glyph glyph) { children.add(glyph); return this; }
+        public void accept(Visitor visitor) { visitor.visitRow(this); }
+        public List&lt;Glyph&gt; children() { return children; }
+    }
+
+    static void visitAll(Glyph glyph, Visitor visitor) {    // preorder, carrying the visitor
+        glyph.accept(visitor);
+        for (Glyph kid : glyph.children()) visitAll(kid, visitor);
+    }
+
+    static final class SpellingCheckingVisitor implements Visitor {
+        private final Set&lt;String&gt; words;
+        private final StringBuilder word = new StringBuilder();
+        private final List&lt;String&gt; misspelled = new ArrayList&lt;&gt;();
+        SpellingCheckingVisitor(Set&lt;String&gt; words) { this.words = words; }
+        public void visitCharacter(Character c) {
+            if (java.lang.Character.isLetter(c.code())) word.append(java.lang.Character.toLowerCase(c.code()));
+            else endWord();
+        }
+        public void visitImage(Image i) { endWord(); }
+        List&lt;String&gt; misspellings() { endWord(); return misspelled; }    // the last word, if the text ends with a letter
+        private void endWord() {
+            if (!word.isEmpty() &amp;&amp; !words.contains(word.toString())) misspelled.add(word.toString());
+            word.setLength(0);
+        }
+    }
+
+    static final class CountingVisitor implements Visitor {
+        int characters, images, rows;
+        public void visitCharacter(Character c) { characters++; }
+        public void visitImage(Image i) { images++; }
+        public void visitRow(Row r) { rows++; }
+    }
+
+    static Row rowOf(String text) {
+        Row row = new Row();
+        for (char code : text.toCharArray()) row.add(new Character(code));
+        return row;
+    }
+
+    public static void main(String[] args) {
+        Row page = new Row().add(rowOf("a visiter walks ")).add(new Image()).add(rowOf(" the glyfs"));
+
+        SpellingCheckingVisitor spelling = new SpellingCheckingVisitor(Set.of("a", "the", "walks", "visitor", "glyphs"));
+        visitAll(page, spelling);
+        System.out.println("misspelled: " + String.join(" ", spelling.misspellings()));
+
+        CountingVisitor counter = new CountingVisitor();
+        visitAll(page, counter);
+        System.out.println("characters " + counter.characters + ", images " + counter.images + ", rows " + counter.rows);
+    }
+}</pre>
+<pre data-lang="js">// Visitor (reference version in JavaScript): accept(visitor) calls the visit method for the glyph's own class.
+// JavaScript has no overloading and no compile-time check that a visitor covers every class: a missing visit
+// method is a run-time error, so the visitors here extend a base with empty defaults.
+class Visitor {
+  visitCharacter(_c) {}
+  visitImage(_i) {}
+  visitRow(_r) {}
+}
+
+class Character {
+  constructor(code) { this.code = code; }    // only Character has a code
+  accept(visitor) { visitor.visitCharacter(this); }
+  get children() { return []; }
+}
+class Image {
+  accept(visitor) { visitor.visitImage(this); }
+  get children() { return []; }
+}
+class Row {
+  #children = [];
+  add(glyph) { this.#children.push(glyph); return this; }
+  accept(visitor) { visitor.visitRow(this); }
+  get children() { return this.#children; }
+}
+
+const visitAll = (glyph, visitor) =&gt; {    // preorder, carrying the visitor
+  glyph.accept(visitor);
+  for (const kid of glyph.children) visitAll(kid, visitor);
+};
+
+class SpellingCheckingVisitor extends Visitor {
+  #words; #word = ""; #misspelled = [];
+  constructor(words) { super(); this.#words = new Set(words); }
+  visitCharacter(c) {
+    if (/[a-z]/i.test(c.code)) this.#word += c.code.toLowerCase();
+    else this.#endWord();
+  }
+  visitImage() { this.#endWord(); }
+  misspellings() { this.#endWord(); return this.#misspelled; }    // the last word, if the text ends with a letter
+  #endWord() {
+    if (this.#word &amp;&amp; !this.#words.has(this.#word)) this.#misspelled.push(this.#word);
+    this.#word = "";
+  }
+}
+
+class CountingVisitor extends Visitor {
+  characters = 0; images = 0; rows = 0;
+  visitCharacter() { this.characters++; }
+  visitImage() { this.images++; }
+  visitRow() { this.rows++; }
+}
+
+const rowOf = (text) =&gt; [...text].reduce((row, code) =&gt; row.add(new Character(code)), new Row());
+const page = new Row().add(rowOf("a visiter walks ")).add(new Image()).add(rowOf(" the glyfs"));
+
+const spelling = new SpellingCheckingVisitor(["a", "the", "walks", "visitor", "glyphs"]);
+visitAll(page, spelling);
+console.log("misspelled: " + spelling.misspellings().join(" "));
+
+const counter = new CountingVisitor();
+visitAll(page, counter);
+console.log(`characters ${counter.characters}, images ${counter.images}, rows ${counter.rows}`);</pre>
+<pre data-lang="book-cpp" data-label="C++98, as in the book (p. 85–89) · sketch, not compiled">// "C++98, as in the book": our own code, in the book's style and with its names (pp. 85-89).
+// Not compiled by the course checker: List, Composition and PreorderIterator are the book's classes.
+
+// Rejected (p. 85): an analysis that asks each glyph what it is.
+//   void SpellingChecker::Check (Glyph* glyph) {
+//       if (c = dynamic_cast&lt;Character*&gt;(glyph)) { /* analyze the character */ }
+//       else if (r = dynamic_cast&lt;Row*&gt;(glyph)) { /* prepare to analyze r's children */ }
+//       else if (i = dynamic_cast&lt;Image*&gt;(glyph)) { /* do nothing */ }
+//   }
+
+// Step 1 (p. 85-86): each glyph tells the checker its own class.
+//   void Character::CheckMe (SpellingChecker&amp; checker) { checker.CheckCharacter(this); }
+
+// Step 2 (p. 88-89): one interface for every analysis.
+class Visitor {
+public:
+    virtual void VisitCharacter(Character*) { }
+    virtual void VisitRow(Row*) { }
+    virtual void VisitImage(Image*) { }
+    // ... and so forth
+};
+
+void Character::Accept (Visitor&amp; v) { v.VisitCharacter(this); }   // CheckMe, renamed
+void Row::Accept (Visitor&amp; v)       { v.VisitRow(this); }
+void Image::Accept (Visitor&amp; v)     { v.VisitImage(this); }
+
+class SpellingCheckingVisitor : public Visitor {
+public:
+    virtual void VisitCharacter(Character*);
+    List&lt;char*&gt;&amp; GetMisspellings();
+protected:
+    virtual bool IsMisspelled(const char*);       // the algorithm: a subclass or a Strategy (fn 11)
+private:
+    char _currentWord[MAX_WORD_SIZE];
+    List&lt;char*&gt; _misspellings;
+};
+
+void SpellingCheckingVisitor::VisitCharacter (Character* c) {
+    const char ch = c-&gt;GetCharCode();             // only Character has GetCharCode: no cast needed
+    if (isalpha(ch)) {
+        // append ch to _currentWord
+    } else {
+        if (IsMisspelled(_currentWord)) {
+            _misspellings.Append(strdup(_currentWord));
+        }
+        _currentWord[0] = '\0';                   // ready for the next word
+    }
+}
+
+// The driver (p. 87): the iterator carries the visitor to each glyph.
+//   SpellingCheckingVisitor spellingChecker;
+//   Composition* c;
+//   PreorderIterator i(c);
+//   for (i.First(); !i.IsDone(); i.Next()) {
+//       Glyph* g = i.CurrentItem();
+//       g-&gt;Accept(spellingChecker);
+//   }
+
+// HyphenationVisitor (p. 89): same accumulation, but at each hyphenation point of a word it inserts a
+// Discretionary glyph, which looks like a hyphen only when it is the last glyph of its Row.</pre>
+  </div>
+  <pre class="out" data-example="02-08/glyph-visitor">misspelled: visiter glyfs
+characters 26, images 1, rows 3</pre>
+
+  <h3 id="closed-visit">The book; today: dispatch without accept, for a closed set of kinds</h3>
+  <p>Drift item D-C5. When you own every kind and the set is closed, modern languages dispatch on the kind directly. C++17's <code>std::visit</code> takes one handler per alternative of a <code>std::variant</code>; Java 21's <code>switch</code> over a <code>sealed</code> interface with record patterns (record patterns: JEP 440, not checked against the docs in this pass) needs no <code>default</code>.
+    Both reject a program that forgets a kind. JavaScript has neither, so a tagged object and a <code>switch</code> with a throwing <code>default</code> is the usual form.</p>
+  <div class="code-tabs" data-example="02-08/closed-visit">
+<pre data-lang="cpp">// Visitor without accept(): when the set of glyph kinds is CLOSED, C++17's std::variant + std::visit dispatch on
+// the kind directly. Forget a kind and the program doesn't compile. (Contrast: example 02-08/glyph-visitor.)
+#include &lt;cstddef&gt;
+#include &lt;iostream&gt;
+#include &lt;string&gt;
+#include &lt;variant&gt;
+#include &lt;vector&gt;
+
+struct Character { char code; };
+struct Image { int width; };
+struct Discretionary {};
+using Glyph = std::variant&lt;Character, Image, Discretionary&gt;;
+
+// The "overloaded" idiom: one lambda per alternative, merged into one callable.
+template &lt;class... Handlers&gt;
+struct Overloaded : Handlers... { using Handlers::operator()...; };
+
+int main() {
+    const std::vector&lt;Glyph&gt; line = {Character{'w'}, Character{'i'}, Character{'n'}, Discretionary{},
+                                     Character{'d'}, Character{'o'}, Character{'w'}, Image{3}, Discretionary{}};
+    std::string shown;
+    int characters = 0, images = 0, discretionaries = 0;
+    for (std::size_t i = 0; i &lt; line.size(); ++i) {
+        const bool last = i + 1 == line.size();
+        std::visit(Overloaded{
+                       [&amp;](const Character&amp; c) { shown += c.code; ++characters; },
+                       [&amp;](const Image&amp; image) { shown += "[" + std::string(static_cast&lt;std::size_t&gt;(image.width), '#') + "]"; ++images; },
+                       [&amp;](const Discretionary&amp;) { shown += last ? "-" : ""; ++discretionaries; },
+                   },
+                   line[i]);
+    }
+    std::cout &lt;&lt; "shown: " &lt;&lt; shown &lt;&lt; "\n";
+    std::cout &lt;&lt; "characters " &lt;&lt; characters &lt;&lt; ", images " &lt;&lt; images &lt;&lt; ", discretionaries " &lt;&lt; discretionaries &lt;&lt; "\n";
+}</pre>
+<pre data-lang="java">// Visitor without accept() in Java 21: a sealed interface lists every glyph kind, and a switch with record
+// patterns must cover them all (the compiler checks). (Contrast: example 02-08/glyph-visitor.)
+import java.util.List;
+
+public class Main {
+    sealed interface Glyph permits Character, Image, Discretionary {}
+    record Character(char code) implements Glyph {}
+    record Image(int width) implements Glyph {}
+    record Discretionary() implements Glyph {}
+
+    public static void main(String[] args) {
+        List&lt;Glyph&gt; line = List.of(new Character('w'), new Character('i'), new Character('n'), new Discretionary(),
+                new Character('d'), new Character('o'), new Character('w'), new Image(3), new Discretionary());
+        StringBuilder shown = new StringBuilder();
+        int characters = 0, images = 0, discretionaries = 0;
+        for (int i = 0; i &lt; line.size(); i++) {
+            boolean last = i + 1 == line.size();
+            switch (line.get(i)) {    // no default: the compiler knows every permitted kind is handled
+                case Character(char code) -&gt; { shown.append(code); characters++; }
+                case Image(int width) -&gt; { shown.append("[").append("#".repeat(width)).append("]"); images++; }
+                case Discretionary() -&gt; { shown.append(last ? "-" : ""); discretionaries++; }
+            }
+        }
+        System.out.println("shown: " + shown);
+        System.out.println("characters " + characters + ", images " + images + ", discretionaries " + discretionaries);
+    }
+}</pre>
+<pre data-lang="js">// Visitor without accept() in JavaScript: plain objects tagged with a `kind`, and a switch. Nothing checks that
+// every kind is handled: the default case makes a forgotten kind fail loudly at run time.
+// (Contrast: example 02-08/glyph-visitor.)
+const line = [
+  { kind: "character", code: "w" }, { kind: "character", code: "i" }, { kind: "character", code: "n" },
+  { kind: "discretionary" },
+  { kind: "character", code: "d" }, { kind: "character", code: "o" }, { kind: "character", code: "w" },
+  { kind: "image", width: 3 }, { kind: "discretionary" },
+];
+let shown = "";
+const count = { characters: 0, images: 0, discretionaries: 0 };
+line.forEach((glyph, i) =&gt; {
+  const last = i + 1 === line.length;
+  switch (glyph.kind) {
+    case "character": shown += glyph.code; count.characters++; break;
+    case "image": shown += `[${"#".repeat(glyph.width)}]`; count.images++; break;
+    case "discretionary": shown += last ? "-" : ""; count.discretionaries++; break;
+    default: throw new Error(`no case for ${glyph.kind}`);
+  }
+});
+console.log(`shown: ${shown}`);
+console.log(`characters ${count.characters}, images ${count.images}, discretionaries ${count.discretionaries}`);</pre>
+  </div>
+  <pre class="out" data-example="02-08/closed-visit">shown: window[###]-
+characters 6, images 1, discretionaries 2</pre>
+
+  <h2 id="mini-lexi"><span class="step">④ Do it</span>mini-Lexi, stage 8</h2>
+  <p>Stage 8 adds <code>visitor.hpp</code> (the <code>Visitor</code> interface) and <code>analysis.hpp</code> (<code>visitAll</code>, <code>SpellingCheckingVisitor</code> with a small built-in word list, <code>HyphenationVisitor</code>, <code>HyphenateCommand</code>, <code>WordCountVisitor</code>).
+    Every glyph class gets <code>accept</code>; <code>Discretionary</code> is a new glyph; the compositors treat a discretionary as a place to end a line and ask a <code>GlyphFactsVisitor</code> instead of casting. New commands: <code>spell</code>, <code>hyphenate</code> (undoable); <code>count</code> now tells graphics from words.</p>
+  <div class="code-tabs" data-example="02-08/mini-lexi-stage-8">
+<pre data-lang="cpp">// excerpt: src/visitor.hpp
+class Visitor {
+public:
+    Visitor() = default;
+    Visitor(const Visitor&amp;) = delete;
+    Visitor&amp; operator=(const Visitor&amp;) = delete;
+    virtual ~Visitor() = default;
+
+    // ── the document's glyphs ──
+    virtual void visitCharacter(const Character&amp;) {}
+    virtual void visitRectangle(const Rectangle&amp;) {}           // the book's VisitImage: a graphic
+    virtual void visitDiscretionary(const Discretionary&amp;) {}   // a possible hyphenation point
+    virtual void visitRow(const Row&amp;) {}
+    virtual void visitColumn(const Column&amp;) {}
+    virtual void visitComposition(const Composition&amp;) {}
+    // ── the interface around it ──
+    virtual void visitEmbellishment(const MonoGlyph&amp;) {}       // Border, Scroller
+    virtual void visitWidget(const Glyph&amp;) {}                  // ScrollBar, Button, Menu
+};
+
+// excerpt: src/glyph.hpp — Character::accept, and the Discretionary glyph
+    void accept(Visitor&amp; visitor) const override { visitor.visitCharacter(*this); }
+
+// Book p. 89: a place where a word may be hyphenated. As the last glyph of its row it looks like a hyphen;
+// anywhere else it has no appearance at all (and no width). It asks its parent row every time it is measured or
+// drawn, so it changes when the compositor moves it. Compositors treat it like a space: a place to end a line.
+class Discretionary final : public Glyph {
+public:
+    Point extent() const override { return {atLineEnd() ? 1 : 0, 1}; }
+    void draw(Window&amp; window) const override {
+        if (atLineEnd()) window.drawText(bounds().origin, "-");
+    }
+    std::string label() const override { return "Discretionary"; }
+    void accept(Visitor&amp; visitor) const override { visitor.visitDiscretionary(*this); }
+
+    // Is it the last child of its parent? (No parent, e.g. while the compositor works: no.)
+    bool atLineEnd() const {
+        if (parent() == nullptr) return false;
+        const Glyph* last = nullptr;
+        const std::unique_ptr&lt;Iterator&lt;Glyph*&gt;&gt; siblings = parent()-&gt;createIterator();
+        for (siblings-&gt;first(); !siblings-&gt;isDone(); siblings-&gt;next()) last = siblings-&gt;currentItem();
+        return last == this;
+    }
+};
+
+// excerpt: src/compositor.hpp — the last dynamic_cast, retired
+// Book footnote 7: a compositor needs the character codes to find word breaks, and section 2.8 promises a way to
+// get them without a type test and without a character-only operation on Glyph. Until stage 7 mini-Lexi peeked
+// with a dynamic_cast; now a tiny visitor asks each glyph what it is. Only Character has a code: visitCharacter reads it.
+enum class GlyphKind { character, graphic, discretionary, other };
+
+struct GlyphFacts {
+    GlyphKind kind = GlyphKind::other;
+    char code = 0;     // characters only
+    char shown = 0;    // characters only: the code as the font shows it
+};
+
+class GlyphFactsVisitor final : public Visitor {
+public:
+    void visitCharacter(const Character&amp; character) override { facts = {GlyphKind::character, character.code(), character.shown()}; }
+    void visitRectangle(const Rectangle&amp;) override { facts.kind = GlyphKind::graphic; }
+    void visitDiscretionary(const Discretionary&amp;) override { facts.kind = GlyphKind::discretionary; }
+
+    GlyphFacts facts;
+};
+
+inline GlyphFacts factsOf(const Glyph&amp; glyph) {
+    GlyphFactsVisitor visitor;
+    glyph.accept(visitor);
+    return visitor.facts;
+}
+
+inline bool isSpace(const Glyph&amp; glyph) {
+    const GlyphFacts facts = factsOf(glyph);
+    return facts.kind == GlyphKind::character &amp;&amp; facts.code == ' ';
+}
+
+// excerpt: src/analysis.hpp — the driver and the spelling checker
+// Book p. 87: for (i.First(); !i.IsDone(); i.Next()) i.CurrentItem()-&gt;CheckMe(spellingChecker);  (later: Accept)
+inline void visitAll(const Glyph&amp; root, Visitor&amp; visitor) {
+    PreorderIterator&lt;Glyph&gt; walk(root);
+    for (walk.first(); !walk.isDone(); walk.next()) walk.currentItem()-&gt;accept(visitor);
+}
+
+// The book's SpellingChecker (p. 86) with the Visitor's names. Letters build up the current word; anything else
+// ends it and checks it. A discretionary is inside a word: it changes nothing.
+class SpellingCheckingVisitor : public Visitor {
+public:
+    explicit SpellingCheckingVisitor(std::set&lt;std::string, std::less&lt;&gt;&gt; wordList = analysis::builtInWordList())
+        : wordList_(std::move(wordList)) {}
+
+    void visitCharacter(const Character&amp; character) override {
+        if (analysis::isLetter(character.code())) {
+            currentWord_ += analysis::lower(character.code());
+        } else {
+            checkCurrentWord();
+        }
+    }
+    void visitRectangle(const Rectangle&amp;) override { checkCurrentWord(); }
+
+    // The book's loop never checks the last word when the text ends with a letter: call this after the walk.
+    void endOfText() { checkCurrentWord(); }
+
+    const std::vector&lt;std::string&gt;&amp; misspellings() const { return misspellings_; }
+
+protected:
+    // Book fn 11: the spelling algorithm is independent of the design; replace it in a subclass or with a Strategy.
+    virtual bool isMisspelled(const std::string&amp; word) const { return !wordList_.contains(word); }
+
+private:
+    void checkCurrentWord() {
+        if (!currentWord_.empty() &amp;&amp; isMisspelled(currentWord_)) misspellings_.push_back(currentWord_);
+        currentWord_.clear();
+    }
+
+    std::set&lt;std::string, std::less&lt;&gt;&gt; wordList_;
+    std::string currentWord_;                  // the book: char _currentWord[MAX_WORD_SIZE]
+    std::vector&lt;std::string&gt; misspellings_;    // the book: List&lt;char*&gt; of strdup'ed words
+};</pre>
+  </div>
+  <p>A demo run:</p>
+  <pre class="out" data-example="02-08/mini-lexi-stage-8">&gt; insert Visitors chek spelling and number every pattern in windows.
+&gt; set-width 15
+&gt; spell
+misspelled: chek
+&gt; count
+59 characters, 9 words, 0 graphics
+&gt; render
+File v  Edit v  Look v
+Visitors chek
+spelling and
+number every
+pattern in
+windows.
+[Save] [Quit]
+&gt; hyphenate
+hyphenation points: 4 (spel-ling num-ber pat-tern win-dows)
+&gt; render
+File v  Edit v  Look v
+Visitors chek
+spelling and
+number every
+pattern in win-
+dows.
+[Save] [Quit]
+&gt; hyphenate
+hyphenation points: 0
+&gt; spell
+misspelled: chek
+&gt; undo
+undone: hyphenate (4 points)
+&gt; render
+File v  Edit v  Look v
+Visitors chek
+spelling and
+number every
+pattern in
+windows.
+[Save] [Quit]
+&gt; rect 2 1
+&gt; count
+59 characters, 9 words, 1 graphic</pre>
+  <p class="muted small"><code>hyphenate</code> finds four points (<i>spel-ling</i>, <i>num-ber</i>, <i>pat-tern</i>, <i>win-dows</i>); only one ends a line, so only one hyphen shows. A second <code>hyphenate</code> finds nothing new and isn't recorded; the spelling check still reads "spelling" as one word (it ignores discretionaries).
+    <code>undo</code> takes all four out. After <code>rect 2 1</code>, <code>count</code> sees one graphic, which is not a word.
+    One thing to know when you type commands after <code>hyphenate</code>: positions count <b>content glyphs</b>, and a discretionary is one, even when it is invisible. "Hello" with one break is 6 glyphs, so <code>delete</code>, <code>copy</code> and <code>paste</code> positions after a break shift by one per discretionary (<code>undo</code> the hyphenation to get the plain positions back).</p>
+
+  <h2 id="across-languages"><span class="step">④ Do it</span>🔀 Across languages</h2>
+  <div class="table-scroll">
+    <table class="fields plain stack" style="min-width: 760px">
+      <tr><th>Idea</th><th>C++20</th><th>Java 21+</th><th>JavaScript</th></tr>
+      <tr><td>Classic Visitor (a stable hierarchy of polymorphic objects)</td><td><code>accept(Visitor&amp;)</code> + one virtual <code>visitX</code> per class (overloads possible, fn 10)</td><td>the same; <code>visit</code> overloads are common</td><td>the same, by convention; no overloading, so distinct names</td></tr>
+      <tr><td>Closed set of kinds</td><td><code>std::variant</code> + <code>std::visit</code> (C++17)</td><td><code>sealed</code> interface + <code>switch</code> with patterns (Java 21)</td><td>tagged objects + <code>switch (x.kind)</code></td></tr>
+      <tr><td>Missing a kind</td><td>classic: silently the empty default; variant: compile error</td><td>classic: the empty default; sealed switch: compile error</td><td>run time (the <code>default</code> throws)</td></tr>
+      <tr><td>Type tests (the rejected design)</td><td><code>dynamic_cast</code> chain</td><td><code>instanceof</code> chain</td><td><code>instanceof</code> chain</td></tr>
+      <tr><td>The traversal</td><td>an iterator (mini-Lexi) or recursion</td><td>recursion; <code>Files.walkFileTree</code> for files</td><td>recursion or a generator</td></tr>
+    </table>
+  </div>
+
+  <h2 id="refactor"><span class="step">④ Do it</span>Refactor: a cast chain → a visitor</h2>
+  <div id="visitor-refactor"></div>
+
+  <!-- ═══════════════════════════════ one picture -->
+  <h2 id="cheat-sheet">Cheat sheet: Module 02</h2>
+  <p>The module's recap: first the problem → pattern table (the one-page summary), then the eight lesson pictures (about four printed pages). One 🖨 Print button prints them all.</p>
+  <div id="cheat-sheet-figure"></div>
+
+  <h2 id="one-picture">One picture</h2>
+  <div id="one-picture-figure"></div>
+
+  <div class="recap">
+    <h2>Recap</h2>
+    <ul>
+      <li>Keep <b>traversal</b> (iterators) apart from the <b>actions</b> done during it: one preorder walk serves spelling, hyphenation, search and word count.</li>
+      <li>Analyses must tell glyph kinds apart. An operation per analysis bloats Glyph; type tests and downcasts are ugly and break when the hierarchy changes.</li>
+      <li>Each glyph calls back the analysis with its own class: <code>CheckMe</code>, generalized to <b>Accept(Visitor&amp;)</b> → <code>visitor.VisitCharacter(this)</code>. Subclass-specific operations (<code>GetCharCode</code>) without casts.</li>
+      <li><b>Visitor</b> has a <code>Visit…</code> per glyph class with empty defaults; SpellingCheckingVisitor and HyphenationVisitor are analyses; a new analysis touches no glyph class.</li>
+      <li>HyphenationVisitor inserts <b>Discretionary</b> glyphs: a hyphen only at the end of a row, otherwise nothing; compositors treat them like spaces.</li>
+      <li>Use Visitor when the element classes are stable and the operations change (<a href="../05-behavioral/05-11-visitor.html">05-11</a>). For closed sets today: <code>std::variant</code>/<code>std::visit</code>, sealed + <code>switch</code>.</li>
+      <li>The case study: eight problems, eight patterns (Composite, Strategy, Decorator, Abstract Factory, Bridge, Command, Iterator, Visitor), one recurring idea: <b>encapsulate the concept that varies</b>.</li>
+    </ul>
+  </div>
+
+  <div class="callout">
+    <strong>🧪 Lab: <code>labs/02-08_analysis/</code></strong>
+    mini-Lexi stage 8, the last of Module 02. You write <code>accept</code> for two glyph classes, the spelling checker's <code>visitCharacter</code>, the discretionary's "am I last in my row?", the hyphenation visitor's bookkeeping, and a whole new <code>WordCountVisitor</code> without touching a glyph.
+    Break it → fix it: a visitor that casts, an <code>accept</code> that names the wrong class, and hyphens everywhere.
+    Check it with <code>node tools/check-code.mjs labs --only 02-08</code>.
+    <p class="muted small lab-private">The labs and the runnable example projects are part of the private course repo and aren't included on this site. Every example's code is on the page.</p>
+  </div>
+
+  <div class="callout book">
+    <strong>The book: pages 83–92</strong>
+    Covered: traversal vs traversal actions; analyses that care about different glyphs (color separations); the rejected operation-per-analysis in Glyph and its defaults; encapsulating the analysis, carried by the iterator (the p. 84 figure); the rejected <code>dynamic_cast</code> chain;
+    <code>CheckMe</code>; the SpellingChecker class (fn 10); <code>CheckCharacter</code>, <code>GetCharCode</code>, <code>IsMisspelled</code> (fn 11); the driver loop and the interaction diagram (p. 87); one interface for all analyses; Visitor and its default bodies (fn 12); SpellingCheckingVisitor, HyphenationVisitor, Accept;
+    Discretionary and its two appearances (the p. 89 figure); the Visitor pattern, other structures and unrelated hierarchies; which hierarchy changes most (<code>VisitFoo</code>); the summary of the eight patterns; Composite, Strategy, Decorator and Command in other applications; the invitation to use the other patterns in Lexi.
+    Drift items D-C5, D-C2 and D-K23 are labeled. Added here: the last-word fix, collecting before inserting, a <code>GlyphFactsVisitor</code> that pays back footnote 7, <code>std::variant</code> and sealed-switch versions, the recurring-idea table, mini-Lexi stage 8.
+    <p class="small"><b>Sources.</b> Gamma, Helm, Johnson, Vlissides, <i>Design Patterns</i> (1994), pp. 83–92 ·
+      <a href="https://en.cppreference.com/w/cpp/utility/variant/visit">cppreference: std::visit</a> ·
+      <a href="https://en.cppreference.com/w/cpp/utility/variant">cppreference: std::variant</a> ·
+      <a href="https://docs.oracle.com/en/java/javase/21/language/pattern-matching-switch.html">Java SE 21: pattern matching for switch</a> ·
+      <a href="https://openjdk.org/jeps/409">JEP 409: sealed classes</a> ·
+      <a href="https://openjdk.org/jeps/441">JEP 441: pattern matching for switch</a>.</p>
+    <p class="small">Page numbers follow the electronic edition of the book; printed editions number pages differently.</p>
+  </div>
+  <div class="next-prev">
+    <a href="02-07-traversal.html"><small>◀ Back</small>02-07 · Lexi 7: accessing scattered information</a>
+    <a class="next" href="../03-creational/03-01-abstract-factory.html"><small>Next ▶</small>03-01 · The maze + Abstract Factory</a>
+  </div>
+</main>
+
+<script src="../../assets/lab.js"></script>
+<script src="02-01-picture.js"></script>
+<script src="02-02-picture.js"></script>
+<script src="02-03-picture.js"></script>
+<script src="02-04-picture.js"></script>
+<script src="02-05-picture.js"></script>
+<script src="02-06-picture.js"></script>
+<script src="02-07-picture.js"></script>
+<script src="02-08-picture.js"></script>
+<script>
+  GofLab.markCurrentNav();
+  const { $ } = GofLab;
+
+  /* ── ③ Check it ── */
+  GofLab.quiz($("visitor-quiz"), [
+    { tag: "what", prompt: "What does <code>Character::accept(Visitor&amp; v)</code> do?",
+      options: [
+        { text: "It calls <code>v.visitCharacter(*this)</code>: the visit operation named after its own class", correct: true, explain: "The second dispatch: the glyph knows its class, so it calls the right operation." },
+        { text: "It checks the character's spelling", explain: "Analyses live in visitors, not in glyphs." },
+        { text: "It asks the visitor what kind of glyph it is", explain: "The other way round: the glyph tells the visitor." },
+        { text: "It walks its children", explain: "Traversal is the iterator's job; accept does one dispatch." },
+      ] },
+    { tag: "what", prompt: "When does a Discretionary look like a hyphen?",
+      options: [
+        { text: "Only when it is the last glyph of its row; elsewhere it has no appearance and no width", correct: true, explain: "It asks its parent Row every time it draws or measures itself (p. 89)." },
+        { text: "Always", explain: "Then every hyphenation point would show a hyphen mid-line." },
+        { text: "When the spelling checker finds an error there", explain: "Discretionaries are about hyphenation, not spelling." },
+        { text: "Never: it is only a marker for the compositor", explain: "At a line end it is visible." },
+      ] },
+    { tag: "why", prompt: "Why not put the analysis inside the iterator classes?",
+      options: [
+        { text: "Different analyses need the same traversal; separating them lets one iterator serve them all", correct: true, explain: "Preorder serves spelling, hyphenation, search and word count (p. 84)." },
+        { text: "Iterators can't hold state", explain: "They do: their position." },
+        { text: "Because iterators are templates", explain: "Not the argument." },
+        { text: "The book does put them there", explain: "It considers it and prefers separation." },
+      ] },
+    { tag: "why", prompt: "Why does the book reject adding <code>CheckSpelling()</code>, <code>Hyphenate()</code>, … to Glyph?",
+      options: [
+        { text: "Every analysis changes every glyph class, and Glyph's interface fills with analyses that hide its real purpose", correct: true, explain: "Defaults reduce the edits but not the interface bloat (p. 84)." },
+        { text: "Virtual functions are slow", explain: "Not the reason." },
+        { text: "Glyphs can't see their characters", explain: "Characters are glyphs." },
+        { text: "C++ limits the number of virtual functions", explain: "No such limit." },
+      ] },
+    { tag: "why", prompt: "What's wrong with an analysis that does <code>if (dynamic_cast&lt;Character*&gt;(g)) … else if (dynamic_cast&lt;Row*&gt;(g)) …</code>?",
+      options: [
+        { text: "It's hard to extend: every change to the Glyph hierarchy means editing that chain, and nothing tells you to", correct: true, explain: "The book calls it ugly and the kind of code OO languages meant to eliminate (p. 85)." },
+        { text: "<code>dynamic_cast</code> doesn't work on pointers", explain: "It does." },
+        { text: "It can't tell Characters from Rows", explain: "It can; the problem is maintenance." },
+        { text: "Nothing, for a closed set of kinds in any language", explain: "Even for closed sets, today's variant/sealed-switch checks coverage; a cast chain doesn't." },
+      ] },
+    { tag: "how", prompt: "mini-Lexi: why does <code>HyphenationVisitor</code> record positions instead of inserting discretionaries as it goes?",
+      options: [
+        { text: "Inserting reformats the rows under the iterator that is carrying the visitor; collect first, insert after the walk", correct: true, explain: "The same rule as lesson 02-07: don't change a structure while iterating over it." },
+        { text: "Visitors may not call commands", explain: "They may; the issue is timing." },
+        { text: "Positions use less memory", explain: "Not the reason." },
+        { text: "The book does it that way", explain: "The book inserts during the analysis and doesn't discuss iterator safety." },
+      ] },
+    { tag: "how", prompt: "Lexi gains a new glyph class, <code>Foo</code>. With Visitor, what must change?",
+      options: [
+        { text: "<code>Foo::accept</code>, a <code>visitFoo</code> in Visitor, and every concrete visitor that cares (or relies on the empty default)", correct: true, explain: "The VisitFoo cost the book names on p. 90." },
+        { text: "Nothing at all", explain: "The Visitor interface must learn about Foo." },
+        { text: "Only <code>Foo</code>", explain: "Visitors can't call an operation that doesn't exist." },
+        { text: "Every glyph class", explain: "Only Foo gets new code on the glyph side." },
+      ] },
+    { tag: "where", prompt: "Where does a Java developer meet Visitor in the JDK?",
+      options: [
+        { text: "<code>java.nio.file.FileVisitor</code> with <code>Files.walkFileTree</code>", correct: true, explain: "A visitor carried over a directory tree (pre/post visit, file)." },
+        { text: "<code>ArrayList.add</code>", explain: "Not a visitor." },
+        { text: "<code>Optional.map</code>", explain: "A function application, not double dispatch." },
+        { text: "<code>Thread.start</code>", explain: "Concurrency." },
+      ] },
+    { tag: "what", prompt: "Case study: which pattern solved which problem? Pick the right pair.",
+      options: [
+        { text: "Bridge: supporting multiple window systems", correct: true, explain: "Window and WindowImp (02-05)." },
+        { text: "Strategy: embellishing the user interface", explain: "That was Decorator (02-03); Strategy formatted text (02-02)." },
+        { text: "Iterator: undoable user operations", explain: "That was Command (02-06)." },
+        { text: "Abstract Factory: the document's structure", explain: "That was Composite (02-01); Abstract Factory made widget families (02-04)." },
+      ] },
+    { tag: "why", prompt: "Case study: what idea runs through sections 2.3–2.8?",
+      options: [
+        { text: "Encapsulate the concept that varies: algorithm, embellishment, creation, implementation, request, traversal, analysis", correct: true, explain: "Each time, the varying part becomes an object behind an interface." },
+        { text: "Use inheritance for every variation", explain: "The chapter keeps rejecting subclass explosions." },
+        { text: "Avoid virtual functions", explain: "Every solution relies on them." },
+        { text: "Put everything in Glyph", explain: "The chapter keeps moving things out of Glyph." },
+      ] },
+    { tag: "scenario", prompt: "Add a <b>find</b> command to mini-Lexi that prints the content position of every occurrence of a word. Which classes do you write or change?",
+      hint: "Which hierarchy grows? Which walk do you use?",
+      reveal: "<p>A <code>FindVisitor</code> (one new class): it counts content positions like <code>HyphenationVisitor</code> (characters, graphics and discretionaries each advance the position), builds words from letters, and records <code>wordStart</code> when a word equals the target. The editor gets a <code>find WORD</code> command that runs <code>visitAll(document, finder)</code> and prints the positions. No glyph class changes, no iterator changes: the two hierarchies that are supposed to stay stable stay stable.</p>" },
+    { tag: "scenario", prompt: "Your team's JSON document model has exactly six node kinds and will never get more; you own it, and you write it in Java 21. Classic Visitor or a sealed interface with <code>switch</code>? Why?",
+      hint: "Which hierarchy changes most? Who owns the kinds?",
+      reveal: "<p>A sealed interface (<code>JsonNode permits JsonObject, JsonArray, …</code>) with records and pattern-matching <code>switch</code>: the set is closed and owned, so the compiler can check every switch covers all six kinds, and each operation is one method with no <code>accept</code> boilerplate. Classic Visitor fits the same situation, a <b>stable</b> set of kinds with many operations (p. 90): neither design makes a new kind cheap, since a new kind means a new <code>visitFoo</code> in Visitor (or a new case in every switch). Classic Visitor earns its keep when the elements are a class hierarchy of polymorphic objects with identity and ownership (a tree of <code>unique_ptr</code>s, like mini-Lexi's glyphs; <code>std::variant</code> suits value types), when the language has no exhaustive switch (C++ before C++17, Java before 21), or when you want visitors as first-class objects with their own state and subclasses (as mini-Lexi's analyses are). Drift item D-C5.</p>" },
+  ]);
+
+  /* visual-pass:start */
+  /* ── ① the problem: one walk, many analyses, each interested in other glyphs ── */
+  GofLab.infographic($("problem-picture"), {
+    id: "problem-picture", title: "One walk, many analyses", sub: "the traversal is lesson 02-07's; the question is what happens at each glyph",
+    label: "Three analyses, spelling, hyphenation and color separations, share one preorder walk over the document's glyphs: characters, rows and an image. Each analysis cares about different kinds of glyph, and none of them knows yet what kind each glyph is.",
+    compact: "same",
+    items: [
+      { id: "spell", icon: "text", label: "Spelling", sub: "wants characters", tone: "client", x: 0, y: 0 },
+      { id: "hyphen", icon: "line", label: "Hyphenation", sub: "wants characters", tone: "client", x: 1, y: 0 },
+      { id: "colors", icon: "brush", label: "Color separations", sub: "wants visible glyphs", tone: "client", x: 2, y: 0 },
+      { id: "walk", icon: "tree", label: "Preorder walk", sub: "an iterator", tone: "plumbing", x: 1, y: 1.5 },
+      { id: "chars", icon: "text", label: "Characters", sub: "the letters", tone: "instance", x: 0, y: 3 },
+      { id: "rows", icon: "list", label: "Rows", sub: "the lines", tone: "instance", x: 1, y: 3 },
+      { id: "image", icon: "picture", label: "An image", sub: "a bitmap", tone: "instance", x: 2, y: 3 },
+    ],
+    frames: [{ id: "analyses", label: "Analyses", tone: "client", items: ["spell", "hyphen", "colors"] }, { id: "doc", label: "The document's glyphs", tone: "instance", items: ["chars", "rows", "image"] }],
+    badges: [{ on: "chars", mark: "?", tone: "warn" }, { on: "rows", mark: "?", tone: "warn" }, { on: "image", mark: "?", tone: "warn" }],
+    arrows: [
+      { from: "analyses", to: "walk", n: 1, note: "<b>One walk, many analyses.</b> Preorder alone serves spelling, hyphenation, forward search and word count: keep the traversal separate from the actions." },
+      { from: "walk", to: "doc", n: 2, tone: "plumbing", note: "<b>The walk reaches every glyph</b>, of every kind, as a plain <code>Glyph*</code>." },
+    ],
+    steps: [
+      { title: "One walk, many analyses", text: "Different analyses often need the same traversal. So iterators walk, and something else analyzes.", highlight: ["analyses", "walk", 1] },
+      { title: "Each analysis wants different glyphs", text: "Spelling and hyphenation look at <b>characters</b>, not at rows or images. Color separations would look at every <b>visible</b> glyph.", highlight: ["spell", "hyphen", "chars", "colors", "image"] },
+      { title: "How does it know what each glyph is?", text: "The walk hands over a <code>Glyph*</code>. The analysis must tell a Character from a Row from an Image. That is this lesson's problem." },
+    ],
+  });
+
+  /* ── ① the analyzer rides along with the iterator (book p. 84), on the stage-8 demo's first words ── */
+  const ANALYZED = "Visitors chek ";
+  const ANALYZER_STEPS = [
+    { at: 0, word: "", found: [], note: "The iterator stands at the first glyph." },
+    { at: 0, word: "V", found: [], note: "The analyzer is handed the glyph: a letter. It keeps it." },
+    { at: 7, word: "Visitors", found: [], note: "Eight letters later the current word is complete, but the analyzer can't know that yet." },
+    { at: 8, word: "", found: [], note: "A space: <code>isMisspelled(\"Visitors\")</code> is false. The word is cleared." },
+    { at: 13, word: "", found: ["chek"], note: "The next space: <code>isMisspelled(\"chek\")</code> is true. The demo's <code>spell</code> prints <code>misspelled: chek</code>." },
+  ];
+  const showAnalyzer = (index) => {
+    const state = ANALYZER_STEPS[Math.max(0, Math.min(index, ANALYZER_STEPS.length - 1))];
+    $("analyzer-cells").innerHTML = `<div class="lx-row"><span class="lx-tag">aRow</span>` + [...ANALYZED].map((c, i) =>
+      `<span class="lx-cell${c === " " ? " sp" : ""}${i === state.at ? " at" : i < state.at ? " seen" : ""}">${c === " " ? "␣" : c}</span>`).join("") + `</div>`;
+    $("analyzer-state").innerHTML = `<span class="chip c-state">currentWord: "${state.word}"</span><span class="chip c-state">misspellings: [${state.found.join(", ")}]</span><span>${state.note}</span>`;
+  };
+  GofLab.infographic($("analyzer-picture"), {
+    id: "analyzer-picture", title: "The iterator carries the analysis to each glyph", sub: "the analysis is an object: it keeps what it has seen so far",
+    label: "A preorder iterator carries an analyzer object to each glyph. The analyzer adds each letter to its current word. At a character that is not a letter it checks the word and may add it to its list of misspellings.",
+    items: [
+      { id: "iterator", icon: "tree", label: "PreorderIterator", sub: "walks the glyphs", tone: "plumbing", x: 0, y: 0 },
+      { id: "analyzer", icon: "eye", label: "The analyzer", sub: "rides along", tone: "instance", x: 1, y: 0 },
+      { id: "word", icon: "text", label: "currentWord", sub: "the letters so far", tone: "state", x: 2, y: 0 },
+      { id: "found", icon: "list", label: "misspellings", sub: "the result", tone: "state", x: 3, y: 0 },
+    ],
+    arrows: [
+      { from: "iterator", to: "analyzer", n: 1, label: "carries", compact: { label: "" }, note: "<b>The iterator carries the analyzer</b> to every glyph, in document order." },
+      { from: "analyzer", to: "word", n: 2, label: "a letter", compact: { label: "" }, note: "<b>At a letter</b> the analyzer appends it to <code>currentWord</code>." },
+      { from: "word", to: "found", n: 3, label: "a space", compact: { label: "" }, note: "<b>At anything else</b> the word is over: check it, record it if misspelled, start a new one." },
+    ],
+    steps: [
+      { title: "The iterator walks", text: "Lesson 02-07's <code>PreorderIterator</code> goes from glyph to glyph. It knows nothing about spelling.", highlight: ["iterator"] },
+      { title: "The analyzer rides along", text: "At each glyph the analysis object does one small piece of its work.", highlight: ["iterator", "analyzer", 1] },
+      { title: "It accumulates letters", text: "<code>V</code>, <code>i</code>, <code>s</code>, … The state lives in the analyzer, not in the glyphs and not in the iterator.", highlight: ["analyzer", "word", 2] },
+      { title: "At a space it checks the word", text: "<code>Visitors</code> is spelled right: nothing is recorded, and the word is cleared.", highlight: ["word", "found", 3] },
+      { title: "…and the next word is not", text: "<code>chek</code> goes on the list. After the walk, the list is the answer." },
+    ],
+    onStep: (step, index) => showAnalyzer(index),
+  });
+
+  /* ── ① the interaction diagram of p. 87 as lanes, with the demo's word "chek" ── */
+  GofLab.lanes($("checkme-lanes"), {
+    id: "checkme-lanes", title: "The glyph says what it is: two calls instead of a cast", sub: "the book's <code>CheckMe</code> / <code>CheckCharacter</code>, with the names they get in step 2: <code>accept</code> / <code>visitCharacter</code>",
+    label: "The driver gets the current glyph from the iterator and calls accept on it with the checker. The character calls visitCharacter on the checker, passing itself. The checker reads its code and adds the letter to the current word. The same happens for h, e and k. At the space the checker finds chek misspelled.",
+    lanes: [
+      { id: "driver", label: "driver loop", kind: "client", icon: "person", short: "loop" },
+      { id: "iterator", label: "iterator", sub: ": PreorderIterator", kind: "plumbing", icon: "tree", short: "iter" },
+      { id: "c", label: "'c'", sub: ": Character", kind: "object", icon: "text" },
+      { id: "checker", label: "checker", sub: "the visitor", kind: "object", icon: "eye", short: "check" },
+      { id: "space", label: "' '", sub: ": Character", kind: "object", icon: "text" },
+    ],
+    messages: [
+      { from: "driver", to: "iterator", label: "currentItem()", text: "The driver's loop is the one from lesson 02-07." },
+      { from: "iterator", to: "driver", kind: "return", tone: "state", label: "a Glyph*", note: "it is 'c'", text: "The driver gets a <code>Glyph*</code>. It does not know (or ask) that it is a Character." },
+      { from: "driver", to: "c", label: "accept(checker)", text: "<b>First dispatch</b>: <code>accept</code> is virtual, so <code>Character::accept</code> runs." },
+      { from: "c", to: "checker", label: "visitCharacter()", note: "(*this)", text: "<b>Second dispatch</b>: inside <code>Character::accept</code> the class is known, so it calls the operation with its own name in it." },
+      { from: "checker", to: "c", label: "code()", text: "The checker has a <code>const Character&amp;</code>: it may call <code>code()</code>, which only Character has. No cast." },
+      { from: "c", to: "checker", kind: "return", tone: "state", label: "'c'", note: "currentWord = \"c\"", text: "A letter: appended to the current word." },
+      { from: "checker", to: "checker", kind: "self", tone: "state", label: "+ h, e, k", note: "\"chek\"", text: "Messages ① to ⑥ repeat for <code>'h'</code>, <code>'e'</code> and <code>'k'</code>." },
+      { from: "driver", to: "space", label: "accept(checker)", text: "The next glyph is the space. The driver's code is the same." },
+      { from: "space", to: "checker", label: "visitCharacter()", note: "(*this)", text: "A space is a Character too: the same visit operation." },
+      { from: "checker", to: "checker", kind: "self", label: "isMisspelled()", note: "true", text: "Not a letter, so the word is over. <code>isMisspelled(\"chek\")</code> is true: <code>misspellings = [chek]</code>." },
+    ],
+    steps: [
+      { title: "1 · The walk hands over a glyph", text: "<code>currentItem()</code> returns a plain <code>Glyph*</code>.", upto: 2, highlight: [1, 2] },
+      { title: "2 · <code>accept</code>: the first dispatch", text: "<code>glyph-&gt;accept(checker)</code> is a virtual call. The glyph's class picks the body: <code>Character::accept</code>.", upto: 3 },
+      { title: "3 · <code>visitCharacter</code>: the second dispatch", text: "That body is one line: <code>visitor.visitCharacter(*this)</code>. The glyph tells the checker what it is by <b>which operation it calls</b>.", upto: 4 },
+      { title: "4 · A Character-only operation, without a cast", text: "The parameter's type is <code>const Character&amp;</code>, so <code>code()</code> is available. <code>'c'</code> is a letter: <code>currentWord = \"c\"</code>.", upto: 6, highlight: [5, 6] },
+      { title: "5 · The same for h, e, k", text: "Three more glyphs, the same six messages each. <code>currentWord = \"chek\"</code>.", upto: 7 },
+      { title: "6 · The space ends the word", text: "<code>visitCharacter</code> sees a non-letter and checks the word: <code>isMisspelled(\"chek\")</code> is true, so <code>misspellings = [chek]</code>. (A result, not a failure.)", upto: 10, highlight: [8, 9, 10] },
+      { all: true, title: "Double dispatch", text: "Two virtual calls pick the code to run: one on the glyph's class (<code>accept</code>), one on the visitor's class (<code>visitCharacter</code>). Nobody asked \"what are you?\"." },
+    ],
+  });
+
+  /* ── ① the Visitor structure with mini-Lexi's names ── */
+  GofLab.classDiagram($("visitor-diagram"), {
+    id: "visitor-diagram", label: "SpellingCheckingVisitor, HyphenationVisitor, WordCountVisitor and GlyphFactsVisitor inherit from the abstract class Visitor. Character, Rectangle, Discretionary and Row inherit from the abstract class Glyph. Glyph's accept operation uses Visitor.",
+    classes: [
+      { id: "visitor", name: "Visitor", abstract: true, role: "<b>Visitor.</b> One visit operation per glyph class, all with empty default bodies: a visitor overrides only what it cares about.",
+        methods: ["visitCharacter(Character)", "visitRectangle(Rectangle)", "visitDiscretionary(…)", "visitRow(Row)", "visit… (4 more)"] },
+      { id: "glyph", name: "Glyph", abstract: true, role: "<b>Element.</b> <code>accept(Visitor&amp;) const = 0</code>: pure virtual, so a new glyph class that forgets it does not compile.", methods: [{ sig: "accept(Visitor&)", abstract: true }] },
+      { id: "spelling", name: "SpellingCheckingVisitor", role: "<b>ConcreteVisitor.</b> Collects letters into words and words into a list of misspellings. The spelling algorithm is <code>isMisspelled</code>.", fields: ["currentWord_", "misspellings_"], methods: ["isMisspelled(word)"] },
+      { id: "hyphenation", name: "HyphenationVisitor", role: "<b>ConcreteVisitor.</b> Collects words and records the positions of their hyphenation points.", fields: ["word_", "points_"] },
+      { id: "count", name: "WordCountVisitor", role: "<b>ConcreteVisitor</b> (mini-Lexi). Counts characters, words and graphics: the <code>count</code> command." },
+      { id: "facts", name: "GlyphFactsVisitor", role: "<b>ConcreteVisitor</b> (mini-Lexi). What the compositor asks about a glyph: is it a space, a break opportunity, a graphic? It replaces the last <code>dynamic_cast</code>." },
+      { id: "character", name: "Character", role: "<b>ConcreteElement.</b> <code>accept(v)</code> is <code>v.visitCharacter(*this)</code>. Only Character has <code>code()</code>.", methods: ["accept(v)", "code()"] },
+      { id: "rectangle", name: "Rectangle", role: "<b>ConcreteElement.</b> <code>accept(v)</code> is <code>v.visitRectangle(*this)</code>. mini-Lexi's graphic; the book's is <code>Image</code>.", methods: ["accept(v)"] },
+      { id: "discretionary", name: "Discretionary", role: "<b>ConcreteElement.</b> <code>accept(v)</code> is <code>v.visitDiscretionary(*this)</code>. A possible hyphenation point.", methods: ["accept(v)"] },
+      { id: "row", name: "Row", role: "<b>ConcreteElement.</b> <code>accept(v)</code> is <code>v.visitRow(*this)</code>. Column, Composition, embellishments and widgets do the same with their own operation.", methods: ["accept(v)"] },
+    ],
+    relations: [
+      { from: "glyph", to: "visitor", type: "uses", label: "accept", compact: { route: "side", side: "right" } },
+      { from: "spelling", to: "visitor", type: "inherits" },
+      { from: "hyphenation", to: "visitor", type: "inherits" },
+      { from: "count", to: "visitor", type: "inherits" },
+      { from: "facts", to: "visitor", type: "inherits" },
+      { from: "character", to: "glyph", type: "inherits" },
+      { from: "rectangle", to: "glyph", type: "inherits" },
+      { from: "discretionary", to: "glyph", type: "inherits" },
+      { from: "row", to: "glyph", type: "inherits" },
+    ],
+    callouts: [{ on: "visitor", n: 1 }, { on: "spelling", n: 2 }, { on: "glyph", n: 3 }, { on: "character", n: 4 }],
+    layout: { rows: [["visitor", "glyph"], ["spelling", "hyphenation", "character", "rectangle"], ["count", "facts", "discretionary", "row"]] },
+    compact: [["visitor"], ["spelling"], ["hyphenation"], ["count"], ["facts"], ["glyph"], ["character", "rectangle"], ["discretionary", "row"]],
+    start: 5,
+    steps: [
+      { title: "One interface for every analysis", text: "<b>Visitor</b> has one operation per kind of glyph. Their bodies are empty by default.", highlight: ["visitor"] },
+      { title: "An analysis is a Visitor subclass", text: "The book's <code>SpellingCheckingVisitor</code> and <code>HyphenationVisitor</code>, and mini-Lexi's <code>WordCountVisitor</code> and <code>GlyphFactsVisitor</code>. Each keeps its own state.", highlight: ["visitor", "spelling", "hyphenation", "count", "facts"], relations: [1, 2, 3, 4] },
+      { title: "Glyph learns one operation", text: "<code>accept(Visitor&amp;)</code> replaces the analysis-specific <code>CheckMe(SpellingChecker&amp;)</code>. It accepts <b>any</b> visitor.", highlight: ["glyph", "visitor", "glyph.accept"], relations: [0] },
+      { title: "Each glyph class names itself", text: "<code>Character::accept</code> calls <code>visitCharacter(*this)</code>, <code>Row::accept</code> calls <code>visitRow(*this)</code>, and so on. One line per class, written once.", highlight: ["glyph", "character", "rectangle", "discretionary", "row"], relations: [5, 6, 7, 8] },
+      { title: "A new analysis touches the left side only", text: "Add a class under <b>Visitor</b>. No glyph class changes: they already have <code>accept</code>.", highlight: ["visitor", "spelling", "hyphenation", "count", "facts"], relations: [1, 2, 3, 4] },
+      { title: "Two hierarchies that meet in one call", text: "The glyph hierarchy is stable; the visitor hierarchy grows. <code>accept</code> → <code>visit…</code> is the only place they touch." },
+    ],
+  });
+
+  /* ── ① the Discretionary glyph (book p. 89), with the stage-8 demo's rows ── */
+  const cellRow = (parts) => `<div class="lx-row"><span class="lx-tag">aRow</span>` + parts.map((part) => part === "|" ? `<span class="lx-cell disc"></span>` : part === "-" ? `<span class="lx-cell disc end">-</span>`
+    : [...part].map((c) => `<span class="lx-cell${c === " " ? " sp" : ""}">${c === " " ? "␣" : c}</span>`).join("")).join("") + `</div>`;
+  $("discretionary-cells").innerHTML = `<div class="lx-col"><span class="lx-tag">aComposition · the last three rows</span>` + cellRow(["num", "|", "ber every "]) + cellRow(["pat", "|", "tern in win", "-"]) + cellRow(["dows."]) + `</div>`;
+  GofLab.infographic($("discretionary-picture"), {
+    id: "discretionary-picture", title: "A glyph with two appearances", sub: "<code>hyphenate</code> in the stage-8 demo, line width 15",
+    label: "The hyphenation visitor finds four points. The hyphenate command inserts a Discretionary glyph at each. A discretionary in the middle of a row has no appearance and no width. One that is last in its row draws a hyphen. The compositor may end a line at a discretionary.",
+    items: [
+      { id: "visitor", icon: "eye", label: "HyphenationVisitor", sub: "finds 4 points", tone: "instance", x: 0, y: 0.5, compact: { x: 0.5, y: 0 } },
+      { id: "disc", icon: "line", label: "Discretionary", sub: "a Glyph subclass", tone: "creation", x: 1.5, y: 0.5, compact: { x: 0.5, y: 1.4 } },
+      { id: "mid", icon: "text", label: "Mid-row", sub: "nothing, 0 wide", tone: "plumbing", x: 3, y: 0, compact: { x: 0, y: 2.9 } },
+      { id: "end", icon: "text", label: "Last in its row", sub: "a hyphen, 1 wide", tone: "creation", x: 3, y: 1, compact: { x: 1, y: 2.9 } },
+      { id: "compositor", icon: "gear", label: "Compositor", sub: "may break there", tone: "abstract", x: 1.5, y: 2, compact: { x: 1, y: 4.3 } },
+    ],
+    arrows: [
+      { from: "visitor", to: "disc", n: 1, label: "×4", note: "<b>Four points</b>: spel|ling, num|ber, pat|tern, win|dows. A <code>Discretionary</code> is inserted at each (by <code>HyphenateCommand</code>, after the walk)." },
+      { from: "disc", to: "mid", n: 2, bend: "vh", compact: { bend: "hv" }, note: "<b>Mid-row:</b> no appearance at all. Three of the four are like this." },
+      { from: "disc", to: "end", n: 3, bend: "vh", compact: { bend: "hv" }, note: "<b>Last child of its Row:</b> it draws <code>-</code> and is 1 cell wide." },
+      { from: "compositor", to: "disc", n: 4, style: "dashed", compact: { to: "end" }, note: "<b>The compositor treats it like whitespace:</b> a place where a line may end, if the hyphen still fits. <code>pattern in win-</code> is exactly 15 wide." },
+    ],
+    steps: [
+      { title: "<code>hyphenate</code> inserts discretionaries", text: "At <code>spel|ling</code>, <code>num|ber</code>, <code>pat|tern</code> and <code>win|dows</code>. The demo prints <code>hyphenation points: 4 (spel-ling num-ber pat-tern win-dows)</code>.", highlight: ["visitor", "disc", 1], show: "points" },
+      { title: "Mid-row: nothing", text: "A discretionary that is not the last glyph on its line has no appearance and no width. <code>number every</code> looks as it did.", highlight: ["disc", "mid", 2], show: "mid" },
+      { title: "Last in its row: a hyphen", text: "It asks its parent Row whether it is the last child, every time it draws or reports its size. Here it is: <code>win-</code>.", highlight: ["disc", "end", 3], show: "end" },
+      { title: "The compositor may break there", text: "Before, <code>windows.</code> did not fit after <code>pattern in</code> (15 wide). Now the line can end at the discretionary: <code>pattern in win-</code> is exactly 15.", show: "all" },
+    ],
+    onStep: (step) => { $("discretionary-cells").dataset.show = (step && step.show) || "all"; },
+  });
+
+  /* ── ① which hierarchy changes most often? ── */
+  const changeGrid = (rows, cols, mark) => `<div class="lx-grid" style="grid-template-columns: auto repeat(${cols.length}, minmax(0, 1fr))" role="img" aria-label="Glyph classes down, visitors across"><span></span>`
+    + cols.map((c) => `<span class="h">${c}</span>`).join("") + rows.map((r) => `<span class="r">${r}</span>` + cols.map((c) => { const m = mark(r, c); return `<span class="c${m ? " " + m : ""}">${m === "add" ? "new" : m === "edit" ? "edit" : "·"}</span>`; }).join("")).join("") + `</div>`;
+  const GLYPH_KINDS = ["Character", "Rectangle", "Row", "Discret."];
+  GofLab.compare($("which-changes-compare"), {
+    id: "which-changes-compare", title: "Which class hierarchy changes most often?", cols: 3, diff: false,
+    cards: [
+      { title: "Add an analysis", sub: "Visitor shines", tone: "concrete", icon: "check",
+        mini: { html: changeGrid(GLYPH_KINDS, ["Spell", "Hyphen", "Count"], (r, c) => c === "Count" ? "add" : "") },
+        rows: [
+          { label: "What you add", items: ["One class: <code>WordCountVisitor</code> (a new column)"] },
+          { label: "What you must edit", items: ["Nothing. No glyph file is touched."] },
+          { label: "Fits when", items: ["The element classes are <b>stable</b> and analyses keep coming: Lexi's case (p. 90)"] },
+        ] },
+      { title: "Add a glyph class", sub: "Visitor costs", tone: "creation", icon: "alert",
+        mini: { html: changeGrid([...GLYPH_KINDS, "Foo"], ["Spell", "Hyphen", "Count"], (r) => r === "Foo" ? "edit" : "") },
+        rows: [
+          { label: "What you add", items: ["<code>Foo</code> with <code>Foo::accept</code> (a new row)"] },
+          { label: "What you must edit", items: ["<code>visitFoo</code> in <code>Visitor</code>, and in every concrete visitor that must treat a Foo: up to 4 in mini-Lexi"] },
+          { label: "Fits when", items: ["Rarely needed. If element classes change often, Visitor is the wrong tool."] },
+        ] },
+      { title: "A closed set of kinds", sub: "today's alternative", tone: "abstract", icon: "lock",
+        mini: { html: `<pre class="lx-term mini">shown: window[###]-
+characters 6, images 1,
+discretionaries 2</pre>` },
+        rows: [
+          { label: "What you add", items: ["A kind in a <code>std::variant</code> or a sealed interface; an analysis is a function with a <code>switch</code>"] },
+          { label: "What you must edit", items: ["Every <code>switch</code> / <code>std::visit</code>: the compiler lists them, because an unhandled kind does not compile"] },
+          { label: "Fits when", items: ["You own <b>all</b> the kinds (example <code>02-08/closed-visit</code>). No <code>accept</code> needed."] },
+        ] },
+    ],
+  });
+
+  /* ── ① the case study in eight cards (book section 2.9) ── */
+  const miniScreen = (text) => ({ html: `<pre class="lx-term mini">${GofLab.esc(text)}</pre>` });
+  GofLab.compare($("eight-patterns-compare"), {
+    id: "eight-patterns-compare", title: "Eight problems → eight patterns", cols: 4, diff: false,
+    cards: [
+      { title: "1 · Composite", sub: "How to nest elements?", tone: "concrete", icon: "tree",
+        mini: miniScreen("Column\n  Row\n    'L' 'e' 'x' 'i'"),
+        rows: [{ label: "Encapsulates", items: ["<b>uniform treatment</b> of simple and composite elements: <code>Glyph</code>"] }, { label: "mini-Lexi", items: ["stage 1 · <code>glyph.hpp</code>"] }],
+        link: { href: "../04-structural/04-03-composite.html", label: "04-03 Composite" } },
+      { title: "2 · Strategy", sub: "Which line-breaking algorithm? · illustration", tone: "concrete", icon: "branch",
+        mini: miniScreen("> set-compositor tex\nsame glyphs,\nother line breaks"),
+        rows: [{ label: "Encapsulates", items: ["the <b>algorithm</b>: <code>Compositor</code>"] }, { label: "mini-Lexi", items: ["stage 2 · <code>compositor.hpp</code>"] }],
+        link: { href: "../05-behavioral/05-09-strategy.html", label: "05-09 Strategy" } },
+      { title: "3 · Decorator", sub: "How to add a border?", tone: "concrete", icon: "gift",
+        mini: miniScreen("+------------+\n|Two         |\n|hierarchies,|"),
+        rows: [{ label: "Encapsulates", items: ["the <b>embellishment</b>: <code>MonoGlyph</code>"] }, { label: "mini-Lexi", items: ["stage 3 · <code>monoglyph.hpp</code>"] }],
+        link: { href: "../04-structural/04-04-decorator.html", label: "04-04 Decorator" } },
+      { title: "4 · Abstract Factory", sub: "Which widget family? · illustration", tone: "concrete", icon: "factory",
+        mini: miniScreen("[Save] [Quit]\n┤Save├ ┤Quit├\nFile v   File ▾"),
+        rows: [{ label: "Encapsulates", items: ["the <b>creation</b> of widgets: <code>GUIFactory</code>"] }, { label: "mini-Lexi", items: ["stage 4 · <code>gui_factory.hpp</code>"] }],
+        link: { href: "../03-creational/03-01-abstract-factory.html", label: "03-01 Abstract Factory" } },
+      { title: "5 · Bridge", sub: "Which window system?", tone: "concrete", icon: "window",
+        mini: miniScreen("+------------+\n␛[2;1H+------------+\nwindow system: terminal"),
+        rows: [{ label: "Encapsulates", items: ["the <b>implementation</b>: <code>WindowImp</code>"] }, { label: "mini-Lexi", items: ["stage 5 · <code>window_imp.hpp</code>"] }],
+        link: { href: "../04-structural/04-02-bridge.html", label: "04-02 Bridge" } },
+      { title: "6 · Command", sub: "How to undo a request?", tone: "concrete", icon: "undo",
+        mini: miniScreen("> undo\nundone: font caps 4 at 0\n> undo\nundone: delete 6 at 0"),
+        rows: [{ label: "Encapsulates", items: ["the <b>request</b>: <code>Command</code>"] }, { label: "mini-Lexi", items: ["stage 6 · <code>command.hpp</code>"] }],
+        link: { href: "../05-behavioral/05-02-command.html", label: "05-02 Command" } },
+      { title: "7 · Iterator", sub: "How to walk any structure?", tone: "concrete", icon: "list",
+        mini: miniScreen("preorder:\nrow1 L e x image row2 i"),
+        rows: [{ label: "Encapsulates", items: ["access and <b>traversal</b>: <code>Iterator</code>"] }, { label: "mini-Lexi", items: ["stage 7 · <code>iterator.hpp</code>"] }],
+        link: { href: "../05-behavioral/05-04-iterator.html", label: "05-04 Iterator" } },
+      { title: "8 · Visitor", sub: "How to add an analysis?", tone: "concrete", icon: "eye",
+        mini: miniScreen("> spell\nmisspelled: chek\n> hyphenate\nhyphenation points: 4 (spel-ling …)"),
+        rows: [{ label: "Encapsulates", items: ["the <b>analysis</b>: <code>Visitor</code>"] }, { label: "mini-Lexi", items: ["stage 8 · <code>visitor.hpp</code>, <code>analysis.hpp</code>"] }],
+        link: { href: "../05-behavioral/05-11-visitor.html", label: "05-11 Visitor" } },
+    ],
+  });
+
+  /* ── ④ refactor: a cast chain → a visitor ── */
+  GofLab.refactor($("visitor-refactor"), {
+    id: "visitor-refactor", lang: "cpp",
+    before: { title: "The analysis asks each glyph what it is", code: `
+      // before: the analysis asks each glyph what it is
+      void countKinds(const Glyph& glyph, Counts& counts) {
+          if (dynamic_cast<const Character*>(&glyph) != nullptr) {
+              ++counts.characters;
+          } else if (dynamic_cast<const Rectangle*>(&glyph) != nullptr) {
+              ++counts.graphics;
+          }   // a new glyph class: remember to come back here
+      }` },
+    after: { title: "Each glyph tells the visitor what it is", code: `
+      // after: each glyph tells the visitor what it is
+      void Character::accept(Visitor& visitor) const { visitor.visitCharacter(*this); }
+      void Rectangle::accept(Visitor& visitor) const { visitor.visitRectangle(*this); }
+
+      class KindCountVisitor final : public Visitor {
+      public:
+          void visitCharacter(const Character&) override { ++counts_.characters; }
+          void visitRectangle(const Rectangle&) override { ++counts_.graphics; }
+          Counts counts() const { return counts_; }
+      private:
+          Counts counts_;
+      };` },
+    moved: [
+      { from: 3, to: 2, kind: "message", label: "The analysis asked every glyph what it is", text: "The <code>dynamic_cast</code> for Character goes. <code>Character::accept</code> answers the question by calling <code>visitCharacter</code>." },
+      { from: 5, to: 3, kind: "message", label: "Each glyph says it instead", text: "The same for Rectangle. One <code>accept</code> per glyph class, written once, serves every analysis." },
+      { from: 4, to: 7, kind: "instance", label: "The analysis keeps one operation per kind", text: "What happened in the <code>if</code> branch is now <code>visitCharacter</code>'s body." },
+      { from: 6, to: 8, kind: "instance", label: "…and one for graphics", text: "<code>visitRectangle</code>. Kinds the count ignores need no code: Visitor's defaults are empty." },
+      { from: 7, to: null, kind: "state", label: "Nothing to remember", text: "A new glyph class must implement <code>accept</code> (it is pure virtual), and the compiler says so." },
+    ],
+    note: "A new analysis = a new visitor. The glyph classes learned only <code>accept</code>. Both panes are one program (<code>examples/02-08/visitor-refactor</code>): for H, i, a rectangle and ! both count 3 characters and 1 graphic.",
+  });
+
+  /* ── the module's cheat sheet, and the lesson in one picture ── */
+  GofLab.onePicture.sheet($("cheat-sheet-figure"), {
+    title: "Module 02 in eight pictures: eight design problems in Lexi, eight patterns",
+    sub: "The summary table first, then one picture per lesson. Each heading opens its lesson. The recurring idea: encapsulate the concept that varies.",
+    pictures: ["02-01", "02-02", "02-03", "02-04", "02-05", "02-06", "02-07", "02-08"], cols: 2, flow: false,
+  });
+  /* the problem → pattern summary leads the sheet (and its print): a copy of the #summary table, without the # column */
+  {
+    const summary = document.querySelector("#summary ~ .table-scroll table").cloneNode(true);
+    summary.querySelectorAll("tr").forEach((row) => row.firstElementChild.remove());
+    const holder = document.createElement("div");
+    holder.className = "table-scroll op-summary";
+    holder.append(summary);
+    $("cheat-sheet-figure").querySelector(".op-grid").before(holder);
+  }
+  GofLab.onePicture($("one-picture-figure"), "02-08");
+  /* visual-pass:end */
+</script>
+</body>
+</html>

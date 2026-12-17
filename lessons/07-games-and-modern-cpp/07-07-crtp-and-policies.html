@@ -1,0 +1,1128 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>07-07 CRTP, static polymorphism and policy-based design · GoF Lab</title>
+  <link rel="stylesheet" href="../../assets/style.css">
+  <style>
+    /* page-local: the step badge in a section title, the memory hook, issue numbers, then/now cards, visual slots before the visual pass */
+    h2 .step { display: inline-block; margin-right: 8px; padding: 1px 9px; border-radius: 99px; font: 700 12px var(--mono); letter-spacing: .06em;
+      text-transform: uppercase; vertical-align: 3px; color: var(--accent); border: 1px solid var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
+    .hook { margin: 18px 0; padding: 16px 20px; border: 1px solid var(--abstract); border-radius: var(--radius); text-align: center;
+      background: color-mix(in srgb, var(--abstract) 8%, var(--bg-raised)); }
+    .hook b { display: block; font-size: 1.25rem; line-height: 1.35; }
+    .hook span { color: var(--text-dim); font-size: 14.5px; }
+    .cd-roles ul { margin: 4px 0 2px; padding-left: 1.15em; }
+    .fields.plain td:first-child { font-family: var(--sans); font-size: 14px; font-weight: 600; }
+    .issue-n { display: inline-block; min-width: 1.7em; margin-right: 6px; padding: 0 6px; border-radius: 6px; text-align: center; font: 700 13px/1.6 var(--mono);
+      color: var(--on-color); background: var(--plumbing); vertical-align: 1px; }
+    .then-now { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); }
+    .then-now > .card { margin: 0; }
+    .card h4 .chip { margin-left: 6px; vertical-align: 1px; }
+    pre.sketch { white-space: pre; overflow-x: auto; }
+  </style>
+  <link rel="manifest" href="../../manifest.webmanifest">
+  <meta name="theme-color" content="#0f1419">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="GoF Lab">
+  <link rel="icon" type="image/svg+xml" href="../../assets/pwa/icon.svg">
+  <link rel="apple-touch-icon" href="../../assets/pwa/apple-touch-icon.png">
+  <link rel="stylesheet" href="../../assets/pwa/pwa.css">
+  <script defer src="../../assets/pwa/pwa.js"></script>
+</head>
+<body>
+<nav class="topbar">
+  <a class="brand" href="../../index.html">GoF Lab</a>
+  <a href="../../index.html#roadmap">Course map</a>
+  <a href="../glossary.html">Glossary</a>
+  <a href="../../index.html#m07">07 Games + modern C++</a>
+  <a href="07-07-crtp-and-policies.html">07-07 CRTP and policies</a>
+</nav>
+
+<main>
+  <span class="lesson-tag">Module 07 · Lesson 07 · ~50 min</span>
+  <h1>CRTP, static polymorphism and policy-based design</h1>
+  <p class="lede">Virtual functions decide <i>while the program runs</i> which code to call. Often the answer is already known when you compile: this turret always targets the nearest enemy, this class always clones itself as itself.
+    C++ templates can make that decision at compile time, so the call is direct and can be inlined, and one small class can be combined with others instead of copied into each.
+    This lesson teaches the two classic techniques, the <b>curiously recurring template pattern</b> and <b>policy-based design</b>, and the C++20 <b>concepts</b> that make their errors readable.</p>
+
+  <div class="grid lesson-head">
+    <div class="card"><h4>Goals</h4><ul>
+      <li>Explain static vs dynamic polymorphism, and when each is the right one</li>
+      <li>Write a CRTP mixin that calls its derived class without a virtual function</li>
+      <li>Build a host class from independent policies and constrain them with concepts</li>
+      <li>Spot the CRTP bug of naming the wrong derived class, and guard against it</li>
+      <li>Choose between a template policy and a run-time Strategy</li>
+    </ul></div>
+    <div class="card"><h4>Needs</h4><ul>
+      <li><a href="../05-behavioral/05-09-strategy.html#impl-2">05-09</a> Strategy (strategies as template parameters)</li>
+      <li><a href="../05-behavioral/05-10-template-method.html">05-10</a> Template Method (a base calls steps its subclasses supply)</li>
+      <li><a href="../00-oo-foundations/00-02-classes-and-class-diagrams.html#mixin">00-02</a> mixin classes</li>
+      <li><a href="../03-creational/03-04-prototype.html">03-04</a> Prototype (clone)</li>
+      <li><a href="07-06-raii-and-ownership.html">07-06</a> RAII and ownership (<code>unique_ptr</code>)</li>
+    </ul></div>
+    <div class="card"><h4>New words</h4><ul>
+      <li><a href="../glossary.html#static-polymorphism">static polymorphism</a>: one source, many types, the code chosen at compile time (templates, overloads)</li>
+      <li><a href="../glossary.html#crtp-curiously-recurring-template-pattern">CRTP</a>: a class derives from a base template instantiated with itself, <code>Orc : Describable&lt;Orc&gt;</code></li>
+      <li><a href="../glossary.html#mixin-class">mixin</a>: a small base that adds one ability to whatever class takes it</li>
+      <li><a href="../glossary.html#policy">policy</a>: a class passed as a template parameter that makes one decision for its host</li>
+      <li><a href="../glossary.html#host-class">host class</a>: the class template that is assembled from policies</li>
+      <li><a href="../glossary.html#concept-template-requirement">concept</a> (C++20): a named, compile-time requirement on a template parameter</li>
+      <li><a href="../glossary.html#template-instantiation">instantiation</a>: the real class or function the compiler makes from a template for one set of arguments</li>
+    </ul></div>
+  </div>
+
+  <div class="colorkey">
+    <span class="chip c-client">game code</span>
+    <span class="chip c-abstract">the requirement: an interface or a concept</span>
+    <span class="chip c-concrete">concrete classes and policies</span>
+    <span class="chip c-message">a call</span>
+    <span class="chip c-plumbing">what the compiler does: instantiation, the vtable</span>
+    <span class="chip c-creation">clone (making objects)</span>
+    <span class="chip c-instance">objects at run time</span>
+    <span class="chip c-state">compile-time choices (template arguments)</span>
+    <span class="chip c-fail">what breaks (only in problem steps)</span>
+  </div>
+  <p class="muted small">Beyond the book: <i>Design Patterns</i> shows strategies as template parameters in four lines (p. 354, taught in <a href="../05-behavioral/05-09-strategy.html#impl-2">05-09</a>) and mentions mixin classes (p. 28, <a href="../00-oo-foundations/00-02-classes-and-class-diagrams.html#mixin">00-02</a>). This lesson goes further, following cppreference and Alexandrescu's <i>Modern C++ Design</i> (sources at the end), in our own words and examples.
+    Order: <b>① See it → ② Why → ③ Check it → ④ Do it</b>.</p>
+
+  <!-- ═══════════════════════════════ ① SEE IT -->
+  <h2 id="problem"><span class="step">① See it</span>The problem: the same code in every class, a class for every combination</h2>
+  <p>Our enemies each need three small abilities: describe themselves for the debug overlay, count how many of their kind were made, and clone themselves for a spawner (Prototype, <a href="../03-creational/03-04-prototype.html">03-04</a>). With plain inheritance each ability is a few lines copied into every enemy class, and the copies drift apart.
+    Turrets have the opposite problem. Targeting (nearest, weakest) and firing (single shot, burst) are independent choices. As subclasses, two times two choices are four classes, three times three are nine: a <a href="../glossary.html#subclass-explosion">subclass explosion</a>. A run-time Strategy fixes the count, but pays a virtual call and a heap object for a choice that never changes during the game.</p>
+  <div id="problem-picture"></div>
+
+  <h2 id="solution"><span class="step">① See it</span>The solution: let a template make the decision</h2>
+  <p><b>CRTP mixins.</b> Write each ability once, as a base class template that takes the derived class as its parameter: <code>class Orc : public Describable&lt;Orc&gt;</code>. Inside, <code>static_cast&lt;const Derived&amp;&gt;(*this)</code> turns "this base" into "this Orc", so the base can call <code>name()</code> and <code>hp()</code> directly, with no virtual function.
+    <b>Policies.</b> Make the turret a class template with one parameter per decision: <code>Turret&lt;Nearest, Burst&gt;</code>. Each policy is a tiny class; the host only forwards to them. Four combinations need four small policies and one template, and the compiler writes each combination as its own class.
+    A C++20 <b>concept</b> states what a policy must offer, so a wrong one is rejected with a message that names the rule.</p>
+  <div id="solution-picture"></div>
+  <div class="grid">
+    <div class="card comp c-abstract"><h4>Static polymorphism</h4><p>One source works with many types, and the compiler picks the code for each type. Templates and overloads do this; nothing is looked up at run time.</p></div>
+    <div class="card comp c-concrete"><h4>Dynamic polymorphism</h4><p>One interface, the code picked at run time through the object's virtual table (00-01). Needed when the type is only known while the game runs.</p></div>
+    <div class="card comp c-state"><h4>Both together</h4><p><code>Cloneable</code> uses CRTP to <i>implement</i> a virtual function once for every class: compile-time code serving a run-time interface.</p></div>
+  </div>
+
+  <h2 id="analogy"><span class="step">① See it</span>Real-world analogy: options chosen when you order the car</h2>
+  <p>When you order a car you choose the engine and the gearbox. The factory builds that combination; you can't swap the engine on the motorway, but nothing in the car spends effort on engines you didn't pick. That is a policy: chosen once, at build time.
+    The driving-mode switch on the dashboard (eco, sport) is different: you change it while driving, and the car keeps every mode on board. That is a run-time Strategy.
+    And the factory's standard trim kit, the same seats and mirrors fitted to whatever model comes down the line, sized to that model: that is a mixin, which knows the model it is fitted to.</p>
+  <div id="analogy-picture"></div>
+  <div class="table-scroll">
+    <table class="fields plain stack">
+      <tr><th>At the car factory</th><th>In C++</th><th>Role</th></tr>
+      <tr><td>Engine and gearbox on the order form</td><td><code>Turret&lt;Nearest, Burst&gt;</code></td><td><b class="s-state">policies (template arguments)</b></td></tr>
+      <tr><td>The car that comes out</td><td>the instantiation <code>Turret&lt;Nearest, Burst&gt;</code></td><td><b class="s-concrete">host class</b></td></tr>
+      <tr><td>The dashboard mode switch</td><td><code>setTargeting(std::make_unique&lt;…&gt;())</code></td><td><b class="s-abstract">run-time Strategy</b></td></tr>
+      <tr><td>The trim kit fitted to each model</td><td><code>Describable&lt;Orc&gt;</code></td><td><b class="s-concrete">CRTP mixin</b></td></tr>
+      <tr><td>"This engine fits this chassis" rules</td><td><code>concept TargetingPolicy</code></td><td><b class="s-abstract">concept</b></td></tr>
+    </table>
+  </div>
+  <p class="muted small"><b>Where the analogy stops.</b> A factory builds cars one by one; the compiler builds each combination's code once, however many objects you create of it.</p>
+
+  <h2 id="motivation"><span class="step">① See it</span>Three mixins on two enemies</h2>
+  <p>Orc and Drone each take three CRTP bases: <code>Describable</code> (adds <code>describe()</code>), <code>Counted</code> (a counter <b>per class</b>, because <code>Counted&lt;Orc&gt;</code> and <code>Counted&lt;Drone&gt;</code> are different classes with different statics) and <code>Cloneable&lt;Derived, Enemy&gt;</code>, which writes the virtual <code>clone()</code> of <code>Enemy</code> once for both. Game code that only knows an <code>Enemy&amp;</code> still gets a real Orc back.</p>
+  <pre class="out" data-example="07-07/crtp-mixins">orc: Orc (30 hp)
+drone: Drone (80 hp)
+clone through an Enemy&amp;: Orc, a different object: yes
+after damaging the clone: original 30 hp, clone 20 hp
+created: orcs 2, drones 1</pre>
+  <p class="muted small">"created: orcs 2": the orc and its clone. The code is in <a href="#sample-code">④ Sample code</a>.</p>
+
+  <h2 id="structure"><span class="step">① See it</span>The structure: a base that knows its derived class</h2>
+  <p>Our diagram (ours; CRTP has no figure in the book). The numbers are the roles below.</p>
+  <div id="structure-diagram"></div>
+
+  <h3 id="participants">Participants</h3>
+  <ol class="cd-roles" data-for="structure">
+    <li><b>CRTP base (mixin)</b> <code>Describable&lt;Derived&gt;</code>, <code>Counted&lt;Derived&gt;</code>, <code>Cloneable&lt;Derived, Base&gt;</code>
+      <ul><li>implements one ability in terms of members it expects <code>Derived</code> to have; reaches them with <code>static_cast&lt;Derived&amp;&gt;(*this)</code>.</li></ul></li>
+    <li><b>Derived</b> <code>Orc</code>, <code>Drone</code>
+      <ul><li>passes itself as the template argument; supplies the members the mixins call.</li></ul></li>
+    <li><b>Run-time interface</b> (optional) <code>Enemy</code>
+      <ul><li>what game code holds when the concrete type is not known at compile time; CRTP can implement its virtual functions.</li></ul></li>
+    <li><b>Host</b> <code>Turret&lt;Targeting, Firing&gt;</code>
+      <ul><li>a class template assembled from policies; forwards each decision to its policy.</li></ul></li>
+    <li><b>Policy</b> <code>Nearest</code>, <code>Weakest</code>, <code>SingleShot</code>, <code>Burst</code>
+      <ul><li>a small class that makes one decision; usually empty (no data).</li></ul></li>
+    <li><b>Concept</b> <code>TargetingPolicy</code>, <code>FiringPolicy</code>
+      <ul><li>the written-down requirement a policy must meet; the job an abstract base class does for a run-time Strategy.</li></ul></li>
+  </ol>
+
+  <h2 id="collaborations"><span class="step">① See it</span>Collaborations: who calls whom, and when it is decided</h2>
+  <p>Follow <code>orc.describe()</code>: the call goes to the mixin, which calls straight back into <code>Orc</code>. Then a turret fires: the host asks each policy. Nothing here is looked up at run time; compare the run-time turret at the end, whose targeting changes in the middle of a boss fight.</p>
+  <div id="crtp-lanes"></div>
+  <div id="policy-lanes"></div>
+  <pre class="out" data-example="07-07/policy-turret">targets: grunt (distance 12, hp 40) sniper (distance 30, hp 15) brute (distance 8, hp 90)
+Turret&lt;Nearest, SingleShot&gt;: brute x1
+Turret&lt;Nearest, Burst&gt;:      brute x3
+Turret&lt;Weakest, SingleShot&gt;: sniper x1
+Turret&lt;Weakest, Burst&gt;:      sniper x3
+run-time strategy: nearest -&gt; brute; after setTargeting(weakest) -&gt; sniper</pre>
+  <div id="dispatch-compare"></div>
+
+  <div class="hook" id="hook">
+    <b>Decide at compile time what never changes at run time.</b>
+    <span>CRTP: a base that knows its derived class. Policies: one template parameter per decision. Concepts: the rules, written down.</span>
+  </div>
+
+  <!-- ═══════════════════════════════ ② WHY -->
+  <h2 id="intent"><span class="step">② Why</span>Intent, and when to use it</h2>
+  <div class="callout why">
+    <strong>Intent (our summary)</strong>
+    Build a class from small, independent parts chosen <b>when the program is compiled</b>: each decision is a template parameter (a policy), each reusable ability a base that knows its derived class (CRTP), so that combinations need no new classes, calls need no run-time lookup, and the compiler checks each part against a written requirement (a concept).
+  </div>
+  <div class="grid">
+    <div class="card"><h4>The problem before</h4><p>Abilities copied into every class; a subclass per combination of choices; virtual calls and heap objects for decisions that never change during a run.</p></div>
+    <div class="card"><h4>Why it was built this way</h4><p>Templates compile a separate version for each set of arguments. A base template that gets the derived type knows it exactly, so it can call it directly; a host that gets its policies as types can store them inline and call them directly.</p></div>
+    <div class="card"><h4>Also known as</h4><p>CRTP: <b>F-bounded polymorphism</b> (the type-theory name), "static interface", <b>mixin from above</b>. Policy-based design: <b>policy classes</b>, <b>traits</b> when the parameter only supplies types and constants. Strategy as template parameter (the book, p. 354).</p></div>
+  </div>
+
+  <h3 id="applicability">Use it when</h3>
+  <div class="pair">
+    <div class="card"><h4>✅ Any of these is true</h4>
+      <ul>
+        <li>The choice is <b>known at compile time</b> and <b>never changes</b> for the object's life.</li>
+        <li>The call sits on a <b>hot path</b> (every entity, every frame) where inlining matters.</li>
+        <li>Several <b>independent</b> decisions would otherwise multiply subclasses.</li>
+        <li>The same few members are <b>copied into many classes</b> (clone, describe, comparison, counting).</li>
+      </ul></div>
+    <div class="card"><h4 id="not-for">🚫 Not for</h4>
+      <ul>
+        <li><b>Choices made while the game runs</b>: difficulty settings, a boss's phases, mods loaded from disk. Use a run-time Strategy (05-09) or type erasure (<a href="07-08-type-erasure.html">07-08</a>).</li>
+        <li><b>Mixed types in one container.</b> <code>Turret&lt;Nearest, Burst&gt;</code> and <code>Turret&lt;Weakest, SingleShot&gt;</code> are unrelated types; a <code>std::vector</code> can't hold both without a shared interface.</li>
+        <li><b>Code behind a stable binary interface</b> (a plugin API, a DLL boundary): templates are compiled into the caller.</li>
+        <li><b>Saving one virtual call nobody measured.</b> A virtual call costs a few nanoseconds; templates cost compile time and readability every day.</li>
+      </ul></div>
+  </div>
+
+  <h2 id="known-uses"><span class="step">② Why</span>Where it is used</h2>
+  <div class="book-vs"><b>The book; today</b> The book binds a strategy to its context with a template to "increase efficiency" (p. 354). Today the standard library is built on that idea; concepts (C++20) give the policy's interface a name (drift D-C11, now checked with g++ 16, 2026-12-14).</div>
+  <div class="then-now">
+    <div class="card"><h4>Policies in the standard library <span class="chip c-plumbing">C++</span></h4><p><code>std::basic_string&lt;CharT, Traits, Allocator&gt;</code>; every container's allocator; <code>std::unique_ptr&lt;T, Deleter&gt;</code>, whose deleter is a policy. Measured on the course machine (g++ 16, x86-64, 2026-12-14): with an empty lambda as deleter the pointer is 8 bytes, with a function-pointer deleter 16, because only the empty policy takes no room.</p></div>
+    <div class="card"><h4>CRTP in the standard library <span class="chip c-plumbing">C++</span></h4><p><code>std::enable_shared_from_this&lt;T&gt;</code> (C++11): <code>class Texture : public std::enable_shared_from_this&lt;Texture&gt;</code> lets an object hand out a <code>shared_ptr</code> to itself. <code>std::ranges::view_interface&lt;D&gt;</code> (C++20) adds <code>empty()</code>, <code>front()</code> and more to any view that supplies <code>begin()</code> and <code>end()</code>.</p></div>
+    <div class="card"><h4>Unreal <span class="chip c-instance">Unreal</span></h4><p><code>TSharedFromThis</code> is Unreal's version of <code>enable_shared_from_this</code>, used the CRTP way (<code>class FMyClass : public TSharedFromThis&lt;FMyClass&gt;</code>); Epic's smart-pointer page tells you to derive from it with your own class as the template argument (2026-12-14). Its smart pointers take the thread mode as a policy, <code>ESPMode</code>: in UE5 the API reference gives <code>ThreadSafe</code> as the default and <code>NotThreadSafe</code> as the faster opt-out (UE4 defaulted to <code>Fast</code>; drift D-K24, lesson <a href="07-06-raii-and-ownership.html#known-uses">07-06</a>).</p></div>
+    <div class="card"><h4>Java and JavaScript <span class="chip c-plumbing">Java · JS</span></h4><p>Java writes F-bounded generics (<code>Enum&lt;E extends Enum&lt;E&gt;&gt;</code>, <code>Comparable&lt;T&gt;</code>) to type-check "my own type", but erases them: calls stay virtual. Mixins are interfaces with default methods (Java 8). JavaScript mixins are functions from class to class (<code>Describable(Enemy)</code>), applied at run time.</p></div>
+  </div>
+
+  <h2 id="consequences"><span class="step">② Why</span>What you get, and what it costs</h2>
+  <div class="grid">
+    <div class="card comp c-concrete"><h4>✅ Direct calls</h4><p>No vtable lookup; the compiler can inline <code>pick()</code> into the turret's loop. Matters for code run per entity per frame.</p></div>
+    <div class="card comp c-concrete"><h4>✅ No room for empty policies</h4><p>With <code>[[no_unique_address]]</code> (C++20) two empty policies add nothing: <code>Turret&lt;Nearest, Burst&gt;</code> measured 1 byte (2 without the attribute); the run-time version holds an 8-byte pointer plus a heap object (g++ 16, implementation-specific).</p></div>
+    <div class="card comp c-concrete"><h4>✅ Combinations for free</h4><p>N targeting × M firing policies: N + M small classes, no N × M subclasses.</p></div>
+    <div class="card comp c-fail"><h4>⚠️ Fixed at compile time</h4><p>A <code>Turret&lt;Nearest, Burst&gt;</code> stays that forever. Changing it means a different type, so a different object.</p></div>
+    <div class="card comp c-fail"><h4>⚠️ Code size and build time</h4><p>Each combination is compiled separately ("template bloat"), and templates live in headers, so a change rebuilds every file that includes them.</p></div>
+    <div class="card comp c-fail"><h4>⚠️ Harder errors and reading</h4><p>Without concepts, a wrong policy fails deep inside the template. With them, the error names the rule. Readers must know the idiom.</p></div>
+  </div>
+
+  <h3 id="overuse">🚫 Over-use and pitfalls</h3>
+  <ul>
+    <li><b>Templates everywhere.</b> A class with six policy parameters that nobody ever varies is a run-time-free puzzle. Use policies where combinations really happen.</li>
+    <li><b>The wrong Derived.</b> <code>class Drone : public Describable&lt;Orc&gt;</code> compiles unless you guard it, and the cast is then undefined behavior (<a href="#impl-1">issue 1</a>).</li>
+    <li><b>Calling Derived too early.</b> In the base's constructor the derived part does not exist yet; calling its members through the cast is undefined behavior (as with virtual calls in constructors, 00-01).</li>
+    <li><b>Static polymorphism where a list of mixed things is needed.</b> Enemies of different kinds in one array need a shared interface: virtual functions or type erasure (<a href="07-08-type-erasure.html">07-08</a>).</li>
+  </ul>
+
+  <!-- ═══════════════════════════════ ③ CHECK IT -->
+  <h2 id="check"><span class="step">③ Check it</span>Twelve questions</h2>
+  <p>Ten to choose, two to think through. No score. Every option explains itself after you choose.</p>
+  <div id="crtp-quiz"></div>
+
+  <!-- ═══════════════════════════════ ④ DO IT -->
+  <h2 id="how-to-implement"><span class="step">④ Do it</span>How to implement it: 6 steps</h2>
+  <ol class="howto">
+    <li class="c-state"><b>Is the choice fixed at compile time?</b>
+      <p>If it changes at run time, stop: use Strategy (05-09) or type erasure (<a href="07-08-type-erasure.html">07-08</a>).</p></li>
+    <li class="c-abstract"><b>Write the requirement as a concept</b>
+      <p>One concept per kind of policy: the members it must have and what they return.</p></li>
+    <li class="c-concrete"><b>Write the host as a template over its policies</b>
+      <p><code>template &lt;TargetingPolicy T, FiringPolicy F&gt; class Turret</code>; store each policy as a <code>[[no_unique_address]]</code> member.</p></li>
+    <li class="c-concrete"><b>For shared abilities, a CRTP base</b>
+      <p><code>template &lt;class Derived&gt; class Describable</code>; reach the derived class with <code>static_cast</code>.</p></li>
+    <li class="c-fail"><b>Guard the CRTP base</b>
+      <p>Private constructor + <code>friend Derived</code>, so only the right class can derive (<a href="#impl-1">issue 1</a>).</p></li>
+    <li class="c-message"><b>Keep a run-time door if you need one</b>
+      <p>An adapter turns any policy into a run-time strategy (<code>TargetingAdapter&lt;Nearest&gt;</code> in the example).</p></li>
+  </ol>
+
+  <h2 id="implementation"><span class="step">④ Do it</span>Six design questions</h2>
+
+  <h3 id="impl-1"><span class="issue-n">1</span>How CRTP works, and the wrong-Derived bug</h3>
+  <p>When the compiler sees <code>class Orc : public Describable&lt;Orc&gt;</code>, <code>Orc</code> is still incomplete, so the base can't look inside it yet. It doesn't need to: the body of <code>describe()</code> is only compiled when it is called, and by then <code>Orc</code> is complete. The <code>static_cast&lt;const Derived&amp;&gt;(*this)</code> is a downcast the compiler trusts: if <code>*this</code> is not really a <code>Derived</code>, the behavior is undefined.
+    So guard it: make the base's constructor private and declare <code>friend Derived;</code>. Then only <code>Derived</code> can construct (and so derive from) <code>Describable&lt;Derived&gt;</code>. We tested the copy-paste bug <code>class Drone : … public Describable&lt;Orc&gt;</code>: with the guard, g++ 16 stops with <code>'constexpr Describable&lt;Derived&gt;::Describable() [with Derived = Orc]' is private within this context</code>; without it, the program compiled and ran without a word, sanitizers included.</p>
+
+  <h3 id="impl-2"><span class="issue-n">2</span>Static or dynamic polymorphism?</h3>
+  <p>Ask where the type is known. If the code that calls <code>describe()</code> or <code>fireAt()</code> knows the concrete type when it is compiled, static polymorphism removes the indirection. If it holds "some enemy" (a list of mixed enemies, an object loaded from a level file), it needs a run-time interface.
+    The two mix well. <code>Cloneable&lt;Derived, Base&gt;</code> is CRTP serving a virtual function; <code>TargetingAdapter&lt;Policy&gt;</code> wraps a compile-time policy in a run-time interface. Engines do the same: hot inner loops are templates over concrete types, and the editor and scripting layers see virtual interfaces.</p>
+
+  <h3 id="impl-3"><span class="issue-n">3</span>Policies and concepts</h3>
+  <p>The book's template version (p. 354) names no interface at all: any class with <code>DoAlgorithm()</code> fits, and a wrong one fails somewhere inside <code>Context</code> (05-09 shows that form). A C++20 concept writes the interface down: <code>TargetingPolicy</code> requires <code>policy.pick(targets)</code> to return something convertible to <code>std::size_t</code>.
+    We tested <code>Turret&lt;int, Burst&gt;</code> with g++ 16: the error starts with <code>template constraint failure</code> and ends with <code>the required expression 'policy.pick(targets)' is invalid</code>, the exact missing piece. Before C++20 the same mistake produced pages of errors from inside the host.
+    Alexandrescu's <i>Modern C++ Design</i> (2001) made "policy-based class design" a name; its examples (a smart pointer with ownership, checking and threading policies) are the ancestors of <code>unique_ptr</code>'s deleter and Unreal's <code>ESPMode</code>.</p>
+
+  <h3 id="impl-4"><span class="issue-n">4</span>Policies with data, and empty ones</h3>
+  <p>Most policies are empty classes. A member of an empty type still takes at least one byte (every object needs an address), plus padding; <code>[[no_unique_address]]</code> (C++20) lets the compiler overlap it with other members. Before C++20 the trick was to <i>inherit</i> from the policy (the "empty base optimization").
+    A policy can also carry compile-time numbers (<code>Cooldown&lt;3&gt;</code>, the lab) or real data (a seed for a random targeting rule); then it is a normal member with a size.</p>
+
+  <h3 id="impl-5"><span class="issue-n">5</span>C++23: deducing <code>this</code></h3>
+  <p>C++23 lets a member function name its object as an explicit parameter, and that parameter's type is deduced from the caller. A plain base class then sees the real derived type without being a template and without a cast. This sketch compiles with g++ 16 in C++23 mode (tested by hand; the course checker builds C++20, so it is not one of the examples):</p>
+<pre class="sketch" data-sketch>// sketch, not compiled by the course checker (C++23; tested by hand with g++ 16 -std=c++23)
+struct Describable {
+    std::string describe(this const auto&amp; self) {
+        return self.name() + " (" + std::to_string(self.hp()) + " hp)";
+    }
+};
+struct Orc : Describable {
+    std::string name() const { return "Orc"; }
+    int hp() const { return 30; }
+};</pre>
+  <p class="muted small">Feature-test macro <code>__cpp_explicit_this_parameter</code> = 202110 in g++ 16's C++23 mode. cppreference's CRTP page shows the same before/after (read through search results). CRTP stays common: most engine code bases, Unreal included, are not on C++23 everywhere.</p>
+
+  <h3 id="impl-6"><span class="issue-n">6</span>Mixins, then and now</h3>
+  <p>The book defines a mixin class as one that gives other classes an optional interface or behavior and is not meant to be instantiated, and notes that it needs multiple inheritance (p. 28, taught in 00-02). CRTP mixins are that idea plus one fact: the mixin knows the class it is mixed into, so it can call that class's members. Java's default methods (Java 8) and JavaScript's mixin functions (examples below) reach the same goal at run time (drift D-L6).</p>
+
+  <h2 id="sample-code"><span class="step">④ Do it</span>Sample code</h2>
+  <h3 id="code-crtp-mixins">Three CRTP mixins</h3>
+  <p>The program behind <a href="#motivation">the mixins run</a>. Java and JavaScript can't express CRTP; their tabs reach the same output with Java's default methods and a per-class map, and JavaScript's mixin functions.</p>
+  <div class="code-tabs" data-example="07-07/crtp-mixins">
+<pre data-lang="cpp">// CRTP, the "curiously recurring template pattern": a class derives from a base template instantiated with
+// ITSELF, class Orc : public Describable&lt;Orc&gt;. The base then knows the exact derived type at compile time and
+// can call its members with a static_cast: no virtual function, no vtable lookup, and it can be inlined.
+#include &lt;iostream&gt;
+#include &lt;memory&gt;
+#include &lt;string&gt;
+#include &lt;utility&gt;
+
+// Mixin 1, a static interface: adds describe() to any class that has name() and hp().
+template &lt;class Derived&gt;
+class Describable {
+public:
+    std::string describe() const {
+        const Derived&amp; self = static_cast&lt;const Derived&amp;&gt;(*this);   // safe: *this IS a Derived (see the private constructor)
+        return self.name() + " (" + std::to_string(self.hp()) + " hp)";
+    }
+private:
+    Describable() = default;                          // only Derived itself can construct this base:
+    friend Derived;                                   // "class Drone : Describable&lt;Orc&gt;" will not compile
+};
+
+// Mixin 2, state per class: every Derived gets its OWN static counter, because Counted&lt;Orc&gt; and Counted&lt;Drone&gt;
+// are two different classes.
+template &lt;class Derived&gt;
+class Counted {
+public:
+    static int created() { return created_; }
+protected:
+    Counted() { ++created_; }
+    Counted(const Counted&amp;) { ++created_; }           // a copy is a new object too
+    Counted&amp; operator=(const Counted&amp;) = default;
+private:
+    static inline int created_ = 0;
+};
+
+// The ordinary run-time interface (dynamic polymorphism) that game code uses.
+class Enemy {
+public:
+    virtual ~Enemy() = default;
+    virtual std::unique_ptr&lt;Enemy&gt; clone() const = 0;
+    const std::string&amp; name() const { return name_; }
+    int hp() const { return hp_; }
+    void damage(int amount) { hp_ -= amount; }
+protected:
+    Enemy(std::string name, int hp) : name_(std::move(name)), hp_(hp) {}
+    Enemy(const Enemy&amp;) = default;
+    Enemy&amp; operator=(const Enemy&amp;) = default;
+private:
+    std::string name_;
+    int hp_;
+};
+
+// Mixin 3, CRTP implementing a virtual function: clone() written once instead of once per class (Prototype, 03-04).
+template &lt;class Derived, class Base&gt;
+class Cloneable : public Base {
+public:
+    std::unique_ptr&lt;Base&gt; clone() const override {
+        return std::make_unique&lt;Derived&gt;(static_cast&lt;const Derived&amp;&gt;(*this));
+    }
+protected:
+    using Base::Base;
+};
+
+class Orc : public Cloneable&lt;Orc, Enemy&gt;, public Describable&lt;Orc&gt;, public Counted&lt;Orc&gt; {
+public:
+    Orc() : Cloneable("Orc", 30) {}
+};
+
+class Drone : public Cloneable&lt;Drone, Enemy&gt;, public Describable&lt;Drone&gt;, public Counted&lt;Drone&gt; {
+public:
+    Drone() : Cloneable("Drone", 80) {}
+};
+
+int main() {
+    Orc orc;
+    Drone drone;
+    std::cout &lt;&lt; "orc: " &lt;&lt; orc.describe() &lt;&lt; '\n';
+    std::cout &lt;&lt; "drone: " &lt;&lt; drone.describe() &lt;&lt; '\n';
+
+    const Enemy&amp; someEnemy = orc;                     // only the Enemy interface is known here
+    std::unique_ptr&lt;Enemy&gt; copy = someEnemy.clone();  // ...and still the copy is an Orc
+    std::cout &lt;&lt; "clone through an Enemy&amp;: " &lt;&lt; copy-&gt;name() &lt;&lt; ", a different object: " &lt;&lt; (copy.get() != &amp;orc ? "yes" : "no") &lt;&lt; '\n';
+    copy-&gt;damage(10);
+    std::cout &lt;&lt; "after damaging the clone: original " &lt;&lt; orc.hp() &lt;&lt; " hp, clone " &lt;&lt; copy-&gt;hp() &lt;&lt; " hp\n";
+    std::cout &lt;&lt; "created: orcs " &lt;&lt; Orc::created() &lt;&lt; ", drones " &lt;&lt; Drone::created() &lt;&lt; '\n';
+}</pre>
+<pre data-lang="java">// Java has no CRTP: generics are erased, so a base class can't call a subclass member without a virtual call,
+// and a static field in a generic class is ONE field for every type argument. The same three mixins, the Java way:
+//   Describable: an interface with a default method (Java 8+), dispatched at run time
+//   Counted:     one counter per class, kept in a map keyed by getClass()
+//   clone:       each class writes its own copy (no generic "make me a copy of my exact type" without reflection)
+import java.util.HashMap;
+import java.util.Map;
+
+public final class Main {
+    interface Describable {
+        String name();
+        int hp();
+        default String describe() { return name() + " (" + hp() + " hp)"; }
+    }
+
+    abstract static class Enemy implements Describable {
+        private static final Map&lt;Class&lt;?&gt;, Integer&gt; CREATED = new HashMap&lt;&gt;();
+        private final String name;
+        private int hp;
+
+        Enemy(String name, int hp) {
+            this.name = name;
+            this.hp = hp;
+            CREATED.merge(getClass(), 1, Integer::sum);
+        }
+
+        static int created(Class&lt;? extends Enemy&gt; type) { return CREATED.getOrDefault(type, 0); }
+        abstract Enemy copy();
+        @Override public String name() { return name; }
+        @Override public int hp() { return hp; }
+        void damage(int amount) { hp -= amount; }
+    }
+
+    static final class Orc extends Enemy {
+        Orc() { super("Orc", 30); }
+        @Override Orc copy() { Orc orc = new Orc(); orc.damage(30 - hp()); return orc; }   // written per class
+    }
+
+    static final class Drone extends Enemy {
+        Drone() { super("Drone", 80); }
+        @Override Drone copy() { Drone drone = new Drone(); drone.damage(80 - hp()); return drone; }
+    }
+
+    public static void main(String[] args) {
+        Orc orc = new Orc();
+        Drone drone = new Drone();
+        System.out.println("orc: " + orc.describe());
+        System.out.println("drone: " + drone.describe());
+
+        Enemy someEnemy = orc;
+        Enemy copy = someEnemy.copy();
+        System.out.println("clone through an Enemy&amp;: " + copy.name() + ", a different object: " + (copy != orc ? "yes" : "no"));
+        copy.damage(10);
+        System.out.println("after damaging the clone: original " + orc.hp() + " hp, clone " + copy.hp() + " hp");
+        System.out.println("created: orcs " + Enemy.created(Orc.class) + ", drones " + Enemy.created(Drone.class));
+    }
+}</pre>
+<pre data-lang="js">// JavaScript has no templates, so no CRTP; but a "mixin function" takes a class and returns a subclass of it,
+// and every call makes a NEW class: the closest relative of CRTP mixins. Calls are still looked up at run time.
+const Describable = (Base) =&gt; class extends Base {
+  describe() { return `${this.name} (${this.hp} hp)`; }
+};
+
+const Counted = (Base) =&gt; class extends Base {
+  static created = 0;                                  // one per class this mixin is applied to
+  constructor(...args) { super(...args); this.constructor.created++; }
+};
+
+class Enemy {
+  constructor(name, hp) { this.name = name; this.hp = hp; }
+  clone() {                                            // dynamic: works for every subclass without a mixin
+    return Object.assign(Object.create(Object.getPrototypeOf(this)), this);
+  }
+  damage(amount) { this.hp -= amount; }
+}
+
+class Orc extends Counted(Describable(Enemy)) { constructor() { super("Orc", 30); } }
+class Drone extends Counted(Describable(Enemy)) { constructor() { super("Drone", 80); } }
+
+const orc = new Orc();
+const drone = new Drone();
+console.log(`orc: ${orc.describe()}`);
+console.log(`drone: ${drone.describe()}`);
+
+const someEnemy = orc;
+const copy = someEnemy.clone();
+copy.constructor.created++;                            // clone() skipped the constructor: count the new object by hand
+console.log(`clone through an Enemy&amp;: ${copy.name}, a different object: ${copy !== orc ? "yes" : "no"}`);
+copy.damage(10);
+console.log(`after damaging the clone: original ${orc.hp} hp, clone ${copy.hp} hp`);
+console.log(`created: orcs ${Orc.created}, drones ${Drone.created}`);</pre>
+</div>
+
+  <h3 id="code-policy-turret">A turret built from policies</h3>
+  <p>The program behind <a href="#collaborations">the turret runs</a>: two concepts, four policies, one host, and the run-time Strategy for contrast. The commented-out <code>Turret&lt;int, Burst&gt;</code> line is the tested error from <a href="#impl-3">issue 3</a>.</p>
+  <div class="code-tabs" data-example="07-07/policy-turret">
+<pre data-lang="cpp">// Policy-based design: a class template takes several small strategy classes ("policies") as template parameters,
+// one per independent decision. Two targeting policies x two firing policies = four turret types from four tiny
+// classes, all bound at compile time. C++20 concepts write down what a policy must offer.
+#include &lt;concepts&gt;
+#include &lt;cstddef&gt;
+#include &lt;iostream&gt;
+#include &lt;memory&gt;
+#include &lt;span&gt;
+#include &lt;string&gt;
+#include &lt;utility&gt;
+#include &lt;vector&gt;
+
+struct Target {
+    std::string name;
+    int distance;
+    int hp;
+};
+
+// ── What a policy must offer, checked when the template is used ──────────────────────────────────
+template &lt;class Policy&gt;
+concept TargetingPolicy = requires(const Policy policy, std::span&lt;const Target&gt; targets) {
+    { policy.pick(targets) } -&gt; std::convertible_to&lt;std::size_t&gt;;
+};
+
+template &lt;class Policy&gt;
+concept FiringPolicy = requires(const Policy policy) {
+    { policy.shots() } -&gt; std::convertible_to&lt;int&gt;;
+};
+
+// ── Four tiny policies ───────────────────────────────────────────────────────────────────────────
+struct Nearest {
+    std::size_t pick(std::span&lt;const Target&gt; targets) const {
+        std::size_t best = 0;
+        for (std::size_t i = 1; i &lt; targets.size(); ++i) if (targets[i].distance &lt; targets[best].distance) best = i;
+        return best;
+    }
+};
+
+struct Weakest {
+    std::size_t pick(std::span&lt;const Target&gt; targets) const {
+        std::size_t best = 0;
+        for (std::size_t i = 1; i &lt; targets.size(); ++i) if (targets[i].hp &lt; targets[best].hp) best = i;
+        return best;
+    }
+};
+
+struct SingleShot { int shots() const { return 1; } };
+struct Burst { int shots() const { return 3; } };
+
+// ── The host class: one template, any combination ────────────────────────────────────────────────
+template &lt;TargetingPolicy Targeting, FiringPolicy Firing&gt;
+class Turret {
+public:
+    std::string fireAt(std::span&lt;const Target&gt; targets) const {
+        const Target&amp; target = targets[targeting_.pick(targets)];   // direct calls, resolved at compile time
+        return target.name + " x" + std::to_string(firing_.shots());
+    }
+private:
+    [[no_unique_address]] Targeting targeting_;      // empty policies take no space (C++20 attribute)
+    [[no_unique_address]] Firing firing_;
+};
+
+// ── For contrast: the run-time Strategy (05-09), which can change while the game runs ────────────
+class Targeting {
+public:
+    virtual ~Targeting() = default;
+    virtual std::size_t pick(std::span&lt;const Target&gt; targets) const = 0;
+};
+
+template &lt;TargetingPolicy Policy&gt;
+class TargetingAdapter : public Targeting {            // wraps any compile-time policy as a run-time strategy
+public:
+    std::size_t pick(std::span&lt;const Target&gt; targets) const override { return policy_.pick(targets); }
+private:
+    Policy policy_;
+};
+
+class SwitchableTurret {
+public:
+    explicit SwitchableTurret(std::unique_ptr&lt;Targeting&gt; targeting) : targeting_(std::move(targeting)) {}
+    void setTargeting(std::unique_ptr&lt;Targeting&gt; targeting) { targeting_ = std::move(targeting); }
+    const std::string&amp; fireAt(std::span&lt;const Target&gt; targets) const { return targets[targeting_-&gt;pick(targets)].name; }
+private:
+    std::unique_ptr&lt;Targeting&gt; targeting_;
+};
+
+int main() {
+    const std::vector&lt;Target&gt; targets{{"grunt", 12, 40}, {"sniper", 30, 15}, {"brute", 8, 90}};
+    std::cout &lt;&lt; "targets:";
+    for (const Target&amp; target : targets) std::cout &lt;&lt; ' ' &lt;&lt; target.name &lt;&lt; " (distance " &lt;&lt; target.distance &lt;&lt; ", hp " &lt;&lt; target.hp &lt;&lt; ')';
+    std::cout &lt;&lt; '\n';
+
+    std::cout &lt;&lt; "Turret&lt;Nearest, SingleShot&gt;: " &lt;&lt; Turret&lt;Nearest, SingleShot&gt;{}.fireAt(targets) &lt;&lt; '\n';
+    std::cout &lt;&lt; "Turret&lt;Nearest, Burst&gt;:      " &lt;&lt; Turret&lt;Nearest, Burst&gt;{}.fireAt(targets) &lt;&lt; '\n';
+    std::cout &lt;&lt; "Turret&lt;Weakest, SingleShot&gt;: " &lt;&lt; Turret&lt;Weakest, SingleShot&gt;{}.fireAt(targets) &lt;&lt; '\n';
+    std::cout &lt;&lt; "Turret&lt;Weakest, Burst&gt;:      " &lt;&lt; Turret&lt;Weakest, Burst&gt;{}.fireAt(targets) &lt;&lt; '\n';
+    // Turret&lt;int, Burst&gt; broken;   // does not compile: "the required expression 'policy.pick(targets)' is invalid"
+
+    SwitchableTurret boss(std::make_unique&lt;TargetingAdapter&lt;Nearest&gt;&gt;());
+    std::cout &lt;&lt; "run-time strategy: nearest -&gt; " &lt;&lt; boss.fireAt(targets);
+    boss.setTargeting(std::make_unique&lt;TargetingAdapter&lt;Weakest&gt;&gt;());   // phase 2 of the boss fight
+    std::cout &lt;&lt; "; after setTargeting(weakest) -&gt; " &lt;&lt; boss.fireAt(targets) &lt;&lt; '\n';
+}</pre>
+<pre data-lang="java">// Java can say "a Turret is configured with a Targeting and a Firing policy" with bounded generics, but the
+// type parameters are erased: the policies are objects, and every call is a run-time interface call.
+// What stays the same: one host class, small policies, any combination.
+import java.util.List;
+
+public final class Main {
+    record Target(String name, int distance, int hp) {}
+
+    interface Targeting { int pick(List&lt;Target&gt; targets); }
+    interface Firing { int shots(); }
+
+    static final class Nearest implements Targeting {
+        @Override public int pick(List&lt;Target&gt; targets) {
+            int best = 0;
+            for (int i = 1; i &lt; targets.size(); i++) if (targets.get(i).distance() &lt; targets.get(best).distance()) best = i;
+            return best;
+        }
+    }
+
+    static final class Weakest implements Targeting {
+        @Override public int pick(List&lt;Target&gt; targets) {
+            int best = 0;
+            for (int i = 1; i &lt; targets.size(); i++) if (targets.get(i).hp() &lt; targets.get(best).hp()) best = i;
+            return best;
+        }
+    }
+
+    static final class SingleShot implements Firing { @Override public int shots() { return 1; } }
+    static final class Burst implements Firing { @Override public int shots() { return 3; } }
+
+    static final class Turret&lt;T extends Targeting, F extends Firing&gt; {
+        private final T targeting;
+        private final F firing;
+        Turret(T targeting, F firing) { this.targeting = targeting; this.firing = firing; }
+        String fireAt(List&lt;Target&gt; targets) {
+            return targets.get(targeting.pick(targets)).name() + " x" + firing.shots();
+        }
+    }
+
+    static final class SwitchableTurret {
+        private Targeting targeting;
+        SwitchableTurret(Targeting targeting) { this.targeting = targeting; }
+        void setTargeting(Targeting targeting) { this.targeting = targeting; }
+        String fireAt(List&lt;Target&gt; targets) { return targets.get(targeting.pick(targets)).name(); }
+    }
+
+    public static void main(String[] args) {
+        List&lt;Target&gt; targets = List.of(new Target("grunt", 12, 40), new Target("sniper", 30, 15), new Target("brute", 8, 90));
+        StringBuilder line = new StringBuilder("targets:");
+        for (Target target : targets) line.append(' ').append(target.name()).append(" (distance ").append(target.distance()).append(", hp ").append(target.hp()).append(')');
+        System.out.println(line);
+
+        System.out.println("Turret&lt;Nearest, SingleShot&gt;: " + new Turret&lt;&gt;(new Nearest(), new SingleShot()).fireAt(targets));
+        System.out.println("Turret&lt;Nearest, Burst&gt;:      " + new Turret&lt;&gt;(new Nearest(), new Burst()).fireAt(targets));
+        System.out.println("Turret&lt;Weakest, SingleShot&gt;: " + new Turret&lt;&gt;(new Weakest(), new SingleShot()).fireAt(targets));
+        System.out.println("Turret&lt;Weakest, Burst&gt;:      " + new Turret&lt;&gt;(new Weakest(), new Burst()).fireAt(targets));
+
+        SwitchableTurret boss = new SwitchableTurret(new Nearest());
+        String first = boss.fireAt(targets);
+        boss.setTargeting(new Weakest());              // phase 2 of the boss fight
+        System.out.println("run-time strategy: nearest -&gt; " + first + "; after setTargeting(weakest) -&gt; " + boss.fireAt(targets));
+    }
+}</pre>
+<pre data-lang="js">// JavaScript has no templates: a "policy" is just an object with the right method, checked when it is called
+// (duck typing). What stays the same: one host class, small policies, any combination.
+const indexOfMin = (targets, key) =&gt; targets.reduce((best, target, i) =&gt; (key(target) &lt; key(targets[best]) ? i : best), 0);
+
+const Nearest = { pick: (targets) =&gt; indexOfMin(targets, (target) =&gt; target.distance) };
+const Weakest = { pick: (targets) =&gt; indexOfMin(targets, (target) =&gt; target.hp) };
+const SingleShot = { shots: () =&gt; 1 };
+const Burst = { shots: () =&gt; 3 };
+
+class Turret {
+  #targeting;
+  #firing;
+  constructor(targeting, firing) { this.#targeting = targeting; this.#firing = firing; }
+  fireAt(targets) { return `${targets[this.#targeting.pick(targets)].name} x${this.#firing.shots()}`; }
+}
+
+class SwitchableTurret {
+  #targeting;
+  constructor(targeting) { this.#targeting = targeting; }
+  setTargeting(targeting) { this.#targeting = targeting; }
+  fireAt(targets) { return targets[this.#targeting.pick(targets)].name; }
+}
+
+const targets = [{ name: "grunt", distance: 12, hp: 40 }, { name: "sniper", distance: 30, hp: 15 }, { name: "brute", distance: 8, hp: 90 }];
+console.log(`targets:${targets.map((t) =&gt; ` ${t.name} (distance ${t.distance}, hp ${t.hp})`).join("")}`);
+console.log(`Turret&lt;Nearest, SingleShot&gt;: ${new Turret(Nearest, SingleShot).fireAt(targets)}`);
+console.log(`Turret&lt;Nearest, Burst&gt;:      ${new Turret(Nearest, Burst).fireAt(targets)}`);
+console.log(`Turret&lt;Weakest, SingleShot&gt;: ${new Turret(Weakest, SingleShot).fireAt(targets)}`);
+console.log(`Turret&lt;Weakest, Burst&gt;:      ${new Turret(Weakest, Burst).fireAt(targets)}`);
+
+const boss = new SwitchableTurret(Nearest);
+const first = boss.fireAt(targets);
+boss.setTargeting(Weakest);                            // phase 2 of the boss fight
+console.log(`run-time strategy: nearest -&gt; ${first}; after setTargeting(weakest) -&gt; ${boss.fireAt(targets)}`);</pre>
+</div>
+
+  <h2 id="across-languages"><span class="step">④ Do it</span>🔀 Across languages</h2>
+  <div class="table-scroll">
+    <table class="fields plain stack" style="min-width: 720px">
+      <tr><th></th><th>C++20</th><th>Java 21+</th><th>JavaScript</th></tr>
+      <tr><td>Generics are…</td><td>compiled per argument (templates)</td><td>erased: one compiled class for all arguments</td><td>none</td></tr>
+      <tr><td>A base calls its subclass</td><td>CRTP: <code>static_cast</code>, direct call</td><td>abstract / default method: virtual call</td><td>a method lookup on the prototype chain</td></tr>
+      <tr><td>Per-class static state from a base</td><td><code>Counted&lt;Orc&gt;</code> ≠ <code>Counted&lt;Drone&gt;</code></td><td>one static per generic class: use a map keyed by <code>getClass()</code></td><td>a mixin function makes a new class per call, with its own statics</td></tr>
+      <tr><td>Policies</td><td>template parameters, stored inline</td><td>objects behind bounded type parameters</td><td>objects (duck typing)</td></tr>
+      <tr><td>The policy's rules</td><td>a concept, checked when compiled</td><td>an interface, checked when compiled</td><td>checked when the method is called</td></tr>
+    </table>
+  </div>
+
+  <h2 id="refactor"><span class="step">④ Do it</span>Refactor: a run-time strategy → a compile-time policy</h2>
+  <div id="policy-refactor"></div>
+  <p class="muted small">Keep the "before" when the choice really changes at run time (the boss fight): the example keeps both and adapts one into the other.</p>
+
+  <h2 id="related"><span class="step">④ Do it</span>Related patterns and lessons</h2>
+  <div id="related-compare"></div>
+  <div class="grid">
+    <div class="card"><h4>Strategy <span class="muted small"><a href="../05-behavioral/05-09-strategy.html#impl-2">05-09</a></span></h4><p>A policy is a strategy chosen at compile time. The book's issue 2 (p. 354) is the seed; choose the run-time form when the choice changes during a run.</p></div>
+    <div class="card"><h4>Template Method <span class="muted small"><a href="../05-behavioral/05-10-template-method.html">05-10</a></span></h4><p>A base defines the algorithm, subclasses supply steps. CRTP does that without virtual functions: <code>describe()</code> is the template method, <code>name()</code> and <code>hp()</code> the steps.</p></div>
+    <div class="card"><h4>Prototype <span class="muted small"><a href="../03-creational/03-04-prototype.html">03-04</a></span></h4><p><code>Cloneable&lt;Derived, Base&gt;</code> writes the <code>clone()</code> override once for every concrete class (drift D-C6).</p></div>
+    <div class="card"><h4>Decorator <span class="muted small"><a href="../04-structural/04-04-decorator.html">04-04</a></span></h4><p>Stacks responsibilities on an object at run time; mixins stack them on a class at compile time.</p></div>
+    <div class="card"><h4>Type erasure <span class="muted small"><a href="07-08-type-erasure.html">07-08</a></span></h4><p>The third way: a run-time choice without a common base class (<code>std::function</code>).</p></div>
+  </div>
+
+  <!-- ═══════════════════════════════ one picture -->
+  <h2 id="one-picture">One picture</h2>
+  <div id="one-picture-figure"></div>
+
+  <div class="recap">
+    <h2>Recap</h2>
+    <ul>
+      <li><b>Static polymorphism</b> picks the code at compile time (templates); <b>dynamic</b> at run time (virtual functions). Use static only for choices that never change during a run.</li>
+      <li><b>CRTP</b>: <code>class Orc : public Base&lt;Orc&gt;</code>; the base calls <code>static_cast&lt;Derived&amp;&gt;(*this)</code>; guard it with a private constructor and <code>friend Derived</code>.</li>
+      <li><b>CRTP mixins</b> write an ability once (describe, count per class, clone) for every class that takes them.</li>
+      <li><b>Policy-based design</b>: a host template with one parameter per independent decision; N + M policies instead of N × M subclasses.</li>
+      <li><b>Concepts</b> (C++20) name what a policy must offer and turn template errors into one readable line.</li>
+      <li><b>Costs</b>: fixed per type, code size, build time, harder reading; mixed types in one list need an interface or type erasure.</li>
+    </ul>
+  </div>
+
+  <div class="callout">
+    <strong>🧪 Lab: <code>labs/07-07_crtp_and_policies/</code></strong>
+    You write two CRTP mixins (<code>Describable::describe</code>, <code>Cloneable::clone</code>) and complete a policy-based <code>Turret</code>: its <code>fireAt</code>, a new <code>Strongest</code> targeting policy, and a <code>Cooldown&lt;Every&gt;</code> firing policy with a compile-time number.
+    Break it → fix it: clone a fresh object instead of a copy, and point a mixin at the wrong class (the guard turns it into a compile error).
+    C++ only. Check it with <code>node tools/check-code.mjs labs --only 07-07</code>: ⏳ until done, ✓ when right.
+    <p class="muted small lab-private">The labs and the runnable example projects are part of the private course repo and aren't included on this site. Every example's code is on the page.</p>
+  </div>
+
+  <div class="callout book">
+    <strong>Sources: beyond the book</strong>
+    <i>Design Patterns</i> has no CRTP or policy-based design. It shows a strategy as a template parameter (p. 354, Strategy issue 2) and defines mixin classes (p. 28); those book rows are taught in 05-09 and 00-02, and this lesson only builds on them (drift D-C11, D-L6, D-C6).
+    Added here: the mixins and the turret as running code in three languages, the wrong-Derived guard and the concept error (both tested), the measurements, the quiz and the lab.
+    Page numbers follow the electronic edition of the book; printed editions number pages differently.
+    <p class="small"><b>Sources.</b> cppreference: <a href="https://en.cppreference.com/w/cpp/language/crtp">Curiously Recurring Template Pattern</a>, <a href="https://en.cppreference.com/w/cpp/language/constraints">Constraints and concepts</a>, <a href="https://en.cppreference.com/w/cpp/memory/enable_shared_from_this">std::enable_shared_from_this</a>, <a href="https://en.cppreference.com/w/cpp/ranges/view_interface">std::ranges::view_interface</a> (read through search results; the site refused direct fetches; versions tested with g++ 16, 2026-12-14) ·
+      Andrei Alexandrescu, <i>Modern C++ Design</i> (2001), the chapter on policy-based class design ·
+      Epic Games, <a href="https://dev.epicgames.com/documentation/en-us/unreal-engine/smart-pointers-in-unreal-engine">Smart Pointers in Unreal Engine</a> (2026-12-14) ·
+      Oracle, <a href="https://docs.oracle.com/javase/tutorial/java/IandI/defaultmethods.html">Default Methods</a> ·
+      MDN, <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Classes/extends#mix-ins">extends: mix-ins</a>.</p>
+  </div>
+  <div class="next-prev">
+    <a href="07-06-raii-and-ownership.html"><small>◀ Back</small>07-06 · RAII, ownership and value semantics</a>
+    <a class="next" href="07-08-type-erasure.html"><small>Next ▶</small>07-08 · Type erasure and engine subsystems</a>
+  </div>
+</main>
+
+<script src="../../assets/lab.js"></script>
+<script src="07-07-picture.js"></script>
+<script>
+  GofLab.markCurrentNav();
+  const { $ } = GofLab;
+
+  /* ── ① the problem ── */
+  GofLab.infographic($("problem-picture"), {
+    id: "problem-picture", title: "The problem: the same code in every class, and a class for every combination", sub: "two different pains; templates answer both",
+    label: "Above: the enemy classes Orc, Drone and Barrel each repeat the same three small abilities, copied from one to the next, and the copies drift. Below: a Turret with two targeting rules and two firing rules needs four subclasses; one more rule of each kind makes nine",
+    items: [
+      { id: "orc", icon: "person", label: "Orc", sub: "describe, clone, count", tone: "concrete", x: 0, y: 0, compact: { x: 0, y: 0 } },
+      { id: "drone", icon: "chip", label: "Drone", sub: "describe, clone, count", tone: "concrete", x: 1, y: 0, compact: { x: 1, y: 0 } },
+      { id: "barrel", icon: "box", label: "Barrel", sub: "describe (no hp), clone, count", tone: "concrete", x: 2, y: 0, compact: { x: 1, y: 1 } },
+      { id: "turret", icon: "flag", label: "Turret", sub: "the base class", tone: "concrete", x: 0, y: 1.3, compact: { x: 0.5, y: 2.2 } },
+      { id: "ns", label: "Nearest + Single", sub: "a subclass", tone: "concrete", x: 1, y: 1.3, compact: { x: 0, y: 3.4 } },
+      { id: "nb", label: "Nearest + Burst", sub: "a subclass", tone: "concrete", x: 2, y: 1.3, compact: { x: 1, y: 3.4 } },
+      { id: "ws", label: "Weakest + Single", sub: "a subclass", tone: "concrete", x: 1, y: 2.3, compact: { x: 0, y: 4.4 } },
+      { id: "wb", label: "Weakest + Burst", sub: "a subclass", tone: "concrete", x: 2, y: 2.3, compact: { x: 1, y: 4.4 } },
+      { id: "more", icon: "alert", label: "One more of each", sub: "3 × 3 = 9 classes", tone: "fail", x: 0, y: 2.3, compact: { x: 0.5, y: 5.6 } },
+    ],
+    frames: [
+      { id: "copies", label: "Abilities, copied", tone: "fail", items: ["orc", "drone", "barrel"] },
+      { id: "combos", label: "2 × 2 = 4 subclasses", tone: "plumbing", items: ["ns", "nb", "ws", "wb"] },
+    ],
+    arrows: [
+      { from: "orc", to: "drone", n: 1, label: "copy", tone: "fail", note: "<b>Every class repeats the same three abilities.</b> <code>describe()</code>, <code>clone()</code> and a counter: a few lines each, pasted into every enemy class." },
+      { from: "drone", to: "barrel", n: 2, label: "copy", tone: "fail", note: "<b>The copies drift.</b> One class forgets the hp in its <code>describe()</code>; nobody notices, because nothing connects the copies." },
+      { from: "turret", to: "combos", n: 3, tone: "plumbing", note: "<b>Targeting × firing as subclasses.</b> Two targeting rules times two firing rules: 2 × 2 = 4 classes that differ in one line each." },
+      { from: "combos", to: "more", n: 4, tone: "fail", note: "<b>One more choice of each kind:</b> 3 × 3 = 9 classes. The count multiplies: a subclass explosion." },
+    ],
+    badges: [{ on: "barrel", mark: "warn" }],
+    steps: [
+      { title: "Every class repeats describe / clone / count", text: "With plain inheritance, each ability is written again in every enemy class.", highlight: ["orc", "drone", 1] },
+      { title: "The copies drift", text: "One forgets the hp. A fix made in one copy doesn't reach the others.", highlight: ["drone", "barrel", 2] },
+      { title: "Targeting × firing as subclasses: 2 × 2 = 4", text: "Two independent decisions, one class hierarchy: every pair needs its own class.", highlight: ["turret", "combos", 3] },
+      { title: "One more choice each: 3 × 3 = 9", text: "A run-time Strategy would fix the count, but pays a heap object and a virtual call for a choice that never changes during the game.", highlight: ["combos", "more", 4] },
+      { title: "The whole problem", text: "Duplicated code on one side, multiplied classes on the other." },
+    ],
+  });
+
+  /* ── ① the solution; the screen line is examples/07-07/policy-turret (expected.txt) ── */
+  GofLab.infographic($("solution-picture"), {
+    id: "solution-picture", title: "The solution: the class is a template argument", sub: "above: CRTP mixins · below: a host and its policies · the output line is from <code>examples/07-07/policy-turret</code>",
+    label: "Above: the mixin Describable of Derived is written once; Orc passes itself as Derived; the mixin calls Orc's name directly. Below: the small policy classes Nearest and Burst each pass a concept and fill a slot of the host template Turret; the compiler makes the class Turret of Nearest and Burst, which prints brute x3",
+    items: [
+      { id: "mixin", icon: "layers", label: "Describable", sub: "<Derived>: describe()", tone: "abstract", x: 0.5, y: 0, compact: { x: 0, y: 0 } },
+      { id: "orc", icon: "person", label: "Orc", sub: ": Describable<Orc>", tone: "concrete", x: 1.5, y: 0, compact: { x: 1, y: 0 } },
+      { id: "more", icon: "layers", label: "Two more mixins", sub: "Counted, Cloneable", tone: "abstract", x: 2.5, y: 0, compact: { x: 1, y: 1 } },
+      { id: "nearest", icon: "branch", label: "Nearest", sub: "a policy: pick()", tone: "concrete", x: 1, y: 1.2, compact: { x: 0, y: 2.2 } },
+      { id: "burst", icon: "branch", label: "Burst", sub: "a policy: shots()", tone: "concrete", x: 2, y: 1.2, compact: { x: 1, y: 2.2 } },
+      { id: "c1", icon: "shield", label: "Concept", sub: "must have pick()", tone: "abstract", x: 1, y: 2.2, compact: { x: 0, y: 3.2 } },
+      { id: "c2", icon: "shield", label: "Concept", sub: "must have shots()", tone: "abstract", x: 2, y: 2.2, compact: { x: 1, y: 3.2 } },
+      { id: "host", icon: "flag", label: "Turret", sub: "<Targeting, Firing>", tone: "concrete", x: 1.5, y: 3.2, compact: { x: 0.5, y: 4.2 } },
+      { id: "out", label: "what the program prints", tone: "plumbing", x: 1, y: 4.2, span: 2, compact: { x: 0, y: 5.2, span: 2 }, screen: [
+        ["Turret<Nearest, Burst>:      ", { text: "brute x3", tone: "ok", id: "shot" }],
+      ] },
+    ],
+    frames: [
+      { id: "crtp", label: "CRTP mixins", tone: "abstract", items: ["mixin", "orc", "more"] },
+      { id: "policies", label: "Policy-based design", tone: "concrete", items: ["nearest", "burst", "c1", "c2", "host"] },
+    ],
+    arrows: [
+      { from: "orc", to: "mixin", n: 2, label: "= Orc", tone: "state", shift: -11, at: 0.28, compact: { label: "" }, note: "<b>Orc passes itself:</b> <code>class Orc : public Describable&lt;Orc&gt;</code>. Inside the mixin, <code>Derived</code> now means <code>Orc</code>." },
+      { from: "mixin", to: "orc", n: 3, label: "name()", tone: "message", shift: 11, at: 0.28, compact: { label: "" }, note: "<b>The base calls down into the derived class:</b> <code>static_cast&lt;const Orc&amp;&gt;(*this).name()</code>. The compiler knows the exact function: no virtual call, no lookup." },
+      { from: "orc", to: "more", n: 2, tone: "state" },
+      { from: "nearest", to: "c1", n: 4, tone: "abstract", style: "dashed", note: "<b>Each decision is a small class, checked by a concept.</b> <code>TargetingPolicy</code> requires <code>pick(targets)</code>; <code>FiringPolicy</code> requires <code>shots()</code>. A wrong policy is refused with a message that names the missing piece." },
+      { from: "burst", to: "c2", n: 4, tone: "abstract", style: "dashed" },
+      { from: "c1", to: "host", n: 5, tone: "state", note: "<b>One host, one slot per decision.</b> <code>Turret&lt;Targeting, Firing&gt;</code> stores one object of each policy and forwards to it." },
+      { from: "c2", to: "host", n: 5, tone: "state" },
+      { from: "host", to: "out", n: 6, tone: "plumbing", note: "<b>The compiler makes each combination</b> as its own class when you name it: <code>Turret&lt;Nearest, Burst&gt;</code> fires <code>brute x3</code>." },
+    ],
+    steps: [
+      { title: "Write each ability once: Describable<Derived>", text: "A base class template with a hole named <code>Derived</code>. It implements <code>describe()</code> for a class it doesn't know yet.", highlight: ["mixin"] },
+      { title: "Orc passes itself: Orc : Describable<Orc>", text: "The “curiously recurring” part: the class appears in its own list of bases. Orc takes <code>Counted&lt;Orc&gt;</code> and <code>Cloneable&lt;Orc, Enemy&gt;</code> the same way.", highlight: ["orc", "mixin", "more", 2] },
+      { title: "The base calls static_cast<const Orc&>(*this).name()", text: "<b>No virtual call.</b> Which <code>name()</code> runs is fixed when the code is compiled, so it can be inlined.", highlight: ["mixin", "orc", 3] },
+      { title: "One small class per decision, checked by a concept", text: "<code>Nearest</code> and <code>Weakest</code> answer “which target?”; <code>SingleShot</code> and <code>Burst</code> answer “how many shots?”. Four tiny classes, no base class.", highlight: ["nearest", "burst", "c1", "c2", 4] },
+      { title: "One host, one slot per decision", text: "The host is written once. It doesn't know which policies it will get; it only uses what the concepts promise.", highlight: ["c1", "c2", "host", 5] },
+      { title: "The compiler makes each combination", text: "<code>Turret&lt;Nearest, Burst&gt;</code>: the nearest target is the brute, a burst is three shots.", highlight: ["host", "out", 6] },
+      { title: "The whole solution", text: "A template makes the decision at compile time: the mixin knows its derived class, the host knows its policies, and the methods exist once." },
+    ],
+  });
+
+  /* ── ① analogy ── */
+  GofLab.infographic($("analogy-picture"), {
+    id: "analogy-picture", title: "Real-world analogy: options chosen when you order the car", sub: "built in at the factory, or switched while driving",
+    label: "An order form names engine and gearbox; the factory builds exactly that car; on the road the engine cannot be swapped, but the mode switch can be turned while driving; a standard trim kit is fitted to whichever model comes down the line, a car or a van",
+    items: [
+      { id: "form", icon: "list", label: "Order form", sub: "engine, gearbox", tone: "state", x: 0, y: 0, compact: { x: 0, y: 0 } },
+      { id: "factory", icon: "factory", label: "The factory", sub: "builds that combination", tone: "plumbing", x: 1, y: 0, compact: { x: 1, y: 0 } },
+      { id: "car", icon: "truck", label: "Your car", sub: "V6 + manual", tone: "concrete", x: 2, y: 0, compact: { x: 1, y: 1 } },
+      { id: "road", icon: "lock", label: "On the road", sub: "no engine swap", tone: "plumbing", x: 3, y: 0, compact: { x: 0, y: 1 } },
+      { id: "van", icon: "truck", label: "A van", sub: "gets the kit too", tone: "concrete", x: 1, y: 1, compact: { x: 1, y: 3 } },
+      { id: "trim", icon: "layers", label: "Trim kit", sub: "sized to its model", tone: "abstract", x: 2, y: 1, compact: { x: 1, y: 2 } },
+      { id: "dial", icon: "branch", label: "Mode switch", sub: "eco or sport", tone: "client", x: 3, y: 1, compact: { x: 0, y: 2 } },
+    ],
+    arrows: [
+      { from: "form", to: "factory", n: 1, tone: "state", note: "<b>The order form:</b> engine = ?, gearbox = ? Two choices made before the car exists: template arguments." },
+      { from: "factory", to: "car", n: 2, tone: "creation", note: "<b>The factory builds this combination,</b> and nothing in the car spends effort on the engines you didn't pick: the instantiation <code>Turret&lt;Nearest, Burst&gt;</code>." },
+      { from: "car", to: "road", n: 3, tone: "plumbing", note: "<b>No engine swap on the road.</b> The choice is fixed for the car's whole life: a policy." },
+      { from: "dial", to: "road", n: 4, tone: "client", note: "<b>The mode switch</b> is different: you turn it while driving, and the car carries every mode along. That's a run-time Strategy." },
+      { from: "trim", to: "car", n: 5, tone: "abstract", note: "<b>The trim kit</b> is the same kit for every model, made to fit the model it's fitted to: a CRTP mixin knows its host." },
+      { from: "trim", to: "van", n: 5, tone: "abstract" },
+    ],
+    steps: [
+      { title: "The order form: engine = ?, gearbox = ?", text: "The choices are made at build time.", highlight: ["form", "factory", 1] },
+      { title: "The factory builds this combination", text: "One car, exactly as ordered.", highlight: ["factory", "car", 2] },
+      { title: "No engine swap on the road", text: "A different engine means a different car.", highlight: ["car", "road", 3] },
+      { title: "The mode switch: eco or sport, while driving", text: "Chosen at run time, changed at run time, and every mode is on board all the time.", highlight: ["dial", "road", 4] },
+      { title: "The trim kit, fitted to whichever model", text: "Written once at the factory, sized to each model: <code>Describable&lt;Orc&gt;</code>, <code>Describable&lt;Drone&gt;</code>.", highlight: ["trim", "car", "van", 5] },
+      { title: "The whole factory", text: "Policies are ordered with the car; a strategy is a switch on the dashboard; a mixin is the kit every model gets." },
+    ],
+  });
+
+  /* ── ① the structure (our diagram): examples/07-07/crtp-mixins and policy-turret ── */
+  GofLab.classDiagram($("structure-diagram"), {
+    id: "structure", label: "Above: Orc inherits from Cloneable of Orc and Enemy, which inherits from the abstract Enemy, and from Describable of Orc. Below: the host template Turret holds one targeting policy and one firing policy; Nearest and Weakest satisfy the concept TargetingPolicy, SingleShot and Burst satisfy FiringPolicy",
+    classes: [
+      { id: "Enemy", name: "Enemy", abstract: true, kind: "abstract", role: "<b>The run-time interface</b> (optional). What game code holds when it only knows “some enemy”. Its virtual <code>clone()</code> is implemented by a CRTP base, once for all classes.",
+        methods: [{ sig: "clone(): unique_ptr<Enemy>", abstract: true }, "name(): string", "hp(): int", "damage(amount)"] },
+      { id: "Cloneable", name: "Cloneable<Derived, Base>", kind: "abstract", role: "<b>A CRTP mixin that implements a virtual function.</b> It inherits from <code>Base</code> (here <code>Enemy</code>) and overrides <code>clone()</code> in terms of <code>Derived</code>.",
+        methods: [{ sig: "clone(): unique_ptr<Base>", note: "<code>make_unique&lt;Derived&gt;(static_cast&lt;const Derived&amp;&gt;(*this))</code>: the copy is a real <code>Orc</code>, also when called through an <code>Enemy&amp;</code>" }] },
+      { id: "Describable", name: "Describable<Derived>", kind: "abstract", role: "<b>A CRTP mixin.</b> Implements one ability in terms of members it expects <code>Derived</code> to have.",
+        methods: [{ sig: "describe(): string", note: "<code>static_cast&lt;const Derived&amp;&gt;(*this).name()</code> and <code>.hp()</code>: direct calls into the derived class" },
+          { sig: "- Describable()", note: "private, with <code>friend Derived</code>: only <code>Derived</code> itself can construct, so only it can derive from, this base" }] },
+      { id: "Orc", name: "Orc", kind: "concrete", role: "<b>Derived.</b> Passes itself as the template argument of every mixin, and supplies what they call (<code>name()</code>, <code>hp()</code>, a copy constructor).",
+        methods: ["Orc()"] },
+      { id: "Turret", name: "Turret<Targeting, Firing>", kind: "concrete", role: "<b>The host.</b> One class template with a parameter per decision. It stores one object of each policy as a value member (<code>[[no_unique_address]]</code>: an empty policy takes no room) and forwards to it.",
+        fields: ["targeting_: Targeting", "firing_: Firing"], methods: ["fireAt(targets): string"] },
+      { id: "TargetingPolicy", name: "TargetingPolicy", stereotype: "concept", kind: "abstract", role: "<b>A concept:</b> the written-down requirement. Any type with a matching <code>pick(targets)</code> satisfies it; nothing inherits from it.",
+        methods: ["pick(targets): size_t"] },
+      { id: "FiringPolicy", name: "FiringPolicy", stereotype: "concept", kind: "abstract", role: "<b>A concept</b> for the second decision: any type with <code>shots()</code>.",
+        methods: ["shots(): int"] },
+      { id: "Nearest", name: "Nearest", kind: "concrete", role: "<b>A policy:</b> a small class that makes one decision. Empty: no data.", methods: ["pick(targets)"] },
+      { id: "Weakest", name: "Weakest", kind: "concrete", role: "<b>A policy</b> for the same slot.", methods: ["pick(targets)"] },
+      { id: "SingleShot", name: "SingleShot", kind: "concrete", role: "<b>A firing policy:</b> one shot.", methods: ["shots()"] },
+      { id: "Burst", name: "Burst", kind: "concrete", role: "<b>A firing policy:</b> three shots.", methods: ["shots()"] },
+    ],
+    relations: [
+      { from: "Cloneable", to: "Enemy", type: "inherits" },
+      { from: "Orc", to: "Cloneable", type: "inherits" },
+      { from: "Orc", to: "Describable", type: "inherits" },
+      { from: "Turret", to: "TargetingPolicy", type: "composes", label: "targeting_", compact: { label: "" } },
+      { from: "Turret", to: "FiringPolicy", type: "composes", label: "firing_", compact: { label: "" } },
+      { from: "Nearest", to: "TargetingPolicy", type: "implements" },
+      { from: "Weakest", to: "TargetingPolicy", type: "implements" },
+      { from: "SingleShot", to: "FiringPolicy", type: "implements" },
+      { from: "Burst", to: "FiringPolicy", type: "implements" },
+    ],
+    frames: [
+      { id: "crtp", label: "CRTP mixins", classes: ["Enemy", "Cloneable", "Describable", "Orc"], kind: "abstract" },
+      { id: "policy", label: "Policy-based design", classes: ["Turret", "TargetingPolicy", "FiringPolicy", "Nearest", "Weakest", "SingleShot", "Burst"], kind: "concrete", compact: { label: "Policies" } },
+    ],
+    layout: { rows: [["Enemy"], ["Cloneable", "Describable"], ["Orc"], ["Turret"], ["TargetingPolicy", "FiringPolicy"], ["Nearest", "Weakest", "SingleShot", "Burst"]], gapX: 36 },
+    compact: [["Enemy"], ["Cloneable"], ["Describable"], ["Orc"], ["Turret"], ["TargetingPolicy"], ["Nearest", "Weakest"], ["FiringPolicy"], ["SingleShot", "Burst"]],
+    legend: { inherits: "inherits (Orc : Base<Orc>)", implements: "satisfies (a concept; no inheritance)", composes: "holds as a value member" },
+    callouts: [{ on: "Describable", n: 1 }, { on: "Orc", n: 2 }, { on: "Enemy", n: 3 }, { on: "Turret", n: 4 }, { on: "Nearest", n: 5 }, { on: "TargetingPolicy", n: 6 }],
+    steps: [
+      { title: "① The CRTP base (mixin)", text: "<code>Describable&lt;Derived&gt;</code> and <code>Cloneable&lt;Derived, Base&gt;</code> are templates over the class that will inherit from them. (<code>Counted&lt;Derived&gt;</code>, the third mixin of the example, works the same way and is left out of the picture.)", highlight: ["Describable", "Cloneable"] },
+      { title: "② Derived", text: "<code>class Orc : public Cloneable&lt;Orc, Enemy&gt;, public Describable&lt;Orc&gt;</code>. The arrows point up as for any inheritance; the calls go <b>down</b>: the base calls <code>Orc::name()</code>.", highlight: ["Orc", "Cloneable", "Describable"], relations: [1, 2] },
+      { title: "③ The run-time interface", text: "<code>Cloneable&lt;Orc, Enemy&gt;</code> inherits from <code>Enemy</code> and overrides its virtual <code>clone()</code>. Compile-time code serving a run-time interface.", highlight: ["Enemy", "Cloneable", "Orc"], relations: [0, 1] },
+      { title: "④ The host", text: "One template; each policy is a value member. No pointer, no heap object, no base class.", highlight: ["Turret", "Turret.targeting_", "Turret.firing_"], relations: [3, 4] },
+      { title: "⑤ The policies", text: "Four tiny classes. Any targeting policy combines with any firing policy.", highlight: ["Nearest", "Weakest", "SingleShot", "Burst", "Turret"] },
+      { title: "⑥ The concepts", text: "The dashed triangle here means <b>satisfies</b>, not inherits: <code>Nearest</code> has a <code>pick(targets)</code> of the right shape, and that is all the concept asks.", highlight: ["TargetingPolicy", "FiringPolicy", "Nearest", "Weakest", "SingleShot", "Burst"], relations: [5, 6, 7, 8] },
+      { title: "The whole structure", text: "Two techniques, one idea: hand the compiler the concrete type, and it binds the calls." },
+    ],
+  });
+
+  /* ── ① collaborations 1: examples/07-07/crtp-mixins (expected.txt) ── */
+  GofLab.lanes($("crtp-lanes"), {
+    id: "crtp-lanes", title: "Collaborations 1: the base calls down into Orc", sub: "<code>examples/07-07/crtp-mixins</code> · every call here is bound when the code is compiled, except the one marked virtual",
+    label: "The game calls describe on an orc; the code runs in the mixin Describable of Orc, which calls Orc's name and hp directly and returns Orc 30 hp; then the game calls the virtual clone through an Enemy reference; Cloneable of Orc and Enemy makes a new Orc",
+    lanes: [
+      { id: "game", label: "game", sub: "main()", kind: "client", icon: "gear" },
+      { id: "mixin", label: "Describable", sub: "<Orc>", kind: "abstract", icon: "layers", short: "Descr." },
+      { id: "orc", label: "Orc", sub: "the derived class", kind: "concrete", icon: "person" },
+      { id: "cloneable", label: "Cloneable", sub: "<Orc, Enemy>", kind: "abstract", icon: "copy", short: "Clone." },
+      { id: "copy", label: "copy", sub: ": Orc", kind: "object", icon: "person" },
+    ],
+    messages: [
+      { from: "game", to: "mixin", label: "orc.describe()", text: "<code>describe()</code> is not written in <code>Orc</code>. It is inherited from <code>Describable&lt;Orc&gt;</code>, so the code that runs is the mixin's." },
+      { from: "mixin", to: "orc", label: "name()", note: "static_cast: direct", text: "<code>static_cast&lt;const Orc&amp;&gt;(*this).name()</code>. The base and the derived part are the same object; the cast only tells the compiler its real type. <b>Bound at compile time</b>: no vtable, and it can be inlined." },
+      { from: "orc", to: "mixin", kind: "return", label: "\"Orc\"", text: "The orc's name." },
+      { from: "mixin", to: "orc", label: "hp()", text: "The same again for the hit points." },
+      { from: "orc", to: "mixin", kind: "return", label: "30", text: "30." },
+      { from: "mixin", to: "game", kind: "return", label: "a string", note: "Orc (30 hp)", text: "<code>orc: Orc (30 hp)</code>. One <code>describe()</code> serves every class that plugs itself in: <code>drone: Drone (80 hp)</code> comes from the same lines." },
+      { from: "game", to: "cloneable", label: "clone()", note: "virtual, via Enemy&", text: "Now the game only holds an <code>Enemy&amp;</code>. <code>clone()</code> is virtual, so this one call <b>is</b> looked up at run time. It lands in <code>Cloneable&lt;Orc, Enemy&gt;</code>." },
+      { from: "cloneable", to: "copy", kind: "create", label: "", text: "<code>std::make_unique&lt;Orc&gt;(static_cast&lt;const Orc&amp;&gt;(*this))</code>: the mixin knows the real type, so the copy is a real <code>Orc</code>. <code>clone through an Enemy&amp;: Orc, a different object: yes</code>." },
+      { from: "cloneable", to: "game", kind: "return", label: "unique_ptr", note: "<Enemy>", text: "The game damages the copy: <code>original 30 hp, clone 20 hp</code>. And <code>created: orcs 2, drones 1</code>: <code>Counted&lt;Orc&gt;</code> counted the orc and its clone, in a counter that <code>Counted&lt;Drone&gt;</code> doesn't share." },
+    ],
+    groups: [{ from: 1, to: 6, kind: "frame", label: "static: describe()" }, { from: 7, to: 9, kind: "frame", label: "CRTP behind a virtual" }],
+    doneTitle: "The whole exchange",
+    done: "The mixin calls straight into the derived class ② ④. A virtual call ⑦ can still be the entry point; behind it, CRTP wrote the override once ⑧.",
+  });
+
+  /* ── ① collaborations 2: examples/07-07/policy-turret (expected.txt) ── */
+  GofLab.lanes($("policy-lanes"), {
+    id: "policy-lanes", title: "Collaborations 2: a turret asks its policies; the boss turret asks a vtable", sub: "<code>examples/07-07/policy-turret</code> · targets: grunt (distance 12, hp 40), sniper (30, 15), brute (8, 90)",
+    label: "The game fires a Turret of Nearest and Burst: the host asks Nearest, which picks target 2, the brute, and Burst, which says 3 shots: brute x3. Then the boss's switchable turret fires through a virtual call: brute; the game sets its targeting to weakest and the same call gives sniper",
+    lanes: [
+      { id: "game", label: "game", sub: "main()", kind: "client", icon: "gear" },
+      { id: "turret", label: "Turret", sub: "<Nearest, Burst>", kind: "concrete", icon: "flag", short: "Tur." },
+      { id: "nearest", label: "Nearest", sub: "a value member", kind: "concrete", icon: "branch", short: "Near" },
+      { id: "boss", label: "boss", sub: ": SwitchableTurret", kind: "concrete", icon: "flag" },
+      { id: "burst", label: "Burst", sub: "a value member", kind: "concrete", icon: "branch" },
+    ],
+    messages: [
+      { from: "game", to: "turret", label: "fireAt(targets)", text: "The type says everything: this turret targets the nearest and fires bursts, for its whole life." },
+      { from: "turret", to: "nearest", label: "pick(targets)", text: "<code>targeting_.pick(targets)</code>: a direct call to <code>Nearest::pick</code>, resolved at compile time." },
+      { from: "nearest", to: "turret", kind: "return", label: "2", note: "brute: distance 8", text: "Index 2: the brute is the nearest target (distance 8)." },
+      { from: "turret", to: "burst", label: "shots()", text: "<code>firing_.shots()</code>: again direct." },
+      { from: "burst", to: "turret", kind: "return", label: "3", text: "A burst is three shots." },
+      { from: "turret", to: "game", kind: "return", label: "brute x3", text: "<code>Turret&lt;Nearest, Burst&gt;:      brute x3</code>. The other three combinations print <code>brute x1</code>, <code>sniper x1</code> and <code>sniper x3</code>." },
+      { from: "game", to: "boss", label: "fireAt(targets)", text: "For contrast: the boss's turret holds a <code>unique_ptr&lt;Targeting&gt;</code>, a run-time Strategy." },
+      { from: "boss", to: "boss", kind: "self", label: "targeting_->pick", note: "virtual: via the vtable", text: "<code>targeting_-&gt;pick(targets)</code> goes through the object's virtual table: which <code>pick</code> runs is <b>chosen at run time</b>." },
+      { from: "boss", to: "game", kind: "return", label: "brute", text: "<code>run-time strategy: nearest -&gt; brute</code>." },
+      { from: "game", to: "boss", label: "setTargeting()", note: "weakest", text: "Phase 2 of the boss fight: the game swaps the strategy object. The template turret can't do this: another policy would be another type." },
+      { from: "game", to: "boss", label: "fireAt(targets)", text: "The same call on the same object." },
+      { from: "boss", to: "game", kind: "return", label: "sniper", text: "<code>after setTargeting(weakest) -&gt; sniper</code>: the weakest target (hp 15)." },
+    ],
+    groups: [{ from: 1, to: 6, kind: "frame", label: "decided at compile time" }, { from: 7, to: 12, kind: "frame", label: "decided at run time" }],
+    doneTitle: "Both turrets",
+    done: "The template turret asks its policies directly ② ④ and never changes. The switchable turret pays a virtual call ⑧ and can change mid-fight ⑩.",
+  });
+
+  /* ── ① static call vs vtable, side by side. Sizes: the page's own measurement (g++ 16, implementation-specific) ── */
+  GofLab.compare($("dispatch-compare"), {
+    id: "dispatch-compare", title: "The base calls down at compile time · the vtable decides at run time", cols: 2, diffOn: true,
+    cards: [
+      { title: "Static: CRTP and policies", sub: "the compiler knows the concrete type", tone: "state", icon: "code",
+        mini: { lanes: [{ id: "c", label: "caller", kind: "client" }, { id: "b", label: "base", kind: "abstract" }, { id: "d", label: "Orc", kind: "concrete" }],
+          messages: [{ from: "c", to: "b", label: "describe()" }, { from: "b", to: "d", label: "name()" }] },
+        rows: [
+          { label: "Decided", items: ["When the code is compiled"] },
+          { label: "The call", items: ["Direct: the address is known, and the compiler can inline it"] },
+          { label: "Change it while the game runs", items: ["No: another choice is another type, so another object"] },
+          { label: "Size here", items: ["<code>Turret&lt;Nearest, Burst&gt;</code>: 1 byte (g++ 16, implementation-specific)"] },
+          { label: "Use when", items: ["The calling code knows the concrete type, and the choice never changes"] },
+        ], link: { href: "#impl-2", label: "Issue 2" } },
+      { title: "Dynamic: virtual functions", sub: "the object carries a pointer to its table", tone: "abstract", icon: "list",
+        mini: { lanes: [{ id: "c", label: "caller", kind: "client" }, { id: "v", label: "vtable", kind: "plumbing" }, { id: "d", label: "Weakest", kind: "concrete" }],
+          messages: [{ from: "c", to: "v", label: "pick()" }, { from: "v", to: "d", label: "pick()" }] },
+        rows: [
+          { label: "Decided", items: ["While the game runs, at every call"] },
+          { label: "The call", items: ["Indirect: looked up in the object's virtual table"] },
+          { label: "Change it while the game runs", items: ["Yes: <code>setTargeting(…)</code> swaps the object"] },
+          { label: "Size here", items: ["An 8-byte pointer plus a heap object (g++ 16, implementation-specific)"] },
+          { label: "Use when", items: ["The code holds “some enemy”: a mixed list, an object loaded from a file, a choice that changes"] },
+        ], link: { href: "../00-oo-foundations/00-01-objects-interfaces-dispatch.html", label: "00-01 Dispatch" } },
+    ],
+  });
+
+  /* ── ④ refactor: both panes are examples/07-07/policy-turret/cpp/main.cpp, verbatim ── */
+  GofLab.refactor($("policy-refactor"), {
+    id: "policy-refactor", lang: "cpp",
+    before: { title: "A run-time strategy", code: `
+class Targeting {
+public:
+    virtual ~Targeting() = default;
+    virtual std::size_t pick(std::span<const Target> targets) const = 0;
+};
+
+class SwitchableTurret {
+public:
+    explicit SwitchableTurret(std::unique_ptr<Targeting> targeting) : targeting_(std::move(targeting)) {}
+    void setTargeting(std::unique_ptr<Targeting> targeting) { targeting_ = std::move(targeting); }
+    const std::string& fireAt(std::span<const Target> targets) const { return targets[targeting_->pick(targets)].name; }
+private:
+    std::unique_ptr<Targeting> targeting_;
+};` },
+    after: { title: "A compile-time policy", code: `
+template <TargetingPolicy Targeting, FiringPolicy Firing>
+class Turret {
+public:
+    std::string fireAt(std::span<const Target> targets) const {
+        const Target& target = targets[targeting_.pick(targets)];   // direct calls, resolved at compile time
+        return target.name + " x" + std::to_string(firing_.shots());
+    }
+private:
+    [[no_unique_address]] Targeting targeting_;      // empty policies take no space (C++20 attribute)
+    [[no_unique_address]] Firing firing_;
+};` },
+    moved: [
+      { from: [1, 5], to: 1, kind: "abstract", label: "The abstract base becomes a concept", text: "Before, <code>Targeting</code> is an interface every strategy inherits from. After, <code>TargetingPolicy</code> on the template head states the same requirement; nothing inherits from it." },
+      { from: 13, to: [9, 10], kind: "state", label: "The owned pointer becomes a value member", text: "A heap object behind a <code>unique_ptr</code> becomes a member of the policy's own type, stored inline. An empty policy takes no room." },
+      { from: 11, to: [4, 7], kind: "message", label: "The virtual call becomes a direct call", text: "<code>targeting_-&gt;pick</code> goes through the vtable; <code>targeting_.pick</code> is bound at compile time." },
+      { from: [9, 10], to: null, kind: "plumbing", label: "No constructor argument, no setter", text: "The choice moved into the type: <code>Turret&lt;Nearest, Burst&gt;</code>. That is also the price: this turret never switches." },
+    ],
+    note: "For a choice that never changes during the game, the template removes the heap object and the virtual call. Keep the “before” when the choice really changes at run time.",
+  });
+
+  /* ── ④ related patterns ── */
+  const mini = (items, arrows) => ({ compact: "same", items, arrows });
+  GofLab.compare($("related-compare"), {
+    id: "related-compare", title: "Policies · Strategy · Template Method · Prototype", cols: 2,
+    cards: [
+      { title: "Policy-based design", sub: "this lesson: a type, at compile time", tone: "concrete", icon: "branch", picked: "This lesson",
+        mini: mini([{ id: "h", label: "Host<Policy>", tone: "concrete", x: 0, y: 0 }, { id: "p", label: "Policy", tone: "concrete", x: 1, y: 0 }, { id: "c", label: "concept", tone: "abstract", x: 1, y: 1 }], [{ from: "h", to: "p" }, { from: "p", to: "c", style: "dashed", tone: "abstract" }]),
+        rows: [
+          { label: "Purpose", items: ["Compose a class from independent decisions"] },
+          { label: "The choice is", items: ["<b>A type</b>, fixed when the code is compiled"] },
+          { label: "Here", items: ["<code>Turret&lt;Nearest, Burst&gt;</code>"] },
+          { label: "Watch out", items: ["Fixed per type", "Code size and build time"] },
+        ], link: { href: "#structure", label: "Structure" } },
+      { title: "Strategy", sub: "05-09: an object, at run time", tone: "abstract", icon: "branch",
+        mini: mini([{ id: "x", label: "Context", tone: "client", x: 0, y: 0 }, { id: "s", label: "Strategy", tone: "abstract", x: 1, y: 0 }, { id: "c", label: "ConcreteStrategy", tone: "concrete", x: 1, y: 1 }], [{ from: "x", to: "s" }, { from: "c", to: "s", style: "dashed" }]),
+        rows: [
+          { label: "Purpose", items: ["Make algorithms interchangeable"] },
+          { label: "The choice is", items: ["<b>An object</b> behind an interface, swappable while the program runs"] },
+          { label: "Here", items: ["<code>SwitchableTurret</code>; the book's issue 2 (p. 354) is the policy's seed"] },
+          { label: "Watch out", items: ["A virtual call and usually a heap object per strategy"] },
+        ], link: { href: "../05-behavioral/05-09-strategy.html", label: "05-09 Strategy" } },
+      { title: "Template Method", sub: "05-10: the base calls the subclass", tone: "abstract", icon: "list",
+        mini: mini([{ id: "b", label: "base: algorithm", tone: "abstract", x: 0.5, y: 0 }, { id: "d", label: "subclass: steps", tone: "concrete", x: 0.5, y: 1 }], [{ from: "b", to: "d" }]),
+        rows: [
+          { label: "Purpose", items: ["A base fixes the algorithm; subclasses supply steps"] },
+          { label: "The choice is", items: ["A subclass, called through virtual functions"] },
+          { label: "Here", items: ["CRTP is its compile-time form: <code>describe()</code> is the template method, <code>name()</code> and <code>hp()</code> the steps"] },
+          { label: "Watch out", items: ["With CRTP there is no common base type for a mixed list"] },
+        ], link: { href: "../05-behavioral/05-10-template-method.html", label: "05-10 Template Method" } },
+      { title: "Prototype", sub: "03-04: clone()", tone: "creation", icon: "copy",
+        mini: mini([{ id: "c", label: "Client", tone: "client", x: 0, y: 0 }, { id: "p", label: "Prototype", tone: "abstract", x: 1, y: 0 }, { id: "k", label: "a copy", tone: "instance", x: 1, y: 1 }], [{ from: "c", to: "p" }, { from: "p", to: "k", tone: "creation" }]),
+        rows: [
+          { label: "Purpose", items: ["Make new objects by copying an existing one"] },
+          { label: "The choice is", items: ["The object you copy"] },
+          { label: "Here", items: ["<code>Cloneable&lt;Derived, Base&gt;</code> writes the <code>clone()</code> override once for every class"] },
+          { label: "Watch out", items: ["Deep or shallow copy"] },
+        ], link: { href: "../03-creational/03-04-prototype.html", label: "03-04 Prototype" } },
+    ],
+  });
+
+  /* ── one picture ── */
+  GofLab.onePicture($("one-picture-figure"), "07-07");
+
+  /* ── ③ the quiz ── */
+  /* In the data the right option is written first. PLACES[k] = where question k shows it (0 = A, 1 = B, 2 = C). */
+  const PLACES = [1, 2, 0, 2, 1, 0, 1, 0, 2, 1];
+  const placed = (questions) => { let k = 0; return questions.map((q) => { if (!q.options) return q; const [right, ...rest] = q.options; const at = PLACES[k++ % PLACES.length]; rest.splice(at, 0, right); return { ...q, options: rest }; }); };
+  GofLab.quiz($("crtp-quiz"), placed([
+    { tag: "what", prompt: "What makes <code>class Orc : public Describable&lt;Orc&gt;</code> CRTP?", options: [
+      { text: "The class passes itself as the template argument of its own base.", correct: true, explain: "So the base knows the exact derived type at compile time." },
+      { text: "Orc overrides a virtual function of Describable.", explain: "CRTP needs no virtual function at all." },
+      { text: "Describable is an abstract class.", explain: "It is a class template; it may be completely concrete." }] },
+    { tag: "what", prompt: "What is a policy in policy-based design?", options: [
+      { text: "A small class passed as a template parameter that makes one decision for its host.", correct: true, explain: "Nearest decides which target, Burst how many shots." },
+      { text: "A rule written in a config file and read at start-up.", explain: "That would be a run-time choice." },
+      { text: "A base class every turret inherits from.", explain: "Policies are template arguments, usually members, not a shared base." }] },
+    { tag: "why", prompt: "Why does <code>Counted&lt;Orc&gt;</code> count orcs separately from drones?", options: [
+      { text: "Counted&lt;Orc&gt; and Counted&lt;Drone&gt; are two different classes, each with its own static member.", correct: true, explain: "A template makes one class per argument. (Java's erased generics would share one static.)" },
+      { text: "Because Orc overrides the counter.", explain: "Neither class mentions the counter; the base does all the work." },
+      { text: "Because each object stores its own count.", explain: "The count is static: one per class, not per object." }] },
+    { tag: "why", prompt: "Why give the CRTP base a private constructor and <code>friend Derived</code>?", options: [
+      { text: "So only the class named in the template argument can derive from it; a copy-paste mistake becomes a compile error.", correct: true, explain: "Without it, Describable&lt;Orc&gt; on a Drone compiles and the cast is undefined behavior." },
+      { text: "To stop the base from being copied.", explain: "That's about the copy operations, not the default constructor." },
+      { text: "Because templates can't have public constructors.", explain: "They can." }] },
+    { tag: "where", prompt: "Which standard type takes a policy that costs no space when it is empty?", options: [
+      { text: "<code>std::unique_ptr&lt;T, Deleter&gt;</code>: 8 bytes with an empty lambda deleter, 16 with a function pointer (measured, g++ 16).", correct: true, explain: "The deleter is a policy; an empty one is stored without size." },
+      { text: "<code>std::vector&lt;T&gt;</code>'s size type.", explain: "Not a template parameter." },
+      { text: "<code>std::function&lt;void()&gt;</code>.", explain: "That is type erasure (07-08): the callable is chosen at run time." }] },
+    { tag: "where", prompt: "Which of these is CRTP in the standard library?", options: [
+      { text: "<code>class Texture : public std::enable_shared_from_this&lt;Texture&gt;</code>", correct: true, explain: "The class passes itself to its base." },
+      { text: "<code>std::vector&lt;Texture&gt;</code>", explain: "A container of Textures; Texture doesn't derive from it." },
+      { text: "<code>std::shared_ptr&lt;Texture&gt;</code>", explain: "A smart pointer to a Texture, not a base." }] },
+    { tag: "how", prompt: "How does <code>Turret&lt;Nearest, Burst&gt;::fireAt</code> call <code>Nearest::pick</code>?", options: [
+      { text: "Directly: the member's type is known when the template is compiled, so the call can be inlined.", correct: true, explain: "No vtable and no pointer." },
+      { text: "Through a virtual function in a policy base class.", explain: "There is no policy base class; the concept replaces it." },
+      { text: "Through a <code>std::function</code> stored in the turret.", explain: "That would be type erasure, decided at run time." }] },
+    { tag: "how", prompt: "<code>Turret&lt;int, Burst&gt;</code> is compiled. What does a C++20 compiler report?", options: [
+      { text: "A constraint failure naming the concept, ending with the missing expression <code>policy.pick(targets)</code>.", correct: true, explain: "Tested with g++ 16: 'template constraint failure … the required expression 'policy.pick(targets)' is invalid'." },
+      { text: "Nothing until the program runs.", explain: "Templates are checked when compiled." },
+      { text: "A crash in fireAt.", explain: "It never compiles." }] },
+    { tag: "notfor", prompt: "When is a template policy the wrong tool?", options: [
+      { text: "When the player can change the turret's targeting mode in the options menu.", correct: true, explain: "That's a run-time choice: a Strategy object (or type erasure)." },
+      { text: "When targeting never changes and runs for every turret every frame.", explain: "That's the ideal case." },
+      { text: "When there are several independent choices.", explain: "That's what policies are best at." }] },
+    { tag: "notfor", prompt: "Which is NOT a cost of policy-based design?", options: [
+      { text: "A virtual call per decision.", correct: true, explain: "The calls are direct; that's the benefit." },
+      { text: "Each combination is compiled separately (code size).", explain: "A real cost." },
+      { text: "Turrets of different policies can't share one plain container.", explain: "A real cost: they are different types." }] },
+    { tag: "scenario", prompt: "Your enemies all write the same <code>describe()</code>, <code>clone()</code> and serialization boilerplate, and a reviewer asks for one place to fix a bug in it. Your enemies are stored as <code>std::vector&lt;std::unique_ptr&lt;Enemy&gt;&gt;</code>. Sketch a design.",
+      hint: "Cloneable<Derived, Base> serves a virtual function.",
+      reveal: "<p>Keep <code>Enemy</code> as the run-time interface (the vector needs it), with virtual <code>clone()</code>, <code>describe()</code>, <code>serialize()</code>. Write one CRTP base, <code>EnemyBase&lt;Derived&gt; : public Enemy</code>, that implements those overrides once in terms of members each Derived supplies (<code>name()</code>, <code>hp()</code>, a field list), reaching them with <code>static_cast&lt;const Derived&amp;&gt;(*this)</code>. Each enemy writes <code>class Orc : public EnemyBase&lt;Orc&gt;</code>. Guard it with a private constructor and <code>friend Derived</code>. The fix now happens in one template.</p>" },
+    { tag: "scenario", prompt: "A designer wants turrets whose targeting is chosen per level from a data file, while programmers want the fast template version in the core loop. How can both work?",
+      hint: "TargetingAdapter.",
+      reveal: "<p>Keep the policies as small classes satisfying the concept. In the core loop, where the type is fixed, use <code>Turret&lt;Nearest, Burst&gt;</code>. For data-driven turrets, wrap a policy in a run-time interface: <code>TargetingAdapter&lt;Policy&gt; : Targeting</code> (as in the example), and map the data file's names to factories (<code>\"nearest\"</code> → <code>std::make_unique&lt;TargetingAdapter&lt;Nearest&gt;&gt;()</code>). Same policy code, two bindings. Or use type erasure (07-08) to drop the base class.</p>" },
+  ]));
+</script>
+</body>
+</html>

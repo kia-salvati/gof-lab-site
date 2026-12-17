@@ -1,0 +1,1100 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>02-07 Lexi 7: accessing scattered information · GoF Lab</title>
+  <link rel="stylesheet" href="../../assets/style.css">
+  <style>
+    /* page-local: the step badge in a section title, the memory hook, the term list */
+    h2 .step { display: inline-block; margin-right: 8px; padding: 1px 9px; border-radius: 99px; font: 700 12px var(--mono); letter-spacing: .06em;
+      text-transform: uppercase; vertical-align: 3px; color: var(--accent); border: 1px solid var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
+    .hook { margin: 18px 0; padding: 16px 20px; border: 1px solid var(--abstract); border-radius: var(--radius); text-align: center;
+      background: color-mix(in srgb, var(--abstract) 8%, var(--bg-raised)); }
+    .hook b { display: block; font-size: 1.25rem; line-height: 1.35; }
+    .hook span { color: var(--text-dim); font-size: 14.5px; }
+    .fields.plain td:first-child { font-family: var(--sans); font-size: 14px; font-weight: 600; }
+    dl.terms { display: grid; grid-template-columns: minmax(0, 12em) minmax(0, 1fr); gap: 6px 14px; }
+    dl.terms dt { font-weight: 700; } dl.terms dd { margin: 0; color: var(--text-dim); }
+    @media (max-width: 560px) { dl.terms { grid-template-columns: minmax(0, 1fr); } dl.terms dd { margin-bottom: 6px; } }
+  </style>
+  <link rel="manifest" href="../../manifest.webmanifest">
+  <meta name="theme-color" content="#0f1419">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="GoF Lab">
+  <link rel="icon" type="image/svg+xml" href="../../assets/pwa/icon.svg">
+  <link rel="apple-touch-icon" href="../../assets/pwa/apple-touch-icon.png">
+  <link rel="stylesheet" href="../../assets/pwa/pwa.css">
+  <script defer src="../../assets/pwa/pwa.js"></script>
+</head>
+<body>
+<nav class="topbar">
+  <a class="brand" href="../../index.html">GoF Lab</a>
+  <a href="../../index.html#roadmap">Course map</a>
+  <a href="../glossary.html">Glossary</a>
+  <a href="../../index.html#m02">02 Lexi case study</a>
+  <a href="02-07-traversal.html">02-07 Traversal</a>
+</nav>
+
+<main>
+  <span class="lesson-tag">Module 02 · Lesson 07 · ~55 min</span>
+  <h1>Lexi 7: accessing scattered information — Iterator</h1>
+  <p class="lede">Spelling checking and hyphenation must read the text, and the text is scattered over a tree of glyphs whose children may sit in arrays, lists or anything else.
+    The fix has two halves. This lesson is the first: put <b>access and traversal</b> in objects of their own, <b>iterators</b>, which each glyph creates for its own data structure. (Lesson 02-08 is the second half: the analysis itself.)</p>
+
+  <div class="grid lesson-head">
+    <div class="card"><h4>Goals</h4><ul>
+      <li>Explain the two halves of textual analysis: reaching the scattered text, and analyzing it</li>
+      <li>Explain why an integer index and traversal operations built into Glyph both fall short</li>
+      <li>Write an iterator (<code>first</code>, <code>next</code>, <code>isDone</code>, <code>currentItem</code>) and a NullIterator for leaves</li>
+      <li>Trace a PreorderIterator's stack of iterators through a small glyph tree</li>
+      <li>Spot what today's languages give you instead (range-<code>for</code>, <code>Iterable</code>, generators)</li>
+    </ul></div>
+    <div class="card"><h4>Needs</h4><ul>
+      <li><a href="02-01-document-structure.html">02-01</a> the glyph tree; <code>Child(int)</code></li>
+      <li><a href="02-02-formatting.html">02-02</a> encapsulating an algorithm (the same move, for traversal)</li>
+      <li><a href="../00-oo-foundations/00-05-object-and-sequence-diagrams.html">00-05</a> the foundation classes (<code>List</code>, <code>Iterator</code>)</li>
+    </ul></div>
+    <div class="card"><h4>New words</h4><ul>
+      <li><a href="../glossary.html#traversal">traversal</a>: visiting every element of a structure once, in some order (preorder, postorder, inorder)</li>
+      <li><a href="../glossary.html#preorder-traversal">preorder</a>: a node, then its subtrees (a document's reading order)</li>
+      <li><a href="../glossary.html#iterator">Iterator</a>: an object whose only job is to reach and walk the elements of a structure</li>
+      <li><a href="../glossary.html#null-object">Null Object</a>: a do-nothing stand-in (here the NullIterator of a leaf), so clients need no special case</li>
+    </ul></div>
+  </div>
+
+  <div class="colorkey">
+    <span class="chip c-client">client code: an analysis, the editor</span>
+    <span class="chip c-abstract">abstract type: Iterator, Glyph</span>
+    <span class="chip c-concrete">concrete class: ListIterator, PreorderIterator…</span>
+    <span class="chip c-message">a call: first / next / isDone / currentItem</span>
+    <span class="chip c-instance">a live iterator</span>
+    <span class="chip c-state">state: an iterator's position, the stack</span>
+    <span class="chip c-fail">what breaks (only in problem steps)</span>
+  </div>
+  <p class="muted small">Replaces the book's pages 77–83 (section 2.8 "Spelling Checking and Hyphenation", up to "Traversal versus Traversal Actions"). Code is in C++, Java and JavaScript; mini-Lexi itself is C++20.</p>
+
+  <!-- ═══════════════════════════════ ① SEE IT -->
+  <h2 id="problem"><span class="step">① See it</span>The design problem: analyze text that is scattered over a tree</h2>
+  <p>The last design problem is <b>textual analysis</b>: checking for misspellings and introducing hyphenation points where good formatting needs them (p. 77). The constraints resemble formatting's (lesson 02-02):
+    there is more than one way to check spelling or find hyphenation points, so Lexi should support several algorithms (with different space/time/quality trade-offs) and make new ones easy to add.</p>
+  <p>Lexi's analyses will grow: searching, word counting, adding up values in tables, grammar checking (p. 78). We don't want to change <code>Glyph</code> and all its subclasses every time one is added. The puzzle has <b>two pieces</b>:</p>
+  <div class="grid">
+    <div class="card"><h4>1 · Accessing the information</h4><p>The text is scattered over the glyphs of the document structure. How do we get to it? <b>This lesson.</b></p></div>
+    <div class="card"><h4>2 · Doing the analysis</h4><p>Spelling, hyphenation, word count: what happens at each glyph. <b>Lesson 02-08.</b></p></div>
+  </div>
+
+  <h3 id="access">Accessing scattered information</h3>
+  <p>Many analyses examine the text character by character, and the characters are spread over a hierarchy of glyph objects (p. 78). The access mechanism has to know the <b>data structures</b> the objects are stored in:
+    some glyphs keep their children in linked lists, others in arrays, others in more esoteric structures. And analyses access the information in <b>different orders</b>: most go from beginning to end; a reverse search goes backward;
+    evaluating an algebraic expression could need an inorder traversal. So the mechanism must handle different data structures <b>and</b> different traversals (preorder, postorder, inorder).</p>
+  <dl class="terms">
+    <dt>traversal</dt><dd>Visiting every element of a structure once, in some order.</dd>
+    <dt>preorder</dt><dd>A node, then each of its subtrees in order (parent before children): the reading order of a document.</dd>
+    <dt>postorder</dt><dd>Each subtree first, then the node (children before parent): sizes, cleanup.</dd>
+    <dt>inorder</dt><dd>Left subtree, node, right subtree: how an expression tree like <code>(a + b) * c</code> reads.</dd>
+  </dl>
+  <p>Today the glyph interface reaches children with an <b>integer index</b>: <code>Child(int)</code>. That suits glyphs that store children in an array but may be inefficient for a linked list, where a pointer into the list would be better (p. 78, fn 5).
+    A big part of what the glyph abstraction is for is to <b>hide</b> how children are stored, so a glyph class can change its data structure without affecting other classes. Only the glyph knows its structure; the interface should not favor arrays over lists.</p>
+  <div id="problem-picture"></div>
+
+  <h2 id="alternatives"><span class="step">① See it</span>Attempt 1: traversal built into Glyph</h2>
+  <p>One approach (p. 79): build several ways to reach and walk children <b>into the glyph classes themselves</b>, and pick one with an enumerated constant, passed around so all glyphs do the same kind of traversal (and passing along whatever was accumulated). New abstract operations on Glyph:</p>
+  <div class="table-scroll">
+    <table class="fields plain stack">
+      <tr><th>Operation</th><th>Meaning</th></tr>
+      <tr><td><code>void First(Traversal kind)</code></td><td>start a traversal of this kind: <code>CHILDREN</code> (the immediate children), <code>PREORDER</code>, <code>POSTORDER</code>, <code>INORDER</code></td></tr>
+      <tr><td><code>void Next()</code></td><td>advance to the next glyph in the traversal</td></tr>
+      <tr><td><code>bool IsDone()</code></td><td>is the traversal over?</td></tr>
+      <tr><td><code>Glyph* GetCurrent()</code></td><td>the current glyph (replaces <code>Child</code>)</td></tr>
+      <tr><td><code>void Insert(Glyph*)</code></td><td>insert at the current position (replaces the old <code>Insert</code>)</td></tr>
+    </table>
+  </div>
+  <p>An analysis then starts a preorder walk on the root glyph <code>g</code> itself and, until <code>g</code> says it is done, takes <code>g</code>'s current glyph and moves <code>g</code> on (the book-style tab below writes the loop out).
+    Gains: the integer index is gone, so nothing favors one kind of collection; and clients no longer implement common traversals themselves (p. 79).</p>
+  <p>Problems (p. 79–80):</p>
+  <div class="grid">
+    <div class="card"><h4>Not extensible</h4><p>A new traversal needs a new enum value or new operations. A preorder walk that skips non-textual glyphs means changing the <code>Traversal</code> enumeration to add something like <code>TEXTUAL_PREORDER</code>, which changes existing declarations.</p></div>
+    <div class="card"><h4>Not reusable</h4><p>The mechanism lives in the Glyph hierarchy, so it is hard to modify without changing lots of classes, and it can't traverse other kinds of object structures.</p></div>
+    <div class="card"><h4>One traversal at a time</h4><p>The traversal state is in the glyphs, so two traversals of the same structure can't be in progress at once.</p></div>
+  </div>
+
+  <h2 id="solution"><span class="step">① See it</span>The solution: iterators</h2>
+  <p>Once again, <b>encapsulate the concept that varies</b>: here, the access and traversal mechanisms (p. 80). Introduce <b>iterators</b>: objects whose sole purpose is to define these mechanisms.
+    Inheritance gives uniform access to different data structures and supports new kinds of traversal, and the glyph interfaces and implementations don't change.</p>
+  <p>An abstract class <b>Iterator</b> declares the one interface every way of reaching and walking elements shares. Concrete subclasses such as <b>ArrayIterator</b> and <b>ListIterator</b> work over arrays and lists; <b>PreorderIterator</b>, <b>PostorderIterator</b> and the like implement traversals over specific structures.
+    Each iterator holds a reference to the structure it traverses, given when it is created. And <code>Glyph</code> gets one new abstract operation: <b>CreateIterator</b>.</p>
+  <div id="iterator-diagram"></div>
+  <ol class="cd-roles" data-for="iterator-diagram">
+    <li><b>Iterator</b> = <code>Iterator&lt;Item&gt;</code>: the interface for access and traversal. The book: <code>First</code>, <code>Next</code>, <code>IsDone</code>, <code>CurrentItem</code>.</li>
+    <li><b>ConcreteIterator for a data structure</b> = <code>ListIterator</code> (a glyph's vector of children) and <code>SingleItemIterator</code> (mini-Lexi: an embellishment's one component). The book also has <code>ArrayIterator</code>.</li>
+    <li><b>ConcreteIterator for a traversal</b> = <code>PreorderIterator</code>: built from the others, it keeps a stack of them. The book also names <code>PostorderIterator</code>.</li>
+    <li><b>Aggregate</b> = <code>Glyph</code> with <code>createIterator()</code> (the book's <code>Glyph::CreateIterator</code>): each glyph class returns the iterator that fits its own storage.</li>
+    <li><b>The Null Object</b> = <code>NullIterator</code>: what a leaf returns. Its <code>isDone()</code> is always true, so a loop over a leaf's children runs zero times.</li>
+  </ol>
+  <p>The interface: <code>First</code>, <code>Next</code> and <code>IsDone</code> control the traversal; <code>CurrentItem</code> returns the current element (p. 81). For a ListIterator:</p>
+  <div class="table-scroll">
+    <table class="fields plain stack">
+      <tr><th>Operation</th><th>What a ListIterator does</th></tr>
+      <tr><td><code>First</code></td><td>points to the first element</td></tr>
+      <tr><td><code>Next</code></td><td>advances to the next one</td></tr>
+      <tr><td><code>IsDone</code></td><td>says whether the list pointer is past the last element</td></tr>
+      <tr><td><code>CurrentItem</code></td><td>dereferences it to return the glyph</td></tr>
+    </table>
+  </div>
+  <p>An ArrayIterator does the same on an array. Now children are reached without knowing their representation:
+    ask the glyph for an iterator with <code>CreateIterator</code>, then loop: start it, and while it is not done, take its current item (a child) and advance it (p. 81; the full loop is in the book-style tab below, mini-Lexi's in <code>iterator.hpp</code>).</p>
+  <div class="pair">
+    <div class="card"><h4>Leaves: a NullIterator</h4><p>By default <code>CreateIterator</code> returns a <b>NullIterator</b> (p. 82): a degenerate iterator for glyphs with no children, the leaves, whose <code>IsDone</code> always returns true. Clients need no special case for leaves: the loop just runs zero times.
+    (A <b>Null Object</b>, lesson <a href="../08-backend/08-04-null-object.html">08-04</a>.)</p></div>
+    <div class="card"><h4>Glyphs with children: their own iterator</h4><p>A glyph with children overrides <code>CreateIterator</code> to return the iterator that matches how it stores them: a Row keeping a list returns <code>new ListIterator&lt;Glyph*&gt;(_children)</code>.</p></div>
+  </div>
+  <div class="book-vs"><b>The book; here</b> The book's client deletes the iterator it got; mini-Lexi's <code>createIterator()</code> returns a <code>std::unique_ptr&lt;Iterator&lt;Glyph*&gt;&gt;</code> that deletes itself (drift D-C1). Children are owned as <code>std::vector&lt;std::unique_ptr&lt;Glyph&gt;&gt;</code>, so mini-Lexi's <code>ListIterator</code> walks that vector and hands out plain <code>Glyph*</code>. <code>Glyph::child(i)</code> is gone from stage 7 on; <code>childCount()</code> stays.</div>
+
+  <h3 id="preorder">PreorderIterator: a whole tree, with a stack of iterators</h3>
+  <p>Iterators for preorder and inorder traversals are built from the glyph-specific ones (p. 82). They get the <b>root</b> of the structure, call <code>CreateIterator</code> on the glyphs they meet, and keep the resulting iterators on a <b>stack</b>, one per level.</p>
+  <div class="grid">
+    <div class="card"><h4>First</h4><p>Gets the root's iterator, sets it to its first element, and pushes it (after emptying the stack).</p></div>
+    <div class="card"><h4>CurrentItem</h4><p>The current item of the iterator on top of the stack.</p></div>
+    <div class="card"><h4>Next (p. 82–83)</h4><p>Asks the current item for <b>its</b> iterator (descend as far as possible: this is preorder), starts it and pushes it. Then, while the top iterator is done (that subtree or leaf is finished), it pops it and advances the iterator below, until it finds an unfinished traversal or the stack is empty.</p></div>
+  </div>
+  <div class="book-vs"><b>The book; here</b> Book slip S7 (p. 82): <code>CurrentItem</code> is printed as <code>Return _iterators.Size() &gt; 0 ? …</code>; C++ keywords are lower case: <code>return</code>.</div>
+  <div class="book-vs"><b>The book; here</b> Book slip S8 (p. 83): inside <code>Next</code>'s loop, after popping, the book calls <code>_iterators.Top()-&gt;Next()</code> unconditionally. When the <b>last</b> iterator has just been popped, that is <code>Top()</code> on an empty stack. Every complete traversal ends that way. Fix: advance the one below only if there is one.
+    (mini-Lexi also runs the same pop loop at the end of <code>first()</code>, so a root without children is done at once, and the iterators are <code>std::unique_ptr</code>s, so popping deletes them.)</div>
+  <div id="preorder-stack"></div>
+
+  <h3 id="benefits">What iterators buy</h3>
+  <ul>
+    <li><b>New traversals without changing glyphs</b>: subclass Iterator, as PreorderIterator does (p. 83).</li>
+    <li><b>Representation hidden</b>: glyph subclasses give access to their children through one interface, whatever stores them.</li>
+    <li><b>Many traversals at once</b>: each iterator keeps its own copy of the traversal state, so several can run at the same time, even on the same structure.</li>
+    <li><b>Reuse</b>: nothing here is specific to glyphs. Parameterize PreorderIterator by the type of object (C++ templates) and it walks other structures too. mini-Lexi's <code>PreorderIterator&lt;Node&gt;</code> is such a template: the lab tests it on a tree that has nothing to do with glyphs.</li>
+  </ul>
+  <p>These techniques are the <b>Iterator</b> pattern (p. 83): access and traversal over object structures, applicable to composites and to collections. The walking algorithm gets a name and an object of its own, and clients no longer depend on how the structure they walk is built.
+    The problem of iteration "has surprising depth", and the full pattern covers many more nuances and trade-offs (robust iterators, internal vs external iterators, who controls the loop). Full lesson: <a href="../05-behavioral/05-04-iterator.html">05-04</a> Iterator.</p>
+
+  <div class="hook" id="hook">
+    <b>Ask the structure for a walker, then walk: <code>first</code>, <code>isDone</code>, <code>next</code>, <code>currentItem</code>.</b>
+    <span>Each glyph makes the iterator for its own storage; a stack of them walks the whole tree.</span>
+  </div>
+
+  <h3 id="today">The book; today: Iterator became a language feature</h3>
+  <p>Drift item D-L2. The book's iterators are <b>external</b> (the client calls <code>Next</code>) with four separate operations. Every language in this course now has iteration built in:</p>
+  <div class="table-scroll">
+    <table class="fields plain stack">
+      <tr><th>Language</th><th>Built in</th><th>A tree walk today</th></tr>
+      <tr><td>C++</td><td>iterators (<code>begin()</code> / <code>end()</code>, <code>++</code>, <code>*</code>) and range-for (C++11); ranges (C++20)</td><td>a recursive function, or a C++23 <code>std::generator</code> coroutine that <code>co_yield</code>s each node</td></tr>
+      <tr><td>Java</td><td><code>Iterable</code> / <code>Iterator</code> (<code>hasNext</code>, <code>next</code>) and the for-each loop; streams</td><td>an <code>Iterable</code> whose iterator keeps a stack (<code>Deque</code>), as in the Java tab below</td></tr>
+      <tr><td>JavaScript</td><td>the iteration protocol (<code>[Symbol.iterator]()</code>, <code>next()</code> → <code>{ value, done }</code>) and <code>for…of</code></td><td>a generator, <code>function*</code> with <code>yield*</code> for each subtree: the language keeps the stack</td></tr>
+    </table>
+  </div>
+  <p>The idea is the book's: the structure hands out a traversal object, and the client never sees the representation. What changed is the syntax, and generators, which let you write a traversal as a plain recursive function.
+    mini-Lexi keeps the book's four operations so you can see the mechanism the languages now hide. (<code>std::generator</code> needs C++23; the course builds with C++20, so the C++ tab uses a recursive lambda instead.)</p>
+
+  <!-- ═══════════════════════════════ ② WHY -->
+  <h2 id="why"><span class="step">② Why</span>Why this design, where you meet it, what it is not for</h2>
+  <div class="grid">
+    <div class="card"><h4>Why it exists</h4><p>To separate <b>how elements are stored</b> from <b>how they are visited</b>, and both from the code that uses them. The container can change; new walks can be added; several walks can run at once.</p></div>
+    <div class="card"><h4>Where you meet it</h4><p>Every <code>for</code> loop over a collection in C++, Java and JavaScript. Database cursors and paginated API results (a cursor is an iterator over rows you never hold at once). DOM <code>TreeWalker</code>. <b>Unreal:</b> <code>TArray</code> supports range-for, and actor iterators walk the objects of a world.
+      (Drift D-K16: the Unreal names are not checked against its docs in this pass.)</p></div>
+    <div class="card"><h4>What it costs</h4><p>An object per traversal (an allocation, in mini-Lexi's style), indirect calls per step, and a lifetime rule: an iterator refers to its structure and must not outlive it, or watch it change.</p></div>
+  </div>
+  <h3 id="not-for">🚫 Not for</h3>
+  <ul>
+    <li><b>Changing the structure while walking it</b>: inserting or deleting under a live iterator invalidates it (the lab's break-it 2). Collect the changes, apply them afterwards. (Robust iterators that survive changes are a topic of <a href="../05-behavioral/05-04-iterator.html">05-04</a>.)</li>
+    <li><b>A single, fixed container</b> with one obvious loop: a range-for over a <code>std::vector</code> is already an iterator; don't wrap it in another.</li>
+    <li><b>Putting the analysis in the iterator</b>: an iterator that also checks spelling can't be reused for hyphenation. Traversal and the actions done during it are separate (lesson 02-08).</li>
+  </ul>
+
+  <!-- ═══════════════════════════════ ③ CHECK IT -->
+  <h2 id="check"><span class="step">③ Check it</span>Ten questions</h2>
+  <p>Eight to choose, two to think through. No score. Every option explains itself after you choose.</p>
+  <div id="iterator-quiz"></div>
+
+  <!-- ═══════════════════════════════ ④ DO IT -->
+  <h2 id="code"><span class="step">④ Do it</span>Iterators in three languages</h2>
+  <p>A small tree, the book's three iterators, then each language's own way to walk it, and two preorder walks in progress at once.
+    The Java and JavaScript versions are <b>reference</b> versions of mini-Lexi's iterators.</p>
+  <div class="code-tabs" data-example="02-07/preorder-iterator">
+<pre data-lang="cpp">// Iterator: traversal as an object. ListIterator walks one node's children, NullIterator walks a leaf's (none),
+// PreorderIterator walks a whole tree with a stack of child iterators. Then the same walk the C++20 way.
+// (mini-Lexi's src/iterator.hpp is the full version.)
+#include &lt;functional&gt;
+#include &lt;iostream&gt;
+#include &lt;memory&gt;
+#include &lt;stdexcept&gt;
+#include &lt;string&gt;
+#include &lt;utility&gt;
+#include &lt;vector&gt;
+
+class Node;
+
+class Iterator {
+public:
+    virtual ~Iterator() = default;
+    virtual void first() = 0;
+    virtual void next() = 0;
+    virtual bool isDone() const = 0;
+    virtual Node* currentItem() const = 0;
+};
+
+class Node {
+public:
+    explicit Node(std::string name) : name_(std::move(name)) {}
+    Node&amp; add(std::string name) { return *children_.emplace_back(std::make_unique&lt;Node&gt;(std::move(name))); }
+    const std::string&amp; name() const { return name_; }
+    std::unique_ptr&lt;Iterator&gt; createIterator() const;    // each node picks the iterator for its structure
+    const std::vector&lt;std::unique_ptr&lt;Node&gt;&gt;&amp; children() const { return children_; }
+
+private:
+    std::string name_;
+    std::vector&lt;std::unique_ptr&lt;Node&gt;&gt; children_;
+};
+
+class ListIterator : public Iterator {
+public:
+    explicit ListIterator(const std::vector&lt;std::unique_ptr&lt;Node&gt;&gt;&amp; list) : list_(list) {}
+    void first() override { index_ = 0; }
+    void next() override { ++index_; }
+    bool isDone() const override { return index_ &gt;= list_.size(); }
+    Node* currentItem() const override { return list_.at(index_).get(); }
+
+private:
+    const std::vector&lt;std::unique_ptr&lt;Node&gt;&gt;&amp; list_;
+    std::size_t index_ = 0;
+};
+
+class NullIterator : public Iterator {    // for leaves: always done
+public:
+    void first() override {}
+    void next() override {}
+    bool isDone() const override { return true; }
+    Node* currentItem() const override { throw std::out_of_range("no items"); }
+};
+
+std::unique_ptr&lt;Iterator&gt; Node::createIterator() const {
+    if (children_.empty()) return std::make_unique&lt;NullIterator&gt;();
+    return std::make_unique&lt;ListIterator&gt;(children_);
+}
+
+class PreorderIterator : public Iterator {
+public:
+    explicit PreorderIterator(const Node&amp; root) : root_(root) {}
+    void first() override {
+        stack_.clear();
+        stack_.push_back(root_.createIterator());
+        stack_.back()-&gt;first();
+        popFinished();
+    }
+    void next() override {
+        if (isDone()) throw std::out_of_range("next() after the walk is done");
+        stack_.push_back(stack_.back()-&gt;currentItem()-&gt;createIterator());    // go down first
+        stack_.back()-&gt;first();
+        popFinished();
+    }
+    bool isDone() const override { return stack_.empty(); }
+    Node* currentItem() const override {
+        if (isDone()) throw std::out_of_range("currentItem() after the walk is done");    // the book returns 0 here
+        return stack_.back()-&gt;currentItem();
+    }
+    // The stack, top first: the current item of every iterator on it ("[e][row1]").
+    std::string stackPicture() const {
+        std::string picture;
+        for (auto level = stack_.rbegin(); level != stack_.rend(); ++level) picture += "[" + (*level)-&gt;currentItem()-&gt;name() + "]";
+        return picture.empty() ? "(empty)" : picture;
+    }
+
+private:
+    void popFinished() {
+        while (!stack_.empty() &amp;&amp; stack_.back()-&gt;isDone()) {
+            stack_.pop_back();
+            if (!stack_.empty()) stack_.back()-&gt;next();    // check before Top() (book slip S8)
+        }
+    }
+    const Node&amp; root_;
+    std::vector&lt;std::unique_ptr&lt;Iterator&gt;&gt; stack_;
+};
+
+std::string walk(Iterator&amp; it) {
+    std::string names;
+    for (it.first(); !it.isDone(); it.next()) names += " " + it.currentItem()-&gt;name();
+    return names.empty() ? " (none)" : names;
+}
+
+int main() {
+    Node page("page");
+    Node&amp; row1 = page.add("row1");
+    for (const char* letter : {"L", "e", "x"}) row1.add(letter);
+    const Node&amp; image = page.add("image");
+    page.add("row2").add("i");
+
+    std::cout &lt;&lt; "children of page:" &lt;&lt; walk(*page.createIterator()) &lt;&lt; "\n";
+    std::cout &lt;&lt; "children of image:" &lt;&lt; walk(*image.createIterator()) &lt;&lt; "\n";
+    PreorderIterator preorder(page);
+    std::cout &lt;&lt; "preorder:" &lt;&lt; walk(preorder) &lt;&lt; "\n";
+    std::cout &lt;&lt; "preorder, step by step (stack top first):\n";
+    for (preorder.first(); !preorder.isDone(); preorder.next()) {
+        std::cout &lt;&lt; "  " &lt;&lt; preorder.currentItem()-&gt;name() &lt;&lt; "  " &lt;&lt; preorder.stackPicture() &lt;&lt; "\n";
+    }
+    std::cout &lt;&lt; "  done  " &lt;&lt; preorder.stackPicture() &lt;&lt; "\n";
+
+    // C++ today: range-for over the children, a recursive function for the tree (C++23 adds std::generator).
+    std::string native;
+    const std::function&lt;void(const Node&amp;)&gt; visit = [&amp;](const Node&amp; node) {
+        for (const auto&amp; child : node.children()) {
+            native += " " + child-&gt;name();
+            visit(*child);
+        }
+    };
+    visit(page);
+    std::cout &lt;&lt; "preorder, language-native:" &lt;&lt; native &lt;&lt; "\n";
+
+    PreorderIterator a(page), b(page);    // each iterator keeps its own place
+    a.first();
+    b.first();
+    for (int i = 0; i &lt; 3; ++i) b.next();
+    std::cout &lt;&lt; "two walks at once: a at " &lt;&lt; a.currentItem()-&gt;name() &lt;&lt; ", b at " &lt;&lt; b.currentItem()-&gt;name() &lt;&lt; "\n";
+}</pre>
+<pre data-lang="java">// Iterator (reference version in Java): the book's First/Next/IsDone/CurrentItem, then java.util.Iterator,
+// which Java's for-each loop understands.
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Deque;
+import java.util.List;
+import java.util.NoSuchElementException;
+
+public class Main {
+    interface GofIterator {
+        void first();
+        void next();
+        boolean isDone();
+        Node currentItem();
+    }
+
+    static final class Node {
+        final String name;
+        final List&lt;Node&gt; children = new ArrayList&lt;&gt;();
+        Node(String name) { this.name = name; }
+        Node add(String name) { Node child = new Node(name); children.add(child); return child; }
+        GofIterator createIterator() { return children.isEmpty() ? new NullIterator() : new ListIterator(children); }
+    }
+
+    static final class ListIterator implements GofIterator {
+        private final List&lt;Node&gt; list;
+        private int index;
+        ListIterator(List&lt;Node&gt; list) { this.list = list; }
+        public void first() { index = 0; }
+        public void next() { index++; }
+        public boolean isDone() { return index &gt;= list.size(); }
+        public Node currentItem() { return list.get(index); }
+    }
+
+    static final class NullIterator implements GofIterator {    // for leaves: always done
+        public void first() {}
+        public void next() {}
+        public boolean isDone() { return true; }
+        public Node currentItem() { throw new NoSuchElementException("no items"); }
+    }
+
+    static final class PreorderIterator implements GofIterator {
+        private final Node root;
+        private final Deque&lt;GofIterator&gt; stack = new ArrayDeque&lt;&gt;();
+        PreorderIterator(Node root) { this.root = root; }
+        public void first() {
+            stack.clear();
+            stack.push(root.createIterator());
+            stack.peek().first();
+            popFinished();
+        }
+        public void next() {
+            if (isDone()) throw new java.util.NoSuchElementException("next() after the walk is done");
+            stack.push(stack.peek().currentItem().createIterator());    // go down first
+            stack.peek().first();
+            popFinished();
+        }
+        public boolean isDone() { return stack.isEmpty(); }
+        public Node currentItem() {
+            if (isDone()) throw new java.util.NoSuchElementException("currentItem() after the walk is done");    // the book returns 0 here
+            return stack.peek().currentItem();
+        }
+        // The stack, top first: the current item of every iterator on it ("[e][row1]").
+        String stackPicture() {
+            StringBuilder picture = new StringBuilder();
+            for (GofIterator level : stack) picture.append("[").append(level.currentItem().name).append("]");
+            return picture.isEmpty() ? "(empty)" : picture.toString();
+        }
+        private void popFinished() {
+            while (!stack.isEmpty() &amp;&amp; stack.peek().isDone()) {
+                stack.pop();
+                if (!stack.isEmpty()) stack.peek().next();    // check before Top() (book slip S8)
+            }
+        }
+    }
+
+    // Java today: an Iterable, so for-each works. hasNext/next fold First/IsDone/CurrentItem/Next into two calls.
+    static Iterable&lt;Node&gt; preorder(Node root) {
+        return () -&gt; new java.util.Iterator&lt;Node&gt;() {
+            private final Deque&lt;Node&gt; pending = new ArrayDeque&lt;&gt;(root.children);    // head = first child
+            public boolean hasNext() { return !pending.isEmpty(); }
+            public Node next() {
+                Node node = pending.pop();
+                node.children.reversed().forEach(pending::push);
+                return node;
+            }
+        };
+    }
+
+    static String walk(GofIterator it) {
+        StringBuilder names = new StringBuilder();
+        for (it.first(); !it.isDone(); it.next()) names.append(' ').append(it.currentItem().name);
+        return names.isEmpty() ? " (none)" : names.toString();
+    }
+
+    public static void main(String[] args) {
+        Node page = new Node("page");
+        Node row1 = page.add("row1");
+        for (String letter : List.of("L", "e", "x")) row1.add(letter);
+        Node image = page.add("image");
+        page.add("row2").add("i");
+
+        System.out.println("children of page:" + walk(page.createIterator()));
+        System.out.println("children of image:" + walk(image.createIterator()));
+        PreorderIterator preorder = new PreorderIterator(page);
+        System.out.println("preorder:" + walk(preorder));
+        System.out.println("preorder, step by step (stack top first):");
+        for (preorder.first(); !preorder.isDone(); preorder.next()) {
+            System.out.println("  " + preorder.currentItem().name + "  " + preorder.stackPicture());
+        }
+        System.out.println("  done  " + preorder.stackPicture());
+        StringBuilder nativeWalk = new StringBuilder();
+        for (Node node : preorder(page)) nativeWalk.append(' ').append(node.name);
+        System.out.println("preorder, language-native:" + nativeWalk);
+
+        PreorderIterator a = new PreorderIterator(page), b = new PreorderIterator(page);    // each keeps its own place
+        a.first();
+        b.first();
+        for (int i = 0; i &lt; 3; i++) b.next();
+        System.out.println("two walks at once: a at " + a.currentItem().name + ", b at " + b.currentItem().name);
+    }
+}</pre>
+<pre data-lang="js">// Iterator (reference version in JavaScript): the book's First/Next/IsDone/CurrentItem, then a generator,
+// which for...of understands (the iteration protocol).
+class Node {
+  constructor(name) { this.name = name; this.children = []; }
+  add(name) { const child = new Node(name); this.children.push(child); return child; }
+  createIterator() { return this.children.length === 0 ? new NullIterator() : new ListIterator(this.children); }
+}
+
+class ListIterator {
+  #list; #index = 0;
+  constructor(list) { this.#list = list; }
+  first() { this.#index = 0; }
+  next() { this.#index++; }
+  isDone() { return this.#index &gt;= this.#list.length; }
+  currentItem() { return this.#list[this.#index]; }
+}
+
+class NullIterator {    // for leaves: always done
+  first() {}
+  next() {}
+  isDone() { return true; }
+  currentItem() { throw new RangeError("no items"); }
+}
+
+class PreorderIterator {
+  #root; #stack = [];
+  constructor(root) { this.#root = root; }
+  first() {
+    this.#stack = [this.#root.createIterator()];
+    this.#stack.at(-1).first();
+    this.#popFinished();
+  }
+  next() {
+    if (this.isDone()) throw new RangeError("next() after the walk is done");
+    this.#stack.push(this.#stack.at(-1).currentItem().createIterator());    // go down first
+    this.#stack.at(-1).first();
+    this.#popFinished();
+  }
+  isDone() { return this.#stack.length === 0; }
+  currentItem() {
+    if (this.isDone()) throw new RangeError("currentItem() after the walk is done");    // the book returns 0 here
+    return this.#stack.at(-1).currentItem();
+  }
+  // The stack, top first: the current item of every iterator on it ("[e][row1]").
+  stackPicture() {
+    const picture = this.#stack.toReversed().map((level) =&gt; `[${level.currentItem().name}]`).join("");
+    return picture || "(empty)";
+  }
+  #popFinished() {
+    while (this.#stack.length &gt; 0 &amp;&amp; this.#stack.at(-1).isDone()) {
+      this.#stack.pop();
+      if (this.#stack.length &gt; 0) this.#stack.at(-1).next();    // check before Top() (book slip S8)
+    }
+  }
+}
+
+// JavaScript today: a generator function. The language keeps the stack for you.
+function* preorder(node) {
+  for (const child of node.children) {
+    yield child;
+    yield* preorder(child);
+  }
+}
+
+const walk = (it) =&gt; {
+  const names = [];
+  for (it.first(); !it.isDone(); it.next()) names.push(it.currentItem().name);
+  return names.length === 0 ? " (none)" : " " + names.join(" ");
+};
+
+const page = new Node("page");
+const row1 = page.add("row1");
+for (const letter of ["L", "e", "x"]) row1.add(letter);
+const image = page.add("image");
+page.add("row2").add("i");
+
+console.log("children of page:" + walk(page.createIterator()));
+console.log("children of image:" + walk(image.createIterator()));
+const preorderWalk = new PreorderIterator(page);
+console.log("preorder:" + walk(preorderWalk));
+console.log("preorder, step by step (stack top first):");
+for (preorderWalk.first(); !preorderWalk.isDone(); preorderWalk.next()) {
+  console.log(`  ${preorderWalk.currentItem().name}  ${preorderWalk.stackPicture()}`);
+}
+console.log(`  done  ${preorderWalk.stackPicture()}`);
+console.log("preorder, language-native: " + [...preorder(page)].map((n) =&gt; n.name).join(" "));
+
+const a = new PreorderIterator(page), b = new PreorderIterator(page);    // each keeps its own place
+a.first();
+b.first();
+for (let i = 0; i &lt; 3; i++) b.next();
+console.log(`two walks at once: a at ${a.currentItem().name}, b at ${b.currentItem().name}`);</pre>
+<pre data-lang="book-cpp" data-label="C++98, as in the book (p. 79–83) · sketch, not compiled">// "C++98, as in the book": our own code, in the book's style and with its names (Fig. 2.13, pp. 79-83).
+// Not compiled by the course checker: List, Stack and the glyph classes are the book's foundation classes.
+// Two book slips are corrected and marked (drift.md S7, S8).
+
+// Attempt 1, rejected (p. 79): traversal built into Glyph, chosen with an enum.
+//   enum Traversal { CHILDREN, PREORDER, POSTORDER, INORDER };
+//   for (g-&gt;First(PREORDER); !g-&gt;IsDone(); g-&gt;Next()) { Glyph* current = g-&gt;GetCurrent(); /* analyze */ }
+
+template &lt;class Item&gt;
+class Iterator {
+public:
+    virtual void First() = 0;
+    virtual void Next() = 0;
+    virtual bool IsDone() const = 0;
+    virtual Item CurrentItem() const = 0;
+};
+
+Iterator&lt;Glyph*&gt;* Glyph::CreateIterator () {      // the default: leaves have no children
+    return new NullIterator&lt;Glyph*&gt;;              // NullIterator::IsDone() always returns true
+}
+
+Iterator&lt;Glyph*&gt;* Row::CreateIterator () {        // a Row keeps its children in a List
+    return new ListIterator&lt;Glyph*&gt;(_children);
+}
+
+// A client walks the children without knowing how they are stored (p. 81):
+//   Iterator&lt;Glyph*&gt;* i = g-&gt;CreateIterator();
+//   for (i-&gt;First(); !i-&gt;IsDone(); i-&gt;Next()) { Glyph* child = i-&gt;CurrentItem(); /* ... */ }
+//   delete i;                                    // the client deletes the iterator
+
+void PreorderIterator::First () {
+    Iterator&lt;Glyph*&gt;* i = _root-&gt;CreateIterator();
+    if (i) {
+        i-&gt;First();
+        _iterators.RemoveAll();
+        _iterators.Push(i);
+    }
+}
+
+Glyph* PreorderIterator::CurrentItem () const {
+    return _iterators.Size() &gt; 0 ?                // slip S7: the book writes "Return"
+        _iterators.Top()-&gt;CurrentItem() : 0;
+}
+
+void PreorderIterator::Next () {
+    Iterator&lt;Glyph*&gt;* i = _iterators.Top()-&gt;CurrentItem()-&gt;CreateIterator();
+    i-&gt;First();
+    _iterators.Push(i);
+    while (_iterators.Size() &gt; 0 &amp;&amp; _iterators.Top()-&gt;IsDone()) {
+        delete _iterators.Pop();
+        if (_iterators.Size() &gt; 0) {              // slip S8: the book calls Top() here even when the stack is empty
+            _iterators.Top()-&gt;Next();
+        }
+    }
+}
+
+bool PreorderIterator::IsDone () const {          // not shown in the book
+    return _iterators.Size() == 0;
+}</pre>
+  </div>
+  <pre class="out" data-example="02-07/preorder-iterator">children of page: row1 image row2
+children of image: (none)
+preorder: row1 L e x image row2 i
+preorder, step by step (stack top first):
+  row1  [row1]
+  L  [L][row1]
+  e  [e][row1]
+  x  [x][row1]
+  image  [image]
+  row2  [row2]
+  i  [i][row2]
+  done  (empty)
+preorder, language-native: row1 L e x image row2 i
+two walks at once: a at row1, b at x</pre>
+  <p class="muted small">The step-by-step lines print the stack after each move, top first: the current item of every iterator on it. They are the stacks the scene above draws, and at <code>done</code> the stack is empty, the moment book slip S8 trips over. Calling <code>next()</code> or <code>currentItem()</code> once the walk is done throws (the book's <code>CurrentItem</code> returns 0 instead).</p>
+
+  <h2 id="mini-lexi"><span class="step">④ Do it</span>mini-Lexi, stage 7</h2>
+  <p>Stage 7 adds <code>iterator.hpp</code> (<code>Iterator</code>, <code>ListIterator</code>, <code>NullIterator</code>, <code>SingleItemIterator</code>, <code>PreorderIterator</code>, all templates) and removes <code>child(i)</code> from <code>Glyph</code>.
+    Every loop over children (drawing, sizes, layout, hit testing, the composition's content, <code>tree</code>) now uses <code>createIterator()</code>. New command: <code>count</code>, a preorder walk over the document.</p>
+  <div class="code-tabs" data-example="02-07/mini-lexi-stage-7">
+<pre data-lang="cpp">// excerpt: src/iterator.hpp
+template &lt;class Item&gt;
+class Iterator {
+public:
+    Iterator() = default;
+    Iterator(const Iterator&amp;) = delete;
+    Iterator&amp; operator=(const Iterator&amp;) = delete;
+    virtual ~Iterator() = default;
+
+    virtual void first() = 0;                 // (re)start at the first item
+    virtual void next() = 0;                  // advance; does nothing once isDone()
+    virtual bool isDone() const = 0;          // past the last item?
+    virtual Item currentItem() const = 0;     // the item; throws std::out_of_range when isDone()
+};
+
+// Visits every node INSIDE the root, in preorder (a node, then its subtrees left to right). Like the book's, it
+// starts with the root's first child: the root itself is not visited.
+// The stack holds one iterator per level; the top one points at the current node.
+template &lt;class Node&gt;
+class PreorderIterator final : public Iterator&lt;Node*&gt; {
+public:
+    explicit PreorderIterator(const Node&amp; root) : root_(root) {}
+
+    // Book p. 82: push the root's own iterator, at its first child.
+    void first() override {
+        iterators_.clear();
+        std::unique_ptr&lt;Iterator&lt;Node*&gt;&gt; children = root_.createIterator();
+        children-&gt;first();
+        iterators_.push_back(std::move(children));
+        popFinished();                    // a root without children: done at once
+    }
+
+    // Book p. 83: go down into the current node first (push its iterator); when a level is finished, pop it and
+    // advance the level below.
+    void next() override {
+        if (isDone()) return;
+        std::unique_ptr&lt;Iterator&lt;Node*&gt;&gt; children = iterators_.back()-&gt;currentItem()-&gt;createIterator();
+        children-&gt;first();
+        iterators_.push_back(std::move(children));
+        popFinished();
+    }
+
+    bool isDone() const override { return iterators_.empty(); }
+
+    Node* currentItem() const override {     // book slip S7: "Return" -&gt; return
+        if (isDone()) throw std::out_of_range("PreorderIterator: no current item");
+        return iterators_.back()-&gt;currentItem();
+    }
+
+private:
+    // Book slip S8: the book's loop calls Top()-&gt;Next() right after popping, also when it popped the LAST
+    // iterator: Top() on an empty stack. Check first. (And unique_ptr deletes each popped iterator.)
+    void popFinished() {
+        while (!iterators_.empty() &amp;&amp; iterators_.back()-&gt;isDone()) {
+            iterators_.pop_back();
+            if (!iterators_.empty()) iterators_.back()-&gt;next();
+        }
+    }
+
+    const Node&amp; root_;
+    std::vector&lt;std::unique_ptr&lt;Iterator&lt;Node*&gt;&gt;&gt; iterators_;    // the stack: back() is the top
+};
+
+// excerpt: src/glyph.hpp — each glyph picks its iterator
+    // An iterator over the children, made for this glyph's data structure. Leaves: a NullIterator (book p. 82).
+    virtual std::unique_ptr&lt;Iterator&lt;Glyph*&gt;&gt; createIterator() const { return std::make_unique&lt;NullIterator&lt;Glyph*&gt;&gt;(); }
+    // ... in CompositeGlyph:
+    // Book p. 82: Row::CreateIterator() { return new ListIterator&lt;Glyph*&gt;(_children); }
+    std::unique_ptr&lt;Iterator&lt;Glyph*&gt;&gt; createIterator() const override {
+        return std::make_unique&lt;ListIterator&lt;Glyph&gt;&gt;(children_);
+    }
+
+// excerpt: src/editor.hpp — a client of the preorder walk
+    // Walks everything inside the document in preorder. Rows are structure, not content: only leaves count.
+    // A word is a run of leaves without a space. (Until stage 8 a graphic counts as a word: telling glyph kinds
+    // apart without casts is the Visitor's job.)
+    void countWords(std::string_view, std::ostream&amp; out) {
+        std::size_t glyphs = 0;
+        std::size_t words = 0;
+        bool inWord = false;
+        PreorderIterator&lt;Glyph&gt; walk(*document_);
+        for (walk.first(); !walk.isDone(); walk.next()) {
+            const Glyph&amp; glyph = *walk.currentItem();
+            if (glyph.childCount() &gt; 0) continue;
+            ++glyphs;
+            const bool space = formatting::isSpace(glyph);
+            if (!space &amp;&amp; !inWord) ++words;
+            inWord = !space;
+        }
+        out &lt;&lt; glyphs &lt;&lt; " glyphs, " &lt;&lt; words &lt;&lt; (words == 1 ? " word\n" : " words\n");
+    }</pre>
+  </div>
+  <p>A demo run:</p>
+  <pre class="out" data-example="02-07/mini-lexi-stage-7">&gt; insert Iterators walk the tree.
+&gt; set-width 12
+&gt; embellish border
+&gt; render
+File v  Edit v  Look v
++------------+
+|Iterators   |
+|walk the    |
+|tree.       |
++------------+
+[Save] [Quit]
+&gt; tree
+Column  (0,0) 22x7
+  Row  (0,0) 22x1
+    Menu File (ascii) ' ' ' ' Menu Edit (ascii) ' ' ' ' Menu Look (ascii)
+  Border  (0,1) 14x5
+    Composition  (1,2) 12x3
+      Row  (1,2) 10x1
+        'I' 't' 'e' 'r' 'a' 't' 'o' 'r' 's' ' '
+      Row  (1,3) 9x1
+        'w' 'a' 'l' 'k' ' ' 't' 'h' 'e' ' '
+      Row  (1,4) 5x1
+        't' 'r' 'e' 'e' '.'
+  Row  (0,6) 13x1
+    Button Save (ascii) ' ' Button Quit (ascii)
+&gt; count
+24 glyphs, 4 words
+&gt; delete 0 10
+&gt; count
+14 glyphs, 3 words
+&gt; undo
+undone: delete 10 at 0
+&gt; count
+24 glyphs, 4 words
+&gt; hit 3 3
+hit (3,3): 'l' in Row in Composition in Border in Column</pre>
+  <p class="muted small"><code>render</code>, <code>tree</code> and <code>hit</code> print exactly what stage 6 printed: only the way glyphs reach their children changed. <code>tree</code> runs one iterator per level at once; <code>count</code> uses one PreorderIterator; <code>hit</code> walks children with iterators too.
+    A graphic would still count as a word here (telling glyph kinds apart without a cast is the next lesson's job).</p>
+
+  <h2 id="across-languages"><span class="step">④ Do it</span>🔀 Across languages</h2>
+  <div class="table-scroll">
+    <table class="fields plain stack" style="min-width: 760px">
+      <tr><th>Idea</th><th>C++20</th><th>Java 21+</th><th>JavaScript</th></tr>
+      <tr><td>The book's four operations</td><td><code>first</code>, <code>next</code>, <code>isDone</code>, <code>currentItem</code> (mini-Lexi)</td><td><code>hasNext()</code> + <code>next()</code> (next returns the item and advances)</td><td><code>next()</code> → <code>{ value, done }</code></td></tr>
+      <tr><td>Loop syntax</td><td><code>for (auto&amp; x : range)</code></td><td><code>for (T x : iterable)</code></td><td><code>for (const x of iterable)</code></td></tr>
+      <tr><td>"CreateIterator"</td><td><code>begin()</code> / <code>end()</code></td><td><code>Iterable.iterator()</code></td><td><code>[Symbol.iterator]()</code></td></tr>
+      <tr><td>Null iterator</td><td>an empty range (<code>begin() == end()</code>)</td><td><code>Collections.emptyIterator()</code></td><td><code>[][Symbol.iterator]()</code></td></tr>
+      <tr><td>Tree walk</td><td>recursion; C++23 <code>std::generator</code></td><td>an iterator with a <code>Deque</code> stack</td><td><code>function*</code> + <code>yield*</code></td></tr>
+      <tr><td>Changing while iterating</td><td>invalidation rules per container: undefined behavior if broken</td><td><code>ConcurrentModificationException</code>, best effort (drift D-L11)</td><td>arrays: no error, surprising results</td></tr>
+    </table>
+  </div>
+
+  <h2 id="refactor"><span class="step">④ Do it</span>Refactor: index loops → iterators</h2>
+  <div id="iterator-refactor"></div>
+
+  <!-- ═══════════════════════════════ one picture -->
+  <h2 id="one-picture">One picture</h2>
+  <div id="one-picture-figure"></div>
+
+  <div class="recap">
+    <h2>Recap</h2>
+    <ul>
+      <li>Textual analysis has two pieces: <b>accessing</b> the text scattered over the glyph tree, and <b>doing</b> the analysis. New analyses must not change Glyph every time.</li>
+      <li>Access must cope with different child storage and different traversal orders. An integer index favors arrays; only a glyph knows how it stores its children.</li>
+      <li>Traversal operations inside Glyph (<code>First(PREORDER)</code>…) remove the index but can't be extended without new enum values, can't be reused, and allow one traversal at a time.</li>
+      <li><b>Iterators</b> encapsulate access and traversal: <code>First</code>, <code>Next</code>, <code>IsDone</code>, <code>CurrentItem</code>. Glyphs create the right one (<code>CreateIterator</code>); leaves return a <b>NullIterator</b>.</li>
+      <li><b>PreorderIterator</b> walks a tree with a stack of child iterators (book slips S7 and S8 corrected).</li>
+      <li>New traversals without touching glyphs, simultaneous traversals, reuse through templates: the <b>Iterator</b> pattern (<a href="../05-behavioral/05-04-iterator.html">05-04</a>). Today it is built into C++, Java and JavaScript (drift D-L2).</li>
+    </ul>
+  </div>
+
+  <div class="callout">
+    <strong>🧪 Lab: <code>labs/02-07_traversal/</code></strong>
+    mini-Lexi stage 7. You write the <code>ListIterator</code>, the one line that lets every composite hand one out, the PreorderIterator's <code>first</code> and <code>next</code> (with the empty-stack check the book forgot), and the <code>count</code> command's preorder loop.
+    Break it → fix it: the book's <code>Next</code> as printed, changing the tree while walking it, and one traversal per tree.
+    Check it with <code>node tools/check-code.mjs labs --only 02-07</code>.
+    <p class="muted small lab-private">The labs and the runnable example projects are part of the private course repo and aren't included on this site. Every example's code is on the page.</p>
+  </div>
+
+  <div class="callout book">
+    <strong>The book: pages 77–83</strong>
+    Covered: textual analysis (spelling, hyphenation) and its constraints; future analyses (search, word count, tabular sums, grammar); the two pieces of the puzzle; scattered information; different data structures and traversal orders;
+    the integer index's bias toward arrays (fn 5); traversal operations in Glyph with a <code>Traversal</code> enum, its gains and its problems (<code>TEXTUAL_PREORDER</code>, reuse, one traversal at a time); encapsulating access and traversal;
+    Iterator, ArrayIterator, ListIterator, PreorderIterator, PostorderIterator, CreateIterator (Fig. 2.13); ListIterator's semantics; the client loop; NullIterator; <code>Row::CreateIterator</code>; PreorderIterator's <code>First</code>, <code>CurrentItem</code> and <code>Next</code>;
+    the benefits (new traversals, hidden representation, simultaneous traversals, templates); the Iterator pattern. Book slips S7 and S8 and drift items D-L2, D-L11, D-K16 and D-C1 are labeled.
+    Added here: the language-native iterators, a generic <code>PreorderIterator&lt;Node&gt;</code>, a <code>SingleItemIterator</code> for embellishments, mini-Lexi stage 7.
+    <p class="small"><b>Sources.</b> Gamma, Helm, Johnson, Vlissides, <i>Design Patterns</i> (1994), pp. 77–83 ·
+      <a href="https://en.cppreference.com/w/cpp/language/range-for">cppreference: range-based for loop</a> ·
+      <a href="https://en.cppreference.com/w/cpp/coroutine/generator">cppreference: std::generator (C++23)</a> ·
+      <a href="https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Iterable.html">Java SE 21: Iterable</a> ·
+      <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Iteration_protocols">MDN: iteration protocols</a> ·
+      <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Statements/function*">MDN: function*</a>.</p>
+    <p class="small">Page numbers follow the electronic edition of the book; printed editions number pages differently.</p>
+  </div>
+  <div class="next-prev">
+    <a href="02-06-user-operations.html"><small>◀ Back</small>02-06 · Lexi 6: user operations, undo and redo</a>
+    <a class="next" href="02-08-analysis.html"><small>Next ▶</small>02-08 · Lexi 8: spelling checking and hyphenation, and the eight patterns</a>
+  </div>
+</main>
+
+<script src="../../assets/lab.js"></script>
+<script src="02-07-picture.js"></script>
+<script>
+  GofLab.markCurrentNav();
+  const { $ } = GofLab;
+
+  /* ── ③ Check it ── */
+  GofLab.quiz($("iterator-quiz"), [
+    { tag: "what", prompt: "What does <code>Glyph::createIterator()</code> return for a leaf such as a Character?",
+      options: [
+        { text: "A NullIterator: <code>isDone()</code> is true from the start", correct: true, explain: "Clients loop over a leaf's children like any other glyph's; the loop runs zero times (p. 82)." },
+        { text: "<code>nullptr</code>", explain: "Then every client would need a <code>nullptr</code> check: the special case the NullIterator removes." },
+        { text: "A ListIterator over an empty list", explain: "That works too, but needs a list; the book's default is the NullIterator." },
+        { text: "An exception", explain: "Asking a leaf for its children is normal in a traversal." },
+      ] },
+    { tag: "what", prompt: "In the book's PreorderIterator, what is on the stack?",
+      options: [
+        { text: "One child iterator per level of the tree, the top one pointing at the current glyph", correct: true, explain: "Next pushes the current glyph's iterator to go down, and pops finished ones to come back up." },
+        { text: "The glyphs visited so far", explain: "Visited glyphs are not kept." },
+        { text: "The glyphs still to visit", explain: "That's another way (the Java tab's Deque), not the book's." },
+        { text: "One iterator for the whole tree", explain: "There's no such iterator to start with: it is built from the per-glyph ones." },
+      ] },
+    { tag: "why", prompt: "Why is <code>child(int index)</code> a poor way to reach children, according to the book?",
+      options: [
+        { text: "It favors glyphs that store children in an array; for a list it may be inefficient, and the interface should hide the storage", correct: true, explain: "Only the glyph should know its data structure (p. 78, fn 5)." },
+        { text: "Indexes can be negative", explain: "Not the argument." },
+        { text: "C++ has no integer indexes on lists", explain: "It's about efficiency and hiding, not syntax." },
+        { text: "It can't return leaves", explain: "It can; that's not the problem." },
+      ] },
+    { tag: "why", prompt: "Why does the book reject <code>First(PREORDER)</code>, <code>Next()</code>, <code>IsDone()</code> as Glyph operations?",
+      options: [
+        { text: "New traversals need new enum values, the mechanism can't be reused elsewhere, and only one traversal can run at a time", correct: true, explain: "All three problems come from keeping traversal state in the glyphs (p. 79–80)." },
+        { text: "It still uses integer indexes", explain: "It removes them: that was its gain." },
+        { text: "It forces clients to write their own traversals", explain: "The opposite: it saves them from it." },
+        { text: "C++ enums are too slow", explain: "Speed isn't the issue." },
+      ] },
+    { tag: "how", prompt: "What goes wrong in the book's <code>PreorderIterator::Next</code> at the very end of a traversal?",
+      options: [
+        { text: "After popping the last iterator it calls <code>Top()-&gt;Next()</code> on an empty stack", correct: true, explain: "Book slip S8: check the stack isn't empty before touching the top." },
+        { text: "It visits the root twice", explain: "The root is never visited at all, by design." },
+        { text: "It skips the last leaf", explain: "The last leaf is visited; the trouble comes right after." },
+        { text: "Nothing: the code is correct", explain: "Every complete traversal hits the empty-stack case." },
+      ] },
+    { tag: "how", prompt: "mini-Lexi: why may two <code>PreorderIterator</code>s walk the same document at the same time?",
+      options: [
+        { text: "Each iterator keeps its own position (its own stack); the glyphs keep none", correct: true, explain: "Traversal state lives in the iterator objects (p. 83)." },
+        { text: "Because the document is copied for each", explain: "Nothing is copied." },
+        { text: "They can't: the second one resets the first", explain: "That was attempt 1's problem." },
+        { text: "Because they lock the document", explain: "No locking is involved." },
+      ] },
+    { tag: "where", prompt: "In JavaScript, what plays the role of the book's <code>CreateIterator</code>?",
+      options: [
+        { text: "<code>[Symbol.iterator]()</code>: <code>for…of</code> calls it to get an iterator", correct: true, explain: "The iteration protocol (drift D-L2)." },
+        { text: "<code>Array.prototype.map</code>", explain: "An internal iteration that builds a new array; no iterator object is handed out." },
+        { text: "<code>JSON.stringify</code>", explain: "Serialization." },
+        { text: "<code>new Iterator()</code>", explain: "Iterators come from the structure, not from a constructor call by the client." },
+      ] },
+    { tag: "notfor", prompt: "Which is a misuse of an iterator?",
+      options: [
+        { text: "Deleting elements from the structure inside the loop that iterates over it", correct: true, explain: "The iterator refers to the structure; changing it underneath invalidates the iterator (lab break-it 2)." },
+        { text: "Running two traversals at once", explain: "Iterators make that easy." },
+        { text: "Walking a structure without knowing how it stores its elements", explain: "That's the point." },
+        { text: "Writing a new traversal as a new iterator class", explain: "Also the point." },
+      ] },
+    { tag: "scenario", prompt: "Spelling checking should skip everything that isn't text (pictures, embellishments). The book mentions a <code>TEXTUAL_PREORDER</code>. How do you add it with iterators?",
+      hint: "Which class do you add, and what doesn't change?",
+      reveal: "<p>A new iterator, say <code>TextualPreorderIterator</code>, that wraps (or extends) a <code>PreorderIterator</code> and, in <code>first</code> and <code>next</code>, keeps advancing while the current glyph isn't text. No glyph class and no enum changes. The open question is how it knows what is \"text\" without a cast: that's the Visitor's job (02-08), or a cheap query on the glyph.</p>" },
+    { tag: "scenario", prompt: "You switch <code>CompositeGlyph</code>'s children from <code>std::vector</code> to <code>std::list</code>. What changes in mini-Lexi stage 7, and what would have changed in stage 6?",
+      hint: "Count the places that touch children.",
+      reveal: "<p>Stage 7: <code>CompositeGlyph</code> itself (its member, <code>insert</code>, <code>remove</code>) and its <code>createIterator</code>, which now returns an iterator over a list (a new <code>ListIterator</code> overload or class). Every loop elsewhere (Row, Column, Composition, draw, hit, tree, count) is untouched. Stage 6: <code>child(i)</code> on a list must walk from the head each time, so every index loop becomes quadratic; to fix that you'd edit every loop. That is the book's argument against the index, made concrete.</p>" },
+  ]);
+
+  /* visual-pass:start */
+  /* ── ① the problem: child(i) favors arrays, and every analysis writes its own walk ── */
+  GofLab.infographic($("problem-picture"), {
+    id: "problem-picture", title: "Text scattered over a tree, reached by index", sub: "three analyses, three ways of storing children",
+    label: "Three analyses, a spelling check, a reverse search and an expression value, each walk the glyph tree by calling child of i. One composite stores its children in an array, one in a linked list, one in some other structure. The index suits only the array, every analysis writes its own walk, and each needs its own order.",
+    items: [
+      { id: "spell", icon: "text", label: "Spelling check", sub: "forward", tone: "client", x: 0, y: 0, compact: { x: 0, y: 0 } },
+      { id: "search", icon: "eye", label: "Reverse search", sub: "backward", tone: "client", x: 1, y: 0, compact: { x: 1, y: 0 } },
+      { id: "value", icon: "tree", label: "Expression value", sub: "inorder", tone: "client", x: 2, y: 0, compact: { x: 2, y: 0 } },
+      { id: "array", icon: "list", label: "A composite", sub: "children in an array", tone: "concrete", x: 0, y: 1.6, compact: { x: 0, y: 1.6 } },
+      { id: "list", icon: "branch", label: "Another one", sub: "children in a linked list", tone: "concrete", x: 1, y: 1.6, compact: { x: 1, y: 1.6 } },
+      { id: "other", icon: "tree", label: "A third", sub: "something else", tone: "concrete", x: 2, y: 1.6, compact: { x: 2, y: 1.6 } },
+    ],
+    frames: [{ id: "analyses", label: "Analyses", tone: "client", items: ["spell", "search", "value"] }, { id: "glyphs", label: "Glyphs", tone: "concrete", items: ["array", "list", "other"] }],
+    arrows: [
+      { from: "spell", to: "array", n: 1, label: "child(i)", note: "<b>An integer index suits an array</b>: <code>child(i)</code> is one step." },
+      { from: "search", to: "list", n: 2, label: "child(i)", tone: "fail", note: "<b><code>child(i)</code> assumes an array.</b> On a linked list every call walks from the head: i steps per call." },
+      { from: "value", to: "other", n: 3, label: "?", style: "dashed", note: "<b>Only the glyph knows its structure.</b> The interface should not favor one kind of collection (p. 78)." },
+    ],
+    steps: [
+      { title: "<code>child(i)</code> assumes an array", text: "Fine for the first composite. On the linked list each <code>child(i)</code> starts again at the head: a loop over n children takes about n²/2 steps.", highlight: ["spell", "search", "array", "list", 1, 2] },
+      { title: "Every analysis writes its own walk", text: "Each analysis contains its own copy of the recursive loop over children. Change how a glyph stores them and every copy is affected.", highlight: ["analyses"] },
+      { title: "And each needs its own order", text: "Most go from beginning to end. A reverse search goes backward. Evaluating an expression needs inorder. The mechanism must handle different structures <b>and</b> different traversals." },
+    ],
+  });
+
+  /* ── ① the Iterator hierarchy (book Fig. 2.13), with mini-Lexi's names ── */
+  GofLab.classDiagram($("iterator-diagram"), {
+    id: "iterator-diagram", label: "PreorderIterator, NullIterator, ListIterator and SingleItemIterator inherit from the abstract class Iterator. PreorderIterator owns a stack of iterators. A leaf glyph creates a NullIterator, a CompositeGlyph a ListIterator, a MonoGlyph a SingleItemIterator.",
+    classes: [
+      { id: "iterator", name: "Iterator<Item>", abstract: true, role: "<b>Iterator.</b> Four operations: start, advance, ask whether it is over, read the current element.",
+        methods: [{ sig: "first()", abstract: true }, { sig: "next()", abstract: true }, { sig: "isDone(): bool", abstract: true }, { sig: "currentItem(): Item", abstract: true }] },
+      { id: "preorder", name: "PreorderIterator", role: "<b>ConcreteIterator for a traversal.</b> Gets the root, asks each glyph it meets for its iterator, and keeps them on a stack, one per level. A template: it walks any tree whose nodes have <code>createIterator()</code>.", fields: ["root_", "iterators_: stack"] },
+      { id: "null", name: "NullIterator", role: "<b>The Null Object.</b> A degenerate iterator for glyphs without children. Always done.", methods: ["isDone(): true"] },
+      { id: "list", name: "ListIterator", role: "<b>ConcreteIterator for a data structure.</b> Walks a <code>std::vector&lt;std::unique_ptr&lt;Glyph&gt;&gt;</code> and hands out plain <code>Glyph*</code>.", fields: ["list_", "index_"] },
+      { id: "single", name: "SingleItemIterator", role: "<b>ConcreteIterator for a data structure</b> (mini-Lexi). Exactly one element: an embellishment's component.", fields: ["item_"] },
+      { id: "glyph", name: "Glyph", abstract: true, role: "<b>Aggregate.</b> <code>createIterator()</code> returns a <code>std::unique_ptr&lt;Iterator&lt;Glyph*&gt;&gt;</code>. The default, for leaves: a <code>NullIterator</code>.", methods: ["createIterator()"] },
+      { id: "composite", name: "CompositeGlyph", role: "<b>ConcreteAggregate.</b> A Glyph subclass (Row, Column, Composition). Its <code>createIterator()</code> returns a <code>ListIterator</code> over its children.", methods: ["createIterator()"] },
+      { id: "mono", name: "MonoGlyph", role: "<b>ConcreteAggregate.</b> A Glyph subclass (Border, Scroller). Its <code>createIterator()</code> returns a <code>SingleItemIterator</code> on its component.", methods: ["createIterator()"] },
+    ],
+    relations: [
+      { from: "preorder", to: "iterator", type: "inherits" },
+      { from: "null", to: "iterator", type: "inherits" },
+      { from: "list", to: "iterator", type: "inherits" },
+      { from: "single", to: "iterator", type: "inherits" },
+      { from: "preorder", to: "iterator", type: "composes", label: "stack", many: true },
+      { from: "glyph", to: "null", type: "creates" },
+      { from: "composite", to: "list", type: "creates" },
+      { from: "mono", to: "single", type: "creates" },
+    ],
+    callouts: [{ on: "iterator", n: 1 }, { on: "list", n: 2 }, { on: "preorder", n: 3 }, { on: "glyph", n: 4 }, { on: "null", n: 5 }],
+    layout: { rows: [["iterator"], ["preorder", "null", "list", "single"], [null, "glyph", "composite", "mono"]], grid: true },
+    compact: [["iterator"], ["preorder"], ["null", "glyph"], ["list", "composite"], ["single", "mono"]],
+    start: 5,
+    steps: [
+      { title: "One interface for every walk", text: "<b>Iterator</b>: <code>first()</code>, <code>next()</code>, <code>isDone()</code>, <code>currentItem()</code>. A client that knows these four needs to know nothing else.", highlight: ["iterator"] },
+      { title: "Iterators for data structures", text: "A <code>ListIterator</code> knows the list. A <code>SingleItemIterator</code> knows the one component. The book's figure has <code>ArrayIterator</code> and <code>ListIterator</code>.", highlight: ["iterator", "list", "single"], relations: [2, 3] },
+      { title: "The NullIterator", text: "Leaves have no children. Their iterator is done before it starts, so clients write no special case.", highlight: ["iterator", "null"], relations: [1] },
+      { title: "Each glyph creates the iterator that fits it", text: "<code>createIterator()</code> is the only new operation on <b>Glyph</b>. Change how a composite stores its children and only its <code>createIterator()</code> (and its iterator) change.", highlight: ["glyph", "composite", "mono", "null", "list", "single"], relations: [5, 6, 7] },
+      { title: "An iterator made of iterators", text: "<code>PreorderIterator</code> is an Iterator that <b>owns</b> a stack of Iterators (<code>std::unique_ptr</code>s: a filled diamond), one per level of the tree.", highlight: ["preorder", "iterator", "preorder.iterators_"], relations: [0, 4] },
+      { title: "The whole structure", text: "A new traversal is a new Iterator subclass. A new storage is a new iterator plus one <code>createIterator()</code>. Analyses change in neither case." },
+    ],
+  });
+
+  /* ── ① PreorderIterator's stack over the tree of example 02-07/preorder-iterator ── */
+  const stackBox = (lines, note) => `<span class="sys">the stack of iterators, top first</span>\n` + (lines.length ? lines.map((line, i) => (i === 0 ? `<span class="dat">${line}   ← currentItem()</span>` : line)).join("\n") : `<span class="sys">(empty)</span>`) + (note ? `\n${note}` : "");
+  const visitedNodes = (ids, current) => Object.fromEntries(ids.map((id, i) => [id, id === current ? { tone: "state", badge: `current · ${i + 1}` } : { badge: String(i + 1), badgeTone: "concrete" }]));
+  GofLab.scene($("preorder-stack"), {
+    id: "preorder", label: "A tree: page holds row1, image and row2; row1 holds L, e and x; row2 holds i. A preorder iterator walks it with a stack of iterators.", narrow: "column", labelFit: "wrap",
+    size: { w: 620, h: 400 },
+    nodes: [
+      { id: "page", x: 310, y: 70, type: "object", icon: "tree", label: "page", sub: "the root" },
+      { id: "row1", x: 150, y: 190, type: "object", icon: "tree", label: "row1", sub: "3 children" },
+      { id: "L", x: 60, y: 320, type: "object", icon: "glyph", label: "L" },
+      { id: "e", x: 150, y: 320, type: "object", icon: "glyph", label: "e" },
+      { id: "x", x: 240, y: 320, type: "object", icon: "glyph", label: "x" },
+      { id: "image", x: 350, y: 190, type: "object", icon: "glyph", label: "image", sub: "a leaf" },
+      { id: "row2", x: 510, y: 190, type: "object", icon: "tree", label: "row2", sub: "1 child" },
+      { id: "i", x: 510, y: 320, type: "object", icon: "glyph", label: "i" },
+    ],
+    wires: [
+      { id: "page-row1", from: "page", to: "row1" }, { id: "page-image", from: "page", to: "image" }, { id: "page-row2", from: "page", to: "row2" },
+      { id: "row1-L", from: "row1", to: "L" }, { id: "row1-e", from: "row1", to: "e" }, { id: "row1-x", from: "row1", to: "x" }, { id: "row2-i", from: "row2", to: "i" },
+    ],
+    packets: { walk: { kind: "state", label: "the walk moves to the next item" } },
+    legend: [{ kind: "state", label: "the current item" }, { kind: "concrete", label: "visited (in this order)" }],
+    metrics: [
+      { id: "depth", label: "Stack depth", digits: 0, kind: "instance" },
+      { id: "seen", label: "Visited", digits: 0, kind: "concrete" },
+      { id: "current", label: "Current item", kind: "state" },
+    ],
+    detailTitle: "The stack", detailClass: "wire",
+    start: 8,
+    steps: [
+      { name: "first()", title: "<code>first()</code>: the root's iterator goes on the stack",
+        body: ["The preorder iterator asks <b>page</b> for its iterator, starts it and pushes it.", "<code>currentItem()</code> is the current item of the iterator on <b>top</b> of the stack: <b>row1</b>. The root itself is not visited."],
+        changes: [["+", "page's iterator, at row1"]], metrics: { depth: 1, seen: 1, current: "row1" },
+        detail: stackBox(["page's ListIterator   at row1"]),
+        state: { nodes: visitedNodes(["row1"], "row1"), flows: [{ wire: "page-row1", packet: "walk", once: true, hold: true }] } },
+      { name: "next()", title: "<code>next()</code>: descend first",
+        body: ["Preorder means: go down as far as possible. <code>next()</code> asks the current item, <b>row1</b>, for <b>its</b> iterator, starts it and pushes it.", "The top of the stack now points at <b>L</b>."],
+        changes: [["+", "row1's iterator, at L"]], metrics: { depth: 2, seen: 2, current: "L" },
+        detail: stackBox(["row1's ListIterator   at L", "page's ListIterator   at row1"]),
+        state: { nodes: visitedNodes(["row1", "L"], "L"), flows: [{ wire: "row1-L", packet: "walk", once: true, hold: true }] } },
+      { name: "next()", title: "<code>next()</code>: a leaf's iterator is done at once",
+        body: ["<b>L</b> is a leaf: its <code>NullIterator</code> is pushed, found done, and popped again.", "Then the iterator below advances: row1's moves to <b>e</b>."],
+        changes: [["+", "L's NullIterator"], ["-", "L's NullIterator (done)"], ["~", "row1's iterator: L → e"]], metrics: { depth: 2, seen: 3, current: "e" },
+        detail: stackBox(["row1's ListIterator   at e", "page's ListIterator   at row1"]),
+        state: { nodes: visitedNodes(["row1", "L", "e"], "e"), flows: [{ path: ["-row1-L", "row1-e"], packet: "walk", once: true, hold: true }] } },
+      { name: "next()", title: "<code>next()</code>: the same again",
+        body: ["<b>e</b>'s <code>NullIterator</code> comes and goes. row1's iterator moves to <b>x</b>."],
+        changes: [["~", "row1's iterator: e → x"]], metrics: { depth: 2, seen: 4, current: "x" },
+        detail: stackBox(["row1's ListIterator   at x", "page's ListIterator   at row1"]),
+        state: { nodes: visitedNodes(["row1", "L", "e", "x"], "x"), flows: [{ path: ["-row1-e", "row1-x"], packet: "walk", once: true, hold: true }] } },
+      { name: "next()", title: "<code>next()</code>: a finished level is popped",
+        body: ["<b>x</b>'s <code>NullIterator</code> is popped. row1's iterator advances and is <b>done</b>: popped too.", "The iterator below, page's, advances to <b>image</b>."],
+        changes: [["-", "row1's iterator (done)"], ["~", "page's iterator: row1 → image"]], metrics: { depth: 1, seen: 5, current: "image" },
+        detail: stackBox(["page's ListIterator   at image"]),
+        state: { nodes: visitedNodes(["row1", "L", "e", "x", "image"], "image"), flows: [{ path: ["-row1-x", "-page-row1", "page-image"], packet: "walk", once: true, hold: true, period: 2.6 }] } },
+      { name: "next()", title: "<code>next()</code>: image is a leaf",
+        body: ["<b>image</b> has no children: its <code>NullIterator</code> is pushed and popped. page's iterator moves to <b>row2</b>."],
+        changes: [["~", "page's iterator: image → row2"]], metrics: { depth: 1, seen: 6, current: "row2" },
+        detail: stackBox(["page's ListIterator   at row2"]),
+        state: { nodes: visitedNodes(["row1", "L", "e", "x", "image", "row2"], "row2"), flows: [{ path: ["-page-image", "page-row2"], packet: "walk", once: true, hold: true }] } },
+      { name: "next()", title: "<code>next()</code>: down into row2",
+        body: ["row2's iterator is pushed. It points at <b>i</b>, the last glyph."],
+        changes: [["+", "row2's iterator, at i"]], metrics: { depth: 2, seen: 7, current: "i" },
+        detail: stackBox(["row2's ListIterator   at i", "page's ListIterator   at row2"]),
+        state: { nodes: visitedNodes(["row1", "L", "e", "x", "image", "row2", "i"], "i"), flows: [{ wire: "row2-i", packet: "walk", once: true, hold: true }] } },
+      { name: "Slip S8", tag: "problem", title: "The last <code>next()</code> pops every level",
+        body: ["<b>i</b>'s <code>NullIterator</code> is popped; row2's is done: popped; page's advances and is done: popped. The stack is <b>empty</b>.",
+          "The book's loop (p. 83) now calls <code>_iterators.Top()-&gt;Next()</code> without looking: <code>Top()</code> on an empty stack. Every complete traversal ends this way."],
+        changes: [["-", "row2's iterator (done)"], ["-", "page's iterator (done)"], ["!", "the book: Top() on an empty stack"]],
+        metrics: { depth: { value: 0, tone: "fail" }, seen: 7, current: "–" },
+        detail: stackBox([], `<span class="bad">_iterators.Top()-&gt;Next();   // the book: no iterator is left</span>`),
+        state: { nodes: { ...visitedNodes(["row1", "L", "e", "x", "image", "row2", "i"], ""), page: { tone: "fail", badge: "stack empty" } }, flows: [{ path: ["-row2-i", "-page-row2"], packet: "walk", once: true, hold: true }] } },
+      { name: "Fix", tag: "fix", title: "Advance the one below only if there is one",
+        body: ["The fix is one test: after popping, call <code>next()</code> on the top <b>only if the stack is not empty</b>.", "Now <code>isDone()</code> is true and the walk is over. The order it visited: <b>row1 L e x image row2 i</b>, the example's output."],
+        tip: "Each iterator has its own state, so two walks can run at once: the example prints <code>two walks at once: a at row1, b at x</code>.",
+        changes: [["+", "if (!iterators_.empty()) …"], ["~", "isDone(): false → true"]], metrics: { depth: 0, seen: 7, current: "done" },
+        detail: stackBox([], `<span class="ok">if (!iterators_.empty()) iterators_.back()-&gt;next();   // mini-Lexi (a std::vector as the stack)</span>\n<span class="ok">isDone() == true</span>`),
+        state: { nodes: visitedNodes(["row1", "L", "e", "x", "image", "row2", "i"], "") } },
+    ],
+  });
+
+  /* ── ④ refactor: index loops → iterators (mini-Lexi stage 6 → stage 7, Row::extent) ── */
+  GofLab.refactor($("iterator-refactor"), {
+    id: "iterator-refactor", lang: "cpp",
+    before: { title: "Stage 6: the interface assumes an array", code: `
+      // before (stage 6): the interface assumes an array
+      Point extent() const override {
+          Point size{0, 0};
+          for (std::size_t i = 0; const Glyph* kid = child(i); ++i) {
+              size.x += kid->extent().x;
+              size.y = std::max(size.y, kid->extent().y);
+          }
+          return size;
+      }` },
+    after: { title: "Stage 7: the glyph hands out an iterator for its own storage", code: `
+      // after (stage 7): the glyph hands out an iterator for its own storage
+      Point extent() const override {
+          Point size{0, 0};
+          const std::unique_ptr<Iterator<Glyph*>> kids = createIterator();
+          for (kids->first(); !kids->isDone(); kids->next()) {
+              const Point kid = kids->currentItem()->extent();
+              size.x += kid.x;
+              size.y = std::max(size.y, kid.y);
+          }
+          return size;
+      }` },
+    moved: [
+      { from: 4, to: 5, kind: "message", label: "The loop asked <code>child(i)</code>: an array-shaped interface", text: "The index and <code>++i</code> go. The loop is now written with <code>first()</code>, <code>isDone()</code> and <code>next()</code>: no assumption about storage." },
+      { from: null, to: 4, kind: "creation", label: "Ask the glyph for its iterator", text: "<code>createIterator()</code> returns the iterator that fits this glyph's container. The <code>unique_ptr</code> deletes it at the end of the function." },
+      { from: [5, 6], to: [6, 8], kind: "state", label: "The fourth operation: <code>currentItem()</code>", text: "The body reads the current child once and uses its extent." },
+    ],
+    note: "Change <code>CompositeGlyph</code>'s container and only <code>createIterator()</code> changes. Every loop like this one stays as it is.",
+  });
+
+  /* ── the lesson in one picture ── */
+  GofLab.onePicture($("one-picture-figure"), "02-07");
+  /* visual-pass:end */
+</script>
+</body>
+</html>

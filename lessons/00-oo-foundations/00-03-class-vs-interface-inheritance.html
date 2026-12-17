@@ -1,0 +1,963 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>00-03 Class vs interface inheritance · GoF Lab</title>
+  <link rel="stylesheet" href="../../assets/style.css">
+  <style>
+    /* page-local: the step badge in a section title, the memory hook, the term list */
+    h2 .step { display: inline-block; margin-right: 8px; padding: 1px 9px; border-radius: 99px; font: 700 12px var(--mono); letter-spacing: .06em;
+      text-transform: uppercase; vertical-align: 3px; color: var(--accent); border: 1px solid var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
+    .hook { margin: 18px 0; padding: 16px 20px; border: 1px solid var(--abstract); border-radius: var(--radius); text-align: center;
+      background: color-mix(in srgb, var(--abstract) 8%, var(--bg-raised)); }
+    .hook b { display: block; font-size: 1.25rem; line-height: 1.35; }
+    .hook span { color: var(--text-dim); font-size: 14.5px; }
+    .fields.plain td:first-child { font-family: var(--sans); font-size: 14px; font-weight: 600; }
+    dl.terms { display: grid; grid-template-columns: minmax(0, 12em) minmax(0, 1fr); gap: 6px 14px; }
+    dl.terms dt { font-weight: 700; } dl.terms dd { margin: 0; color: var(--text-dim); }
+    @media (max-width: 560px) { dl.terms { grid-template-columns: minmax(0, 1fr); } dl.terms dd { margin-bottom: 6px; } }
+  </style>
+  <link rel="manifest" href="../../manifest.webmanifest">
+  <meta name="theme-color" content="#0f1419">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="GoF Lab">
+  <link rel="icon" type="image/svg+xml" href="../../assets/pwa/icon.svg">
+  <link rel="apple-touch-icon" href="../../assets/pwa/apple-touch-icon.png">
+  <link rel="stylesheet" href="../../assets/pwa/pwa.css">
+  <script defer src="../../assets/pwa/pwa.js"></script>
+</head>
+<body>
+<nav class="topbar">
+  <a class="brand" href="../../index.html">GoF Lab</a>
+  <a href="../../index.html#roadmap">Course map</a>
+  <a href="../glossary.html">Glossary</a>
+  <a href="../../index.html#m00">00 OO foundations</a>
+  <a href="00-03-class-vs-interface-inheritance.html">00-03 Class vs interface inheritance</a>
+</nav>
+
+<main>
+  <span class="lesson-tag">Module 00 · Lesson 03 · ~40 min</span>
+  <h1>Class vs type: inheriting code vs inheriting an interface</h1>
+  <p class="lede">"Inheritance" means two different things that most languages squeeze into one keyword: <b>reusing code</b> and <b>promising an interface</b>.
+    The book insists on keeping them apart, and so do many of its patterns. In C++ you have a tool for each (public inheritance from a pure abstract class, private inheritance);
+    Java splits them into <code>implements</code> and <code>extends</code>; JavaScript drops the type side entirely and uses duck typing.</p>
+
+  <div class="grid lesson-head">
+    <div class="card"><h4>Goals</h4><ul>
+      <li>Explain how an object's class differs from its type, with one example of each direction</li>
+      <li>Spot a subclass that is not a real subtype (the leaky stack) and say what it breaks</li>
+      <li>Choose the tool for each kind of inheritance: C++ public vs private inheritance, Java <code>implements</code> vs <code>extends</code>, JS duck typing</li>
+      <li>Name the patterns that rely on interface inheritance only, and the ones that share code too</li>
+    </ul></div>
+    <div class="card"><h4>Needs</h4><ul>
+      <li><a href="00-01-objects-interfaces-dispatch.html">00-01</a> interface, type, subtype</li>
+      <li><a href="00-02-classes-and-class-diagrams.html">00-02</a> class, subclass, abstract class</li>
+    </ul></div>
+    <div class="card"><h4>New words</h4><ul>
+      <li><a href="../glossary.html#inheritance">class inheritance vs interface inheritance</a>: sharing code vs promising "usable in place of"</li>
+      <li><a href="../glossary.html#private-inheritance">private inheritance</a>: C++ inheritance of the implementation only</li>
+      <li><a href="../glossary.html#duck-typing">duck typing</a>: accepted if it answers the calls, whatever its class</li>
+      <li><a href="../glossary.html#liskov-substitution-principle">Liskov substitution principle</a>: a subtype must work everywhere its supertype does</li>
+    </ul></div>
+  </div>
+
+  <div class="colorkey">
+    <span class="chip c-client">client code: the caller</span>
+    <span class="chip c-abstract">type / interface: Drawable, Clickable</span>
+    <span class="chip c-concrete">concrete class: Sprite, Button, Stack</span>
+    <span class="chip c-message">a request</span>
+    <span class="chip c-instance">a live object</span>
+    <span class="chip c-plumbing">reused implementation (vector, list)</span>
+    <span class="chip c-fail">what breaks (only in problem steps)</span>
+  </div>
+  <p class="muted small">Replaces the book's pages 29–30 ("Class versus Interface Inheritance") and the glossary terms inheritance and private inheritance.
+    The principle that follows in the book, "program to an interface, not an implementation", is lesson 01-04. Code is in C++, Java and JavaScript.</p>
+
+  <!-- ═══════════════════════════════ ① SEE IT -->
+  <h2 id="problem"><span class="step">① See it</span>The problem: a subclass that is not a subtype</h2>
+  <p>You need a stack. A vector already stores values and grows, so you write <code>class LeakyStack : public std::vector&lt;int&gt;</code> and add <code>pushTop</code> and <code>popTop</code>.
+    It works. Then a client calls <code>insert(begin(), 99)</code>, which the vector happily offers, and your "stack" pops 3, 2, 1, <b>99</b>.</p>
+  <div id="problem-picture"></div>
+  <p>You wanted the vector's <b>code</b>. Public inheritance also gave every client the vector's <b>interface</b>, and with it the right to treat your stack as a vector.
+    This is not a made-up mistake: <code>java.util.Stack extends Vector</code>, so <code>stack.add(0, x)</code> compiles in Java to this day, and the Java docs recommend <code>Deque</code> instead.</p>
+  <p class="muted small"><span class="chip c-instance">C++</span> A second reason not to inherit publicly from a standard container: <code>std::vector</code> has no <code>virtual</code> destructor.
+    So <code>std::unique_ptr&lt;std::vector&lt;int&gt;&gt; p = std::make_unique&lt;LeakyStack&gt;();</code> compiles, and deleting the <code>LeakyStack</code> through it is undefined behavior (lesson 00-01).
+    Standard containers are built to be used as members, not as base classes.</p>
+
+  <h2 id="class-vs-type"><span class="step">① See it</span>Class vs type</h2>
+  <p>Lesson 00-01 defined a <b>type</b>: a name for an interface, a set of requests. Lesson 00-02 defined a <b>class</b>: how an object is implemented, its state and the code of its operations.
+    The book draws the line sharply (p. 29):</p>
+  <div class="pair">
+    <div class="card comp c-concrete"><h4>An object's class</h4><p>defines <b>how</b> it is implemented: its internal state and the implementation of its operations. An object has exactly one class.</p></div>
+    <div class="card comp c-abstract"><h4>An object's type</h4><p>refers only to its <b>interface</b>: the requests it can respond to. One object may carry <b>many types</b>, and two objects built from <b>different classes</b> may share <b>one type</b>.</p></div>
+  </div>
+  <p>The two are tied together: a class lists the operations its objects offer, so every class also defines a type. Saying "<code>ok</code> is an instance of <code>Button</code>" implies that
+    <code>ok</code> supports the interface <code>Button</code> defines. But a type does not need a class behind it, and one class can carry several types.</p>
+  <div id="class-type-picture"></div>
+  <div class="code-tabs" data-example="00-03/class-vs-type">
+<pre data-lang="cpp">// Class vs type: one type, many classes · one class, many types.
+// In C++ a type with no implementation is a pure abstract class: only pure virtual functions, no data.
+#include &lt;iostream&gt;
+#include &lt;string&gt;
+#include &lt;vector&gt;
+
+class Drawable {          // a type: "can draw itself"
+public:
+    virtual ~Drawable() = default;
+    virtual std::string draw() const = 0;
+};
+
+class Clickable {         // another type: "reacts to a click"
+public:
+    virtual ~Clickable() = default;
+    virtual std::string click() = 0;
+};
+
+// Two classes, nothing shared but the type Drawable.
+class Sprite : public Drawable {
+public:
+    std::string draw() const override { return "sprite: blit 32x32 pixels"; }
+};
+
+class Label : public Drawable {
+public:
+    std::string draw() const override { return "label: render text \"Score\""; }
+};
+
+// One class, two types.
+class Button : public Drawable, public Clickable {
+public:
+    std::string draw() const override { return "button: box + caption \"OK\" (clicked " + std::to_string(clicks_) + "x)"; }
+    std::string click() override { ++clicks_; return "button: OK pressed"; }
+
+private:
+    int clicks_ = 0;
+};
+
+// Clients name a type, never a class.
+void renderAll(const std::vector&lt;const Drawable*&gt;&amp; scene) {
+    for (const Drawable* item : scene) std::cout &lt;&lt; "  " &lt;&lt; item-&gt;draw() &lt;&lt; '\n';
+}
+
+int main() {
+    const Sprite hero;
+    const Label score;
+    Button ok;
+
+    Clickable&amp; target = ok;                 // the button seen as a Clickable
+    std::cout &lt;&lt; "click: " &lt;&lt; target.click() &lt;&lt; '\n';
+
+    std::cout &lt;&lt; "render (type Drawable, three classes):\n";
+    renderAll({&amp;hero, &amp;score, &amp;ok});        // the same button seen as a Drawable
+}</pre>
+<pre data-lang="java">// Class vs type: one type, many classes · one class, many types.
+// In Java a type with no implementation is an interface.
+import java.util.List;
+
+interface Drawable {      // a type: "can draw itself"
+    String draw();
+}
+
+interface Clickable {     // another type: "reacts to a click"
+    String click();
+}
+
+// Two classes, nothing shared but the type Drawable.
+final class Sprite implements Drawable {
+    @Override public String draw() { return "sprite: blit 32x32 pixels"; }
+}
+
+final class Label implements Drawable {
+    @Override public String draw() { return "label: render text \"Score\""; }
+}
+
+// One class, two types.
+final class Button implements Drawable, Clickable {
+    private int clicks = 0;
+
+    @Override public String draw() { return "button: box + caption \"OK\" (clicked " + clicks + "x)"; }
+
+    @Override public String click() {
+        clicks++;
+        return "button: OK pressed";
+    }
+}
+
+public final class Main {
+    private Main() {}
+
+    // Clients name a type, never a class.
+    static void renderAll(List&lt;? extends Drawable&gt; scene) {
+        for (Drawable item : scene) System.out.println("  " + item.draw());
+    }
+
+    public static void main(String[] args) {
+        Sprite hero = new Sprite();
+        Label score = new Label();
+        Button ok = new Button();
+
+        Clickable target = ok;                  // the button seen as a Clickable
+        System.out.println("click: " + target.click());
+
+        System.out.println("render (type Drawable, three classes):");
+        renderAll(List.of(hero, score, ok));    // the same button seen as a Drawable
+    }
+}</pre>
+<pre data-lang="js">// Class vs type: one type, many classes · one class, many types.
+// JavaScript never writes a type down: "Drawable" = has draw(), "Clickable" = has click().
+
+// Two classes, nothing shared but the ability to draw().
+class Sprite {
+  draw() { return "sprite: blit 32x32 pixels"; }
+}
+
+class Label {
+  draw() { return 'label: render text "Score"'; }
+}
+
+// One class, two types: it has draw() and click().
+class Button {
+  #clicks = 0;
+  draw() { return `button: box + caption "OK" (clicked ${this.#clicks}x)`; }
+  click() { this.#clicks++; return "button: OK pressed"; }
+}
+
+// Clients rely on the requests, never on a class.
+function renderAll(scene) {
+  for (const item of scene) console.log(`  ${item.draw()}`);
+}
+
+const hero = new Sprite();
+const score = new Label();
+const ok = new Button();
+
+const target = ok;                       // used as a "Clickable"
+console.log(`click: ${target.click()}`);
+
+console.log("render (type Drawable, three classes):");
+renderAll([hero, score, ok]);            // the same button used as a "Drawable"</pre>
+  </div>
+  <pre class="out" data-example="00-03/class-vs-type">click: button: OK pressed
+render (type Drawable, three classes):
+  sprite: blit 32x32 pixels
+  label: render text "Score"
+  button: box + caption "OK" (clicked 1x)</pre>
+
+  <h3 id="languages">Where the language puts the type</h3>
+  <p>The book compares three languages of its day (p. 29); today's three fill in the same grid.</p>
+  <div class="table-scroll">
+    <table class="fields plain stack">
+      <tr><th>Language</th><th>What a class declaration gives you</th><th>What is checked</th></tr>
+      <tr><td>C++, Eiffel (the book)</td><td>a class specifies <b>both</b> the object's type and its implementation</td><td>the compiler checks that the object assigned to a variable has (is a subclass of) the variable's type</td></tr>
+      <tr><td>Smalltalk (the book)</td><td>an implementation only; variables have <b>no declared type</b></td><td>only at send time: does the receiver's class implement the message? Not "is it an instance of a particular class?"</td></tr>
+      <tr><td>Java (today)</td><td><code>class</code> = implementation + a type; <code>interface</code> = a type with no state (since Java 8 it may carry <code>default</code> methods)</td><td>nominal: a class has a type only if it says <code>extends</code> / <code>implements</code></td></tr>
+      <tr><td>JavaScript (today)</td><td><code>class</code> = implementation; types are not written</td><td>like Smalltalk: only when the call runs (<b>duck typing</b>: "if it has <code>draw()</code>, it can be drawn")</td></tr>
+      <tr><td>C++20 templates (today)</td><td>a template works with <b>any</b> class that has the right members</td><td>compile-time duck typing; a <b>concept</b> names the requirement (<code>Drawable&lt;T&gt;</code>)</td></tr>
+    </table>
+  </div>
+  <div class="code-tabs" data-example="00-03/duck-typing">
+<pre data-lang="cpp">// Duck typing: "if it has draw(), it can be drawn". C++ does it at compile time with templates;
+// a C++20 concept writes the requirement down.
+#include &lt;iostream&gt;
+#include &lt;string&gt;
+
+template &lt;typename T&gt;
+concept Drawable = requires(const T&amp; thing) {
+    { thing.draw() } -&gt; std::convertible_to&lt;std::string&gt;;
+};
+
+// Three unrelated classes: no common base class at all.
+struct Robot {
+    std::string draw() const { return "robot: gears and a red eye"; }
+};
+
+struct Tree {
+    std::string draw() const { return "tree: trunk and leaves"; }
+};
+
+struct Rock {
+    int weight = 40;   // no draw()
+};
+
+// One template, instantiated once per type it is used with.
+template &lt;Drawable Thing&gt;
+void render(const Thing&amp; thing) {
+    std::cout &lt;&lt; "  " &lt;&lt; thing.draw() &lt;&lt; '\n';
+}
+
+int main() {
+    std::cout &lt;&lt; "render anything that has draw():\n";
+    render(Robot{});
+    render(Tree{});
+    // render(Rock{});   // does not compile: Rock does not satisfy Drawable
+    std::cout &lt;&lt; "is a Rock drawable? " &lt;&lt; (Drawable&lt;Rock&gt; ? "yes" : "no") &lt;&lt; '\n';
+}</pre>
+<pre data-lang="java">// Duck typing: "if it has draw(), it can be drawn". Java types are nominal: a class has a type only
+// if it says "implements". A method reference adapts an unrelated class to a functional interface.
+import java.util.function.Supplier;
+
+// Three unrelated classes: no common supertype except Object.
+final class Robot {
+    String draw() { return "robot: gears and a red eye"; }
+}
+
+final class Tree {
+    String draw() { return "tree: trunk and leaves"; }
+}
+
+final class Rock {
+    int weight = 40;   // no draw()
+}
+
+public final class Main {
+    private Main() {}
+
+    // The "type" here is any function that produces a drawing.
+    static void render(Supplier&lt;String&gt; drawing) {
+        System.out.println("  " + drawing.get());
+    }
+
+    static String hasDraw(Class&lt;?&gt; type) {
+        try {
+            type.getDeclaredMethod("draw");
+            return "yes";
+        } catch (NoSuchMethodException absent) {
+            return "no";
+        }
+    }
+
+    public static void main(String[] args) {
+        System.out.println("render anything that has draw():");
+        render(new Robot()::draw);   // the method reference is checked when this compiles
+        render(new Tree()::draw);
+        // render(new Rock()::draw);   // does not compile: Rock has no draw()
+        System.out.println("is a Rock drawable? " + hasDraw(Rock.class));
+    }
+}</pre>
+<pre data-lang="js">// Duck typing: "if it has draw(), it can be drawn". Nothing is checked until the call runs.
+
+// Three unrelated classes (or plain objects): no common base class at all.
+class Robot {
+  draw() { return "robot: gears and a red eye"; }
+}
+
+const tree = { draw: () =&gt; "tree: trunk and leaves" };   // a plain object works too
+
+class Rock {
+  weight = 40;   // no draw()
+}
+
+function render(thing) {
+  console.log(`  ${thing.draw()}`);   // a Rock would fail HERE: TypeError: thing.draw is not a function
+}
+
+const isDrawable = (thing) =&gt; typeof thing?.draw === "function";
+
+console.log("render anything that has draw():");
+render(new Robot());
+render(tree);
+// render(new Rock());   // TypeError when this line runs
+console.log(`is a Rock drawable? ${isDrawable(new Rock()) ? "yes" : "no"}`);</pre>
+  </div>
+  <pre class="out" data-example="00-03/duck-typing">render anything that has draw():
+  robot: gears and a red eye
+  tree: trunk and leaves
+is a Rock drawable? no</pre>
+  <p class="muted small">Same idea, three times: "anything with <code>draw()</code>". C++ checks it when the template is instantiated, Java when the method reference is compiled (its types stay nominal; the reference adapts a class to a function type), JavaScript when <code>draw()</code> is actually called.</p>
+
+  <h2 id="two-inheritances"><span class="step">① See it</span>Two kinds of inheritance</h2>
+  <dl class="terms">
+    <dt>class inheritance (implementation inheritance)</dt><dd>Builds one object's implementation out of another object's implementation. Put simply: a way to <b>share code and representation</b>.</dd>
+    <dt>interface inheritance (subtyping)</dt><dd>Says when one object may <b>stand in for</b> another. Put simply: a promise of <b>substitutability</b>.</dd>
+    <dt>inheritance (the glossary)</dt><dd>Defining one entity in terms of another. <b>Class</b> inheritance makes a new class from one or more parents and inherits <b>both</b> interface and implementation;
+      interface inheritance defines a new interface from existing ones; implementation inheritance defines a new implementation from existing ones. The new class is a subclass (C++: derived class).</dd>
+  </dl>
+  <p>The two are easy to confuse because most languages do <b>both</b> with one keyword. C++ <code>public</code> inheritance, Java <code>extends</code> and JavaScript <code>extends</code> all give you the parent's code <b>and</b> make you its subtype.
+    <code>LeakyStack</code> wanted the first and got the second for free.</p>
+  <div class="formula sm wrap" id="two-kinds-formula">
+    <span>inheriting from a parent = <span class="s-plumbing" data-sym="impl">its implementation</span> (code + data layout)
+      &nbsp;+&nbsp; <span class="s-abstract" data-sym="iface">its interface</span> (the requests clients may send)</span>
+  </div>
+
+  <h3 id="cpp-tools">C++ has a tool for each</h3>
+  <div class="grid">
+    <div class="card comp c-abstract"><h4>Interface only</h4><p>Derive <b>publicly</b> from a class whose functions are <b>pure virtual</b>. Pure interface inheritance = public inheritance from a <b>pure abstract class</b> (no data, no bodies).
+      That is the C++ spelling of a Java <code>interface</code>.</p></div>
+    <div class="card comp c-plumbing"><h4>Implementation only</h4><p>Inherit <b>privately</b>: <code>class Stack : private std::vector&lt;int&gt;</code>. <code>Stack</code>'s own code may call <code>push_back</code>; clients may not, and a <code>Stack*</code> does not convert to a <code>std::vector&lt;int&gt;*</code>.
+      <code>using std::vector&lt;int&gt;::empty;</code> re-exports exactly what is safe.</p></div>
+    <div class="card comp c-concrete"><h4>Both</h4><p>Ordinary <b>public</b> inheritance from a class with data and bodies. Right when the subclass really is substitutable for the parent. Wrong for <code>LeakyStack</code>.</p></div>
+  </div>
+  <div class="code-tabs" data-example="00-03/stack-reuse">
+<pre data-lang="cpp">// Class inheritance vs interface inheritance: reusing a vector to build a stack.
+#include &lt;iostream&gt;
+#include &lt;stdexcept&gt;
+#include &lt;string&gt;
+#include &lt;vector&gt;
+
+// BAD: public inheritance = implementation AND interface. A LeakyStack IS-A vector to every client.
+class LeakyStack : public std::vector&lt;int&gt; {
+public:
+    void pushTop(int value) { push_back(value); }
+    int popTop() {
+        const int value = back();
+        pop_back();
+        return value;
+    }
+};
+// a client: leaky.insert(leaky.begin(), 99);   // compiles
+
+// GOOD: private inheritance = implementation only. The vector's code is reused, its interface is not.
+class Stack : private std::vector&lt;int&gt; {
+public:
+    void push(int value) { push_back(value); }
+    int pop() {
+        if (empty()) throw std::out_of_range("pop on an empty stack");
+        const int value = back();
+        pop_back();
+        return value;
+    }
+    using std::vector&lt;int&gt;::empty;     // re-export exactly the parts that are safe
+};
+// a client: stack.insert(stack.begin(), 99);   // error: insert is private
+
+template &lt;typename AnyStack&gt;
+std::string drain(AnyStack&amp; stack, int (AnyStack::*pop)()) {
+    std::string order;
+    while (!stack.empty()) order += " " + std::to_string((stack.*pop)());
+    return order;
+}
+
+// Can a client call insert(begin, value) on this type? Checked by the compiler.
+template &lt;typename T&gt;
+constexpr bool clientCanInsert = requires(T&amp; stack) { stack.insert(stack.begin(), 99); };
+
+int main() {
+    LeakyStack leaky;
+    for (int value : {1, 2, 3}) leaky.pushTop(value);
+    leaky.insert(leaky.begin(), 99);          // compiles: the whole vector interface leaked out
+    std::cout &lt;&lt; "leaky stack: push 1 2 3, a client inserts 99 at the bottom\n";
+    std::cout &lt;&lt; "  pop order:" &lt;&lt; drain(leaky, &amp;LeakyStack::popTop) &lt;&lt; '\n';
+
+    Stack stack;
+    for (int value : {1, 2, 3}) stack.push(value);
+    std::cout &lt;&lt; "stack: push 1 2 3\n";
+    std::cout &lt;&lt; "  pop order:" &lt;&lt; drain(stack, &amp;Stack::pop) &lt;&lt; '\n';
+    // stack.insert(stack.begin(), 99);       // does not compile: insert is private here
+    std::cout &lt;&lt; "  can a client insert at the bottom? " &lt;&lt; (clientCanInsert&lt;Stack&gt; ? "yes" : "no") &lt;&lt; '\n';
+    std::cout &lt;&lt; "  (and the leaky one? " &lt;&lt; (clientCanInsert&lt;LeakyStack&gt; ? "yes" : "no") &lt;&lt; ")\n";
+}</pre>
+<pre data-lang="java">// Class inheritance vs interface inheritance: reusing a list to build a stack.
+// Java has no private inheritance: reuse the code by composition instead.
+import java.util.ArrayList;
+import java.util.List;
+
+// BAD: extends = implementation AND interface. A LeakyStack IS-A ArrayList to every client.
+// (java.util.Stack extends Vector and has the same leak: stack.add(0, x) compiles.)
+final class LeakyStack extends ArrayList&lt;Integer&gt; {
+    private static final long serialVersionUID = 1L;
+
+    void pushTop(int value) { add(value); }
+
+    int popTop() { return remove(size() - 1); }
+}
+// a client: leaky.add(0, 99);   // compiles
+
+// GOOD: implementation only. The list's code is reused through a private field; its interface is not exposed.
+final class Stack {
+    private final List&lt;Integer&gt; items = new ArrayList&lt;&gt;();
+
+    public void push(int value) { items.add(value); }
+
+    public int pop() {
+        if (items.isEmpty()) throw new IndexOutOfBoundsException("pop on an empty stack");
+        return items.remove(items.size() - 1);
+    }
+
+    public boolean isEmpty() { return items.isEmpty(); }
+}
+// a client: stack.add(0, 99);   // does not compile: Stack has no add
+
+public final class Main {
+    private Main() {}
+
+    // Can a client call add(int, Object) on this class? Asked through reflection, at run time.
+    static String clientCanInsert(Class&lt;?&gt; type) {
+        try {
+            type.getMethod("add", int.class, Object.class);
+            return "yes";
+        } catch (NoSuchMethodException absent) {
+            return "no";
+        }
+    }
+
+    public static void main(String[] args) {
+        LeakyStack leaky = new LeakyStack();
+        for (int value : new int[] {1, 2, 3}) leaky.pushTop(value);
+        leaky.add(0, 99);                           // compiles: the whole list interface leaked out
+        System.out.println("leaky stack: push 1 2 3, a client inserts 99 at the bottom");
+        StringBuilder leakyOrder = new StringBuilder();
+        while (!leaky.isEmpty()) leakyOrder.append(' ').append(leaky.popTop());
+        System.out.println("  pop order:" + leakyOrder);
+
+        Stack stack = new Stack();
+        for (int value : new int[] {1, 2, 3}) stack.push(value);
+        System.out.println("stack: push 1 2 3");
+        StringBuilder order = new StringBuilder();
+        while (!stack.isEmpty()) order.append(' ').append(stack.pop());
+        System.out.println("  pop order:" + order);
+        // stack.add(0, 99);                        // does not compile: Stack has no add
+        System.out.println("  can a client insert at the bottom? " + clientCanInsert(Stack.class));
+        System.out.println("  (and the leaky one? " + clientCanInsert(LeakyStack.class) + ")");
+    }
+}</pre>
+<pre data-lang="js">// Class inheritance vs interface inheritance: reusing an array to build a stack.
+// JavaScript has no private inheritance: reuse the code by composition (a #private array) instead.
+
+// BAD: extends = implementation AND interface. A LeakyStack IS-A Array to every client.
+class LeakyStack extends Array {
+  pushTop(value) { this.push(value); }
+  popTop() { return this.pop(); }
+  isEmpty() { return this.length === 0; }
+}
+
+// GOOD: implementation only. The array's code is reused through a private field; its interface is not exposed.
+class Stack {
+  #items = [];
+  push(value) { this.#items.push(value); }
+  pop() {
+    if (this.#items.length === 0) throw new RangeError("pop on an empty stack");
+    return this.#items.pop();
+  }
+  isEmpty() { return this.#items.length === 0; }
+}
+
+// Can a client insert at the bottom? Asked when the program runs: is there a splice method?
+const clientCanInsert = (stack) =&gt; (typeof stack.splice === "function" ? "yes" : "no");
+
+const drain = (stack, pop) =&gt; {
+  let order = "";
+  while (!stack.isEmpty()) order += ` ${pop()}`;
+  return order;
+};
+
+const leaky = new LeakyStack();
+for (const value of [1, 2, 3]) leaky.pushTop(value);
+leaky.splice(0, 0, 99);                        // works: the whole Array interface leaked out
+console.log("leaky stack: push 1 2 3, a client inserts 99 at the bottom");
+console.log(`  pop order:${drain(leaky, () =&gt; leaky.popTop())}`);
+
+const stack = new Stack();
+for (const value of [1, 2, 3]) stack.push(value);
+console.log("stack: push 1 2 3");
+console.log(`  pop order:${drain(stack, () =&gt; stack.pop())}`);
+// stack.splice(0, 0, 99);                     // TypeError: stack.splice is not a function
+console.log(`  can a client insert at the bottom? ${clientCanInsert(stack)}`);
+console.log(`  (and the leaky one? ${clientCanInsert(leaky)})`);</pre>
+  </div>
+  <pre class="out" data-example="00-03/stack-reuse">leaky stack: push 1 2 3, a client inserts 99 at the bottom
+  pop order: 3 2 1 99
+stack: push 1 2 3
+  pop order: 3 2 1
+  can a client insert at the bottom? no
+  (and the leaky one? yes)</pre>
+  <div class="book-vs"><b>The book; today</b> The glossary defines <b>private inheritance</b> as "a class inherited solely for its implementation" in C++ (p. 402), and Adapter's <b>class</b> version uses it (lesson <a href="../04-structural/04-01-adapter.html">04-01</a>).
+    Java and JavaScript have no private inheritance: the same reuse is written as <b>composition</b>, a private field that holds the reused object and forwards to it (lesson 00-04). Many C++ style guides prefer that too, keeping private inheritance for cases that need to override a virtual function of the reused class.
+    In Smalltalk, the book says, inheritance means just implementation inheritance: any object that supports the operations may be assigned to any variable.</div>
+
+  <h3 id="in-practice">People keep them apart anyway</h3>
+  <p>Most languages do not separate the two, yet programmers do (pp. 29–30). In Smalltalk, people mostly treat every subclass as a subtype, with some well-known exceptions:
+    the book cites Cook (1992), a study of the Smalltalk collection classes where several subclasses were not substitutable for their parents. In C++, people work with objects through the types that abstract classes define.</p>
+  <p>The rule that names this discipline came from Barbara Liskov (1987): a subtype must be usable <b>everywhere</b> its supertype is, without the client noticing.
+    It is now called the <b>Liskov substitution principle</b>, the "L" of SOLID. <code>LeakyStack</code> breaks it in the other direction: it <b>is</b> a vector to the type system, but using it as one breaks the stack.</p>
+
+  <h3 id="in-patterns">Patterns depend on the distinction</h3>
+  <p>The book's examples (p. 30), read with both channels in mind:</p>
+  <div id="patterns-compare"></div>
+  <div class="grid">
+    <div class="card"><h4>Chain of Responsibility <span class="muted small"><a href="../05-behavioral/05-01-chain-of-responsibility.html">05-01</a></span></h4><p>Every handler must have a <b>common type</b> so a request can be passed along; the handlers usually share <b>no implementation</b>.</p></div>
+    <div class="card"><h4>Composite <span class="muted small">04-03</span></h4><p><code>Component</code> defines the <b>common interface</b>; <code>Composite</code> often defines a <b>common implementation</b> (storing and walking the children) that its subclasses reuse.</p></div>
+    <div class="card"><h4>Command, Observer, State, Strategy</h4><p>Usually built on abstract classes that are <b>pure interfaces</b>: <code>execute()</code>, <code>update()</code>, <code>handle()</code>, <code>algorithm()</code>, nothing more. In Java, a functional interface and a lambda.</p></div>
+  </div>
+
+  <div class="hook" id="hook">
+    <b>Extending a class says two things: "reuse my code" and "treat me as my parent". Mean both, or say only one.</b>
+    <span>C++: <code>public</code> from a pure abstract class = type only; <code>private</code> = code only. Java: <code>implements</code> = type; a private field = code.</span>
+  </div>
+
+  <!-- ═══════════════════════════════ ② WHY -->
+  <h2 id="why"><span class="step">② Why</span>Why it matters, where you meet it, what it is not for</h2>
+  <div class="grid">
+    <div class="card"><h4>Why the book separates them</h4><p>Clients should depend on <b>types</b>, which change rarely, not on <b>classes</b>, which change often. That is only possible if the type is a separate thing you can name. The next principle, "program to an interface, not an implementation", is built on it (lesson 01-04).</p></div>
+    <div class="card"><h4>Where you meet it</h4><p>Java: <code>List</code> vs <code>ArrayList</code>, <code>Deque</code> vs <code>ArrayDeque</code>, Spring injecting an interface. JS/TS: TypeScript interfaces are structural types with no class behind them.
+      C++: <code>std::ranges</code> concepts; abstract classes such as Unreal's <code>IInterface</code> side of a <code>UINTERFACE</code>.</p></div>
+    <div class="card"><h4>The everyday symptom</h4><p>A subclass that overrides a parent method to throw <code>UnsupportedOperationException</code> ("this list is read-only") is a class that inherited an interface it cannot honor.</p></div>
+  </div>
+  <h3 id="not-for">🚫 Not for</h3>
+  <ul>
+    <li><b>An interface per class "just in case".</b> One interface with exactly one implementation and no test double is ceremony. Extract the type when a second class or a client that must not know the class appears.</li>
+    <li><b>Private inheritance as a habit.</b> It still couples you to the parent's implementation (and its protected members). A private field (composition) is simpler unless you must override one of the reused class's virtual functions.</li>
+    <li><b>Duck typing across a team boundary.</b> "Anything with <code>draw()</code>" is fine inside a module. Between teams, name the type (a Java interface, a C++ concept, a TypeScript interface) so the contract is written down and checked.</li>
+    <li><b>Splitting what is genuinely one thing.</b> When the subclass really is substitutable and really wants the code (a <code>LineShape</code> is a <code>Shape</code>), ordinary inheritance is right.</li>
+  </ul>
+
+  <!-- ═══════════════════════════════ ③ CHECK IT -->
+  <h2 id="check"><span class="step">③ Check it</span>Ten questions</h2>
+  <p>Eight to choose, two to think through. No score. Every option explains itself after you choose.</p>
+  <div id="inheritance-quiz"></div>
+
+  <!-- ═══════════════════════════════ ④ DO IT -->
+  <h2 id="across-languages"><span class="step">④ Do it</span>🔀 Across languages</h2>
+  <div class="table-scroll">
+    <table class="fields plain stack" style="min-width: 760px">
+      <tr><th>Want</th><th>C++20</th><th>Java 21+</th><th>JavaScript</th></tr>
+      <tr><td>A type with no implementation</td><td>pure abstract class: only pure virtual functions + a virtual destructor</td><td><code>interface</code></td><td>nothing to declare; document the methods (or a TypeScript <code>interface</code>)</td></tr>
+      <tr><td>Promise a type</td><td><code>class B : public A</code></td><td><code>implements A</code> (many allowed)</td><td>have the methods</td></tr>
+      <tr><td>Reuse code only</td><td><code>class B : private A</code>, or a private member</td><td>a private field (composition)</td><td>a <code>#private</code> field (composition)</td></tr>
+      <tr><td>Both</td><td><code>public</code> inheritance from a class with bodies</td><td><code>extends</code> (one parent)</td><td><code>extends</code> (one parent)</td></tr>
+      <tr><td>One class, many types</td><td>several public bases</td><td>several interfaces</td><td>automatic: any set of methods it has</td></tr>
+      <tr><td>Is X of type T?</td><td>compile time: conversion to <code>T*</code>; run time: <code>dynamic_cast</code></td><td><code>instanceof</code> (nominal)</td><td><code>typeof x.draw === "function"</code> (structural), or <code>instanceof</code> for a class</td></tr>
+      <tr><td>"Anything with <code>draw()</code>"</td><td>template + concept (compile time)</td><td>a functional interface + method reference</td><td>the default</td></tr>
+    </table>
+  </div>
+
+  <h2 id="refactor"><span class="step">④ Do it</span>Refactor: inherit the code → keep it private</h2>
+  <div id="stack-refactor"></div>
+  <p>Java and JavaScript have no private inheritance. The same move there: stop extending, hold the list in a private field, forward to it.</p>
+  <div id="stack-refactor-java"></div>
+
+  <!-- ═══════════════════════════════ one picture -->
+  <h2 id="one-picture">One picture</h2>
+  <p>The whole lesson on one page. Screenshot it or print it.</p>
+  <div id="one-picture-figure"></div>
+
+  <div class="recap">
+    <h2>Recap</h2>
+    <ul>
+      <li><b>Class</b> = how an object is implemented (state + code). <b>Type</b> = which requests it accepts. One object, many types; many classes, one type. A class also defines a type.</li>
+      <li>C++/Eiffel classes give type and implementation together; Smalltalk and JavaScript check only that the receiver answers the message (duck typing); Java separates <code>interface</code> from <code>class</code>; C++ templates + concepts are compile-time duck typing.</li>
+      <li><b>Class inheritance</b> = share code and representation. <b>Interface inheritance</b> (subtyping) = may be used in place of. Most <code>extends</code> keywords do both.</li>
+      <li>C++: public inheritance from a <b>pure abstract class</b> = interface only; <b>private inheritance</b> = implementation only (class Adapter, <a href="../04-structural/04-01-adapter.html">04-01</a>).</li>
+      <li>A subclass that is not a real subtype leaks an interface it cannot honor (<code>LeakyStack</code>, <code>java.util.Stack</code>). Liskov's principle names the rule.</li>
+      <li>Patterns rely on the split: Chain of Responsibility (type, no shared code), Composite (type + shared Composite code), Command / Observer / State / Strategy (pure interfaces).</li>
+    </ul>
+  </div>
+
+  <div class="callout">
+    <strong>🧪 Lab: <code>labs/00-03_interface_inheritance/</code></strong>
+    You build a <code>Stack</code> that reuses <code>std::vector</code> by private inheritance, two pure-interface types, a <code>Button</code> that has both, and a <code>renderAll</code> that names only the type.
+    Break it → fix it: switch to public inheritance and watch the "a Stack is not a vector" test fail; put data in an interface and watch its size change. Java and JavaScript versions show the same design with composition and duck typing.
+    Check it with <code>node tools/check-code.mjs labs --only 00-03</code>.
+    <p class="muted small lab-private">The labs and the runnable example projects are part of the private course repo and aren't included on this site. Every example's code is on the page.</p>
+  </div>
+
+  <div class="callout book">
+    <strong>The book: pages 29–30 and Appendix A</strong>
+    Covered: class vs type; a class defines a type; C++/Eiffel vs Smalltalk typing; class (implementation) inheritance vs interface inheritance (subtyping); C++ public inheritance from pure abstract classes and private inheritance; Smalltalk's implementation-only inheritance;
+    the distinction in practice ([Coo92]); the patterns that depend on it; the glossary terms inheritance and private inheritance (pp. 400, 402).
+    Added here, beyond the book: Java interfaces, JavaScript and C++20 duck typing, the leaky stack and <code>java.util.Stack</code>, the Liskov substitution principle, when not to split.
+    <p class="small"><b>Sources.</b> Gamma, Helm, Johnson, Vlissides, <i>Design Patterns</i> (1994), pp. 29–30, 400, 402 ·
+      <a href="https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Stack.html">Java 25 API: java.util.Stack (extends Vector; use Deque)</a> ·
+      <a href="https://en.cppreference.com/w/cpp/language/derived_class">cppreference: derived classes (public / private inheritance)</a> ·
+      <a href="https://en.cppreference.com/w/cpp/language/constraints">cppreference: constraints and concepts</a> ·
+      <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Classes/Private_properties">MDN: private properties</a>.</p>
+    <p class="small">Page numbers follow the electronic edition of the book; printed editions number pages differently.</p>
+  </div>
+  <div class="next-prev">
+    <a href="00-02-classes-and-class-diagrams.html"><small>◀ Back</small>00-02 · Classes and class diagrams</a>
+    <a class="next" href="00-04-composition-and-delegation.html"><small>Next ▶</small>00-04 · Composition and delegation</a>
+  </div>
+</main>
+
+<script src="../../assets/lab.js"></script>
+<script src="00-03-picture.js"></script>
+<script>
+  GofLab.markCurrentNav();
+  const { $ } = GofLab;
+
+  /* ── ③ Check it ── */
+  GofLab.quiz($("inheritance-quiz"), [
+    { tag: "what", prompt: "How does an object's <b>class</b> differ from its <b>type</b>?",
+      options: [
+        { text: "The class is how it is implemented; the type is only the set of requests it accepts", correct: true, explain: "So one object has one class but may have many types." },
+        { text: "They are two words for the same thing", explain: "Closely related (a class defines a type), but a type needs no class and a class may carry many types." },
+        { text: "The type is the class's parent", explain: "A parent class is another class; a type is an interface." },
+        { text: "The class is checked at run time, the type at compile time", explain: "Depends on the language; in JS nothing is checked before run time, and both ideas still exist." },
+      ] },
+    { tag: "what", prompt: "Which C++ base class gives <b>interface inheritance only</b>?",
+      options: [
+        { text: "<code>class Button : public Drawable</code>, where <code>Drawable</code> has only pure virtual functions", correct: true, explain: "Public inheritance from a pure abstract class: a type, and no code to reuse." },
+        { text: "<code>class Stack : private std::vector&lt;int&gt;</code>", explain: "That is implementation only: the code, not the type." },
+        { text: "<code>class LeakyStack : public std::vector&lt;int&gt;</code>", explain: "That is both: code and interface." },
+        { text: "<code>class Label : protected Drawable</code>", explain: "Outsiders could not convert a Label to a Drawable: no usable type." },
+      ] },
+    { tag: "how", prompt: "<code>class Stack : private std::vector&lt;int&gt;</code>. Which line compiles in client code?",
+      options: [
+        { text: "<code>stack.empty()</code>, after <code>using std::vector&lt;int&gt;::empty;</code> in Stack's public section", correct: true, explain: "A using-declaration re-exports one inherited member." },
+        { text: "<code>stack.insert(stack.begin(), 99)</code>", explain: "insert is private in Stack: inherited privately." },
+        { text: "<code>std::vector&lt;int&gt;* v = &amp;stack;</code>", explain: "No conversion: outsiders do not know a Stack is built on a vector." },
+        { text: "<code>stack.push_back(1)</code>", explain: "Only Stack's own members may call it." },
+      ] },
+    { tag: "how", prompt: "Java has no private inheritance. How do you reuse <code>ArrayList</code>'s code in a <code>Stack</code> without exposing <code>add(int, E)</code>?",
+      options: [
+        { text: "Keep a <code>private final List&lt;Integer&gt;</code> field and forward to it", correct: true, explain: "Composition: the reuse is invisible to clients (lesson 00-04)." },
+        { text: "<code>extends ArrayList</code> and override <code>add(int, E)</code> to throw", explain: "Still a List to every client; it just fails at run time. That is the problem, not the fix." },
+        { text: "<code>implements List</code>", explain: "That promises the whole List interface: the opposite of what you want." },
+        { text: "Make the class <code>final</code>", explain: "Stops subclasses of Stack; changes nothing about what Stack exposes." },
+      ] },
+    { tag: "why", prompt: "Why does the book care whether a subclass is also a <b>subtype</b>?",
+      options: [
+        { text: "Clients and patterns rely on substituting one object for another of the same type", correct: true, explain: "If a subclass cannot honor its parent's interface, every client written for the parent can break." },
+        { text: "Subtypes run faster", explain: "Performance has nothing to do with it." },
+        { text: "Because C++ requires it", explain: "C++ happily compiles LeakyStack." },
+        { text: "To reduce the number of classes", explain: "The distinction is about meaning, not count." },
+      ] },
+    { tag: "where", prompt: "Which standard library class is a subclass that is not a good subtype?",
+      options: [
+        { text: "<code>java.util.Stack</code>, which <code>extends Vector</code>", correct: true, explain: "<code>stack.add(0, x)</code> compiles and breaks LIFO. The docs point to <code>Deque</code>." },
+        { text: "<code>java.util.ArrayDeque</code>", explain: "It implements the Deque interface; no leaked list operations." },
+        { text: "<code>std::stack</code>", explain: "<code>std::stack</code> is an adapter that holds its container as a protected member; it exposes only stack operations." },
+        { text: "JavaScript <code>Map</code>", explain: "Not a subclass of anything relevant here." },
+      ] },
+    { tag: "where", prompt: "In which pattern do the classes usually share a <b>type</b> but <b>no implementation</b>, according to the book?",
+      options: [
+        { text: "Chain of Responsibility", correct: true, explain: "Handlers need a common type to be chained; their code differs." },
+        { text: "Composite's Composite class", explain: "Composite often shares the child-management implementation." },
+        { text: "A C++ class built by private inheritance", explain: "That shares implementation and no type: the opposite." },
+        { text: "Mixins", explain: "Mixins add implementation; that is their point." },
+      ] },
+    { tag: "notfor", prompt: "When is a separate interface type <b>not</b> worth it?",
+      options: [
+        { text: "One class, one caller, no test double, and nobody else will implement it", correct: true, explain: "Extract the type when a second implementation or a decoupled client appears." },
+        { text: "A plugin point other teams implement", explain: "That is exactly where a named type pays off." },
+        { text: "A Strategy with three algorithms", explain: "Strategy is built on a pure interface." },
+        { text: "A dependency you replace with a fake in tests", explain: "A second implementation (the fake) already exists." },
+      ] },
+    { tag: "scenario", prompt: "A colleague writes <code>class ReadOnlyList extends ArrayList</code> and overrides <code>add</code>, <code>remove</code> and <code>set</code> to throw. Code that takes a <code>List</code> crashes in production. What happened, in this lesson's words, and what would you write?",
+      hint: "Did ReadOnlyList want ArrayList's type, its code, or both?",
+      reveal: "<p>It inherited ArrayList's <b>interface</b> (it is a <code>List</code> to the compiler) but cannot honor it: a subclass that is not a real subtype. Code written against <code>List</code> sends <code>add</code> and fails. Either expose a smaller type that has no mutators (a read-only view interface, or <code>Iterable</code> / <code>Collection</code> where possible) and keep the list in a private field, or return <code>List.copyOf(...)</code> and document it as unmodifiable.</p>" },
+    { tag: "scenario", prompt: "You port a JavaScript function <code>render(thing)</code> that calls <code>thing.draw()</code> on robots, trees and plain objects to C++. Give two C++ designs and when each fits.",
+      hint: "Run-time type vs compile-time duck typing.",
+      reveal: "<p>(1) A pure abstract class <code>Drawable</code> with <code>virtual std::string draw() const = 0;</code>, which every class inherits publicly; <code>render(const Drawable&amp;)</code>. Fits when you store mixed things in one container and choose at run time. (2) A template <code>template &lt;Drawable T&gt; void render(const T&amp;)</code> with a concept: no base class needed, checked at compile time, no virtual call. Fits when the type is known where you call it and classes are unrelated.</p>" },
+  ]);
+
+  /* ── ① the problem: a stack that inherited a vector's interface (example 00-03/stack-reuse) ── */
+  GofLab.infographic($("problem-picture"), {
+    id: "problem-picture", dense: true, title: "The problem: you wanted the code and got the interface too", sub: "a stack built on a vector by public inheritance", compact: "same",
+    label: "LeakyStack inherits publicly from vector; its interface now has every vector operation; a client inserts 99 at the bottom and the pop order becomes 3, 2, 1, 99",
+    items: [
+      { id: "vec", icon: "layers", label: "vector<int>", sub: "stores values, grows", tone: "plumbing", x: 1, y: 0 },
+      { id: "leaky", icon: "layers", label: "LeakyStack", sub: "pushTop() popTop()", tone: "concrete", x: 1, y: 1.3 },
+      { id: "iface", icon: "list", label: "Its interface", sub: "pushTop popTop + insert erase [] clear begin …", tone: "abstract", x: 0, y: 2.6 },
+      { id: "client", icon: "code", label: "A client", sub: "insert(begin(), 99)", tone: "client", x: 2, y: 2.6 },
+      { id: "data", icon: "database", label: "Contents", sub: "99 1 2 3 ← top", tone: "state", x: 1, y: 3.9 },
+      { id: "pops", icon: "alert", label: "Pop order", sub: "3 2 1 99", tone: "fail", x: 1, y: 5.2 },
+    ],
+    arrows: [
+      { from: "leaky", to: "vec", n: 1, tone: "plumbing", note: "<b>Reuse the vector.</b> <code>class LeakyStack : public std::vector&lt;int&gt;</code>: two short operations and the stack works. Push 1 2 3, pop 3 2 1." },
+      { from: "leaky", to: "iface", n: 2, tone: "abstract", bend: "hv", note: "<b>You also promised its interface.</b> Public inheritance makes every vector operation part of the stack's interface: <code>insert</code>, <code>erase</code>, <code>operator[]</code>, <code>clear</code> …" },
+      { from: "client", to: "leaky", n: 3, tone: "fail", bend: "vh", note: "<b>A client uses it.</b> <code>leaky.insert(leaky.begin(), 99)</code> compiles: to the type system a LeakyStack <b>is a</b> vector. 99 lands at the <b>bottom</b>." },
+      { from: "leaky", to: "data", n: 3, tone: "fail" },
+      { from: "data", to: "pops", n: 4, tone: "fail", note: "<b>The stack's rule is broken.</b> Pop order: <b>3 2 1 99</b>. The last value in is no longer the first out, and nothing warned anyone." },
+    ],
+    badges: [{ on: "pops", mark: "warn" }, { on: "client", mark: "no" }],
+    steps: [
+      { title: "Reuse the vector", text: "A vector already stores values and grows. Inherit from it, add <code>pushTop</code> and <code>popTop</code>, done.", highlight: ["leaky", "vec", 1] },
+      { title: "You also promised its interface", text: "The stack's interface is now two operations of its own <b>plus every operation of the vector</b>. You never chose that.", highlight: ["leaky", "iface", 2] },
+      { title: "A client uses it", text: "<code>insert(begin(), 99)</code> is a legal request to a vector, so it is a legal request to your stack. 99 goes in at the bottom.", highlight: ["client", "leaky", "data", 3] },
+      { title: "The stack's rule is broken", text: "Pop order <b>3 2 1 99</b>: the output of example <code>00-03/stack-reuse</code>. Last in, first out no longer holds.", highlight: ["data", "pops", 4] },
+      { title: "The whole problem", text: "One keyword did two things: it reused the vector's <b>code</b> and it made the stack a <b>subtype</b> of vector. Only the first was wanted." },
+    ],
+  });
+
+  /* ── ① class vs type: the two directions (example 00-03/class-vs-type) ── */
+  GofLab.compare($("class-type-picture"), {
+    id: "class-type", title: "Class and type are different things", cols: 2, diff: false,
+    cards: [
+      { title: "One type, many classes", sub: "nothing shared but <code>draw()</code>", tone: "abstract", icon: "interface",
+        mini: { classes: [{ id: "d", name: "Drawable", stereotype: "interface", kind: "abstract" }, { id: "s", name: "Sprite" }, { id: "l", name: "Label" }, { id: "b", name: "Button" }],
+          relations: [{ from: "s", to: "d", type: "implements" }, { from: "l", to: "d", type: "implements" }, { from: "b", to: "d", type: "implements" }],
+          layout: { rows: [["d"], ["s", "l", "b"]] }, compact: [["d"], ["s", "l"], ["b"]] },
+        rows: [
+          { label: "Purpose", items: ["A client written against <code>Drawable</code> works with every class that has the type", "The classes need nothing in common inside"] },
+          { label: "In the example", items: ["<code>sprite: blit 32x32 pixels</code>", "<code>label: render text \"Score\"</code>", "<code>button: box + caption \"OK\" (clicked 1x)</code>"] },
+          { label: "In C++", items: ["<code>Drawable</code> is a pure abstract class; each class inherits it publicly"] },
+          { label: "In Java", items: ["<code>interface Drawable</code>; each class says <code>implements Drawable</code>"] },
+          { label: "In JS", items: ["Nothing is declared: each class simply has a <code>draw()</code> method"] },
+        ] },
+      { title: "One class, many types", sub: "the same object, seen through two types", tone: "concrete", icon: "concrete",
+        mini: { classes: [{ id: "d", name: "Drawable", stereotype: "interface", kind: "abstract" }, { id: "c", name: "Clickable", stereotype: "interface", kind: "abstract" }, { id: "b", name: "Button" }],
+          relations: [{ from: "b", to: "d", type: "implements" }, { from: "b", to: "c", type: "implements" }],
+          layout: { rows: [["d", "c"], ["b"]] }, compact: [["d", "c"], ["b"]] },
+        rows: [
+          { label: "Purpose", items: ["One object plays several roles", "Each client sees only the part of the interface it needs"] },
+          { label: "In the example", items: ["The object <code>ok</code> as a <code>Clickable</code>: <code>click()</code> → <code>button: OK pressed</code>", "The same <code>ok</code> as a <code>Drawable</code>: <code>draw()</code> → <code>button: box + caption \"OK\" (clicked 1x)</code>"] },
+          { label: "In C++", items: ["<code>class Button : public Drawable, public Clickable</code>"] },
+          { label: "In Java", items: ["<code>final class Button implements Drawable, Clickable</code>"] },
+          { label: "In JS", items: ["<code>class Button</code> has both methods: <code>draw()</code> and <code>click()</code>"] },
+        ] },
+    ],
+  });
+
+  /* ── ① two kinds of inheritance: which construct opens which channel ── */
+  {
+    const HOW = {
+      "cpp-public": { code: "class Derived : public Base { … };   // Base has data and bodies", impl: "open: Base's code and data", iface: "open: a Derived* converts to Base*", out: "Both: reuse <b>and</b> subtype", note: "right only when a Derived can stand in for a Base everywhere" },
+      "cpp-private": { code: "class Stack : private std::vector<int> { … };", impl: "open: Stack's own code calls push_back", iface: "", closed: "closed: clients see no vector operation", out: "Implementation only", note: "a Stack* does not convert to a vector*; using re-exports what is safe" },
+      "cpp-pure": { code: "class Button : public Drawable { … };   // Drawable: only pure virtuals", impl: "", empty: "empty: no data, no bodies to reuse", iface: "open: a Button is a Drawable", out: "Interface only", note: "the C++ spelling of a Java interface" },
+      "java-extends": { code: "final class LeakyStack extends ArrayList<Integer> { … }", impl: "open: every ArrayList method and field", iface: "open: it is an ArrayList to every client", out: "Both: reuse <b>and</b> subtype", note: "one parent only; java.util.Stack extends Vector is this case" },
+      "java-implements": { code: "final class Button implements Drawable, Clickable { … }", impl: "", empty: "almost empty: default methods only", iface: "open: Button has both types", out: "Interface only", note: "many interfaces allowed; no state comes with them" },
+      "js-extends": { code: "class LeakyStack extends Array { … }", impl: "open: the prototype chain supplies the code", iface: "open: every Array method answers", out: "Both: reuse <b>and</b> subtype", note: "types are never checked, so the interface simply follows the code" },
+      "js-field": { code: "class Stack { #items = []; push(value) { this.#items.push(value); } … }", impl: "", empty: "closed: nothing inherited", iface: "", closed: "closed: Stack defines its own interface", out: "Neither: this is composition", tone: "act", note: "a private field holds the reused object and the class forwards to it (lesson 00-04)" },
+      smalltalk: { code: "Vector subclass: #Stack", impl: "open: the parent's methods and variables", iface: "", closed: "no such channel: variables have no declared type", out: "Implementation only", note: "any object that understands the message may be used; subclassing promises nothing to a type checker" },
+    };
+    GofLab.explain($("two-kinds-formula"), {
+      open: true, button: "👁 See the two channels", figureTitle: "What one line of code hands down",
+      says: "Inheritance can hand down two different things: the parent's code and data, and the parent's interface. Most keywords hand down both at once.",
+      parts: [
+        { key: "impl", symbol: "code", means: "class (implementation) inheritance: share code and representation", fig: "impl" },
+        { key: "iface", symbol: "interface", means: "interface inheritance (subtyping): the child can be used in place of the parent", fig: "iface" },
+      ],
+      figure: { kind: "html", label: "Two channels from parent to child, implementation and interface; a language construct opens one, both or neither", data: () => ({ how: "cpp-public" }),
+        stages: ["code", "impl", "iface", "verdict"],
+        render: (S, shown, h) => {
+          const c = HOW[S.how] || HOW["cpp-public"];
+          return `<div class="ex-h-cmd">${h.esc(c.code)}</div>`
+            + h.row({ fig: "impl", at: 2, n: "①", label: "implementation channel", value: h.esc(c.impl || c.empty), state: shown < 2 ? "off" : c.impl ? "win" : "skip", kind: "plumbing", min: "12em" })
+            + h.row({ fig: "iface", at: 3, n: "②", label: "interface channel", value: h.esc(c.iface || c.closed), state: shown < 3 ? "off" : c.iface ? "win" : "skip", kind: "abstract", min: "12em" })
+            + (shown >= 4 ? h.out({ fig: "verdict", at: 4, tone: c.tone || (c.impl && c.iface ? "" : "plain"), html: c.out, note: h.esc(c.note) }) : "");
+        },
+        calc: () => "A green frame = the channel is open. A gray row = closed or empty.",
+        values: (S) => { const c = HOW[S.how] || HOW["cpp-public"]; return { verdict: c.out.replace(/<[^>]*>/g, "") }; } },
+      steps: [
+        { title: "One line of code", html: "The declaration under test. Which of the two channels does it open?", stage: "code" },
+        { title: "① The implementation channel", html: "Does the child get the parent's <b>code and data layout</b>?", stage: "impl" },
+        { title: "② The interface channel", html: "May clients send the child every request the parent accepts, and use it <b>in place of</b> the parent?", stage: "iface" },
+        { title: "The verdict", html: "<b>{verdict}</b>. Try the other constructs below.", stage: "verdict" },
+      ],
+      whatIfReset: "Back to C++ public : Base",
+      whatIf: [
+        { label: "C++ private : Base", set: { how: "cpp-private" }, html: "<b>{verdict}.</b> The code channel stays open, the interface channel closes: the glossary's \"private inheritance\".", step: 3 },
+        { label: "C++ public : PureAbstract", set: { how: "cpp-pure" }, html: "<b>{verdict}.</b> There is nothing in the parent to reuse, only a set of requests to promise.", step: 3 },
+        { label: "Java extends", set: { how: "java-extends" }, html: "<b>{verdict}.</b> The same double meaning as C++ public inheritance.", step: 3 },
+        { label: "Java implements", set: { how: "java-implements" }, html: "<b>{verdict}.</b> Since Java 8 an interface may carry <code>default</code> methods: a thin trickle of code, no state.", step: 3 },
+        { label: "JS extends", set: { how: "js-extends" }, html: "<b>{verdict}.</b> JavaScript has one inheritance keyword and it opens both.", step: 3 },
+        { label: "JS #field (composition)", set: { how: "js-field" }, html: "<b>{verdict}.</b> No inheritance at all: the list's code is reused by holding a list and forwarding to it.", step: 3 },
+        { label: "Smalltalk subclass", set: { how: "smalltalk" }, html: "<b>{verdict}.</b> In Smalltalk, the book says, inheritance means just implementation inheritance.", step: 3 },
+      ],
+      why: ["Code reuse and substitutability are separate decisions. A language that gives you one keyword for both makes you take the second whenever you want the first."],
+    }).go(3, false);
+  }
+
+  /* ── ① the book's examples: which patterns share a type, which share code ── */
+  {
+    const tree = (parent, kids) => ({ classes: [{ id: "p", name: parent, abstract: true, kind: "abstract" }, ...kids.map((name, i) => ({ id: `k${i}`, name }))],
+      relations: kids.map((name, i) => ({ from: `k${i}`, to: "p", type: "inherits" })), layout: { rows: [["p"], kids.map((name, i) => `k${i}`)] }, compact: [["p"], kids.map((name, i) => `k${i}`)] });
+    GofLab.compare($("patterns-compare"), {
+      id: "patterns-compare", title: "Patterns read with both channels in mind", diffOn: true,
+      cards: [
+        { title: "Chain of Responsibility", sub: "the type: <code>Handler</code>", tone: "creation", icon: "branch", mini: tree("Handler", ["HandlerA", "HandlerB"]),
+          rows: [
+            { label: "Type shared", items: ["Yes: all participants share one type"] },
+            { label: "Code shared", items: ["Usually none: each handler has its own logic"] },
+            { label: "C++ base class", items: ["An abstract class; often only the link to the next handler"] },
+            { label: "Java", items: ["An <code>interface</code>, or an abstract class with the link"] },
+          ], link: { href: "../05-behavioral/05-01-chain-of-responsibility.html", label: "05-01 Chain of Responsibility" } },
+        { title: "Composite", sub: "the type: <code>Component</code>", tone: "concrete", icon: "tree", mini: tree("Component", ["Leaf", "Composite"]),
+          rows: [
+            { label: "Type shared", items: ["Yes: all participants share one type"] },
+            { label: "Code shared", items: ["<code>Composite</code> holds the common child-handling code (store, walk); its subclasses reuse it"] },
+            { label: "C++ base class", items: ["An abstract <code>Component</code>, plus a <code>Composite</code> class with data and bodies"] },
+            { label: "Java", items: ["An <code>interface</code> for the type, an abstract class for the shared code"] },
+          ], link: { href: "../04-structural/04-03-composite.html", label: "04-03 Composite" } },
+        { title: "Command · Observer · State · Strategy", sub: "the type: one operation, <code>execute()</code> · <code>update()</code> · <code>handle()</code> · <code>algorithm()</code>", tone: "abstract", icon: "interface", mini: tree("Strategy", ["ConcreteA", "ConcreteB"]),
+          rows: [
+            { label: "Type shared", items: ["Yes: all participants share one type"] },
+            { label: "Code shared", items: ["No: often <b>pure interfaces</b>, nothing more"] },
+            { label: "C++ base class", items: ["A pure abstract class: no data, no bodies"] },
+            { label: "Java", items: ["A functional interface and a lambda"] },
+          ], link: { href: "../05-behavioral/05-09-strategy.html", label: "05-09 Strategy (05-02, 05-07, 05-08)" } },
+      ],
+    });
+  }
+
+  /* ── ④ the refactor, twice: C++ (private inheritance), Java (a private field) ── */
+  GofLab.refactor($("stack-refactor"), {
+    id: "stack-refactor", lang: "cpp",
+    before: { title: "Public inheritance = code + interface", code: `
+      // BAD: public inheritance = implementation AND interface. A LeakyStack IS-A vector to every client.
+      class LeakyStack : public std::vector<int> {
+      public:
+          void pushTop(int value) { push_back(value); }
+          int popTop() {
+              const int value = back();
+              pop_back();
+              return value;
+          }
+      };
+      // a client: leaky.insert(leaky.begin(), 99);   // compiles` },
+    after: { title: "Private inheritance = code only", code: `
+      // GOOD: private inheritance = implementation only. The vector's code is reused, its interface is not.
+      class Stack : private std::vector<int> {
+      public:
+          void push(int value) { push_back(value); }
+          int pop() {
+              if (empty()) throw std::out_of_range("pop on an empty stack");
+              const int value = back();
+              pop_back();
+              return value;
+          }
+          using std::vector<int>::empty;     // re-export exactly the parts that are safe
+      };
+      // a client: stack.insert(stack.begin(), 99);   // error: insert is private` },
+    moved: [
+      { from: 2, to: 2, label: "public becomes private", text: "One word in the base list. The vector's code is still inherited; its interface no longer is." },
+      { from: 4, to: 4, label: "The stack's own code is unchanged", text: "Inside the class, <code>push_back</code>, <code>back</code> and <code>pop_back</code> are still there to call. Only the outside lost them." },
+      { from: [5, 9], to: [5, 10], label: "pop() gains a guard", text: "The same body plus one line: an empty stack throws <code>std::out_of_range</code>. The leaky <code>popTop()</code> calls <code>back()</code> on an empty vector, which is undefined behavior." },
+      { from: null, to: 11, label: "Pick what to re-export", text: "<code>using</code> makes exactly one vector operation public again: <code>empty</code>, which cannot break a stack." },
+      { from: 11, to: 13, kind: "client", label: "Clients lose insert, and nothing they needed", text: "The same client line no longer compiles. The output says it: can a client insert at the bottom? <b>no</b> (and the leaky one? <b>yes</b>)." },
+    ],
+    note: "Pop order with the leak: <b>3 2 1 99</b>. Without it: <b>3 2 1</b>. The stack's rule is now enforced by the compiler, not by hoping no client calls <code>insert</code>. Both panes are cut from example <code>00-03/stack-reuse</code> (in full under <a href='#cpp-tools'>C++ has a tool for each</a>), which compiles and runs.",
+  });
+  GofLab.refactor($("stack-refactor-java"), {
+    id: "stack-refactor-java", lang: "java",
+    before: { title: "<code>extends</code> = code + interface", code: `
+      // BAD: extends = implementation AND interface. A LeakyStack IS-A ArrayList to every client.
+      // (java.util.Stack extends Vector and has the same leak: stack.add(0, x) compiles.)
+      final class LeakyStack extends ArrayList<Integer> {
+          private static final long serialVersionUID = 1L;
+
+          void pushTop(int value) { add(value); }
+
+          int popTop() { return remove(size() - 1); }
+      }
+      // a client: leaky.add(0, 99);   // compiles` },
+    after: { title: "A private field = code only", code: `
+      // GOOD: implementation only. The list's code is reused through a private field; its interface is not exposed.
+      final class Stack {
+          private final List<Integer> items = new ArrayList<>();
+
+          public void push(int value) { items.add(value); }
+
+          public int pop() {
+              if (items.isEmpty()) throw new IndexOutOfBoundsException("pop on an empty stack");
+              return items.remove(items.size() - 1);
+          }
+
+          public boolean isEmpty() { return items.isEmpty(); }
+      }
+      // a client: stack.add(0, 99);   // does not compile: Stack has no add` },
+    moved: [
+      { from: [3, 4], to: [2, 3], label: "extends becomes a private field", text: "The list is no longer what the stack <b>is</b>; it is something the stack <b>has</b>. Nobody outside can reach <code>items</code>." },
+      { from: [6, 8], to: [5, 10], label: "The operations forward to the field", text: "<code>add(value)</code> becomes <code>items.add(value)</code>. The list's code is reused through a call instead of through inheritance." },
+      { from: null, to: 12, label: "Export only what is safe", text: "Each public method is a decision. <code>isEmpty()</code> is in; <code>add(index, x)</code> never gets written." },
+      { from: 10, to: 14, kind: "client", label: "The client loses add(0, x)", text: "It does not compile: <code>Stack</code> has no such method. JavaScript does the same with a <code>#items</code> field." },
+    ],
+    note: "This is <b>composition</b>: reuse by holding an object and forwarding to it. Lesson 00-04 compares it with inheritance in full. Both panes are cut from the Java tab of example <code>00-03/stack-reuse</code>.",
+  });
+
+  /* ── one picture ── */
+  GofLab.onePicture($("one-picture-figure"), "00-03");
+</script>
+</body>
+</html>

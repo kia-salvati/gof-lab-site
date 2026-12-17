@@ -1,0 +1,2588 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>03-01 The maze + Abstract Factory · GoF Lab</title>
+  <link rel="stylesheet" href="../../assets/style.css">
+  <style>
+    /* page-local: the step badge in a section title, the memory hook, roles, issue numbers, then/now cards */
+    h2 .step { display: inline-block; margin-right: 8px; padding: 1px 9px; border-radius: 99px; font: 700 12px var(--mono); letter-spacing: .06em;
+      text-transform: uppercase; vertical-align: 3px; color: var(--accent); border: 1px solid var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
+    .hook { margin: 18px 0; padding: 16px 20px; border: 1px solid var(--abstract); border-radius: var(--radius); text-align: center;
+      background: color-mix(in srgb, var(--abstract) 8%, var(--bg-raised)); }
+    .hook b { display: block; font-size: 1.25rem; line-height: 1.35; }
+    .hook span { color: var(--text-dim); font-size: 14.5px; }
+    .cd-roles ul { margin: 4px 0 2px; padding-left: 1.15em; }
+    .fields.plain td:first-child { font-family: var(--sans); font-size: 14px; font-weight: 600; }
+    .issue-n { display: inline-block; min-width: 1.7em; margin-right: 6px; padding: 0 6px; border-radius: 6px; text-align: center; font: 700 13px/1.6 var(--mono);
+      color: var(--on-color); background: var(--plumbing); vertical-align: 1px; }
+    .then-now { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); }
+    .then-now > .card { margin: 0; }
+    .card h4 .chip { margin-left: 6px; vertical-align: 1px; }
+    /* the kinds × families explainer: a grid of classes, one column per family */
+    .kf { display: grid; gap: 5px; grid-template-columns: auto repeat(var(--cols, 3), minmax(0, 1fr)); align-items: stretch; margin: 6px 0 10px; }
+    .kf-h { font: 700 11.5px var(--sans); color: var(--text-dim); align-self: end; min-width: 0; overflow-wrap: anywhere; }
+    .kf-k { font: 600 12px/1.5 var(--sans); color: var(--text-dim); align-self: center; padding-right: 4px; }
+    .kf-c { padding: 3px 5px; border-radius: 7px; font: 600 11.5px/1.45 var(--mono); border: 1px solid var(--c, var(--concrete));
+      background: color-mix(in srgb, var(--c, var(--concrete)) 14%, transparent); overflow-wrap: anywhere; min-width: 0; }
+    .kf-c small { font-size: 11px; font-weight: 400; }
+    .kf-c.is-new { border-style: dashed; border-width: 2px; padding: 2px 5px; }
+    .kf-c.is-edit { border-width: 2px; padding: 2px 5px; }
+    .kf-sum { margin: 2px 0 6px; font: 600 13.5px var(--mono); }
+    .kf-sum.bad b { color: var(--fail); }
+    .kf-sum.ok b { color: var(--concrete); }
+  </style>
+  <link rel="manifest" href="../../manifest.webmanifest">
+  <meta name="theme-color" content="#0f1419">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="GoF Lab">
+  <link rel="icon" type="image/svg+xml" href="../../assets/pwa/icon.svg">
+  <link rel="apple-touch-icon" href="../../assets/pwa/apple-touch-icon.png">
+  <link rel="stylesheet" href="../../assets/pwa/pwa.css">
+  <script defer src="../../assets/pwa/pwa.js"></script>
+</head>
+<body>
+<nav class="topbar">
+  <a class="brand" href="../../index.html">GoF Lab</a>
+  <a href="../../index.html#roadmap">Course map</a>
+  <a href="../glossary.html">Glossary</a>
+  <a href="../../index.html#m03">03 Creational patterns</a>
+  <a href="03-01-abstract-factory.html">03-01 The maze + Abstract Factory</a>
+</nav>
+
+<main>
+  <span class="lesson-tag">Module 03 · Lesson 01 · ~75 min</span>
+  <h1>The maze + Abstract Factory: one object decides the whole family</h1>
+  <p class="lede">Every creational pattern answers one question: <b>who decides which class gets created?</b> This lesson opens the module with the book's shared example,
+    a maze for a computer game whose building code names every class it creates. Then the first answer: pass in a <b>factory object</b>,
+    and the client builds a whole family of parts without naming any of them. That is <b>Abstract Factory</b>.</p>
+
+  <div class="grid lesson-head">
+    <div class="card"><h4>Goals</h4><ul>
+      <li>Explain what creational patterns abstract, and their two recurring themes</li>
+      <li>Draw the maze classes and say why the hard-coded <code>CreateMaze</code> resists change</li>
+      <li>Draw the Abstract Factory structure from memory and name its five roles</li>
+      <li>Write a maze factory family in C++ and build two kinds of maze from one layout</li>
+      <li>Choose between one operation per product and a single <code>make(kind)</code>, and say what each costs</li>
+    </ul></div>
+    <div class="card"><h4>Needs</h4><ul>
+      <li><a href="../02-lexi/02-04-look-and-feel.html">02-04</a> Lexi's look-and-feel factories (the first meeting with this pattern)</li>
+      <li><a href="../01-introduction/01-04-program-to-an-interface.html">01-04</a> program to an interface, not an implementation</li>
+      <li><a href="../00-oo-foundations/00-03-class-vs-interface-inheritance.html">00-03</a> class vs interface inheritance</li>
+      <li><a href="../01-introduction/01-03-template-and-catalog.html">01-03</a> the pattern template and the catalog</li>
+    </ul></div>
+    <div class="card"><h4>New words</h4><ul>
+      <li><a href="../glossary.html#creational-pattern">creational pattern</a>: a pattern about how objects get created and put together</li>
+      <li><a href="../glossary.html#abstract-factory">abstract factory</a>: an object whose only job is creating a family of products</li>
+      <li><a href="../glossary.html#product">product</a>: an object a factory creates</li>
+      <li><a href="../glossary.html#product-family">product family</a>: products designed to be used together</li>
+      <li><a href="../glossary.html#kit">kit</a>: the pattern's other name (InterViews' class-name suffix)</li>
+      <li><a href="../glossary.html#map-site">map site</a>: the book's name for any part of a maze (room, wall, door)</li>
+      <li><a href="../glossary.html#downcast">downcast</a>: turning a base-class reference back into a subclass reference; it can fail</li>
+    </ul></div>
+  </div>
+
+  <div class="colorkey">
+    <span class="chip c-client">client code: MazeGame, the caller</span>
+    <span class="chip c-abstract">abstract type: MazeFactory's interface, MapSite, WidgetFactory</span>
+    <span class="chip c-concrete">concrete class: BombedMazeFactory, Room, BombedWall…</span>
+    <span class="chip c-creation">creation: a factory call, <code>new</code>, <code>make_unique</code></span>
+    <span class="chip c-message">a call between objects</span>
+    <span class="chip c-instance">a live object</span>
+    <span class="chip c-state">data: a return value</span>
+    <span class="chip c-fail">what breaks (only in problem steps)</span>
+  </div>
+  <p class="muted small">Replaces the book's opening of the pattern catalog and of chapter 3 (pages 93–98) and its Abstract Factory chapter (pages 99–109): every section of them is here,
+    in the order <b>① See it → ② Why → ③ Check it → ④ Do it</b>. Code is in C++, Java and JavaScript: pick a tab once and every listing on the page follows.</p>
+
+  <!-- ═══════════════════════════════ ① SEE IT -->
+  <h2 id="creational"><span class="step">① See it</span>Creational patterns: who decides what gets made?</h2>
+  <p>The book's catalog starts here. Chapters 3, 4 and 5 hold the 23 patterns, each written with the template of lesson
+    <a href="../01-introduction/01-03-template-and-catalog.html#template">01-03</a>. Chapter 3 holds the five <b>creational</b> patterns.</p>
+  <p>A creational pattern <b>abstracts instantiation</b>: the rest of the system stops depending on how its objects are created, composed and represented. There are two kinds:</p>
+  <div class="pair">
+    <div class="card"><h4>Class creational</h4><p>Uses <b>inheritance</b>: a subclass decides which class gets instantiated. In this module: Factory Method (lesson <a href="03-03-factory-method.html">03-03</a>).</p></div>
+    <div class="card"><h4>Object creational</h4><p>Hands creation to <b>another object</b>: a factory, a builder, a prototype. In this module: Abstract Factory, Builder, Prototype, Singleton.</p></div>
+  </div>
+  <p><b>Why they matter more over time.</b> A system that leans on object composition (lesson <a href="../01-introduction/01-04-program-to-an-interface.html">01-04</a>)
+    stops hard-coding a fixed set of behaviors in classes. It defines a few basic behaviors and combines them into many. Then "make an object that behaves like X"
+    means choosing parts and wiring them together, not one <code>new</code>.</p>
+  <div class="grid">
+    <div class="card comp c-abstract"><h4>Theme 1 · Hide the classes</h4><p>Which concrete classes the system uses is known in one place only. Everything else sees interfaces declared by abstract classes.</p></div>
+    <div class="card comp c-creation"><h4>Theme 2 · Hide the making</h4><p>How instances are created and put together is hidden too. So you can vary <b>what</b> gets made, <b>who</b> makes it, <b>how</b> and <b>when</b>.</p></div>
+    <div class="card comp c-concrete"><h4>Configured, not rewritten</h4><p>You plug in "product" objects that differ widely in structure and behavior. The choice can be <b>static</b> (fixed at compile time) or <b>dynamic</b> (made at run time).</p></div>
+  </div>
+  <p><b>Rivals and partners.</b> Sometimes two creational patterns compete: Prototype or Abstract Factory can both fit one problem. Sometimes they combine:
+    a Builder can use another creational pattern to choose its parts, and a Prototype registry is often a Singleton. Lesson <a href="03-06-creational-discussion.html">03-06</a> compares all five.</p>
+  <div id="creational-picture"></div>
+
+  <h2 id="maze"><span class="step">① See it</span>The shared example: a maze for a game</h2>
+  <p>All five creational lessons build the <b>same maze</b>, so their differences stand out. Only <b>creation</b> matters here: players, drawing and wandering
+    are left out. (The book notes the game itself shifts slightly from pattern to pattern: sometimes you just find the exit, sometimes there are dangers and a map.)</p>
+  <p>A <b>maze</b> is a set of <b>rooms</b>. A room knows what is on each of its four sides: a <b>wall</b>, a <b>door</b> to another room, or another room.
+    The book calls every such part a <b>map site</b>.</p>
+  <div id="maze-classes"></div>
+  <ol class="cd-roles" data-for="maze">
+    <li><b>MapSite</b>: one operation, <code>enter</code>.</li>
+    <li><b>Room</b>: the hub, with four sides.</li>
+    <li><b>Door</b>: knows both of its rooms.</li>
+    <li><b>Maze</b>: owns the rooms.</li>
+  </ol>
+  <div class="table-scroll">
+    <table class="fields plain stack">
+      <tr><th>Class</th><th>What it knows</th><th>What <code>enter</code> means</th></tr>
+      <tr><td><code>MapSite</code></td><td>nothing: the abstract class of every part, with one operation</td><td>"step into me"; each subclass decides what happens</td></tr>
+      <tr><td><code>Room</code></td><td>its four sides and its <b>room number</b>, which identifies it in the maze</td><td>your location changes to this room</td></tr>
+      <tr><td><code>Wall</code></td><td>nothing more</td><td>you can't go through (in this course's version: you hurt your nose)</td></tr>
+      <tr><td><code>Door</code></td><td>the two rooms it joins, and whether it is open</td><td>open: you pass into the room on the other side · closed: you hurt your nose</td></tr>
+      <tr><td><code>Maze</code></td><td>its rooms; <code>roomNo(n)</code> finds one by number</td><td>(not a map site)</td></tr>
+    </table>
+  </div>
+  <p><b>Why one <code>enter</code> is enough.</b> "Go east" needs no <code>if</code>: the game finds the map site on the room's east side and calls <code>enter</code> on it.
+    The object's own class decides whether you moved or bumped your nose (dynamic dispatch, lesson <a href="../00-oo-foundations/00-01-objects-interfaces-dispatch.html">00-01</a>).
+    How <code>roomNo</code> searches (a list, a hash table, an array) does not matter here; ours scans a list.</p>
+  <div class="book-vs"><b>The book; here</b> The book's <code>Enter()</code> takes no argument; it remarks that a real game could pass the moving player. Here it does: <code>enter(Player&amp;)</code>.
+    We also add <code>describe()</code>, so every program can print the maze it built, and say that doors start open (the book leaves it open).
+    The book's directions are a plain C++ <code>enum Direction</code>, and its Smalltalk code uses symbols (<code>#north</code>). Drift D-C3: today a scoped <code>enum class</code>; Java has <code>enum</code>; JavaScript a frozen object of strings.</div>
+
+  <h3 id="maze-code">The maze as code</h3>
+  <p>These classes are the fixture of the whole module: lessons <a href="03-02-builder.html">03-02</a> to <a href="03-05-singleton.html">03-05</a> reuse them unchanged. Look at who owns what: the maze owns its rooms, and the
+    sides are <b>shared</b> because one door sits in two rooms.</p>
+  <div class="code-tabs" data-example="03-01/maze-problem">
+<pre data-lang="cpp">// The maze of the book's creational chapter (pp. 94-97), in C++20.
+// Shared fixture of lessons 03-01 ... 03-05: the book's class names and meaning, modern ownership.
+#pragma once
+#include &lt;algorithm&gt;
+#include &lt;array&gt;
+#include &lt;cstddef&gt;
+#include &lt;iostream&gt;
+#include &lt;memory&gt;
+#include &lt;string&gt;
+#include &lt;string_view&gt;
+#include &lt;utility&gt;
+#include &lt;vector&gt;
+
+// The four sides of a room. Book: a plain enum (drift D-C3: today a scoped enum).
+enum class Direction { North, South, East, West };
+
+constexpr std::array&lt;Direction, 4&gt; allDirections{Direction::North, Direction::South, Direction::East, Direction::West};
+
+constexpr std::string_view nameOf(Direction direction) {
+    switch (direction) {
+        case Direction::North: return "north";
+        case Direction::South: return "south";
+        case Direction::East:  return "east";
+        case Direction::West:  return "west";
+    }
+    return "?";
+}
+
+class Room;
+
+// Ours: the book's Enter() takes no argument and says a real game could pass the player. Here it does.
+class Player {
+public:
+    Room* room() const { return room_; }
+    void moveTo(Room&amp; room) { room_ = &amp;room; }
+    void carry(std::string item) { items_.push_back(std::move(item)); }
+    bool carries(std::string_view item) const { return std::find(items_.begin(), items_.end(), item) != items_.end(); }
+    void go(Direction direction);                       // "Go East": enter whatever is on that side
+
+private:
+    Room* room_ = nullptr;                              // where the player stands (not owned)
+    std::vector&lt;std::string&gt; items_;
+};
+
+// MapSite: the abstract class of every part of a maze. One operation: enter it.
+class MapSite {
+public:
+    virtual ~MapSite() = default;
+    virtual void enter(Player&amp; player) = 0;
+    virtual std::string describe() const = 0;          // ours: so a program can print the maze it built
+};
+
+// Room: knows its four sides (a wall, a door, or another map site) and its number.
+class Room : public MapSite {
+public:
+    explicit Room(int roomNo) : roomNumber_(roomNo) {}
+
+    MapSite* getSide(Direction direction) const { return sides_[index(direction)].get(); }
+    void setSide(Direction direction, std::shared_ptr&lt;MapSite&gt; site) { sides_[index(direction)] = std::move(site); }
+    int roomNo() const { return roomNumber_; }
+
+    void enter(Player&amp; player) override {
+        player.moveTo(*this);
+        std::cout &lt;&lt; "you are in " &lt;&lt; describe() &lt;&lt; '\n';
+    }
+    std::string describe() const override { return "room " + std::to_string(roomNumber_); }
+
+private:
+    static std::size_t index(Direction direction) { return static_cast&lt;std::size_t&gt;(direction); }
+
+    // A door is shared by the two rooms it joins, so sides are shared_ptr (the book: MapSite* _sides[4]).
+    std::array&lt;std::shared_ptr&lt;MapSite&gt;, 4&gt; sides_;
+    int roomNumber_;
+};
+
+class Wall : public MapSite {
+public:
+    void enter(Player&amp;) override { std::cout &lt;&lt; "a wall: you hurt your nose\n"; }
+    std::string describe() const override { return "wall"; }
+};
+
+// Door: joins two rooms. It does not own them (the maze does).
+class Door : public MapSite {
+public:
+    Door(Room* room1, Room* room2) : room1_(room1), room2_(room2) {}
+
+    Room* otherSideFrom(const Room&amp; room) const { return &amp;room == room1_ ? room2_ : room1_; }
+    bool isOpen() const { return isOpen_; }
+    void open() { isOpen_ = true; }
+    void close() { isOpen_ = false; }
+
+    void enter(Player&amp; player) override {
+        if (!isOpen_) {
+            std::cout &lt;&lt; "the door is closed: you hurt your nose\n";
+            return;
+        }
+        otherSideFrom(*player.room())-&gt;enter(player);
+    }
+    std::string describe() const override {
+        return "door " + std::to_string(room1_-&gt;roomNo()) + "-" + std::to_string(room2_-&gt;roomNo());
+    }
+
+private:
+    Room* room1_;
+    Room* room2_;
+    bool isOpen_ = true;                                // ours: the book does not say how a door starts
+};
+
+// Maze: a set of rooms. It owns them.
+class Maze {
+public:
+    Room&amp; addRoom(std::unique_ptr&lt;Room&gt; room) {         // book: void AddRoom(Room*)
+        rooms_.push_back(std::move(room));
+        return *rooms_.back();
+    }
+    Room* roomNo(int number) const {                    // the book leaves the lookup open: a linear search here
+        for (const auto&amp; room : rooms_)
+            if (room-&gt;roomNo() == number) return room.get();
+        return nullptr;
+    }
+    std::size_t roomCount() const { return rooms_.size(); }
+
+    void print() const {                                // ours: one line per room, its four sides
+        for (const auto&amp; room : rooms_) {
+            std::cout &lt;&lt; room-&gt;describe() &lt;&lt; ":";
+            const char* separator = " ";
+            for (Direction direction : allDirections) {
+                const MapSite* side = room-&gt;getSide(direction);
+                std::cout &lt;&lt; separator &lt;&lt; nameOf(direction) &lt;&lt; ' ' &lt;&lt; (side ? side-&gt;describe() : "nothing");
+                separator = ", ";
+            }
+            std::cout &lt;&lt; '\n';
+        }
+    }
+
+private:
+    std::vector&lt;std::unique_ptr&lt;Room&gt;&gt; rooms_;
+};
+
+inline void Player::go(Direction direction) {
+    std::cout &lt;&lt; "go " &lt;&lt; nameOf(direction) &lt;&lt; ": ";
+    if (MapSite* side = room_-&gt;getSide(direction)) side-&gt;enter(*this);
+    else std::cout &lt;&lt; "nothing there\n";
+}</pre>
+<pre data-lang="java">// ---- The maze of the book's creational chapter (pp. 94-97): shared by lessons 03-01 ... 03-05 ----
+
+/** The four sides of a room. */
+enum Direction {
+    NORTH, SOUTH, EAST, WEST;
+
+    @Override public String toString() { return name().toLowerCase(); }
+}
+
+/** Ours: the book's Enter() takes no argument and says a real game could pass the player. Here it does. */
+final class Player {
+    private Room room;                                  // where the player stands
+    private final List&lt;String&gt; items = new ArrayList&lt;&gt;();
+
+    Room room() { return room; }
+    void moveTo(Room room) { this.room = room; }
+    void carry(String item) { items.add(item); }
+    boolean carries(String item) { return items.contains(item); }
+
+    /** "Go East": enter whatever is on that side. */
+    void go(Direction direction) {
+        System.out.print("go " + direction + ": ");
+        MapSite side = room.getSide(direction);
+        if (side != null) side.enter(this);
+        else System.out.println("nothing there");
+    }
+}
+
+/** MapSite: the abstract type of every part of a maze. One operation: enter it. */
+interface MapSite {
+    void enter(Player player);
+    String describe();                                  // ours: so a program can print the maze it built
+}
+
+/** Room: knows its four sides (a wall, a door, or another map site) and its number. */
+class Room implements MapSite {
+    private final Map&lt;Direction, MapSite&gt; sides = new EnumMap&lt;&gt;(Direction.class);
+    private final int roomNumber;
+
+    Room(int roomNo) { this.roomNumber = roomNo; }
+
+    MapSite getSide(Direction direction) { return sides.get(direction); }
+    void setSide(Direction direction, MapSite site) { sides.put(direction, site); }
+    int roomNo() { return roomNumber; }
+
+    @Override public void enter(Player player) {
+        player.moveTo(this);
+        System.out.println("you are in " + describe());
+    }
+    @Override public String describe() { return "room " + roomNumber; }
+}
+
+class Wall implements MapSite {
+    @Override public void enter(Player player) { System.out.println("a wall: you hurt your nose"); }
+    @Override public String describe() { return "wall"; }
+}
+
+/** Door: joins two rooms. */
+class Door implements MapSite {
+    private final Room room1;
+    private final Room room2;
+    private boolean isOpen = true;                      // ours: the book does not say how a door starts
+
+    Door(Room room1, Room room2) {
+        this.room1 = room1;
+        this.room2 = room2;
+    }
+
+    Room otherSideFrom(Room room) { return room == room1 ? room2 : room1; }
+    boolean isOpen() { return isOpen; }
+    void open() { isOpen = true; }
+    void close() { isOpen = false; }
+
+    @Override public void enter(Player player) {
+        if (!isOpen) {
+            System.out.println("the door is closed: you hurt your nose");
+            return;
+        }
+        otherSideFrom(player.room()).enter(player);
+    }
+    @Override public String describe() { return "door " + room1.roomNo() + "-" + room2.roomNo(); }
+}
+
+/** Maze: a set of rooms. */
+class Maze {
+    private final List&lt;Room&gt; rooms = new ArrayList&lt;&gt;();
+
+    Room addRoom(Room room) {                           // book: void AddRoom(Room*)
+        rooms.add(room);
+        return room;
+    }
+    Room roomNo(int number) {                           // the book leaves the lookup open: a linear search here
+        for (Room room : rooms) if (room.roomNo() == number) return room;
+        return null;
+    }
+    int roomCount() { return rooms.size(); }
+
+    void print() {                                      // ours: one line per room, its four sides
+        for (Room room : rooms) {
+            StringJoiner line = new StringJoiner(", ", room.describe() + ": ", "");
+            for (Direction direction : Direction.values()) {
+                MapSite side = room.getSide(direction);
+                line.add(direction + " " + (side != null ? side.describe() : "nothing"));
+            }
+            System.out.println(line);
+        }
+    }
+}</pre>
+<pre data-lang="js">// The maze of the book's creational chapter (pp. 94-97), in modern JavaScript.
+// Shared fixture of lessons 03-01 ... 03-05: the book's class names and meaning.
+
+/** The four sides of a room. Book: a C++ enum; here a frozen object of strings. */
+export const Direction = Object.freeze({ North: "north", South: "south", East: "east", West: "west" });
+export const allDirections = [Direction.North, Direction.South, Direction.East, Direction.West];
+
+/** Ours: the book's Enter() takes no argument and says a real game could pass the player. Here it does. */
+export class Player {
+  #room = null;                                         // where the player stands
+  #items = [];
+
+  room() { return this.#room; }
+  moveTo(room) { this.#room = room; }
+  carry(item) { this.#items.push(item); }
+  carries(item) { return this.#items.includes(item); }
+
+  /** "Go East": enter whatever is on that side. */
+  go(direction) {
+    process.stdout.write(`go ${direction}: `);
+    const side = this.#room.getSide(direction);
+    if (side) side.enter(this);
+    else console.log("nothing there");
+  }
+}
+
+/** MapSite: the abstract class of every part of a maze. One operation: enter it. */
+export class MapSite {
+  enter(_player) { throw new Error(`${this.constructor.name} must implement enter()`); }
+  describe() { throw new Error(`${this.constructor.name} must implement describe()`); }   // ours: to print the maze
+}
+
+/** Room: knows its four sides (a wall, a door, or another map site) and its number. */
+export class Room extends MapSite {
+  #sides = new Map();
+  #roomNumber;
+
+  constructor(roomNo) {
+    super();
+    this.#roomNumber = roomNo;
+  }
+
+  getSide(direction) { return this.#sides.get(direction) ?? null; }
+  setSide(direction, site) { this.#sides.set(direction, site); }
+  roomNo() { return this.#roomNumber; }
+
+  enter(player) {
+    player.moveTo(this);
+    console.log(`you are in ${this.describe()}`);
+  }
+  describe() { return `room ${this.#roomNumber}`; }
+}
+
+export class Wall extends MapSite {
+  enter(_player) { console.log("a wall: you hurt your nose"); }
+  describe() { return "wall"; }
+}
+
+/** Door: joins two rooms. */
+export class Door extends MapSite {
+  #room1;
+  #room2;
+  #isOpen = true;                                       // ours: the book does not say how a door starts
+
+  constructor(room1, room2) {
+    super();
+    this.#room1 = room1;
+    this.#room2 = room2;
+  }
+
+  otherSideFrom(room) { return room === this.#room1 ? this.#room2 : this.#room1; }
+  isOpen() { return this.#isOpen; }
+  open() { this.#isOpen = true; }
+  close() { this.#isOpen = false; }
+
+  enter(player) {
+    if (!this.#isOpen) {
+      console.log("the door is closed: you hurt your nose");
+      return;
+    }
+    this.otherSideFrom(player.room()).enter(player);
+  }
+  describe() { return `door ${this.#room1.roomNo()}-${this.#room2.roomNo()}`; }
+}
+
+/** Maze: a set of rooms. */
+export class Maze {
+  #rooms = [];
+
+  addRoom(room) {                                       // book: void AddRoom(Room*)
+    this.#rooms.push(room);
+    return room;
+  }
+  roomNo(number) {                                      // the book leaves the lookup open: a linear search here
+    return this.#rooms.find((room) =&gt; room.roomNo() === number) ?? null;
+  }
+  roomCount() { return this.#rooms.length; }
+
+  print() {                                             // ours: one line per room, its four sides
+    for (const room of this.#rooms) {
+      const sides = allDirections.map((direction) =&gt; `${direction} ${room.getSide(direction)?.describe() ?? "nothing"}`);
+      console.log(`${room.describe()}: ${sides.join(", ")}`);
+    }
+  }
+}</pre>
+<pre data-lang="book-cpp" data-label="C++98, as in the book (pp. 95–97)">enum Direction { North, South, East, West };
+static const char* const directionNames[] = { "north", "south", "east", "west" };
+
+string NumberText(int number) {                         // ours: C++98 has no std::to_string
+    ostringstream text;
+    text &lt;&lt; number;
+    return text.str();
+}
+
+class Room;
+
+class Player {                                          // ours
+public:
+    Player() : _room(0) { }
+    Room* CurrentRoom() const { return _room; }
+    void MoveTo(Room* room) { _room = room; }
+    void Go(Direction);
+private:
+    Room* _room;
+};
+
+class MapSite {
+public:
+    MapSite() : _refs(0) { }
+    virtual ~MapSite() { }                              // ours: the book's has none; deleting through MapSite* needs it
+    virtual void Enter(Player&amp;) = 0;
+    virtual string Describe() const = 0;                // ours
+
+    void Ref() { ++_refs; }                             // ours: a hand-made shared owner count
+    void Unref() { if (--_refs == 0) delete this; }
+private:
+    int _refs;
+};
+
+class Room : public MapSite {
+public:
+    Room(int roomNo) : _roomNumber(roomNo) {
+        for (int i = 0; i &lt; 4; ++i) _sides[i] = 0;
+    }
+    virtual ~Room() {
+        for (int i = 0; i &lt; 4; ++i) if (_sides[i]) _sides[i]-&gt;Unref();
+    }
+
+    MapSite* GetSide(Direction direction) const { return _sides[direction]; }
+    void SetSide(Direction direction, MapSite* site) {
+        site-&gt;Ref();
+        if (_sides[direction]) _sides[direction]-&gt;Unref();
+        _sides[direction] = site;
+    }
+    int RoomNo() const { return _roomNumber; }
+
+    virtual void Enter(Player&amp; player) {
+        player.MoveTo(this);
+        cout &lt;&lt; "you are in " &lt;&lt; Describe() &lt;&lt; "\n";
+    }
+    virtual string Describe() const {
+        return "room " + NumberText(_roomNumber);
+    }
+private:
+    MapSite* _sides[4];
+    int _roomNumber;
+};
+
+class Wall : public MapSite {
+public:
+    Wall() { }
+    virtual void Enter(Player&amp;) { cout &lt;&lt; "a wall: you hurt your nose\n"; }
+    virtual string Describe() const { return "wall"; }
+};
+
+class Door : public MapSite {
+public:
+    Door(Room* room1 = 0, Room* room2 = 0) : _room1(room1), _room2(room2), _isOpen(true) { }
+
+    virtual void Enter(Player&amp; player) {
+        if (!_isOpen) {
+            cout &lt;&lt; "the door is closed: you hurt your nose\n";
+            return;
+        }
+        OtherSideFrom(player.CurrentRoom())-&gt;Enter(player);
+    }
+    Room* OtherSideFrom(Room* room) { return room == _room1 ? _room2 : _room1; }
+    virtual string Describe() const {
+        return "door " + NumberText(_room1-&gt;RoomNo()) + "-" + NumberText(_room2-&gt;RoomNo());
+    }
+private:
+    Room* _room1;
+    Room* _room2;
+    bool _isOpen;
+};
+
+class Maze {
+public:
+    Maze() { }
+    ~Maze() {                                           // ours: the maze deletes its rooms
+        for (size_t i = 0; i &lt; _rooms.size(); ++i) delete _rooms[i];
+    }
+
+    void AddRoom(Room* room) { _rooms.push_back(room); }
+    Room* RoomNo(int number) const {
+        for (size_t i = 0; i &lt; _rooms.size(); ++i)
+            if (_rooms[i]-&gt;RoomNo() == number) return _rooms[i];
+        return 0;
+    }
+    size_t RoomCount() const { return _rooms.size(); }
+    void Print() const {                                // ours
+        for (size_t i = 0; i &lt; _rooms.size(); ++i) {
+            cout &lt;&lt; _rooms[i]-&gt;Describe() &lt;&lt; ":";
+            for (int side = North; side &lt;= West; ++side) {
+                MapSite* site = _rooms[i]-&gt;GetSide(Direction(side));
+                cout &lt;&lt; (side == North ? " " : ", ") &lt;&lt; directionNames[side] &lt;&lt; " " &lt;&lt; (site ? site-&gt;Describe() : "nothing");
+            }
+            cout &lt;&lt; "\n";
+        }
+    }
+private:
+    vector&lt;Room*&gt; _rooms;                               // the book: "// ..."
+};
+
+void Player::Go(Direction direction) {
+    cout &lt;&lt; "go " &lt;&lt; directionNames[direction] &lt;&lt; ": ";
+    MapSite* side = _room-&gt;GetSide(direction);
+    if (side) side-&gt;Enter(*this);
+    else cout &lt;&lt; "nothing there\n";
+}</pre>
+  </div>
+  <div class="book-vs"><b>The book; today</b> Drift D-C1. The book's <code>Room</code> holds <code>MapSite* _sides[4]</code> and never says who deletes a map site. With a door in two rooms,
+    "each room deletes its sides" would delete that door twice. Modern C++ says it in types: <code>std::unique_ptr&lt;Room&gt;</code> in the maze (one owner),
+    <code>std::shared_ptr&lt;MapSite&gt;</code> for sides (shared), and a plain <code>Room*</code> in the door (it only points). Our C++98 tab counts references by hand, which is what
+    <code>std::shared_ptr</code> does for you. Java and JavaScript leave it to the garbage collector.</div>
+
+  <h2 id="problem"><span class="step">① See it</span>The problem: <code>CreateMaze</code> names every class</h2>
+  <p>A <code>MazeGame</code> class builds the maze. The plain way: create the parts, then connect them. Here is the smallest maze, two rooms and a door between them.</p>
+  <div class="code-tabs" data-example="03-01/maze-problem">
+<pre data-lang="cpp">class MazeGame {
+public:
+    // Two rooms with a door between them. Every class is named here: Maze, Room, Door, Wall.
+    std::unique_ptr&lt;Maze&gt; createMaze() const {
+        auto aMaze = std::make_unique&lt;Maze&gt;();
+        Room&amp; r1 = aMaze-&gt;addRoom(std::make_unique&lt;Room&gt;(1));
+        Room&amp; r2 = aMaze-&gt;addRoom(std::make_unique&lt;Room&gt;(2));
+        auto theDoor = std::make_shared&lt;Door&gt;(&amp;r1, &amp;r2);
+
+        r1.setSide(Direction::North, std::make_shared&lt;Wall&gt;());
+        r1.setSide(Direction::East, theDoor);
+        r1.setSide(Direction::South, std::make_shared&lt;Wall&gt;());
+        r1.setSide(Direction::West, std::make_shared&lt;Wall&gt;());
+
+        r2.setSide(Direction::North, std::make_shared&lt;Wall&gt;());
+        r2.setSide(Direction::East, std::make_shared&lt;Wall&gt;());
+        r2.setSide(Direction::South, std::make_shared&lt;Wall&gt;());
+        r2.setSide(Direction::West, theDoor);
+
+        return aMaze;
+    }
+};
+
+int main() {
+    MazeGame game;
+    auto maze = game.createMaze();
+    std::cout &lt;&lt; "the maze has " &lt;&lt; maze-&gt;roomCount() &lt;&lt; " rooms\n";
+    maze-&gt;print();
+
+    Player player;
+    std::cout &lt;&lt; "start: ";
+    maze-&gt;roomNo(1)-&gt;enter(player);
+    player.go(Direction::East);                         // through the door
+    player.go(Direction::North);                        // a wall
+    player.go(Direction::West);                         // back through the same door
+}</pre>
+<pre data-lang="java">class MazeGame {
+    /** Two rooms with a door between them. Every class is named here: Maze, Room, Door, Wall. */
+    Maze createMaze() {
+        Maze aMaze = new Maze();
+        Room r1 = aMaze.addRoom(new Room(1));
+        Room r2 = aMaze.addRoom(new Room(2));
+        Door theDoor = new Door(r1, r2);
+
+        r1.setSide(Direction.NORTH, new Wall());
+        r1.setSide(Direction.EAST, theDoor);
+        r1.setSide(Direction.SOUTH, new Wall());
+        r1.setSide(Direction.WEST, new Wall());
+
+        r2.setSide(Direction.NORTH, new Wall());
+        r2.setSide(Direction.EAST, new Wall());
+        r2.setSide(Direction.SOUTH, new Wall());
+        r2.setSide(Direction.WEST, theDoor);
+
+        return aMaze;
+    }
+}
+
+public class Main {
+    public static void main(String[] args) {
+        MazeGame game = new MazeGame();
+        Maze maze = game.createMaze();
+        System.out.println("the maze has " + maze.roomCount() + " rooms");
+        maze.print();
+
+        Player player = new Player();
+        System.out.print("start: ");
+        maze.roomNo(1).enter(player);
+        player.go(Direction.EAST);                      // through the door
+        player.go(Direction.NORTH);                     // a wall
+        player.go(Direction.WEST);                      // back through the same door
+    }
+}</pre>
+<pre data-lang="js">class MazeGame {
+  /** Two rooms with a door between them. Every class is named here: Maze, Room, Door, Wall. */
+  createMaze() {
+    const aMaze = new Maze();
+    const r1 = aMaze.addRoom(new Room(1));
+    const r2 = aMaze.addRoom(new Room(2));
+    const theDoor = new Door(r1, r2);
+
+    r1.setSide(Direction.North, new Wall());
+    r1.setSide(Direction.East, theDoor);
+    r1.setSide(Direction.South, new Wall());
+    r1.setSide(Direction.West, new Wall());
+
+    r2.setSide(Direction.North, new Wall());
+    r2.setSide(Direction.East, new Wall());
+    r2.setSide(Direction.South, new Wall());
+    r2.setSide(Direction.West, theDoor);
+
+    return aMaze;
+  }
+}
+
+const game = new MazeGame();
+const maze = game.createMaze();
+console.log(`the maze has ${maze.roomCount()} rooms`);
+maze.print();
+
+const player = new Player();
+process.stdout.write("start: ");
+maze.roomNo(1).enter(player);
+player.go(Direction.East);                              // through the door
+player.go(Direction.North);                             // a wall
+player.go(Direction.West);                              // back through the same door</pre>
+<pre data-lang="book-cpp" data-label="C++98, as in the book (p. 97)">Maze* MazeGame::CreateMaze () {
+    Maze* aMaze = new Maze;
+    Room* r1 = new Room(1);
+    Room* r2 = new Room(2);
+    Door* theDoor = new Door(r1, r2);
+
+    aMaze-&gt;AddRoom(r1);
+    aMaze-&gt;AddRoom(r2);
+
+    r1-&gt;SetSide(North, new Wall);
+    r1-&gt;SetSide(East, theDoor);
+    r1-&gt;SetSide(South, new Wall);
+    r1-&gt;SetSide(West, new Wall);
+
+    r2-&gt;SetSide(North, new Wall);
+    r2-&gt;SetSide(East, new Wall);
+    r2-&gt;SetSide(South, new Wall);
+    r2-&gt;SetSide(West, theDoor);
+
+    return aMaze;
+}</pre>
+  </div>
+  <pre class="out" data-example="03-01/maze-problem">the maze has 2 rooms
+room 1: north wall, south wall, east door 1-2, west wall
+room 2: north wall, south wall, east wall, west door 1-2
+start: you are in room 1
+go east: you are in room 2
+go north: a wall: you hurt your nose
+go west: you are in room 1</pre>
+  <p>Fifteen lines for two rooms. You could shorten it, for example by letting <code>Room</code>'s constructor put up four walls, but that only moves the code.
+    <b>Length is not the problem. Rigidity is:</b></p>
+  <div id="problem-picture"></div>
+  <ul>
+    <li>The function hard-codes the <b>layout</b>. A different layout means changing it: <b>override</b> it in a subclass (rewrite the whole thing) or <b>edit</b> pieces of it (error-prone, and nothing is reused).</li>
+    <li>It also hard-codes the <b>classes</b>. Suppose a new game reuses this layout with <b>enchanted</b> parts: a <code>DoorNeedingSpell</code> that locks and opens only with a spell,
+      and an <code>EnchantedRoom</code> that can hold unusual items such as magic keys or spells. How do you get <code>createMaze</code> to make those instead?</li>
+  </ul>
+  <p>The creational patterns make the design <b>more flexible</b>, not necessarily smaller. The biggest obstacle is that the classes to instantiate are written into the code.
+    So every pattern of this module removes concrete class names from <code>createMaze</code>, each in its own way.</p>
+
+  <h3 id="four-ways">Five patterns, five ways out</h3>
+  <div id="four-ways-compare"></div>
+  <p>The first four are the book's own list of ways to change <code>createMaze</code>. The fifth, <b>Singleton</b> (<a href="03-05-singleton.html">03-05</a>), guarantees one maze per game that every game object can reach, without global variables or functions,
+    and lets you extend or replace the maze without touching the code that uses it.</p>
+
+  <h2 id="solution"><span class="step">① See it</span>The solution: pass in the factory</h2>
+  <p>Give <code>createMaze</code> one more parameter: an object whose job is to <b>make the parts</b>. The layout code stays. Every <code>new Room</code> becomes <code>factory.makeRoom()</code>.</p>
+  <div id="solution-picture"></div>
+  <div class="grid">
+    <div class="card comp c-abstract"><h4>1. One interface for making</h4><p>The factory declares one operation per kind of part: maze, room, wall, door. The client knows only that interface.</p></div>
+    <div class="card comp c-concrete"><h4>2. One subclass per family</h4><p>An enchanted factory returns enchanted rooms and spell doors; a bombed one, bomb rooms and bombed walls. Each overrides only what differs.</p></div>
+    <div class="card comp c-client"><h4>3. The client chooses once</h4><p>Pick the factory where the game starts. From then on every part matches: a family can't be mixed by accident.</p></div>
+  </div>
+
+  <h2 id="analogy"><span class="step">① See it</span>Real-world analogy: one furniture collection</h2>
+  <p>You furnish a room from one catalog collection. You say "a chair, a table, a lamp". The collection decides the style, so the pieces match. Switch the collection and every new piece switches with it.</p>
+  <div id="analogy-picture"></div>
+  <div class="table-scroll">
+    <table class="fields plain stack">
+      <tr><th>In the picture</th><th>In the code</th><th>Role</th></tr>
+      <tr><td>The shopper with a list of <b>kinds</b></td><td><code>MazeGame::createMaze</code></td><td><b class="s-client">Client</b></td></tr>
+      <tr><td>The counter that takes "a chair"</td><td>the <code>MazeFactory</code> interface: <code>makeRoom</code>, <code>makeWall</code>…</td><td><b class="s-abstract">AbstractFactory</b></td></tr>
+      <tr><td>One collection: Nordic, Industrial</td><td><code>EnchantedMazeFactory</code>, <code>BombedMazeFactory</code></td><td><b class="s-concrete">ConcreteFactory</b></td></tr>
+      <tr><td>"A chair", whatever its style</td><td><code>Room</code>, <code>Wall</code>, <code>Door</code> as types</td><td><b class="s-abstract">AbstractProduct</b></td></tr>
+      <tr><td>The Nordic chair you carry home</td><td><code>EnchantedRoom</code>, <code>BombedWall</code></td><td><b class="s-concrete">ConcreteProduct</b></td></tr>
+    </table>
+  </div>
+  <p class="muted small"><b>Where the analogy stops.</b> A store lets you add a sofa to the list any day. An abstract factory can't: a new <b>kind</b> of product means a new operation in the interface
+    and in every factory (<a href="#consequences">consequence 4</a>).</p>
+
+  <h2 id="motivation"><span class="step">① See it</span>The book's motivation: widgets for several looks</h2>
+  <p>The book introduces the pattern with a user-interface toolkit for two look-and-feel standards, Motif and Presentation Manager. Each look defines its own appearance and
+    behavior for <b>widgets</b> such as scroll bars, windows and buttons. An application that creates <code>MotifScrollBar</code> directly all over its code can't change its look later.</p>
+  <div id="widget-lanes"></div>
+  <p>The same design as classes: our redraw of the book's Motivation figure. Two kinds of widget, two looks, one factory per look.</p>
+  <div id="widget-diagram"></div>
+  <ul>
+    <li>An abstract <b><code>WidgetFactory</code></b> declares one creation operation per basic kind of widget: <code>CreateScrollBar</code>, <code>CreateWindow</code>.</li>
+    <li>Each kind of widget has an <b>abstract class</b> (<code>ScrollBar</code>, <code>Window</code>) and one <b>concrete subclass per standard</b> (<code>MotifScrollBar</code>, <code>PMScrollBar</code>).</li>
+    <li>One <b>concrete factory per standard</b>: <code>MotifWidgetFactory::CreateScrollBar</code> returns a Motif scroll bar, the PM factory a PM one.</li>
+    <li>Clients get widgets only through <code>WidgetFactory</code>. They commit to an interface declared by an abstract class, never to a concrete class, so they stay independent of the current look.</li>
+    <li>The factory also <b>enforces the dependencies</b> between widget classes: Motif scroll bars go with Motif buttons and Motif text editors, and a Motif factory guarantees that by itself.</li>
+  </ul>
+  <div class="book-vs"><b>The book; here</b> Lesson <a href="../02-lexi/02-04-look-and-feel.html#solution">02-04</a> already built this design in mini-Lexi: <code>GUIFactory</code> with terminal looks,
+    a registry, and switching looks at run time. This lesson does not repeat it; its running example is the maze, as in the book's Sample Code. Drift D-K3: Motif and
+    Presentation Manager are gone; today's equivalents are themes and platform toolkits (see <a href="#uses-today">Today</a>).</div>
+
+  <h2 id="structure"><span class="step">① See it</span>The structure: five roles</h2>
+  <p>Remove the widgets and the maze and this is what is left: the book's Structure diagram (p. 101), two families of two products. Each dotted frame is one family. The numbers ①–⑤ are the five roles below.</p>
+  <div id="structure-diagram"></div>
+
+  <h3 id="participants">Participants</h3>
+  <p class="muted small">In <code>code</code>: who plays the role in the book's widget toolkit, then in the maze.</p>
+  <ol class="cd-roles" data-for="structure">
+    <li><b>AbstractFactory</b> <code>WidgetFactory</code> · <code>MazeFactory</code>
+      <ul><li>declares the operations that make each <b>abstract</b> product.</li></ul></li>
+    <li><b>ConcreteFactory</b> <code>MotifWidgetFactory, PMWidgetFactory</code> · <code>EnchantedMazeFactory, BombedMazeFactory</code>
+      <ul><li>implements them, so each one makes <b>concrete</b> products.</li></ul></li>
+    <li><b>AbstractProduct</b> <code>Window, ScrollBar</code> · <code>Room, Wall, Door</code>
+      <ul><li>declares an interface for one type of product object.</li></ul></li>
+    <li><b>ConcreteProduct</b> <code>MotifWindow, MotifScrollBar</code> · <code>EnchantedRoom, BombedWall</code>
+      <ul><li>defines a product that the matching concrete factory creates;</li>
+        <li>implements the AbstractProduct interface.</li></ul></li>
+    <li><b>Client</b> <code>the application</code> · <code>MazeGame</code>
+      <ul><li>uses only the interfaces that AbstractFactory and AbstractProduct declare.</li></ul></li>
+  </ol>
+  <p class="muted small">In the maze the roles overlap: <code>MazeFactory</code> is AbstractFactory <b>and</b> the default ConcreteFactory, and <code>Room</code> is an AbstractProduct with a default implementation. <a href="#sample-code">Sample code</a> explains why.</p>
+
+  <h2 id="collaborations"><span class="step">① See it</span>Collaborations: one factory per run</h2>
+  <p>Two rules: normally the program creates <b>one</b> concrete factory at run time, and that factory creates products of one implementation; for other products, use another factory.
+    And AbstractFactory <b>defers</b> creating products to its ConcreteFactory subclass. Here is the bombed maze being built, with the numbers the <a href="#sample-code">sample code</a> prints.</p>
+  <div id="build-lanes"></div>
+  <div class="grid">
+    <div class="card comp c-creation"><h4>The factory decides</h4><p><code>makeRoom</code> and <code>makeWall</code> answer with bombed classes; <code>makeMaze</code> and <code>makeDoor</code> fall back to the defaults. <code>createMaze</code> can't tell.</p></div>
+    <div class="card comp c-client"><h4>The client chooses once</h4><p>The concrete class <code>BombedMazeFactory</code> is written once, in <code>main</code>. Change that line and the whole maze changes family.</p></div>
+    <div class="card comp c-fail"><h4>Two factories, two families</h4><p>Call some parts from one factory and some from another and you get a mixed maze. Our <code>CarelessFactory</code> shows what breaks (<a href="#sample-code">sample code</a>).</p></div>
+  </div>
+
+  <div class="hook" id="hook">
+    <b>Don't name the class. Ask the factory you were given.</b>
+    <span>One factory object = one family. Swap the object, swap every part it makes.</span>
+  </div>
+
+  <!-- ═══════════════════════════════ ② WHY -->
+  <h2 id="intent"><span class="step">② Why</span>Intent, and when to use it</h2>
+  <div class="callout why">
+    <strong>Intent</strong>
+    Give clients one interface for creating <b>families</b> of objects that are <b>related or depend on each other</b>, without the client naming any concrete class.
+  </div>
+  <div class="grid">
+    <div class="card"><h4>The problem before</h4><p>Code that creates objects named their classes: <code>new MotifScrollBar</code>, <code>new Room</code>. Changing the family meant finding and editing every such line, and missing one mixed families.</p></div>
+    <div class="card"><h4>Why it was built this way</h4><p>Put every creation behind <b>one object</b>. The client holds that object through an abstract interface, so choosing a family is choosing one object.</p></div>
+    <div class="card"><h4 id="aka">Also known as</h4><p><b>Kit</b>. InterViews named its abstract factories with that suffix: <code>WidgetKit</code>, <code>DialogKit</code>, <code>LayoutKit</code> (<a href="#uses-then">known uses</a>).</p></div>
+  </div>
+
+  <h3 id="applicability">Use it when</h3>
+  <div class="pair">
+    <div class="card"><h4>✅ Any of these is true</h4>
+      <ul>
+        <li>Your system must not depend on the way its products are <b>created, put together and represented</b>.</li>
+        <li>You must <b>configure</b> the system with <b>one of several families</b> of products.</li>
+        <li>A family of related products is <b>designed to be used together</b>, and you must enforce that.</li>
+        <li>You ship a <b>class library</b> of products and want to reveal only their interfaces, not their implementations.</li>
+      </ul></div>
+    <div class="card"><h4 id="not-for">🚫 Not for</h4>
+      <ul>
+        <li><b>One kind of product</b> in several variants. There is no family to keep consistent: a factory method (<a href="03-03-factory-method.html">03-03</a>) or a plain function is enough.</li>
+        <li><b>Kinds of product that keep changing.</b> Every new kind edits the interface and every factory (consequence 4).</li>
+        <li><b>Families that differ only in data</b> (colors, names, numbers): a table or a configuration object is simpler than a class per family.</li>
+        <li><b>Hiding <code>new</code> for its own sake.</b> If there will only ever be one family, the factory is indirection with no payoff.</li>
+      </ul></div>
+  </div>
+
+  <h2 id="known-uses"><span class="step">② Why</span>Where it is used</h2>
+  <h3 id="uses-then">Then: the book's Known Uses (pp. 108–109)</h3>
+  <div class="then-now">
+    <div class="card"><h4>InterViews <span class="chip c-plumbing">UI</span></h4><p>The "Kit" suffix marks abstract factories. <code>WidgetKit</code> and <code>DialogKit</code> create user-interface objects for a given look and feel.
+      <code>LayoutKit</code> creates different <b>composition</b> objects depending on the layout wanted: a conceptually horizontal layout may need different objects for a portrait or a landscape document.</p></div>
+    <div class="card"><h4>ET++ <span class="chip c-plumbing">UI</span></h4><p>Portability across window systems such as X Windows and SunView. The abstract <code>WindowSystem</code> class declares operations that create window-system resources
+      (<code>MakeWindow</code>, <code>MakeFont</code>, <code>MakeColor</code>); one concrete subclass per window system. At run time ET++ creates one concrete <code>WindowSystem</code>, which then makes every resource object.</p></div>
+  </div>
+  <h3 id="uses-today">Today</h3>
+  <div class="book-vs"><b>The book; today</b> Drift D-K4. InterViews and ET++ are history; the shape is everywhere. Claims marked <span class="chip c-instance">Unreal</span> are from Epic's engine source layout and were not verified against official documentation here.</div>
+  <div class="then-now">
+    <div class="card"><h4>JDBC <span class="chip c-plumbing">Java</span></h4><p>A driver's <code>Connection</code> creates the matching <code>Statement</code>, <code>PreparedStatement</code> and <code>CallableStatement</code>. You code against the
+      <code>java.sql</code> interfaces; the driver decides the classes, and a PostgreSQL statement is never used on a MySQL connection.</p></div>
+    <div class="card"><h4>Swing look and feel <span class="chip c-plumbing">Java</span></h4><p><code>UIManager.setLookAndFeel</code> installs a <code>LookAndFeel</code> whose defaults name the UI delegate class for each component kind. Components then get delegates of one family (the 02-04 story, in the JDK).</p></div>
+    <div class="card"><h4>The DOM <span class="chip c-plumbing">browser</span></h4><p>A <code>Document</code> creates its own nodes: <code>createElement</code>, <code>createTextNode</code>, <code>createComment</code>. An HTML document and an XML document answer
+      <code>createElement</code> with different element classes; scripts never call those constructors.</p></div>
+    <div class="card"><h4>Graphics back ends <span class="chip c-instance">Unreal</span></h4><p>Unreal's render hardware interface has one abstract class with many creation operations (textures, buffers, shaders), and one implementation per graphics API
+      (Direct3D 12, Vulkan, Metal). The engine picks one at start-up; everything else asks the interface.</p></div>
+    <div class="card"><h4>Test doubles <span class="chip c-plumbing">testing</span></h4><p>Give the code under test a factory, and a test can pass a factory whose products are fakes: an in-memory file system, a clock you control. The whole family is swapped at once.</p></div>
+    <div class="card"><h4>Dependency injection <span class="chip c-plumbing">backend</span></h4><p>A DI container is a configurable factory for a whole application's objects (lesson <a href="../08-backend/08-01-dependency-injection.html">08-01</a>). Profiles (test, production) are families chosen at start-up.</p></div>
+  </div>
+
+  <h2 id="consequences"><span class="step">② Why</span>What you get, and what it costs</h2>
+  <div class="grid">
+    <div class="card comp c-concrete"><h4>✅ 1. Isolates concrete classes</h4><p>The factory owns the job and the process of creating products, so clients only handle abstract interfaces. Product class names live inside the concrete factory and never appear in client code.</p></div>
+    <div class="card comp c-concrete"><h4>✅ 2. Families are easy to swap</h4><p>A concrete factory's class appears <b>once</b>: where it is instantiated. Change that one line and the <b>whole family</b> changes at once (for a running UI: swap the factory and recreate the interface).</p></div>
+    <div class="card comp c-concrete"><h4>✅ 3. Consistency among products</h4><p>Products meant to work together come from one family at a time. The factory makes that the default, not a rule people must remember.</p></div>
+    <div class="card comp c-fail"><h4>🚫 4. New kinds of product are hard</h4><p>The interface <b>fixes</b> the set of products. A new kind means a new operation on AbstractFactory and in <b>every</b> subclass. <a href="#impl-3">Issue 3</a> shows one way around it, and its price.</p></div>
+  </div>
+  <p>The fourth consequence as a count: with <i>K</i> kinds and <i>F</i> families there are <i>K</i> × <i>F</i> concrete products. A new family adds <i>K</i> products and one factory and edits nothing. A new kind adds <i>F</i> products and edits all <i>F</i> + 1 factory classes.</p>
+  <div class="formula wrap" id="kinds-families">
+    <span class="eq">a new family = <span class="s-abstract" data-sym="k">K</span> new products + 1 new factory, 0 edits</span>
+    <span class="eq">a new kind = <span class="s-concrete" data-sym="f">F</span> new products + every factory edited</span>
+  </div>
+  <p class="muted small">Press <b>👁 See it</b>: the maze's kinds and families as a grid, then try both what-ifs.</p>
+
+  <h3 id="overuse">🚫 Over-use</h3>
+  <ul>
+    <li><b>A factory with one family.</b> "We might need another one later" is the usual reason. Until then it is an extra interface, an extra class and an extra hop when you read the code.</li>
+    <li><b>A factory per class.</b> <code>UserFactory</code>, <code>OrderFactory</code>… each making one kind, with one implementation. That is not a family; often a constructor or a static factory method says it better.</li>
+    <li><b>The factory as a service locator.</b> A factory that hands out anything by name (<code>make("anything")</code>) hides what a class really depends on; see <a href="#impl-3">issue 3</a>.</li>
+    <li><b>Mixing families anyway.</b> Two factories in one client, or one <code>new ConcreteProduct</code> beside the factory calls, quietly defeats consequence 3.</li>
+  </ul>
+
+  <!-- ═══════════════════════════════ ③ CHECK IT -->
+  <h2 id="check"><span class="step">③ Check it</span>Twelve questions</h2>
+  <p>Ten to choose, two to think through. No score. Every option explains itself after you choose.</p>
+  <div id="factory-quiz"></div>
+
+  <!-- ═══════════════════════════════ ④ DO IT -->
+  <h2 id="how-to-implement"><span class="step">④ Do it</span>How to implement it: 7 steps</h2>
+  <p>The order to follow when you apply Abstract Factory to your own code. Each step names where this lesson shows it.</p>
+  <ol class="howto">
+    <li class="c-plumbing"><b>Find the families</b>
+      <p>Write a table: kinds of product down, variants across. If there is only one column or one row, stop (<a href="#not-for">not for</a>). (<a href="#consequences">the K × F grid</a>)</p></li>
+    <li class="c-abstract"><b>Give each kind an abstract product</b>
+      <p>An interface or abstract class per kind: <code>Room</code>, <code>Wall</code>, <code>Door</code>. Clients will hold these types only. (<a href="#maze-code">the maze classes</a>)</p></li>
+    <li class="c-abstract"><b>Declare the factory: one operation per kind</b>
+      <p>Each returns the <b>abstract</b> product. In C++ return <code>std::unique_ptr</code>: the caller owns what it gets. (<a href="#sample-factories">code</a>)</p></li>
+    <li class="c-concrete"><b>Write one concrete factory per family</b>
+      <p>If one family is the obvious default, make the base factory concrete and override only what differs, as <code>MazeFactory</code> does. (<a href="#impl-2">issue 2</a>)</p></li>
+    <li class="c-client"><b>Replace every creation in the client</b>
+      <p><code>make_unique&lt;Room&gt;</code> becomes <code>factory.makeRoom()</code>. Take the factory as a parameter or a constructor argument. (<a href="#refactor">the refactor</a>)</p></li>
+    <li class="c-creation"><b>Choose the factory once, at the edge</b>
+      <p>In <code>main</code>, from a setting, from a registry. Usually there is one instance per family (<a href="#impl-1">issue 1</a>, Singleton).</p></li>
+    <li class="c-instance"><b>Test that no part slips past the factory</b>
+      <p>A counting factory, or a family whose products you can recognize, catches a forgotten constructor call. (the lab's "asks the factory for every part")</p></li>
+  </ol>
+
+  <h2 id="implementation"><span class="step">④ Do it</span>Three implementation questions</h2>
+  <p>The book lists three techniques (pp. 102–104). Short answer first, then the details.</p>
+  <div class="table-scroll">
+    <table class="fields plain stack">
+      <tr><th>Issue</th><th>The question</th><th>Short answer</th></tr>
+      <tr><td><a href="#impl-1">1 Factories as singletons</a></td><td>How many factory objects?</td><td>Usually one per family: Singleton (<a href="03-05-singleton.html">03-05</a>).</td></tr>
+      <tr><td><a href="#impl-2">2 Creating the products</a></td><td>Who actually runs <code>new</code>?</td><td>A factory method per product, or cloned prototypes, or stored classes.</td></tr>
+      <tr><td><a href="#impl-3">3 Extensible factories</a></td><td>How to add kinds without editing every factory?</td><td>One <code>make(kind)</code>; you pay with a cast.</td></tr>
+    </table>
+  </div>
+
+  <h3 id="impl-1"><span class="issue-n">1</span>Factories as singletons</h3>
+  <p>An application usually needs just <b>one</b> concrete factory object for each family: two <code>BombedMazeFactory</code> objects would make the same products.
+    So a concrete factory is often a <b>Singleton</b> (lesson <a href="03-05-singleton.html">03-05</a>). Today, a single instance created at start-up and passed in (dependency injection) usually serves better than a global
+    access point; <a href="03-05-singleton.html">03-05</a> compares the two.</p>
+
+  <h3 id="impl-2"><span class="issue-n">2</span>Creating the products</h3>
+  <p>AbstractFactory only <b>declares</b> the creation interface. The <b>ConcreteFactory</b> subclasses do the creating, in one of three ways:</p>
+  <div class="book-vs"><b>Book slip S43</b> Here (p. 102) the book says the <i>ConcreteProduct</i> subclasses create the products. It means the ConcreteFactory subclasses, as its own Participants (p. 101) and the next sentences say.</div>
+  <div class="table-scroll">
+    <table class="fields plain stack">
+      <tr><th>Technique</th><th>How</th><th>Cost</th></tr>
+      <tr><td><b>A factory method per product</b> (the common way)</td><td>Each concrete factory overrides one virtual <code>make…</code> per product (Factory Method, <a href="03-03-factory-method.html">03-03</a>). Our <code>MazeFactory</code>.</td><td>A new factory <b>subclass</b> per family, even if two families differ in one product.</td></tr>
+      <tr><td><b>Prototype-based</b></td><td>The concrete factory is <b>initialized</b> with one prototypical instance per product and creates by cloning it (Prototype, <a href="03-04-prototype.html">03-04</a>).</td><td>No subclass per family; products must know how to copy themselves.</td></tr>
+      <tr><td><b>Class-based</b></td><td>Where classes are objects (Smalltalk, Objective C), store the <b>classes</b> and send them "new". A class is a tiny factory for one product.</td><td>Depends on the language. C++ has no class objects.</td></tr>
+    </table>
+  </div>
+  <p>The book's Smalltalk sketch of the prototype-based factory: a dictionary called <code>partCatalog</code> maps a part name to a prototype; <code>make: partName</code> looks it up and returns a copy;
+    <code>addPart: partTemplate named: partName</code> puts one in; you register with a symbol such as <code>#ACMEWidget</code>. The class-based version keeps the same dictionary
+    but stores classes, and <code>make:</code> sends <code>new</code> instead of <code>copy</code>. Either way, a new factory is an instance you <b>initialize</b>, not a subclass you write.</p>
+  <div class="book-vs"><b>The book; today</b> Drift D-L4. "Classes as first-class objects" is ordinary now. Java stores a <b>constructor reference</b> (<code>Room::new</code>, an <code>IntFunction&lt;MapSite&gt;</code>);
+    JavaScript stores the class itself, because a class is a value you can pass and call <code>new</code> on. C++ still has no class objects; it stores a function (a lambda) that makes one.
+    The program below does all three. Prototype-based factories wait for lesson <a href="03-04-prototype.html">03-04</a>.</div>
+
+  <h3 id="impl-3"><span class="issue-n">3</span>Defining extensible factories</h3>
+  <p>Normally the <b>kinds</b> of product are encoded in the operation signatures: <code>makeRoom</code>, <code>makeWall</code>. A new kind means changing AbstractFactory and every class that depends on it.
+    The more flexible, less safe design: <b>one</b> <code>make</code> operation with a parameter saying which kind to create (a class identifier, an integer, a string…). That is what the catalog factories of issue 2 already do.</p>
+  <ul>
+    <li><b>Dynamic languages</b> (Smalltalk, JavaScript) take this easily.</li>
+    <li><b>C++</b> can do it only when every product shares one abstract base class, or when the client can safely convert the result to the type it asked for. Lesson <a href="03-03-factory-method.html">03-03</a> shows parameterized creation in C++.</li>
+    <li><b>The problem that stays:</b> every product comes back with the <b>same abstract interface</b>, the return type. The client can't tell the classes apart or safely assume one.
+      To use a subclass operation it must <b>downcast</b> (C++ <code>dynamic_cast</code>), and that cast can fail. Flexibility against safety: the classic trade-off of a very extensible interface.</li>
+  </ul>
+  <div class="code-tabs" data-example="03-01/part-catalog">
+<pre data-lang="cpp">// The book's partCatalog, class-based variant. C++ cannot store a class, so it stores a function that makes one.
+class PartCatalog {
+public:
+    using Maker = std::function&lt;std::unique_ptr&lt;MapSite&gt;(int number)&gt;;
+
+    void addPart(const std::string&amp; partName, Maker maker) { makers_[partName] = std::move(maker); }
+
+    // One operation for every kind: the kind is a parameter, so the return type can only be the common base.
+    std::unique_ptr&lt;MapSite&gt; make(const std::string&amp; partName, int number = 0) const {
+        const auto found = makers_.find(partName);
+        if (found == makers_.end()) throw std::out_of_range("no part named \"" + partName + "\"");
+        return found-&gt;second(number);
+    }
+
+    std::string partNames() const {
+        std::string names;
+        for (const auto&amp; [name, maker] : makers_) names += (names.empty() ? "" : ", ") + name;
+        return names;
+    }
+
+private:
+    std::map&lt;std::string, Maker&gt; makers_;
+};
+
+// Issue 3's price: the client gets a MapSite and must cast it down to use it as a Room. The cast can fail.
+std::unique_ptr&lt;Room&gt; asRoom(std::unique_ptr&lt;MapSite&gt; part) {
+    auto* room = dynamic_cast&lt;Room*&gt;(part.get());
+    if (room == nullptr) throw std::invalid_argument(part-&gt;describe() + " is not a Room");
+    part.release();                                     // ownership moves to the returned pointer
+    return std::unique_ptr&lt;Room&gt;(room);
+}
+
+void show(const std::string&amp; title, const PartCatalog&amp; catalog) {
+    std::cout &lt;&lt; title &lt;&lt; ": " &lt;&lt; catalog.partNames() &lt;&lt; '\n';
+    std::cout &lt;&lt; "  make(\"room\", 1) -&gt; " &lt;&lt; catalog.make("room", 1)-&gt;describe() &lt;&lt; '\n';
+    std::cout &lt;&lt; "  make(\"wall\") -&gt; " &lt;&lt; catalog.make("wall")-&gt;describe() &lt;&lt; '\n';
+}
+
+int main() {
+    PartCatalog standard;                               // a factory defined by initialization, not by subclassing
+    standard.addPart("room", [](int number) { return std::make_unique&lt;Room&gt;(number); });
+    standard.addPart("wall", [](int) { return std::make_unique&lt;Wall&gt;(); });
+    show("standard catalog", standard);
+
+    PartCatalog enchanted = standard;                   // the same factory class, other parts
+    enchanted.addPart("room", [](int number) { return std::make_unique&lt;EnchantedRoom&gt;(number, Spell{"open sesame"}); });
+    show("enchanted catalog", enchanted);
+
+    try {
+        enchanted.make("door");
+    } catch (const std::out_of_range&amp; error) {
+        std::cout &lt;&lt; "make(\"door\") -&gt; error: " &lt;&lt; error.what() &lt;&lt; '\n';
+    }
+    try {
+        asRoom(enchanted.make("wall"));
+    } catch (const std::invalid_argument&amp; error) {
+        std::cout &lt;&lt; "make(\"wall\") used as a room -&gt; error: " &lt;&lt; error.what() &lt;&lt; '\n';
+    }
+
+    std::cout &lt;&lt; "a maze from the enchanted catalog:\n";
+    Maze maze;
+    Room&amp; room = maze.addRoom(asRoom(enchanted.make("room", 1)));
+    for (Direction direction : allDirections) room.setSide(direction, enchanted.make("wall"));
+    maze.print();
+}</pre>
+<pre data-lang="java">// ---- The book's partCatalog, class-based variant ----
+
+/** Java can store "how to make a class": a constructor reference such as Room::new. */
+final class PartCatalog {
+    private final Map&lt;String, IntFunction&lt;MapSite&gt;&gt; makers = new TreeMap&lt;&gt;();
+
+    PartCatalog() {}
+    PartCatalog(PartCatalog other) { makers.putAll(other.makers); }
+
+    void addPart(String partName, IntFunction&lt;MapSite&gt; maker) { makers.put(partName, maker); }
+
+    /** One operation for every kind: the kind is a parameter, so the return type can only be the common base. */
+    MapSite make(String partName, int number) {
+        IntFunction&lt;MapSite&gt; maker = makers.get(partName);
+        if (maker == null) throw new IllegalArgumentException("no part named \"" + partName + "\"");
+        return maker.apply(number);
+    }
+    MapSite make(String partName) { return make(partName, 0); }
+
+    String partNames() { return String.join(", ", makers.keySet()); }
+}
+
+public class Main {
+    /** Issue 3's price: the client gets a MapSite and must cast it down to use it as a Room. The cast can fail. */
+    static Room asRoom(MapSite part) {
+        if (part instanceof Room room) return room;
+        throw new ClassCastException(part.describe() + " is not a Room");
+    }
+
+    static void show(String title, PartCatalog catalog) {
+        System.out.println(title + ": " + catalog.partNames());
+        System.out.println("  make(\"room\", 1) -&gt; " + catalog.make("room", 1).describe());
+        System.out.println("  make(\"wall\") -&gt; " + catalog.make("wall").describe());
+    }
+
+    public static void main(String[] args) {
+        PartCatalog standard = new PartCatalog();       // a factory defined by initialization, not by subclassing
+        standard.addPart("room", Room::new);
+        standard.addPart("wall", number -&gt; new Wall());
+        show("standard catalog", standard);
+
+        PartCatalog enchanted = new PartCatalog(standard);   // the same factory class, other parts
+        enchanted.addPart("room", number -&gt; new EnchantedRoom(number, new Spell("open sesame")));
+        show("enchanted catalog", enchanted);
+
+        try {
+            enchanted.make("door");
+        } catch (IllegalArgumentException error) {
+            System.out.println("make(\"door\") -&gt; error: " + error.getMessage());
+        }
+        try {
+            asRoom(enchanted.make("wall"));
+        } catch (ClassCastException error) {
+            System.out.println("make(\"wall\") used as a room -&gt; error: " + error.getMessage());
+        }
+
+        System.out.println("a maze from the enchanted catalog:");
+        Maze maze = new Maze();
+        Room room = maze.addRoom(asRoom(enchanted.make("room", 1)));
+        for (Direction direction : Direction.values()) room.setSide(direction, enchanted.make("wall"));
+        maze.print();
+    }
+}</pre>
+<pre data-lang="js">/** The book's partCatalog, class-based variant. In JavaScript a class is a value: the catalog stores the class itself. */
+class PartCatalog {
+  #classes = new Map();
+
+  constructor(other = null) {
+    if (other) this.#classes = new Map(other.#classes);
+  }
+
+  addPart(partName, partClass) { this.#classes.set(partName, partClass); }
+
+  /** One operation for every kind: `new` on whatever class is stored under that name. */
+  make(partName, number = 0) {
+    const PartClass = this.#classes.get(partName);
+    if (!PartClass) throw new RangeError(`no part named "${partName}"`);
+    return new PartClass(number);
+  }
+
+  partNames() { return [...this.#classes.keys()].sort().join(", "); }
+}
+
+/** Issue 3's price: nothing says what make() returned. The client must test it before using it as a Room. */
+function asRoom(part) {
+  if (part instanceof Room) return part;
+  throw new TypeError(`${part.describe()} is not a Room`);
+}
+
+function show(title, catalog) {
+  console.log(`${title}: ${catalog.partNames()}`);
+  console.log(`  make("room", 1) -&gt; ${catalog.make("room", 1).describe()}`);
+  console.log(`  make("wall") -&gt; ${catalog.make("wall").describe()}`);
+}
+
+const standard = new PartCatalog();                     // a factory defined by initialization, not by subclassing
+standard.addPart("room", Room);
+standard.addPart("wall", Wall);
+show("standard catalog", standard);
+
+const enchanted = new PartCatalog(standard);            // the same factory class, other parts
+enchanted.addPart("room", EnchantedRoom);
+show("enchanted catalog", enchanted);
+
+try {
+  enchanted.make("door");
+} catch (error) {
+  console.log(`make("door") -&gt; error: ${error.message}`);
+}
+try {
+  asRoom(enchanted.make("wall"));
+} catch (error) {
+  console.log(`make("wall") used as a room -&gt; error: ${error.message}`);
+}
+
+console.log("a maze from the enchanted catalog:");
+const maze = new Maze();
+const room = maze.addRoom(asRoom(enchanted.make("room", 1)));
+for (const direction of allDirections) room.setSide(direction, enchanted.make("wall"));
+maze.print();</pre>
+  </div>
+  <pre class="out" data-example="03-01/part-catalog">standard catalog: room, wall
+  make("room", 1) -&gt; room 1
+  make("wall") -&gt; wall
+enchanted catalog: room, wall
+  make("room", 1) -&gt; enchanted room 1
+  make("wall") -&gt; wall
+make("door") -&gt; error: no part named "door"
+make("wall") used as a room -&gt; error: wall is not a Room
+a maze from the enchanted catalog:
+enchanted room 1: north wall, south wall, east wall, west wall</pre>
+  <p class="muted small">Line 7: a catalog can't refuse an unknown kind at compile time. Line 8: <code>make</code> returned a <code>MapSite</code>, and only a run-time check found out it was no room.
+    Notice also that doors are not in the catalog: a door needs its two rooms, and one <code>make(name, number)</code> signature can't fit every product's arguments.</p>
+
+  <h2 id="sample-code"><span class="step">④ Do it</span>Sample code: maze factories</h2>
+  <p>The book's sample (pp. 104–107) applies the pattern to <code>createMaze</code>. A <code>MazeFactory</code> makes rooms, walls and doors. A program that reads maze plans from a file,
+    or one that builds mazes at random, could take one as an argument, so its caller decides the classes of the parts. First the new parts of two other games, then the factories, then the client.</p>
+  <div id="factory-diagram"></div>
+  <div class="book-vs"><b>The book; here</b> The "C++98, as in the book" tab is <b>this course's code</b> in the book's style, with the book's class names. The book declares <code>EnchantedRoom</code>, <code>DoorNeedingSpell</code>,
+    <code>RoomWithABomb</code>, <code>BombedWall</code> and <code>Spell</code> only by name; their bodies, the walk, the bomb's <code>detonate</code> and the <code>CarelessFactory</code> are ours. Modern tabs return
+    <code>std::unique_ptr</code>; the book returns raw pointers (drift D-C1).</div>
+
+  <h4 id="sample-products">1. The new parts</h4>
+  <p>An enchanted game adds a room that holds a spell and a door that opens only for someone carrying it. A bombed game adds a room that can hold a bomb and a wall that records damage.
+    To damage its walls, <code>RoomWithABomb</code> needs a <code>BombedWall</code> operation, but <code>getSide</code> returns <code>MapSite</code>: it must cast down.</p>
+  <div class="code-tabs" data-example="03-01/maze-factory">
+<pre data-lang="cpp">// ---- The new parts of two other games ----
+
+struct Spell {
+    std::string words;
+};
+
+class EnchantedRoom : public Room {
+public:
+    EnchantedRoom(int roomNo, Spell spell) : Room(roomNo), spell_(std::move(spell)) {}
+
+    void enter(Player&amp; player) override {
+        player.moveTo(*this);
+        std::cout &lt;&lt; "you are in " &lt;&lt; describe();
+        if (!player.carries(spell_.words)) {
+            std::cout &lt;&lt; " and pick up the spell \"" &lt;&lt; spell_.words &lt;&lt; '"';
+            player.carry(spell_.words);
+        }
+        std::cout &lt;&lt; '\n';
+    }
+    std::string describe() const override { return "enchanted " + Room::describe(); }
+
+private:
+    Spell spell_;
+};
+
+class DoorNeedingSpell : public Door {
+public:
+    using Door::Door;
+
+    void enter(Player&amp; player) override {
+        if (!player.carries("open sesame")) {
+            std::cout &lt;&lt; "the door needs a spell: you hurt your nose\n";
+            return;
+        }
+        std::cout &lt;&lt; "the spell opens the door: ";
+        Door::enter(player);
+    }
+    std::string describe() const override { return Door::describe() + " needing a spell"; }
+};
+
+class BombedWall : public Wall {
+public:
+    void damage() { damaged_ = true; }
+    std::string describe() const override { return damaged_ ? "bombed wall (damaged)" : "bombed wall"; }
+
+private:
+    bool damaged_ = false;
+};
+
+class RoomWithABomb : public Room {
+public:
+    using Room::Room;
+
+    // The bomb damages the walls. That needs BombedWall::damage(), so each side is cast down from MapSite.
+    void detonate() {
+        int damaged = 0;
+        int plain = 0;
+        for (Direction direction : allDirections) {
+            MapSite* side = getSide(direction);
+            if (auto* wall = dynamic_cast&lt;BombedWall*&gt;(side)) {
+                wall-&gt;damage();
+                ++damaged;
+            } else if (dynamic_cast&lt;Wall*&gt;(side)) {
+                ++plain;                                // a wall the bomb cannot damage: the cast failed
+            }
+        }
+        std::cout &lt;&lt; "the bomb in " &lt;&lt; Room::describe() &lt;&lt; " goes off: " &lt;&lt; damaged &lt;&lt; " walls damaged";
+        if (plain &gt; 0) std::cout &lt;&lt; ", " &lt;&lt; plain &lt;&lt; " plain walls (the cast to BombedWall failed)";
+        std::cout &lt;&lt; '\n';
+    }
+    std::string describe() const override { return Room::describe() + " with a bomb"; }
+};</pre>
+<pre data-lang="java">// ---- The new parts of two other games ----
+
+record Spell(String words) {}
+
+class EnchantedRoom extends Room {
+    private final Spell spell;
+
+    EnchantedRoom(int roomNo, Spell spell) {
+        super(roomNo);
+        this.spell = spell;
+    }
+
+    @Override public void enter(Player player) {
+        player.moveTo(this);
+        System.out.print("you are in " + describe());
+        if (!player.carries(spell.words())) {
+            System.out.print(" and pick up the spell \"" + spell.words() + "\"");
+            player.carry(spell.words());
+        }
+        System.out.println();
+    }
+    @Override public String describe() { return "enchanted " + super.describe(); }
+}
+
+class DoorNeedingSpell extends Door {
+    DoorNeedingSpell(Room room1, Room room2) { super(room1, room2); }
+
+    @Override public void enter(Player player) {
+        if (!player.carries("open sesame")) {
+            System.out.println("the door needs a spell: you hurt your nose");
+            return;
+        }
+        System.out.print("the spell opens the door: ");
+        super.enter(player);
+    }
+    @Override public String describe() { return super.describe() + " needing a spell"; }
+}
+
+class BombedWall extends Wall {
+    private boolean damaged = false;
+
+    void damage() { damaged = true; }
+    @Override public String describe() { return damaged ? "bombed wall (damaged)" : "bombed wall"; }
+}
+
+class RoomWithABomb extends Room {
+    RoomWithABomb(int roomNo) { super(roomNo); }
+
+    /** The bomb damages the walls. That needs BombedWall.damage(), so each side is cast down from MapSite. */
+    void detonate() {
+        int damaged = 0;
+        int plain = 0;
+        for (Direction direction : Direction.values()) {
+            MapSite side = getSide(direction);
+            if (side instanceof BombedWall wall) {
+                wall.damage();
+                damaged++;
+            } else if (side instanceof Wall) {
+                plain++;                                // a wall the bomb cannot damage: the cast failed
+            }
+        }
+        String line = "the bomb in " + super.describe() + " goes off: " + damaged + " walls damaged";
+        if (plain &gt; 0) line += ", " + plain + " plain walls (the cast to BombedWall failed)";
+        System.out.println(line);
+    }
+    @Override public String describe() { return super.describe() + " with a bomb"; }
+}</pre>
+<pre data-lang="js">// ---- The new parts of two other games ----
+
+class Spell {
+  constructor(words) { this.words = words; }
+}
+
+class EnchantedRoom extends Room {
+  #spell;
+
+  constructor(roomNo, spell) {
+    super(roomNo);
+    this.#spell = spell;
+  }
+
+  enter(player) {
+    player.moveTo(this);
+    let line = `you are in ${this.describe()}`;
+    if (!player.carries(this.#spell.words)) {
+      line += ` and pick up the spell "${this.#spell.words}"`;
+      player.carry(this.#spell.words);
+    }
+    console.log(line);
+  }
+  describe() { return `enchanted ${super.describe()}`; }
+}
+
+class DoorNeedingSpell extends Door {
+  enter(player) {
+    if (!player.carries("open sesame")) {
+      console.log("the door needs a spell: you hurt your nose");
+      return;
+    }
+    process.stdout.write("the spell opens the door: ");
+    super.enter(player);
+  }
+  describe() { return `${super.describe()} needing a spell`; }
+}
+
+class BombedWall extends Wall {
+  #damaged = false;
+
+  damage() { this.#damaged = true; }
+  describe() { return this.#damaged ? "bombed wall (damaged)" : "bombed wall"; }
+}
+
+class RoomWithABomb extends Room {
+  /** The bomb damages the walls. That needs BombedWall's damage(), so each side's class is tested. */
+  detonate() {
+    let damaged = 0;
+    let plain = 0;
+    for (const direction of allDirections) {
+      const side = this.getSide(direction);
+      if (side instanceof BombedWall) {
+        side.damage();
+        damaged++;
+      } else if (side instanceof Wall) {
+        plain++;                                        // a wall the bomb cannot damage: the test failed
+      }
+    }
+    let line = `the bomb in ${super.describe()} goes off: ${damaged} walls damaged`;
+    if (plain &gt; 0) line += `, ${plain} plain walls (the cast to BombedWall failed)`;
+    console.log(line);
+  }
+  describe() { return `${super.describe()} with a bomb`; }
+}</pre>
+<pre data-lang="book-cpp" data-label="C++98, as in the book (p. 106, bodies ours)">// ---- the parts of the enchanted and the bombed game ----------------------------
+class Spell {
+public:
+    Spell(const char* words) : _words(words) { }
+    const string&amp; Words() const { return _words; }
+private:
+    string _words;
+};
+
+class EnchantedRoom : public Room {
+public:
+    EnchantedRoom(int n, Spell* spell) : Room(n), _spell(spell) { }
+    virtual ~EnchantedRoom() { delete _spell; }
+    virtual void Enter(Player&amp; player) {
+        player.MoveTo(this);
+        cout &lt;&lt; "you are in " &lt;&lt; Describe();
+        if (!player.Carries(_spell-&gt;Words())) {
+            cout &lt;&lt; " and pick up the spell \"" &lt;&lt; _spell-&gt;Words() &lt;&lt; "\"";
+            player.Carry(_spell-&gt;Words());
+        }
+        cout &lt;&lt; "\n";
+    }
+    virtual string Describe() const { return "enchanted " + Room::Describe(); }
+private:
+    Spell* _spell;
+};
+
+class DoorNeedingSpell : public Door {
+public:
+    DoorNeedingSpell(Room* r1, Room* r2) : Door(r1, r2) { }
+    virtual void Enter(Player&amp; player) {
+        if (!player.Carries("open sesame")) {
+            cout &lt;&lt; "the door needs a spell: you hurt your nose\n";
+            return;
+        }
+        cout &lt;&lt; "the spell opens the door: ";
+        Door::Enter(player);
+    }
+    virtual string Describe() const { return Door::Describe() + " needing a spell"; }
+};
+
+class BombedWall : public Wall {
+public:
+    BombedWall() : _damaged(false) { }
+    void Damage() { _damaged = true; }
+    virtual string Describe() const { return _damaged ? "bombed wall (damaged)" : "bombed wall"; }
+private:
+    bool _damaged;
+};
+
+class RoomWithABomb : public Room {
+public:
+    RoomWithABomb(int n) : Room(n) { }
+    void Detonate() {
+        int damaged = 0;
+        for (int side = North; side &lt;= West; ++side) {
+            // the book: this downcast is safe only when every wall came from a BombedMazeFactory
+            BombedWall* wall = dynamic_cast&lt;BombedWall*&gt;(GetSide(Direction(side)));
+            if (wall) { wall-&gt;Damage(); ++damaged; }
+        }
+        cout &lt;&lt; "the bomb in " &lt;&lt; Room::Describe() &lt;&lt; " goes off: " &lt;&lt; damaged &lt;&lt; " walls damaged\n";
+    }
+    virtual string Describe() const { return Room::Describe() + " with a bomb"; }
+};</pre>
+  </div>
+
+  <h4 id="sample-factories">2. The factories</h4>
+  <p><code>MazeFactory</code> has one virtual <code>make…</code> per part, each with a default body that makes the plain part. Two notes from the book (p. 107):</p>
+  <ul>
+    <li>It is <b>just a collection of factory methods</b>, the most common way to implement the pattern (issue 2).</li>
+    <li>It is <b>not abstract</b>, so it is both the AbstractFactory and a ConcreteFactory, common in simple uses. A new factory is a subclass that overrides only the operations that change.</li>
+  </ul>
+  <p><code>EnchantedMazeFactory</code> overrides rooms and doors and casts each room's spell with a protected helper. <code>BombedMazeFactory</code> overrides walls and rooms.</p>
+  <div class="code-tabs" data-example="03-01/maze-factory">
+<pre data-lang="cpp">// ---- Abstract Factory ----
+
+// MazeFactory: one factory method per part. It is concrete, so it is the AbstractFactory AND a ConcreteFactory.
+class MazeFactory {
+public:
+    virtual ~MazeFactory() = default;
+    virtual std::unique_ptr&lt;Maze&gt; makeMaze() const { return std::make_unique&lt;Maze&gt;(); }
+    virtual std::unique_ptr&lt;Wall&gt; makeWall() const { return std::make_unique&lt;Wall&gt;(); }
+    virtual std::unique_ptr&lt;Room&gt; makeRoom(int n) const { return std::make_unique&lt;Room&gt;(n); }
+    virtual std::unique_ptr&lt;Door&gt; makeDoor(Room&amp; r1, Room&amp; r2) const { return std::make_unique&lt;Door&gt;(&amp;r1, &amp;r2); }
+};
+
+class EnchantedMazeFactory : public MazeFactory {
+public:
+    std::unique_ptr&lt;Room&gt; makeRoom(int n) const override { return std::make_unique&lt;EnchantedRoom&gt;(n, castSpell()); }
+    std::unique_ptr&lt;Door&gt; makeDoor(Room&amp; r1, Room&amp; r2) const override { return std::make_unique&lt;DoorNeedingSpell&gt;(&amp;r1, &amp;r2); }
+
+protected:
+    Spell castSpell() const { return Spell{"open sesame"}; }
+};
+
+class BombedMazeFactory : public MazeFactory {
+public:
+    std::unique_ptr&lt;Wall&gt; makeWall() const override { return std::make_unique&lt;BombedWall&gt;(); }
+    std::unique_ptr&lt;Room&gt; makeRoom(int n) const override { return std::make_unique&lt;RoomWithABomb&gt;(n); }
+};
+
+// Ours: a factory that mixes two families: bomb rooms, but the default (plain) walls.
+class CarelessFactory : public MazeFactory {
+public:
+    std::unique_ptr&lt;Room&gt; makeRoom(int n) const override { return std::make_unique&lt;RoomWithABomb&gt;(n); }
+};</pre>
+<pre data-lang="java">// ---- Abstract Factory ----
+
+/** MazeFactory: one factory method per part. It is concrete, so it is the AbstractFactory AND a ConcreteFactory. */
+class MazeFactory {
+    Maze makeMaze() { return new Maze(); }
+    Wall makeWall() { return new Wall(); }
+    Room makeRoom(int n) { return new Room(n); }
+    Door makeDoor(Room r1, Room r2) { return new Door(r1, r2); }
+}
+
+class EnchantedMazeFactory extends MazeFactory {
+    @Override Room makeRoom(int n) { return new EnchantedRoom(n, castSpell()); }
+    @Override Door makeDoor(Room r1, Room r2) { return new DoorNeedingSpell(r1, r2); }
+
+    protected Spell castSpell() { return new Spell("open sesame"); }
+}
+
+class BombedMazeFactory extends MazeFactory {
+    @Override Wall makeWall() { return new BombedWall(); }
+    @Override Room makeRoom(int n) { return new RoomWithABomb(n); }
+}
+
+/** Ours: a factory that mixes two families: bomb rooms, but the default (plain) walls. */
+class CarelessFactory extends MazeFactory {
+    @Override Room makeRoom(int n) { return new RoomWithABomb(n); }
+}</pre>
+<pre data-lang="js">// ---- Abstract Factory ----
+
+/** MazeFactory: one factory method per part. It is concrete, so it is the AbstractFactory AND a ConcreteFactory. */
+class MazeFactory {
+  makeMaze() { return new Maze(); }
+  makeWall() { return new Wall(); }
+  makeRoom(n) { return new Room(n); }
+  makeDoor(r1, r2) { return new Door(r1, r2); }
+}
+
+class EnchantedMazeFactory extends MazeFactory {
+  makeRoom(n) { return new EnchantedRoom(n, this.castSpell()); }
+  makeDoor(r1, r2) { return new DoorNeedingSpell(r1, r2); }
+
+  castSpell() { return new Spell("open sesame"); }       // the book: protected (JS has no protected)
+}
+
+class BombedMazeFactory extends MazeFactory {
+  makeWall() { return new BombedWall(); }
+  makeRoom(n) { return new RoomWithABomb(n); }
+}
+
+/** Ours: a factory that mixes two families: bomb rooms, but the default (plain) walls. */
+class CarelessFactory extends MazeFactory {
+  makeRoom(n) { return new RoomWithABomb(n); }
+}</pre>
+<pre data-lang="book-cpp" data-label="C++98, as in the book (pp. 105–106)">// ---- the factories ------------------------------------------------------------
+class MazeFactory {
+public:
+    MazeFactory() { }
+    virtual ~MazeFactory() { }                          // ours: the book's has none
+
+    virtual Maze* MakeMaze() const
+        { return new Maze; }
+    virtual Wall* MakeWall() const
+        { return new Wall; }
+    virtual Room* MakeRoom(int n) const
+        { return new Room(n); }
+    virtual Door* MakeDoor(Room* r1, Room* r2) const
+        { return new Door(r1, r2); }
+};
+
+class EnchantedMazeFactory : public MazeFactory {
+public:
+    EnchantedMazeFactory() { }
+
+    virtual Room* MakeRoom(int n) const
+        { return new EnchantedRoom(n, CastSpell()); }
+    virtual Door* MakeDoor(Room* r1, Room* r2) const
+        { return new DoorNeedingSpell(r1, r2); }
+protected:
+    Spell* CastSpell() const { return new Spell("open sesame"); }
+};
+
+class BombedMazeFactory : public MazeFactory {
+public:
+    virtual Wall* MakeWall() const;
+    virtual Room* MakeRoom(int n) const;
+};
+
+Wall* BombedMazeFactory::MakeWall () const {
+    return new BombedWall;
+}
+
+Room* BombedMazeFactory::MakeRoom (int n) const {
+    return new RoomWithABomb(n);
+}</pre>
+  </div>
+  <p class="muted small">Our <code>CarelessFactory</code> is not in the book. It makes bomb rooms but inherits plain walls: a mixed family, to show what consequence 3 protects you from.</p>
+
+  <h4 id="sample-client">3. The client</h4>
+  <p><code>createMaze</code> keeps the layout and takes the factory as a parameter. Every creation goes through it, so the classes are gone from the client.
+    To build a maze that can hold bombs, call it with a <code>BombedMazeFactory</code>; an <code>EnchantedMazeFactory</code> works just as well.</p>
+  <div class="code-tabs" data-example="03-01/maze-factory">
+<pre data-lang="cpp">// ---- The client ----
+
+class MazeGame {
+public:
+    // The same layout as before. No concrete class is named: every part comes from the factory.
+    std::unique_ptr&lt;Maze&gt; createMaze(const MazeFactory&amp; factory) const {
+        auto aMaze = factory.makeMaze();
+        Room&amp; r1 = aMaze-&gt;addRoom(factory.makeRoom(1));
+        Room&amp; r2 = aMaze-&gt;addRoom(factory.makeRoom(2));
+        std::shared_ptr&lt;Door&gt; aDoor = factory.makeDoor(r1, r2);
+
+        r1.setSide(Direction::North, factory.makeWall());
+        r1.setSide(Direction::East, aDoor);
+        r1.setSide(Direction::South, factory.makeWall());
+        r1.setSide(Direction::West, factory.makeWall());
+
+        r2.setSide(Direction::North, factory.makeWall());
+        r2.setSide(Direction::East, factory.makeWall());
+        r2.setSide(Direction::South, factory.makeWall());
+        r2.setSide(Direction::West, aDoor);
+
+        return aMaze;
+    }
+};
+
+int main() {
+    MazeGame game;
+
+    std::cout &lt;&lt; "-- MazeFactory --\n";
+    game.createMaze(MazeFactory{})-&gt;print();
+
+    std::cout &lt;&lt; "-- EnchantedMazeFactory --\n";
+    auto enchanted = game.createMaze(EnchantedMazeFactory{});
+    enchanted-&gt;print();
+    Player player;
+    std::cout &lt;&lt; "start: ";
+    enchanted-&gt;roomNo(1)-&gt;enter(player);
+    player.go(Direction::East);
+
+    std::cout &lt;&lt; "-- BombedMazeFactory --\n";
+    auto bombed = game.createMaze(BombedMazeFactory{});
+    static_cast&lt;RoomWithABomb*&gt;(bombed-&gt;roomNo(1))-&gt;detonate();   // safe: this factory makes only bomb rooms
+    bombed-&gt;print();
+
+    std::cout &lt;&lt; "-- CarelessFactory (mixes two families) --\n";
+    auto mixed = game.createMaze(CarelessFactory{});
+    static_cast&lt;RoomWithABomb*&gt;(mixed-&gt;roomNo(1))-&gt;detonate();
+}</pre>
+<pre data-lang="java">// ---- The client ----
+
+class MazeGame {
+    /** The same layout as before. No concrete class is named: every part comes from the factory. */
+    Maze createMaze(MazeFactory factory) {
+        Maze aMaze = factory.makeMaze();
+        Room r1 = aMaze.addRoom(factory.makeRoom(1));
+        Room r2 = aMaze.addRoom(factory.makeRoom(2));
+        Door aDoor = factory.makeDoor(r1, r2);
+
+        r1.setSide(Direction.NORTH, factory.makeWall());
+        r1.setSide(Direction.EAST, aDoor);
+        r1.setSide(Direction.SOUTH, factory.makeWall());
+        r1.setSide(Direction.WEST, factory.makeWall());
+
+        r2.setSide(Direction.NORTH, factory.makeWall());
+        r2.setSide(Direction.EAST, factory.makeWall());
+        r2.setSide(Direction.SOUTH, factory.makeWall());
+        r2.setSide(Direction.WEST, aDoor);
+
+        return aMaze;
+    }
+}
+
+public class Main {
+    public static void main(String[] args) {
+        MazeGame game = new MazeGame();
+
+        System.out.println("-- MazeFactory --");
+        game.createMaze(new MazeFactory()).print();
+
+        System.out.println("-- EnchantedMazeFactory --");
+        Maze enchanted = game.createMaze(new EnchantedMazeFactory());
+        enchanted.print();
+        Player player = new Player();
+        System.out.print("start: ");
+        enchanted.roomNo(1).enter(player);
+        player.go(Direction.EAST);
+
+        System.out.println("-- BombedMazeFactory --");
+        Maze bombed = game.createMaze(new BombedMazeFactory());
+        ((RoomWithABomb) bombed.roomNo(1)).detonate();  // safe: this factory makes only bomb rooms
+        bombed.print();
+
+        System.out.println("-- CarelessFactory (mixes two families) --");
+        Maze mixed = game.createMaze(new CarelessFactory());
+        ((RoomWithABomb) mixed.roomNo(1)).detonate();
+    }
+}</pre>
+<pre data-lang="js">// ---- The client ----
+
+class MazeGame {
+  /** The same layout as before. No concrete class is named: every part comes from the factory. */
+  createMaze(factory) {
+    const aMaze = factory.makeMaze();
+    const r1 = aMaze.addRoom(factory.makeRoom(1));
+    const r2 = aMaze.addRoom(factory.makeRoom(2));
+    const aDoor = factory.makeDoor(r1, r2);
+
+    r1.setSide(Direction.North, factory.makeWall());
+    r1.setSide(Direction.East, aDoor);
+    r1.setSide(Direction.South, factory.makeWall());
+    r1.setSide(Direction.West, factory.makeWall());
+
+    r2.setSide(Direction.North, factory.makeWall());
+    r2.setSide(Direction.East, factory.makeWall());
+    r2.setSide(Direction.South, factory.makeWall());
+    r2.setSide(Direction.West, aDoor);
+
+    return aMaze;
+  }
+}
+
+const game = new MazeGame();
+
+console.log("-- MazeFactory --");
+game.createMaze(new MazeFactory()).print();
+
+console.log("-- EnchantedMazeFactory --");
+const enchanted = game.createMaze(new EnchantedMazeFactory());
+enchanted.print();
+const player = new Player();
+process.stdout.write("start: ");
+enchanted.roomNo(1).enter(player);
+player.go(Direction.East);
+
+console.log("-- BombedMazeFactory --");
+const bombed = game.createMaze(new BombedMazeFactory());
+bombed.roomNo(1).detonate();                            // no cast needed: JS just calls the method
+bombed.print();
+
+console.log("-- CarelessFactory (mixes two families) --");
+game.createMaze(new CarelessFactory()).roomNo(1).detonate();</pre>
+<pre data-lang="book-cpp" data-label="C++98, as in the book (pp. 105–107)">// ---- the client ---------------------------------------------------------------
+class MazeGame {
+public:
+    Maze* CreateMaze(MazeFactory&amp; factory);
+};
+
+Maze* MazeGame::CreateMaze (MazeFactory&amp; factory) {
+    Maze* aMaze = factory.MakeMaze();
+    Room* r1 = factory.MakeRoom(1);
+    Room* r2 = factory.MakeRoom(2);
+    Door* aDoor = factory.MakeDoor(r1, r2);
+
+    aMaze-&gt;AddRoom(r1);
+    aMaze-&gt;AddRoom(r2);
+
+    r1-&gt;SetSide(North, factory.MakeWall());
+    r1-&gt;SetSide(East, aDoor);
+    r1-&gt;SetSide(South, factory.MakeWall());
+    r1-&gt;SetSide(West, factory.MakeWall());
+
+    r2-&gt;SetSide(North, factory.MakeWall());
+    r2-&gt;SetSide(East, factory.MakeWall());
+    r2-&gt;SetSide(South, factory.MakeWall());
+    r2-&gt;SetSide(West, aDoor);
+
+    return aMaze;
+}
+
+int main() {
+    MazeGame game;
+
+    cout &lt;&lt; "-- MazeFactory --\n";
+    MazeFactory plain;
+    Maze* maze = game.CreateMaze(plain);
+    maze-&gt;Print();
+    delete maze;
+
+    cout &lt;&lt; "-- EnchantedMazeFactory --\n";
+    EnchantedMazeFactory enchantedFactory;
+    Maze* enchanted = game.CreateMaze(enchantedFactory);
+    enchanted-&gt;Print();
+    Player player;
+    cout &lt;&lt; "start: ";
+    enchanted-&gt;RoomNo(1)-&gt;Enter(player);
+    player.Go(East);
+    delete enchanted;
+
+    cout &lt;&lt; "-- BombedMazeFactory --\n";
+    BombedMazeFactory factory;
+    Maze* bombed = game.CreateMaze(factory);
+    ((RoomWithABomb*) bombed-&gt;RoomNo(1))-&gt;Detonate();   // a C-style cast, as 1994 code would write it
+    bombed-&gt;Print();
+    delete bombed;
+    return 0;
+}</pre>
+  </div>
+  <pre class="out" data-example="03-01/maze-factory">-- MazeFactory --
+room 1: north wall, south wall, east door 1-2, west wall
+room 2: north wall, south wall, east wall, west door 1-2
+-- EnchantedMazeFactory --
+enchanted room 1: north wall, south wall, east door 1-2 needing a spell, west wall
+enchanted room 2: north wall, south wall, east wall, west door 1-2 needing a spell
+start: you are in enchanted room 1 and pick up the spell "open sesame"
+go east: the spell opens the door: you are in enchanted room 2
+-- BombedMazeFactory --
+the bomb in room 1 goes off: 3 walls damaged
+room 1 with a bomb: north bombed wall (damaged), south bombed wall (damaged), east door 1-2, west bombed wall (damaged)
+room 2 with a bomb: north bombed wall, south bombed wall, east bombed wall, west door 1-2
+-- CarelessFactory (mixes two families) --
+the bomb in room 1 goes off: 0 walls damaged, 3 plain walls (the cast to BombedWall failed)</pre>
+  <p class="muted small" id="book-output"><b>Which tab prints what.</b> The output above is the modern tabs' (14 lines). The "C++98, as in the book" tab prints the first 12: it has no <code>CarelessFactory</code>.
+    The book's own client only builds the maze; printing it, the walk and the bomb are this course's additions.</p>
+
+  <h4 id="downcast">The downcast, and why the factory makes it safe</h4>
+  <ul>
+    <li>With a <code>BombedMazeFactory</code> every room is a <code>RoomWithABomb</code> with <code>BombedWall</code> sides. If <code>RoomWithABomb</code> needs a <code>BombedWall</code> member, it must
+      cast its <code>Wall*</code> sides to <code>BombedWall*</code>. The book's point: that cast is safe <b>as long as</b> one bombed factory built every wall (line 10: 3 walls damaged).</li>
+    <li>Our <code>CarelessFactory</code> breaks the promise. The same <code>detonate</code> finds plain walls; <code>dynamic_cast</code> returns <code>nullptr</code> and nothing is damaged (line 14).
+      A <code>static_cast</code> would not check at all: the lab's break-it shows the sanitizer report.</li>
+    <li><b>Dynamic languages</b> (the book: Smalltalk; here: JavaScript) need no cast, but can fail at run time when a <code>Wall</code> shows up where a subclass was expected.
+      Building walls only through one factory prevents those errors too: only certain kinds of wall can be made.</li>
+  </ul>
+
+  <h4 id="sample-smalltalk">The book's Smalltalk version</h4>
+  <p>The book ends with a Smalltalk <code>createMaze:</code> that takes a factory with a <b>single</b> <code>make:</code> operation (issue 3) and calls it as <code>aFactory make: #room</code>,
+    <code>make: #door</code>, <code>make: #wall</code>, then sets the room numbers and the sides. The factory is the class-based <code>partCatalog</code> of issue 2. A method
+    <code>createMazeFactory</code> of <code>MazeGame</code> builds it by registering <code>Wall</code>, <code>Room</code> and <code>Door</code> under <code>#wall</code>, <code>#room</code>, <code>#door</code>.
+    An enchanted or bombed factory is the same class with <b>other classes</b> under the same keys: <code>EnchantedRoom</code> for <code>#room</code>, <code>DoorNeedingSpell</code> for <code>#door</code>.
+    The <a href="#impl-3">part catalog program</a> above is that design in our three languages.</p>
+
+  <h2 id="across-languages"><span class="step">④ Do it</span>🔀 Across languages</h2>
+  <p>The pattern is the same in all three. What changes is how much the language already gives you.</p>
+  <div class="table-scroll">
+    <table class="fields plain stack" style="min-width: 760px">
+      <tr><th>Question</th><th>C++20</th><th>Java 21+</th><th>JavaScript</th></tr>
+      <tr><td>AbstractFactory</td><td>a class with <code>virtual</code> functions (and a <code>virtual</code> destructor); concrete if it has defaults</td><td>an interface (defaults as <code>default</code> methods) or a class</td><td>any object with the <code>make…</code> methods: duck typing</td></tr>
+      <tr><td>What a factory returns</td><td><code>std::unique_ptr&lt;Product&gt;</code>: the caller owns it</td><td>a reference; the collector owns it</td><td>the same as Java</td></tr>
+      <tr><td>A door shared by two rooms</td><td><code>std::shared_ptr</code>; the door's room links are plain pointers</td><td>two references</td><td>two references</td></tr>
+      <tr><td>Classes as factories (issue 2)</td><td>no class objects: store a lambda</td><td>constructor references: <code>Room::new</code>, <code>Supplier</code>, <code>IntFunction</code></td><td>classes are values: store <code>Room</code>, call <code>new</code></td></tr>
+      <tr><td>A wrong downcast</td><td><code>dynamic_cast</code> → <code>nullptr</code>; <code>static_cast</code> → undefined behavior</td><td><code>instanceof</code> → false; a cast throws <code>ClassCastException</code></td><td>no casts; a missing method throws <code>TypeError</code></td></tr>
+      <tr><td>Where the factory comes from</td><td>a parameter, a member, a static instance</td><td>constructor injection; DI containers</td><td>a parameter; a module-level object</td></tr>
+    </table>
+  </div>
+  <div class="callout">
+    <strong>Heading to Unreal C++?</strong>
+    Unreal objects are made with engine calls (<code>NewObject</code>, <code>SpawnActor</code>), and a <code>UClass</code> is a run-time class object you can store and pass:
+    the "class-based factory" of issue 2 works there in C++. <span class="chip c-instance">Unreal</span> <span class="muted small">Module 07 goes there; Factory Method (<a href="03-03-factory-method.html">03-03</a>) meets <code>NewObject</code> first.</span>
+  </div>
+
+  <h2 id="refactor"><span class="step">④ Do it</span>Refactor: constructors in the client → a factory parameter</h2>
+  <p>The smell: a function that both <b>decides the layout</b> and <b>names the classes</b>. The refactor adds a parameter and touches only the creation lines.</p>
+  <div id="factory-refactor"></div>
+
+  <h2 id="related"><span class="step">④ Do it</span>Related patterns</h2>
+  <p>Three creational patterns hide "which class" behind something you pass or override. They differ in <b>what</b> varies and <b>when</b> the product comes back.</p>
+  <p class="muted small">Press <b>≠ Highlight the differences</b>.</p>
+  <div id="related-compare"></div>
+
+  <h3 id="related-book">How the book connects them (p. 109)</h3>
+  <div class="grid">
+    <div class="card"><h4>Factory Method <span class="muted small"><a href="03-03-factory-method.html">03-03</a></span></h4><p>Abstract factories are often <b>implemented with</b> factory methods: our <code>MazeFactory</code> is a set of them (issue 2).</p></div>
+    <div class="card"><h4>Prototype <span class="muted small"><a href="03-04-prototype.html">03-04</a></span></h4><p>They can also be implemented with <b>prototypes</b>: one configurable factory class that clones what it was given (issue 2).</p></div>
+    <div class="card"><h4>Singleton <span class="muted small"><a href="03-05-singleton.html">03-05</a></span></h4><p>A concrete factory is often a <b>singleton</b>: one per family is enough (issue 1).</p></div>
+    <div class="card"><h4>Also met in this lesson</h4><p>Lexi's <code>GUIFactory</code> (02-04) and <code>WindowSystemFactory</code> (02-05) are abstract factories. Builder (<a href="03-02-builder.html">03-02</a>) can use one to choose its parts.</p></div>
+  </div>
+
+  <!-- ═══════════════════════════════ one picture -->
+  <h2 id="one-picture">One picture</h2>
+  <p>The whole lesson on one page. Screenshot it or print it. The numbers are the reading order of the list under the picture.</p>
+  <div id="one-picture-figure"></div>
+
+  <div class="recap">
+    <h2>Recap</h2>
+    <ul>
+      <li><b>Creational patterns</b> free a system from depending on how its objects are created, put together and represented. Class creational: a subclass decides. Object creational: another object decides.</li>
+      <li><b>Two themes:</b> hide which concrete classes are used; hide how their instances are created and assembled. You then vary what, who, how and when, statically or at run time.</li>
+      <li><b>The maze:</b> <code>MapSite</code> with <code>enter</code>; <code>Room</code> (four sides, a number), <code>Wall</code>, <code>Door</code> (two rooms); <code>Maze</code> owns its rooms. The hard-coded <code>createMaze</code> fixes both the layout and the classes.</li>
+      <li><b>Abstract Factory</b> (also known as Kit): one interface that creates families of objects that are related or depend on each other; the client never names a concrete class.</li>
+      <li><b>Five roles:</b> AbstractFactory, ConcreteFactory, AbstractProduct, ConcreteProduct, Client. Usually one concrete factory per run.</li>
+      <li><b>You get:</b> concrete classes isolated, families swapped in one line, consistent products. <b>You pay:</b> a new kind of product edits every factory.</li>
+      <li><b>Issues:</b> factories as singletons; products made by factory methods, prototypes or stored classes; one <code>make(kind)</code> is extensible but returns the base type and needs a checked downcast.</li>
+      <li><b>Not for:</b> one kind of product, kinds that keep changing, families that differ only in data, factories "just in case".</li>
+    </ul>
+  </div>
+
+  <div class="callout">
+    <strong>🧪 Lab: <code>labs/03-01_abstract_factory/</code></strong>
+    You write the bombed maze family in C++20: the factory's two overrides, a three-room <code>createMaze</code> that takes any factory, the bomb's checked downcast,
+    and an extensible part catalog with a single <code>make(kind)</code>. A counting factory catches any part that slips past the factory. Break it → fix it: one constructor call in the client,
+    and a <code>static_cast</code> that the sanitizers catch. Finished Java and JavaScript versions sit next to yours. Check it with <code>node tools/check-code.mjs labs --only 03-01</code>: ⏳ until done, ✓ when right.
+    <p class="muted small lab-private">The labs and the runnable example projects are part of the private course repo and aren't included on this site. Every example's code is on the page.</p>
+  </div>
+
+  <div class="callout book">
+    <strong>The book: the catalog opener, chapter 3's introduction and Abstract Factory (pages 93–109)</strong>
+    This lesson covers every section: the catalog opener; what creational patterns do, class vs object creational, why they matter more with composition, the two themes, rivals and partners;
+    the maze (Direction, MapSite and Enter, Room, Wall, Door, Maze and RoomNo, MazeGame::CreateMaze), why it is inflexible, the enchanted maze, the four ways out and Singleton;
+    then Abstract Factory's Intent, Also Known As, Motivation, Applicability, Structure, Participants, Collaborations, the four Consequences, the three Implementation issues (with the Smalltalk part catalog),
+    the Sample Code (MazeFactory, CreateMaze with a factory, EnchantedMazeFactory, BombedMazeFactory, the notes on factory methods and downcasting, the Smalltalk version), Known Uses and Related Patterns.
+    Drift items D-C1, D-C3, D-L4, D-K3 and D-K4 are labeled.
+    Added here, beyond the book: the problem → solution pictures, the furniture analogy, the how-to steps, the player and the printed mazes, ownership with <code>std::unique_ptr</code> and <code>std::shared_ptr</code>,
+    the mixed-family <code>CarelessFactory</code>, the part catalog as running code in three languages, today's known uses, the over-use list.
+    <p class="small"><b>Sources.</b> Gamma, Helm, Johnson, Vlissides, <i>Design Patterns</i> (1994), pp. 93–109 ·
+      <a href="https://docs.oracle.com/en/java/javase/21/docs/api/java.sql/java/sql/Connection.html">Java SE 21: java.sql.Connection</a> ·
+      <a href="https://docs.oracle.com/en/java/javase/21/docs/api/java.desktop/javax/swing/UIManager.html">Java SE 21: javax.swing.UIManager</a> ·
+      <a href="https://developer.mozilla.org/en-US/docs/Web/API/Document/createElement">MDN: Document.createElement()</a> ·
+      <a href="https://en.cppreference.com/w/cpp/memory/shared_ptr">cppreference: std::shared_ptr</a> ·
+      <a href="https://en.cppreference.com/w/cpp/language/dynamic_cast">cppreference: dynamic_cast</a> ·
+      <a href="https://en.cppreference.com/w/cpp/language/enum">cppreference: enumeration declaration (scoped enums)</a>.</p>
+    <p class="small">Page numbers follow the electronic edition of the book; printed editions number pages differently.</p>
+  </div>
+  <div class="next-prev">
+    <a href="../02-lexi/02-08-analysis.html"><small>◀ Back</small>02-08 · Lexi 8: spelling checking and hyphenation, and the eight patterns</a>
+    <a class="next" href="03-02-builder.html"><small>Next ▶</small>03-02 · Builder</a>
+  </div>
+</main>
+
+<script src="../../assets/lab.js"></script>
+<script src="03-01-picture.js"></script>
+<script>
+  GofLab.markCurrentNav();
+  const { $ } = GofLab;
+
+  /* ═══ visuals ═══ */
+  /* ── ① the five creational patterns: who decides which class? ── */
+  GofLab.infographic($("creational-picture"), {
+    id: "creational-picture", title: "Five creational patterns, one question: which class gets created?",
+    sub: "one decides by inheritance, four hand the decision to another object",
+    label: "CreateMaze asks which class to create; Factory Method answers with a subclass; Abstract Factory, Builder, Prototype and Singleton answer with another object",
+    items: [
+      { id: "client", icon: "code", label: "CreateMaze", sub: "which class?", tone: "client", x: 0, y: 1.5, compact: { x: 1, y: 0 } },
+      { id: "t1", label: "Theme 1", sub: "hide which classes", tone: "abstract", x: 1.5, y: 3.15, compact: { x: 0, y: 5.5 } },
+      { id: "t2", label: "Theme 2", sub: "hide how they are made", tone: "creation", x: 2.5, y: 3.15, compact: { x: 1, y: 5.5 } },
+      { id: "fm", icon: "branch", label: "Factory Method", sub: "a subclass decides", tone: "creation", x: 1.5, y: 0, compact: { x: 0, y: 1.4 } },
+      { id: "af", icon: "factory", label: "Abstract Factory", sub: "a factory passed in", tone: "creation", x: 1.5, y: 1.15, compact: { x: 0, y: 3 } },
+      { id: "bu", icon: "list", label: "Builder", sub: "assembles the whole maze", tone: "creation", x: 2.5, y: 1.15, compact: { x: 1, y: 3 } },
+      { id: "pr", icon: "copy", label: "Prototype", sub: "copies given objects", tone: "creation", x: 1.5, y: 2, compact: { x: 0, y: 4 } },
+      { id: "si", icon: "star", label: "Singleton", sub: "exactly one instance", tone: "creation", x: 2.5, y: 2, compact: { x: 1, y: 4 } },
+    ],
+    frames: [
+      { id: "class", label: "Class creational", tone: "plumbing", items: ["fm"] },
+      { id: "object", label: "Object creational", tone: "instance", items: ["af", "bu", "pr", "si"] },
+      { id: "themes", label: "In all five", tone: "neutral", items: ["t1", "t2"] },
+    ],
+    arrows: [
+      { from: "client", to: "class", n: 1, bend: "vh", compact: { bend: "hv" }, note: "<b>Class creational:</b> inheritance decides. A subclass of the creating class says which class gets instantiated (lesson 03-03)." },
+      { from: "client", to: "object", n: 2, note: "<b>Object creational:</b> the creating code hands the job to another object: a factory, a builder, a prototype (this lesson, 03-02, 03-04, 03-05)." },
+    ],
+    steps: [
+      { title: "The question", text: "Code that builds something has to create objects. Each <code>new</code> names a class. <b>Who should decide which one?</b>", highlight: ["client"] },
+      { title: "Class creational: a subclass decides", text: "<b>Factory Method</b> uses inheritance: the creating code calls an operation of its own class, and a subclass overrides it.", highlight: ["client", "class", 1] },
+      { title: "Object creational: another object decides", text: "<b>Abstract Factory</b>, <b>Builder</b> and <b>Prototype</b> pass in an object that makes the parts. <b>Singleton</b> makes sure such an object exists exactly once and can be reached.", highlight: ["client", "object", 2] },
+      { title: "The two themes", text: "All five hide <b>which</b> concrete classes the system uses, and <b>how</b> their instances are created and put together." },
+    ],
+  });
+
+  /* ── ① the maze classes: the shared picture of the whole module (the book's diagram, p. 95) ── */
+  GofLab.classDiagram($("maze-classes"), {
+    id: "maze", label: "The maze classes: MapSite with the subclasses Room, Wall and Door; a Room has four sides that are MapSites; a Door knows two Rooms; a Maze owns its Rooms",
+    classes: [
+      { id: "mapsite", name: "MapSite", abstract: true, role: "<b>MapSite.</b> The abstract class of every part of a maze. One operation: <code>enter</code>.", methods: [{ sig: "enter(player)", abstract: true }] },
+      { id: "room", name: "Room", role: "<b>Room.</b> The hub: it knows what is on each of its four sides, and its number.",
+        fields: ["sides: MapSite[4]", "roomNumber: int"], methods: ["getSide(dir): MapSite", "setSide(dir, MapSite)", "enter(player)"] },
+      { id: "wall", name: "Wall", role: "<b>Wall.</b> Entering it moves nobody.", methods: ["enter(player)"] },
+      { id: "door", name: "Door", role: "<b>Door.</b> It knows the two rooms it joins and whether it is open.",
+        fields: ["room1, room2: Room", "isOpen: bool"], methods: ["otherSideFrom(Room): Room", "enter(player)"] },
+      { id: "maze", name: "Maze", role: "<b>Maze.</b> Owns the rooms; <code>roomNo(n)</code> finds one by its number. Not a map site.", methods: ["addRoom(Room)", "roomNo(int): Room"] },
+      { id: "direction", name: "Direction", stereotype: "enumeration", kind: "plumbing", role: "<b>Direction.</b> The four sides of a room.", fields: ["North", "South", "East", "West"] },
+    ],
+    relations: [
+      { from: "room", to: "mapsite", type: "inherits" },
+      { from: "wall", to: "mapsite", type: "inherits" },
+      { from: "door", to: "mapsite", type: "inherits" },
+      { from: "room", to: "mapsite", type: "aggregates", label: "sides", many: "4" },
+      { from: "door", to: "room", type: "associates", label: "rooms", many: "2" },
+      { from: "maze", to: "room", type: "composes", label: "rooms", many: true },
+    ],
+    callouts: [{ on: "mapsite", n: 1 }, { on: "room", n: 2 }, { on: "door", n: 3 }, { on: "maze", n: 4 }],
+    legend: { aggregates: "has, shared (a door sits in two rooms)", composes: "owns", associates: "knows" },
+    layout: { rows: [["mapsite", null, "direction"], ["room", "door", "wall"], ["maze", null, null]], grid: true, gapX: 56, align: "top" },
+    compact: [["mapsite", "direction"], ["room", "door"], ["maze", "wall"]],
+    steps: [
+      { title: "One operation for every part", text: "<b>MapSite</b> declares <code>enter</code>. Rooms, walls and doors are all map sites, so \"go east\" is one call on whatever is there.", highlight: ["mapsite", "room", "wall", "door"], relations: [0, 1, 2] },
+      { title: "A room has four sides", text: "Each side is a <b>MapSite</b>: a wall, a door, or another room. The sides are <b>shared</b>: one door sits in two rooms.", highlight: ["room", "mapsite", "direction", "room.sides"], relations: [3] },
+      { title: "A door knows both rooms", text: "<code>otherSideFrom(room)</code> answers the room on the other side. That is all an open door needs to move you.", highlight: ["door", "room"], relations: [4] },
+      { title: "The maze owns the rooms", text: "<code>addRoom</code> hands a room over; <code>roomNo(n)</code> finds it again.", highlight: ["maze", "room"], relations: [5] },
+      { title: "The whole maze", text: "Five classes and one enumeration. Every creational lesson of this module builds a maze from exactly these." },
+    ],
+  });
+
+  /* ── ① the problem: createMaze names every class ── */
+  GofLab.infographic($("problem-picture"), {
+    id: "problem-picture", title: "The problem: createMaze fixes the layout and the classes", sub: "10 creations, 4 class names, all written into one function",
+    label: "createMaze fixes the layout and creates one Maze, two Rooms, one Door and six Walls by name; a game that wants enchanted rooms and doors cannot change that without rewriting or editing the function",
+    items: [
+      { id: "layout", label: "The layout", sub: "2 rooms, door east", tone: "plumbing", x: 0, y: 0, compact: { x: 1, y: 0 } },
+      { id: "cm", icon: "code", label: "createMaze", sub: "in MazeGame", tone: "client", x: 0, y: 1.2, compact: { x: 0, y: 0 } },
+      { id: "over", icon: "copy", label: "Override it", sub: "rewrite all of it", tone: "plumbing", x: 0, y: 2.4, compact: { x: 1, y: 1.3 } },
+      { id: "maze", label: "Maze", sub: "× 1", tone: "creation", x: 1.5, y: 0.7, compact: { x: 0, y: 2.8 } },
+      { id: "room", label: "Room", sub: "× 2", tone: "creation", x: 2.5, y: 0.7, compact: { x: 1, y: 2.8 } },
+      { id: "door", label: "Door", sub: "× 1", tone: "creation", x: 1.5, y: 1.7, compact: { x: 0, y: 3.8 } },
+      { id: "wall", label: "Wall", sub: "× 6", tone: "creation", x: 2.5, y: 1.7, compact: { x: 1, y: 3.8 } },
+      { id: "edit", icon: "brush", label: "Edit parts", sub: "error-prone, no reuse", tone: "plumbing", x: 2, y: 3.1, compact: { x: 0, y: 5.4 } },
+      { id: "eroom", label: "EnchantedRoom", sub: "holds a spell", tone: "concrete", x: 4, y: 0.7, compact: { x: 1, y: 5.4 } },
+      { id: "sdoor", label: "DoorNeedingSpell", sub: "opens with a spell", tone: "concrete", x: 4, y: 1.7, compact: { x: 1, y: 6.5 } },
+    ],
+    frames: [
+      { id: "names", label: "new, by name", tone: "creation", items: ["maze", "room", "door", "wall"] },
+      { id: "game", label: "New game", tone: "concrete", items: ["eroom", "sdoor"] },
+    ],
+    badges: [{ on: "eroom", mark: "warn" }, { on: "sdoor", mark: "warn" }, { on: "edit", mark: "warn" }],
+    arrows: [
+      { from: "cm", to: "layout", n: 1, tone: "fail", note: "<b>The layout is hard-coded:</b> two rooms, a door on the east side of room 1." },
+      { from: "cm", to: "names", n: 2, tone: "fail", style: "fat", compact: { shift: -34 }, note: "<b>The classes are hard-coded:</b> every <code>make_unique</code> / <code>new</code> names <code>Maze</code>, <code>Room</code>, <code>Door</code> or <code>Wall</code>." },
+      { from: "over", to: "cm", n: 3, tone: "fail", style: "dashed", note: "<b>Override</b> <code>createMaze</code> in a subclass: you write the whole function again." },
+      { from: "edit", to: "names", n: 4, tone: "fail", style: "dashed", note: "<b>Edit</b> pieces of it: easy to get wrong, and nothing is reused." },
+      { from: "game", to: "names", n: 5, style: "blocked", note: "<b>No way in.</b> The enchanted game wants the same layout with other classes. Nothing lets it say so." },
+    ],
+    steps: [
+      { title: "The layout is fixed", text: "Two rooms, one door between them. To build another layout you change this function.", highlight: ["cm", "layout", 1] },
+      { title: "The classes are fixed", text: "Ten creations name four classes: one <code>Maze</code>, two <code>Room</code>s, one <code>Door</code>, six <code>Wall</code>s.", highlight: ["cm", "names", 2] },
+      { title: "Way out 1: override", text: "A subclass can redefine <code>createMaze</code>. It then repeats all of it, layout included.", highlight: ["over", "cm", 3] },
+      { title: "Way out 2: edit", text: "Change the ten lines by hand. Miss one and the maze is half enchanted.", highlight: ["edit", "names", 4] },
+      { title: "The whole problem", text: "A new game wants the <b>same layout</b> with <b>other classes</b>. The function offers no place to say which." },
+    ],
+  });
+
+  /* ── ① five ways out, side by side ── */
+  const mini = (items, arrows) => ({ compact: "same", items, arrows });
+  GofLab.compare($("four-ways-compare"), {
+    id: "four-ways-compare", title: "Where the class names go: five answers", cols: 3, diff: false,
+    cards: [
+      { title: "Factory Method", sub: "03-03 · class creational", tone: "creation", icon: "branch",
+        mini: mini([{ id: "g", label: "MazeGame", sub: "makeRoom()", tone: "client", x: 0, y: 0 }, { id: "s", label: "a subclass", sub: "overrides it", tone: "concrete", x: 0, y: 1 },
+          { id: "p", label: "Room", tone: "creation", x: 1, y: 0.5 }], [{ from: "s", to: "g" }, { from: "g", to: "p", style: "dashed" }]),
+        rows: [
+          { label: "createMaze", items: ["calls <b>virtual functions</b> of its own class: <code>makeRoom</code>, <code>makeWall</code>, <code>makeDoor</code>"] },
+          { label: "Change the classes by", items: ["a <code>MazeGame</code> <b>subclass</b> that redefines them"] },
+          { label: "Watch out", items: ["A new subclass of the game for every variation"] },
+        ], link: { href: "03-03-factory-method.html", label: "03-03 Factory Method" } },
+      { title: "Abstract Factory", sub: "this lesson · object creational", tone: "creation", icon: "factory", picked: "This lesson",
+        mini: mini([{ id: "g", label: "createMaze", sub: "(factory)", tone: "client", x: 0, y: 0.5 }, { id: "f", label: "MazeFactory", sub: "makeRoom()", tone: "abstract", x: 1, y: 0 },
+          { id: "b", label: "a factory", sub: "bombed", tone: "concrete", x: 1, y: 1 }], [{ from: "g", to: "f" }, { from: "b", to: "f" }]),
+        rows: [
+          { label: "createMaze", items: ["receives an <b>object</b> that makes rooms, walls and doors"] },
+          { label: "Change the classes by", items: ["<b>passing</b> a different object"] },
+          { label: "Watch out", items: ["A new kind of part changes every factory"] },
+        ], link: { href: "#solution", label: "The solution" } },
+      { title: "Builder", sub: "03-02 · object creational", tone: "creation", icon: "list",
+        mini: mini([{ id: "g", label: "createMaze", sub: "(builder)", tone: "client", x: 0, y: 0.5 }, { id: "b", label: "MazeBuilder", sub: "buildRoom(1)", tone: "abstract", x: 1, y: 0 },
+          { id: "m", label: "the maze", sub: "at the end", tone: "instance", x: 1, y: 1 }], [{ from: "g", to: "b" }, { from: "b", to: "m", style: "dashed" }]),
+        rows: [
+          { label: "createMaze", items: ["receives an object that builds <b>a whole new maze</b> through operations that add rooms, doors and walls"] },
+          { label: "Change the classes by", items: ["<b>inheritance in that object</b>: other parts, or another way to build"] },
+          { label: "Watch out", items: ["You get the maze only at the end, from the builder"] },
+        ], link: { href: "03-02-builder.html", label: "03-02 Builder" } },
+      { title: "Prototype", sub: "03-04 · object creational", tone: "creation", icon: "copy",
+        mini: mini([{ id: "g", label: "createMaze", sub: "copies", tone: "client", x: 0, y: 0.5 }, { id: "p", label: "a room", sub: "prototype", tone: "instance", x: 1, y: 0 },
+          { id: "c", label: "room 1", sub: "a copy", tone: "instance", x: 1, y: 1 }], [{ from: "g", to: "p" }, { from: "p", to: "c", style: "dashed" }]),
+        rows: [
+          { label: "createMaze", items: ["is given <b>prototypical</b> room, door and wall objects and copies them"] },
+          { label: "Change the classes by", items: ["<b>handing in</b> other prototypes"] },
+          { label: "Watch out", items: ["Every part must know how to copy itself"] },
+        ], link: { href: "03-04-prototype.html", label: "03-04 Prototype" } },
+      { title: "Singleton", sub: "03-05 · object creational", tone: "creation", icon: "star",
+        mini: mini([{ id: "a", label: "any game object", tone: "client", x: 0, y: 0 }, { id: "b", label: "another one", tone: "client", x: 0, y: 1 },
+          { id: "m", label: "the one maze", tone: "instance", x: 1, y: 0.5 }], [{ from: "a", to: "m" }, { from: "b", to: "m" }]),
+        rows: [
+          { label: "createMaze", items: ["builds the <b>one</b> maze of the game; every game object can reach it"] },
+          { label: "Change the classes by", items: ["<b>extending or replacing</b> the one instance; the code that uses it stays"] },
+          { label: "Watch out", items: ["It answers \"how many, and reached how\". Which class is still one of the four above"] },
+        ], link: { href: "03-05-singleton.html", label: "03-05 Singleton" } },
+    ],
+  });
+
+  /* ── ① the solution: one parameter, three plug-in factories ── */
+  GofLab.infographic($("solution-picture"), {
+    id: "solution-picture", title: "The solution: createMaze asks the factory it was given", sub: "the same ten calls; the object behind the parameter decides the classes",
+    label: "createMaze calls a MazeFactory parameter; MazeFactory, EnchantedMazeFactory or BombedMazeFactory is plugged in; each yields a maze of its own family, as the program prints",
+    items: [
+      { id: "cm", icon: "code", label: "createMaze", sub: "the layout only", tone: "client", x: 0, y: 1, compact: { x: 0, y: 0 } },
+      { id: "param", icon: "plug", label: "MazeFactory&", sub: "the parameter", tone: "abstract", x: 1.5, y: 1, compact: { x: 1, y: 0 } },
+      { id: "plain", icon: "factory", label: "MazeFactory", sub: "the plain parts", tone: "concrete", x: 3, y: 0, compact: { x: 0, y: 1.6 } },
+      { id: "ench", icon: "factory", label: "Enchanted factory", sub: "EnchantedMazeFactory", tone: "concrete", x: 3, y: 1, compact: { x: 1, y: 1.6 } },
+      { id: "bomb", icon: "factory", label: "Bombed factory", sub: "BombedMazeFactory", tone: "concrete", x: 3, y: 2, compact: { x: 0.5, y: 2.75 } },
+      { id: "out", label: "what the program prints", tone: "plumbing", x: 0.5, y: 3.1, span: 3, compact: { x: 0, y: 4.3, span: 2 },
+        screen: [
+          "-- MazeFactory --",
+          [{ text: "room 1", tone: "concrete", id: "p" }, ": north wall, south wall, …"],
+          "-- EnchantedMazeFactory --",
+          [{ text: "enchanted room 1", tone: "concrete", id: "e" }, ": north wall, …"],
+          "-- BombedMazeFactory --",
+          [{ text: "room 1 with a bomb", tone: "concrete", id: "b" }, ": north bombed wall …"],
+        ] },
+    ],
+    frames: [{ id: "families", label: "Pass one in", tone: "concrete", items: ["plain", "ench", "bomb"] }],
+    arrows: [
+      { from: "cm", to: "param", n: 1, style: "fat", label: "make…()", compact: { label: "" },
+        note: "<b>The same ten calls</b> on one parameter: <code>makeMaze()</code> once, <code>makeRoom(n)</code> twice, <code>makeDoor(r1, r2)</code> once, <code>makeWall()</code> six times." },
+      { from: "param", to: "families", n: 2, style: "dashed", note: "<b>Any factory fits the parameter.</b> The caller of <code>createMaze</code> chooses one; <code>createMaze</code> never learns which." },
+      { from: "families", to: "out", n: 3, tone: "instance", note: "<b>One family out.</b> Every part of a maze comes from the same factory, so the parts match." },
+    ],
+    steps: [
+      { title: "One parameter", text: "<code>createMaze(const MazeFactory&amp; factory)</code>. The function keeps the layout and gives up the class names.", highlight: ["cm", "param"], screen: { out: 0 } },
+      { title: "The same calls", text: "Every creation is now a request: <code>factory.makeRoom(1)</code>, <code>factory.makeWall()</code>… Ten requests, no class named.", highlight: ["cm", "param", 1], screen: { out: 0 } },
+      { title: "Swap the plugged factory", text: "Three factories fit the parameter. Each answers the same requests with its own classes and inherits what it does not change.", highlight: ["param", "families", 2], screen: { out: 0 } },
+      { title: "One family out", text: "The same <code>createMaze</code>, called three times: a plain maze, an enchanted one, a bombed one. The lines are the program's output." },
+    ],
+  });
+
+  /* ── ① analogy ── */
+  GofLab.infographic($("analogy-picture"), {
+    id: "analogy-picture", title: "Real-world analogy: order by kind, the collection decides the style", sub: "one counter, one collection at a time",
+    label: "A shopper asks one counter for a chair, a table and a lamp; the chosen collection, Nordic or Industrial, supplies every piece, so the set matches",
+    items: [
+      { id: "shopper", icon: "person", label: "Shopper", sub: "chair, table, lamp", tone: "client", x: 0, y: 0, compact: { x: 0, y: 0 } },
+      { id: "counter", icon: "store", label: "Collection", sub: "the counter", tone: "abstract", x: 1.5, y: 0, compact: { x: 0, y: 1.4 } },
+      { id: "nordic", icon: "tree", label: "Nordic", sub: "pale wood", tone: "concrete", x: 3, y: 0, compact: { x: 0, y: 2.8 } },
+      { id: "industrial", icon: "gear", label: "Industrial", sub: "black metal", tone: "concrete", x: 3, y: 1.1, compact: { x: 1, y: 2.8 } },
+      { id: "set", icon: "home", label: "Your room", sub: "three pieces, one style", tone: "instance", x: 1.5, y: 2.3, compact: { x: 0, y: 4.2 } },
+      { id: "mixed", icon: "shapes", label: "A mixed set", sub: "wood chair, metal table", tone: "fail", x: 0, y: 2.3, compact: { x: 1, y: 0 } },
+    ],
+    frames: [{ id: "collections", label: "Collections", tone: "concrete", items: ["nordic", "industrial"] }],
+    badges: [{ on: "mixed", mark: "no" }, { on: "set", mark: "ok" }],
+    arrows: [
+      { from: "shopper", to: "counter", n: 1, label: "a chair", compact: { label: "" }, note: "The shopper names a <b>kind</b>: \"a chair\". No maker, no model." },
+      { from: "counter", to: "nordic", n: 2, note: "Today the counter serves the <b>Nordic</b> collection, so it hands over a Nordic chair." },
+      { from: "collections", to: "set", n: 3, tone: "instance", bend: "vh", compact: { bend: "vh" }, note: "Table and lamp come the same way. All three pieces match." },
+      { from: "counter", to: "industrial", n: 4, style: "dashed", bend: "vh", compact: { bend: "hv" }, note: "<b>Switch the collection</b> to Industrial: every piece ordered from now on is metal. The shopper's list did not change." },
+      { from: "shopper", to: "mixed", style: "blocked" },
+    ],
+    steps: [
+      { title: "Order by kind", text: "\"A chair, a table, a lamp.\" The list says <b>what</b>, never <b>whose</b>.", highlight: ["shopper", "counter", 1] },
+      { title: "The collection decides", text: "One collection stands behind the counter. It supplies the chair.", highlight: ["counter", "nordic", 2] },
+      { title: "A matching set", text: "Every piece came from the same collection, so the room is consistent without anyone checking.", highlight: ["collections", "set", 3] },
+      { title: "Switch the collection", text: "Put Industrial behind the counter and the same list gives a metal set. Ordering each piece by its maker's name is how you end up with the mixed set." },
+    ],
+  });
+
+  /* ── ① the book's Motivation: widgets ── */
+  GofLab.lanes($("widget-lanes"), {
+    id: "widget-lanes", title: "The book's motivation: a client asks a WidgetFactory",
+    label: "A client asks a widget factory for a scroll bar and a window; the Motif factory creates Motif widgets and returns them typed as ScrollBar and Window",
+    lanes: [
+      { id: "client", label: "client", sub: "the application", kind: "client", icon: "laptop" },
+      { id: "factory", label: "factory", sub: ": MotifWidgetFactory", kind: "factory" },
+      { id: "bar", label: "scroll bar", sub: ": MotifScrollBar", kind: "object", icon: "list", short: "bar" },
+      { id: "win", label: "window", sub: ": MotifWindow", kind: "object", icon: "window" },
+    ],
+    messages: [
+      { from: "client", to: "factory", label: "CreateScrollBar()", text: "The client holds the factory as a <code>WidgetFactory</code>. It asks for a <b>kind</b> of widget." },
+      { from: "factory", to: "bar", kind: "create", label: "", text: "Behind the interface is a <code>MotifWidgetFactory</code>. This is the only place that names <code>MotifScrollBar</code>." },
+      { from: "factory", to: "client", kind: "return", label: "ScrollBar", text: "The new object comes back typed as the abstract class <code>ScrollBar</code>." },
+      { from: "client", to: "factory", label: "CreateWindow()", text: "The next kind, from the same factory." },
+      { from: "factory", to: "win", kind: "create", label: "", text: "The same factory creates a <code>MotifWindow</code>: the two widgets belong to one look." },
+      { from: "factory", to: "client", kind: "return", label: "Window", text: "Again the client sees only the abstract type." },
+    ],
+    doneTitle: "The client never wrote \"Motif\"",
+    done: "Give the client a <code>PMWidgetFactory</code> instead and ② and ⑤ create Presentation Manager widgets. Messages ①, ③, ④ and ⑥ stay as they are.",
+  });
+
+  /* ── ① the book's Motivation figure as classes ── */
+  GofLab.classDiagram($("widget-diagram"), {
+    id: "widgets", label: "WidgetFactory with MotifWidgetFactory and PMWidgetFactory; Window and ScrollBar, each with a Motif and a PM subclass; each factory creates the widgets of its own look; the client uses only the abstract classes",
+    classes: [
+      { id: "client", name: "Client", kind: "client", role: "<b>Client.</b> Creates widgets only through <code>WidgetFactory</code> and uses them as <code>Window</code> and <code>ScrollBar</code>." },
+      { id: "wf", name: "WidgetFactory", abstract: true, role: "<b>AbstractFactory.</b> One creation operation per kind of widget.",
+        methods: [{ sig: "CreateScrollBar()", abstract: true }, { sig: "CreateWindow()", abstract: true }] },
+      { id: "window", name: "Window", abstract: true, role: "<b>AbstractProduct.</b> A window, whatever its look." },
+      { id: "bar", name: "ScrollBar", abstract: true, role: "<b>AbstractProduct.</b> A scroll bar, whatever its look." },
+      { id: "mf", name: "MotifWidgetFactory", role: "<b>ConcreteFactory.</b> Creates Motif widgets only.", methods: ["CreateScrollBar()", "CreateWindow()"] },
+      { id: "mwin", name: "MotifWindow", role: "<b>ConcreteProduct.</b> A window in the Motif look." },
+      { id: "mbar", name: "MotifScrollBar", role: "<b>ConcreteProduct.</b> A scroll bar in the Motif look." },
+      { id: "pf", name: "PMWidgetFactory", role: "<b>ConcreteFactory.</b> Creates Presentation Manager widgets only.", methods: ["CreateScrollBar()", "CreateWindow()"] },
+      { id: "pwin", name: "PMWindow", role: "<b>ConcreteProduct.</b> A window in the Presentation Manager look." },
+      { id: "pbar", name: "PMScrollBar", role: "<b>ConcreteProduct.</b> A scroll bar in the Presentation Manager look." },
+    ],
+    relations: [
+      { from: "mf", to: "wf", type: "inherits" }, { from: "pf", to: "wf", type: "inherits" },
+      { from: "mwin", to: "window", type: "inherits" }, { from: "pwin", to: "window", type: "inherits" },
+      { from: "mbar", to: "bar", type: "inherits" }, { from: "pbar", to: "bar", type: "inherits" },
+      { from: "mf", to: "mwin", type: "creates" }, { from: "mf", to: "mbar", type: "creates" },
+      { from: "pf", to: "pwin", type: "creates" }, { from: "pf", to: "pbar", type: "creates" },
+      { from: "client", to: "wf", type: "associates" }, { from: "client", to: "window", type: "associates" }, { from: "client", to: "bar", type: "associates" },
+    ],
+    frames: [
+      { id: "motif", label: "Motif", classes: ["mwin", "mf", "mbar"], kind: "creation" },
+      { id: "pm", label: "PM", classes: ["pwin", "pf", "pbar"], kind: "creation" },
+    ],
+    legend: { associates: "uses" },
+    layout: { rows: [[null, "client", null], ["window", "wf", "bar"], ["mwin", "mf", "mbar"], ["pwin", "pf", "pbar"]], grid: true, gapX: 56 },
+    compact: { rows: [["client"], ["window", "wf"], ["bar"], ["mf"], ["mwin", "mbar"], ["pf"], ["pwin", "pbar"]], gapX: 20 },
+    steps: [
+      { title: "One factory interface", text: "<code>WidgetFactory</code> declares an operation for each basic kind of widget.", highlight: ["wf"] },
+      { title: "One abstract class per kind of widget", text: "And one concrete subclass per look-and-feel standard.", highlight: ["window", "bar", "mwin", "pwin", "mbar", "pbar"], relations: [2, 3, 4, 5] },
+      { title: "One factory per look", text: "<code>MotifWidgetFactory</code> creates the Motif row and nothing else. That is how it enforces that Motif widgets are used together.", highlight: ["wf", "motif"], relations: [0, 6, 7] },
+      { title: "The client stays abstract", text: "It knows <code>WidgetFactory</code>, <code>Window</code> and <code>ScrollBar</code>. The look is whichever factory it was handed.", highlight: ["client", "wf", "window", "bar"], relations: [10, 11, 12] },
+      { title: "The whole motivation", text: "Two kinds of widget, two looks, one factory per look. The Structure below is this picture with the names taken out." },
+    ],
+  });
+
+  /* ── ① Structure (the book's figure, p. 101), in steps ── */
+  GofLab.classDiagram($("structure-diagram"), {
+    id: "structure", label: "Abstract Factory: Client, AbstractFactory with two ConcreteFactories, two AbstractProducts with two ConcreteProducts each; each factory creates one family",
+    classes: [
+      { id: "client", name: "Client", kind: "client", role: "<b>Client.</b> Uses only the interfaces that AbstractFactory and the AbstractProducts declare." },
+      { id: "af", name: "AbstractFactory", abstract: true, role: "<b>AbstractFactory.</b> Declares one creation operation per kind of product.",
+        methods: [{ sig: "createProductA()", abstract: true }, { sig: "createProductB()", abstract: true }] },
+      { id: "cf1", name: "ConcreteFactory1", role: "<b>ConcreteFactory.</b> Implements the operations: it creates the products of family 1.", methods: ["createProductA()", "createProductB()"] },
+      { id: "cf2", name: "ConcreteFactory2", role: "<b>ConcreteFactory.</b> The same operations, creating the products of family 2.", methods: ["createProductA()", "createProductB()"] },
+      { id: "apa", name: "AbstractProductA", abstract: true, role: "<b>AbstractProduct.</b> The interface of one kind of product." },
+      { id: "apb", name: "AbstractProductB", abstract: true, role: "<b>AbstractProduct.</b> The interface of a second kind of product." },
+      { id: "pa1", name: "ProductA1", role: "<b>ConcreteProduct.</b> Kind A, family 1. Created by ConcreteFactory1." },
+      { id: "pb1", name: "ProductB1", role: "<b>ConcreteProduct.</b> Kind B, family 1. Created by ConcreteFactory1." },
+      { id: "pa2", name: "ProductA2", role: "<b>ConcreteProduct.</b> Kind A, family 2. Created by ConcreteFactory2." },
+      { id: "pb2", name: "ProductB2", role: "<b>ConcreteProduct.</b> Kind B, family 2. Created by ConcreteFactory2." },
+    ],
+    relations: [
+      { from: "cf1", to: "af", type: "inherits" },
+      { from: "cf2", to: "af", type: "inherits" },
+      { from: "pa1", to: "apa", type: "inherits" },
+      { from: "pa2", to: "apa", type: "inherits" },
+      { from: "pb1", to: "apb", type: "inherits" },
+      { from: "pb2", to: "apb", type: "inherits" },
+      { from: "cf1", to: "pa1", type: "creates" },
+      { from: "cf1", to: "pb1", type: "creates" },
+      { from: "cf2", to: "pa2", type: "creates" },
+      { from: "cf2", to: "pb2", type: "creates" },
+      { from: "client", to: "af", type: "associates" },
+      { from: "client", to: "apa", type: "associates" },
+      { from: "client", to: "apb", type: "associates" },
+    ],
+    frames: [
+      { id: "fam1", label: "", classes: ["pa1", "cf1", "pb1"], kind: "creation" },
+      { id: "fam2", label: "", classes: ["pa2", "cf2", "pb2"], kind: "creation" },
+    ],
+    callouts: [{ on: "af", n: 1 }, { on: "cf1", n: 2 }, { on: "cf2", n: 2 }, { on: "apa", n: 3 }, { on: "apb", n: 3 },
+      { on: "pa1", n: 4 }, { on: "pb1", n: 4 }, { on: "pa2", n: 4 }, { on: "pb2", n: 4 }, { on: "client", n: 5 }],
+    legend: { associates: "uses" },
+    layout: { rows: [[null, "client", null], ["apa", "af", "apb"], ["pa1", "cf1", "pb1"], ["pa2", "cf2", "pb2"]], grid: true, gapX: 56 },
+    compact: { rows: [["client"], ["apa", "af"], ["apb"], ["cf1"], ["pa1", "pb1"], ["cf2"], ["pa2", "pb2"]], gapX: 20 },
+    steps: [
+      { title: "① AbstractFactory", text: "One creation operation per <b>kind</b> of product. Its return types are the abstract products.", highlight: ["af"] },
+      { title: "② ConcreteFactory", text: "One subclass per <b>family</b>. Each implements every creation operation.", highlight: ["af", "cf1", "cf2"], relations: [0, 1] },
+      { title: "③ AbstractProduct", text: "One interface per kind of product. This is all a client ever sees of a product.", highlight: ["apa", "apb"] },
+      { title: "④ ConcreteProduct", text: "Each kind exists once per family: A1 and A2, B1 and B2.", highlight: ["apa", "apb", "pa1", "pa2", "pb1", "pb2"], relations: [2, 3, 4, 5] },
+      { title: "⑤ Client", text: "It holds a factory and products through the <b>abstract</b> types only. No arrow leaves it for a concrete class.", highlight: ["client", "af", "apa", "apb"], relations: [10, 11, 12] },
+      { title: "One factory, one family", text: "<code>ConcreteFactory1</code> creates <code>ProductA1</code> and <code>ProductB1</code>, and nothing of family 2. That row is the family.", highlight: ["fam1"], relations: [6, 7] },
+      { title: "The whole pattern", text: "Two inheritance trees of products, one of factories. Each factory creates one row. The client stays on the abstract line." },
+    ],
+  });
+
+  /* ── ① Collaborations: the bombed maze, in the sample code's numbers ── */
+  GofLab.lanes($("build-lanes"), {
+    id: "build-lanes", title: "Collaborations: createMaze with a BombedMazeFactory",
+    label: "main passes a bombed maze factory to createMaze; createMaze asks it for a maze, two rooms, a door and six walls, sets the sides and returns the maze; main then sets off the bomb in room 1",
+    lanes: [
+      { id: "main", label: "main", sub: "picks the factory", kind: "client", icon: "laptop" },
+      { id: "game", label: "game", sub: ": MazeGame", kind: "client", icon: "code" },
+      { id: "factory", label: "factory", sub: ": BombedMazeFactory", kind: "factory" },
+      { id: "maze", label: "maze", sub: ": Maze", kind: "object", icon: "box" },
+      { id: "r1", label: "room 1", sub: ": RoomWithABomb", kind: "object", icon: "square", short: "r1" },
+    ],
+    messages: [
+      { from: "main", to: "game", label: "createMaze(f)", note: "f: the factory", text: "<code>main</code> creates a <code>BombedMazeFactory</code> and passes it. This is the one place that names the concrete factory." },
+      { from: "game", to: "factory", label: "makeMaze()", text: "<code>createMaze</code> sees a <code>MazeFactory&amp;</code>. It asks for the maze first." },
+      { from: "factory", to: "maze", kind: "create", label: "", text: "<code>BombedMazeFactory</code> does not override <code>makeMaze</code>: the default in <code>MazeFactory</code> makes a plain <code>Maze</code>." },
+      { from: "game", to: "factory", label: "makeRoom(1)", text: "Then the rooms. <code>makeRoom(2)</code> follows in the same way." },
+      { from: "factory", to: "r1", kind: "create", label: "", text: "The bombed factory's override answers with a <code>RoomWithABomb</code>. <code>createMaze</code> receives it as a <code>Room</code>." },
+      { from: "game", to: "factory", label: "makeDoor(r1, r2)", note: "a plain Door", text: "No override here either: the inherited default makes a plain <code>Door</code>." },
+      { from: "game", to: "factory", label: "makeWall()", note: "× 6: BombedWall", text: "Six walls, six calls. The override answers each with a <code>BombedWall</code>." },
+      { from: "game", to: "r1", label: "setSide(…)", note: "× 4, then room 2", text: "The layout code is unchanged: it puts walls and the door on the sides of both rooms." },
+      { from: "game", to: "main", kind: "return", label: "the maze", text: "A maze whose rooms and walls are all of the bombed family." },
+      { from: "main", to: "r1", label: "detonate()", note: "3 walls damaged", text: "The program prints <code>the bomb in room 1 goes off: 3 walls damaged</code>. Room 1 has three walls and a door, and every wall is a <code>BombedWall</code>." },
+    ],
+    doneTitle: "One factory, one family",
+    done: "<code>createMaze</code> made ten requests and named no class. Two of the four operations were overridden; the bomb finds 3 bombed walls because <b>every</b> wall came from the same factory.",
+  });
+
+  /* ── ② the fourth consequence as a grid ── */
+  const KINDS = ["Room", "Wall", "Door", "Trap"];
+  const FAMILIES = [
+    { name: "plain", factory: "MazeFactory", parts: ["Room", "Wall", "Door", "Trap"] },
+    { name: "enchanted", factory: "EnchantedMazeFactory", parts: ["EnchantedRoom", "Wall", "DoorNeedingSpell", "EnchantedTrap"] },
+    { name: "bombed", factory: "BombedMazeFactory", parts: ["RoomWithABomb", "BombedWall", "Door", "BombedTrap"] },
+    { name: "icy", factory: "IcyMazeFactory", parts: ["IcyRoom", "Wall", "FrozenDoor", "IcyTrap"] },
+  ];
+  const BASE = { kinds: 3, fams: 3 };
+  GofLab.explain($("kinds-families"), {
+    says: "Every family needs an answer for every kind of product. A whole new family is one new factory; a new kind is a new operation that every factory must have.",
+    readAloud: [
+      ["a new family costs", { say: "K", key: "k" }, "new products and one new factory, and edits nothing"],
+      ["a new kind costs", { say: "F", key: "f" }, "new products, and edits the factory interface and all", { say: "F", key: "f" }, "factories"],
+    ],
+    parts: [
+      { key: "k", means: "the kinds of product: one creation operation each (<code>makeRoom</code>, <code>makeWall</code>, <code>makeDoor</code>)", fig: "kinds" },
+      { key: "f", means: "the families: one concrete factory each (plain, enchanted, bombed)", fig: "fams" },
+    ],
+    figureTitle: "Kinds × families",
+    figure: { kind: "html", label: "A grid of products: one row per kind, one column per family, each column's factory under it", digits: 0,
+      data: () => ({ ...BASE }),
+      stages: ["grid", "factories", "count"],
+      render: (S, shown) => {
+        const fams = FAMILIES.slice(0, S.fams), kinds = KINDS.slice(0, S.kinds);
+        const newKind = S.kinds > BASE.kinds, newFam = S.fams > BASE.fams;
+        const soft = (name) => name.replace(/([a-z])([A-Z])/g, "$1<wbr>$2");   /* a phone may break a class name between its words */
+        const chip = (text, cls, tone) => `<span class="kf-c ${cls}" style="--c: var(--${tone})">${soft(text)}</span>`;
+        let html = `<div class="kf" style="--cols: ${fams.length}" data-fig="kinds fams">`;
+        html += `<span class="kf-h"></span>` + fams.map((f) => `<span class="kf-h">${f.name}</span>`).join("");
+        kinds.forEach((kind, i) => {
+          html += `<span class="kf-k">${kind}</span>` + fams.map((f, j) => chip(f.parts[i], i >= BASE.kinds || j >= BASE.fams ? "is-new" : "", "concrete")).join("");
+        });
+        if (shown >= 2) {
+          html += `<span class="kf-k">its factory</span>` + fams.map((f, j) =>
+            chip(f.factory + (newKind ? `<br><small>+ make<wbr>${KINDS[3]}()</small>` : ""), j >= BASE.fams ? "is-new" : newKind ? "is-edit" : "", newKind && j < BASE.fams ? "fail" : "creation")).join("");
+        }
+        html += `</div>`;
+        if (shown >= 3) {
+          if (newFam) html += `<div class="kf-sum ok">new column: <b>${S.kinds}</b> product answers + <b>1</b> factory · edited classes: <b>0</b></div>`;
+          else if (newKind) html += `<div class="kf-sum bad">new row: <b>${S.fams}</b> product answers · edited classes: <b>${S.fams}</b> (every factory)</div>`;
+          else html += `<div class="kf-sum">${S.kinds} kinds × ${S.fams} families = <b>${S.kinds * S.fams}</b> product answers, ${S.fams} factories</div>`;
+        }
+        return html;
+      },
+      values: (S, base) => {
+        const was = base || S;
+        return { cells: S.kinds * S.fams, cellsWas: was.kinds * was.fams, added: S.kinds * S.fams - was.kinds * was.fams, factories: S.fams, edited: S.kinds > was.kinds ? was.fams : 0 };
+      },
+      results: (S, base) => {
+        const cells = { label: "product answers", kind: "concrete", value: S.kinds * S.fams };
+        const edited = { label: "edited classes", kind: base && S.kinds > base.kinds ? "fail" : "concrete", value: base && S.kinds > base.kinds ? base.fams : 0 };
+        if (base) { cells.before = base.kinds * base.fams; edited.before = 0; }
+        return [cells, edited];
+      } },
+    steps: [
+      { title: "Every kind, in every family", html: "{kinds} kinds of part, {fams} families. A cell is the class that family uses for that kind. A family may reuse a plain part: the bombed maze has plain doors.", stage: "grid" },
+      { title: "One factory per column", html: "Each factory answers all {kinds} <code>make…</code> requests with its own column.", stage: "factories" },
+      { title: "Count", html: "{kinds} × {fams} = <b>{cells}</b> answers, written in {factories} factory classes.", stage: "count" },
+    ],
+    start: "last",
+    whatIf: [
+      { label: "Add a family (icy)", set: { fams: 4 }, step: 2,
+        html: "One new <b>column</b> (dashed): {added} answers (<code>IcyRoom</code>, <code>FrozenDoor</code>, and the plain <code>Wall</code> reused) and one new factory, <code>IcyMazeFactory</code>. Edits to <code>createMaze</code>, <code>MazeFactory</code> and the other factories: <b>{edited}</b>." },
+      { label: "Add a kind (Trap)", set: { kinds: 4 }, step: 2,
+        html: "One new <b>row</b> (dashed): {added} answers. And <code>makeTrap()</code> must exist in the factory interface and in every factory: <b>{edited}</b> edited classes (red). The class names in the new row are examples." },
+    ],
+    whatIfReset: "Back to 3 kinds, 3 families",
+    why: ["The factory's interface <b>is</b> the list of kinds. That is what lets the client stay ignorant of classes, and what makes the list hard to grow.",
+      "In the book's Structure, AbstractFactory is its own class: a new kind edits <i>F</i> + 1 classes. In the maze, <code>MazeFactory</code> is the interface <b>and</b> the plain factory, so the count is <i>F</i> = 3; a factory that is happy with the default <code>makeTrap()</code> may inherit it."],
+  });
+
+  /* ── ④ the sample code's classes ── */
+  GofLab.classDiagram($("factory-diagram"), {
+    id: "factory-classes", label: "The maze factories: MazeFactory with EnchantedMazeFactory and BombedMazeFactory, the parts each creates, and MazeGame, which uses only MazeFactory",
+    classes: [
+      { id: "game", name: "MazeGame", kind: "client", role: "<b>Client.</b> <code>createMaze</code> knows the layout and the <code>MazeFactory</code> interface, nothing else.", methods: ["createMaze(factory)"] },
+      { id: "mf", name: "MazeFactory", kind: "abstract", role: "<b>AbstractFactory and the default ConcreteFactory.</b> A concrete class: its four virtual operations have bodies that make the plain parts.",
+        methods: ["makeMaze(): Maze", "makeWall(): Wall", "makeRoom(n): Room", "makeDoor(r1, r2): Door"] },
+      { id: "maze", name: "Maze", role: "<b>Product.</b> Every factory here inherits the default and makes a plain <code>Maze</code>." },
+      { id: "room", name: "Room", role: "<b>AbstractProduct with a default implementation.</b> The plain room, and the base class of the other two." },
+      { id: "door", name: "Door", role: "<b>AbstractProduct with a default implementation.</b>" },
+      { id: "wall", name: "Wall", role: "<b>AbstractProduct with a default implementation.</b>" },
+      { id: "ef", name: "EnchantedMazeFactory", role: "<b>ConcreteFactory.</b> Overrides two operations; <code>castSpell()</code> supplies the spell each enchanted room holds.",
+        methods: ["makeRoom(n)", "makeDoor(r1, r2)", "castSpell(): Spell"] },
+      { id: "eroom", name: "EnchantedRoom", role: "<b>ConcreteProduct.</b> A room that holds a spell.", fields: ["spell"] },
+      { id: "sdoor", name: "DoorNeedingSpell", role: "<b>ConcreteProduct.</b> A door that opens only for a player who carries the spell." },
+      { id: "bf", name: "BombedMazeFactory", role: "<b>ConcreteFactory.</b> Overrides two operations; maze and door stay the defaults.", methods: ["makeWall()", "makeRoom(n)"] },
+      { id: "RoomWithABomb", name: "RoomWithABomb", role: "<b>ConcreteProduct.</b> Its bomb damages the walls of the room.",
+        methods: [{ sig: "detonate()", note: "casts each side down to <code>BombedWall</code>: correct only if every wall came from a <code>BombedMazeFactory</code>" }] },
+      { id: "bwall", name: "BombedWall", role: "<b>ConcreteProduct.</b> A wall that records damage.", methods: ["damage()"] },
+    ],
+    relations: [
+      { from: "ef", to: "mf", type: "inherits" },
+      { from: "bf", to: "mf", type: "inherits" },
+      { from: "eroom", to: "room", type: "inherits" },
+      { from: "RoomWithABomb", to: "room", type: "inherits" },
+      { from: "sdoor", to: "door", type: "inherits" },
+      { from: "bwall", to: "wall", type: "inherits" },
+      { from: "game", to: "mf", type: "uses" },
+      { from: "mf", to: "maze", type: "creates" },
+      { from: "ef", to: "eroom", type: "creates" },
+      { from: "ef", to: "sdoor", type: "creates" },
+      { from: "bf", to: "RoomWithABomb", type: "creates" },
+      { from: "bf", to: "bwall", type: "creates" },
+    ],
+    frames: [
+      { id: "ench", label: "", classes: ["eroom", "ef", "sdoor"], kind: "creation" },
+      { id: "bomb", label: "", classes: ["RoomWithABomb", "bf", "bwall"], kind: "creation" },
+    ],
+    callouts: [{ on: "mf", n: 1 }, { on: "ef", n: 2 }, { on: "bf", n: 2 }, { on: "room", n: 3 }, { on: "door", n: 3 }, { on: "wall", n: 3 },
+      { on: "eroom", n: 4 }, { on: "sdoor", n: 4 }, { on: "RoomWithABomb", n: 4 }, { on: "bwall", n: 4 }, { on: "game", n: 5 }],
+    layout: { rows: [["game", "mf", "maze", null], ["room", null, "door", "wall"], ["eroom", "ef", "sdoor", null], ["RoomWithABomb", "bf", null, "bwall"]], grid: true, gapX: 26 },
+    compact: { rows: [["game"], ["mf", "maze"], ["room", "door"], ["ef"], ["eroom", "sdoor"], ["wall"], ["bf"], ["RoomWithABomb", "bwall"]], gapX: 16 },
+    steps: [
+      { title: "One class, two roles", text: "<code>MazeFactory</code> is concrete: each <code>make…</code> has a default body. It is the interface <b>and</b> the factory of plain mazes (it creates <code>Maze</code>, <code>Room</code>, <code>Wall</code> and <code>Door</code>).", highlight: ["mf", "maze", "room", "door", "wall"], relations: [7] },
+      { title: "The enchanted family", text: "<code>EnchantedMazeFactory</code> overrides <code>makeRoom</code> and <code>makeDoor</code>. Walls and the maze are inherited. The dotted frame is the family.", highlight: ["ench", "mf", "room", "door"], relations: [0, 2, 4, 8, 9] },
+      { title: "The bombed family", text: "<code>BombedMazeFactory</code> overrides <code>makeWall</code> and <code>makeRoom</code>. Its rooms count on its walls: note ⓐ.", highlight: ["bomb", "mf", "room", "wall"], relations: [1, 3, 5, 10, 11] },
+      { title: "The client", text: "<code>MazeGame</code> uses <code>MazeFactory</code> and the plain part types. No line runs from it into a family.", highlight: ["game", "mf"], relations: [6] },
+      { title: "All of the sample code", text: "Twelve classes. The numbers are the roles of the <a href=\"#participants\">Participants</a> list: ① factory interface (and default factory), ② concrete factories, ③ product types, ④ concrete products, ⑤ client." },
+    ],
+  });
+
+  /* ── ④ refactor ── */
+  GofLab.refactor($("factory-refactor"), {
+    id: "factory-refactor", lang: "cpp", start: 0,
+    before: { title: "The client names every class <span class=\"muted small\">(03-01/maze-problem)</span>", code: `
+      std::unique_ptr<Maze> createMaze() const {
+          auto aMaze = std::make_unique<Maze>();
+          Room& r1 = aMaze->addRoom(std::make_unique<Room>(1));
+          Room& r2 = aMaze->addRoom(std::make_unique<Room>(2));
+          auto theDoor = std::make_shared<Door>(&r1, &r2);
+
+          r1.setSide(Direction::North, std::make_shared<Wall>());
+          r1.setSide(Direction::East, theDoor);
+          r1.setSide(Direction::South, std::make_shared<Wall>());
+          r1.setSide(Direction::West, std::make_shared<Wall>());
+
+          r2.setSide(Direction::North, std::make_shared<Wall>());
+          r2.setSide(Direction::East, std::make_shared<Wall>());
+          r2.setSide(Direction::South, std::make_shared<Wall>());
+          r2.setSide(Direction::West, theDoor);
+
+          return aMaze;
+      }` },
+    after: { title: "The client asks a factory <span class=\"muted small\">(03-01/maze-factory)</span>", code: `
+      std::unique_ptr<Maze> createMaze(const MazeFactory& factory) const {
+          auto aMaze = factory.makeMaze();
+          Room& r1 = aMaze->addRoom(factory.makeRoom(1));
+          Room& r2 = aMaze->addRoom(factory.makeRoom(2));
+          std::shared_ptr<Door> aDoor = factory.makeDoor(r1, r2);
+
+          r1.setSide(Direction::North, factory.makeWall());
+          r1.setSide(Direction::East, aDoor);
+          r1.setSide(Direction::South, factory.makeWall());
+          r1.setSide(Direction::West, factory.makeWall());
+
+          r2.setSide(Direction::North, factory.makeWall());
+          r2.setSide(Direction::East, factory.makeWall());
+          r2.setSide(Direction::South, factory.makeWall());
+          r2.setSide(Direction::West, aDoor);
+
+          return aMaze;
+      }` },
+    moved: [
+      { from: 1, to: 1, label: "Add one parameter", text: "Before, every creation line names a class: <code>Maze</code>, <code>Room</code>, <code>Door</code>, <code>Wall</code>. The fix starts with one parameter, typed as the factory's interface.", kind: "abstract" },
+      { from: [2, 5], to: [2, 5], label: "Maze, rooms, door: ask the factory", text: "Four creations become four requests. <code>make_unique&lt;Room&gt;(1)</code> turns into <code>factory.makeRoom(1)</code>: the argument stays, the class name goes.", kind: "creation" },
+      { from: [7, 10], to: [7, 10], label: "Room 1's walls: ask the factory", text: "Three <code>make_shared&lt;Wall&gt;()</code> become three <code>factory.makeWall()</code>. Which side gets what did not move.", kind: "message" },
+      { from: [12, 15], to: [12, 15], label: "Room 2's walls: the same", text: "Three more walls. That is all ten creations; the layout is line for line what it was.", kind: "instance" },
+    ],
+    note: "Ten creation calls changed, the layout did not. A new family is now a new factory class; <code>createMaze</code> never changes again.",
+  });
+
+  /* ── ④ Related patterns ── */
+  GofLab.compare($("related-compare"), {
+    id: "related-compare", title: "Abstract Factory · Builder · Factory Method",
+    cards: [
+      { title: "Abstract Factory", sub: "this lesson: a family, part by part", tone: "abstract", icon: "factory", picked: "This lesson",
+        mini: mini([{ id: "c", label: "Client", tone: "client", x: 0, y: 0.5 }, { id: "f", label: "Factory", sub: "makeA(), makeB()", tone: "abstract", x: 1, y: 0 },
+          { id: "p", label: "A, B", sub: "one family", tone: "instance", x: 1, y: 1 }], [{ from: "c", to: "f" }, { from: "f", to: "p", style: "dashed" }]),
+        rows: [
+          { label: "Purpose", items: ["Create families of related products without naming their classes"] },
+          { label: "Who decides the class", items: ["An <b>object</b> you pass in", "One <code>make…</code> per kind of product"] },
+          { label: "What varies", items: ["The <b>family</b> of products"] },
+          { label: "The product comes back", items: ["<b>At once</b>, from each call"] },
+          { label: "Use when", items: ["Several kinds of product must match", "The family is chosen once, in one place"] },
+          { label: "Watch out", items: ["A new kind of product edits every factory"] },
+        ], link: { href: "#structure", label: "Structure" } },
+      { title: "Builder", sub: "03-02: one product, step by step", tone: "message", icon: "list",
+        mini: mini([{ id: "d", label: "Director", tone: "client", x: 0, y: 0.5 }, { id: "b", label: "Builder", sub: "buildPart()", tone: "abstract", x: 1, y: 0 },
+          { id: "p", label: "Product", sub: "at the end", tone: "instance", x: 1, y: 1 }], [{ from: "d", to: "b" }, { from: "b", to: "p", style: "dashed" }]),
+        rows: [
+          { label: "Purpose", items: ["Build one complex object step by step; the same steps can give different representations"] },
+          { label: "Who decides the class", items: ["An <b>object</b> you pass in", "A director feeds it one step at a time"] },
+          { label: "What varies", items: ["The <b>representation</b> of one complex product"] },
+          { label: "The product comes back", items: ["<b>At the end</b>, as the last step"] },
+          { label: "Use when", items: ["Construction has steps, and the steps should not know the parts"] },
+          { label: "Watch out", items: ["A builder class for every representation"] },
+        ], link: { href: "03-02-builder.html", label: "03-02 Builder" } },
+      { title: "Factory Method", sub: "03-03: one product, by subclassing", tone: "creation", icon: "branch",
+        mini: mini([{ id: "c", label: "Creator", sub: "make()", tone: "abstract", x: 0, y: 0 }, { id: "s", label: "ConcreteCreator", tone: "concrete", x: 0, y: 1 },
+          { id: "p", label: "Product", tone: "instance", x: 1, y: 1 }], [{ from: "s", to: "c" }, { from: "s", to: "p", style: "dashed" }]),
+        rows: [
+          { label: "Purpose", items: ["Let a subclass decide which class an operation instantiates"] },
+          { label: "Who decides the class", items: ["A <b>subclass</b> of the creating class", "One virtual <code>make…</code> in the creator itself"] },
+          { label: "What varies", items: ["<b>One</b> product"] },
+          { label: "The product comes back", items: ["<b>At once</b>, from each call"] },
+          { label: "Use when", items: ["A class can't know in advance which class it must create"] },
+          { label: "Watch out", items: ["A creator subclass just to change one product"] },
+        ], link: { href: "03-03-factory-method.html", label: "03-03 Factory Method" } },
+    ],
+  });
+
+  /* ── one picture ── */
+  GofLab.onePicture($("one-picture-figure"), "03-01");
+  /* ═══ end of visuals ═══ */
+
+  /* ── ③ the quiz ── */
+  /* In the data the right option is written first. PLACES[k] = where question k shows it (0 = A, 1 = B, 2 = C). */
+  const PLACES = [1, 0, 2, 1, 2, 0, 2, 1, 0, 1];
+  const placed = (questions) => { let k = 0; return questions.map((q) => { if (!q.options) return q; const [right, ...rest] = q.options; const at = PLACES[k++ % PLACES.length]; rest.splice(at, 0, right); return { ...q, options: rest }; }); };
+  GofLab.quiz($("factory-quiz"), placed([
+    { tag: "what", prompt: "What do creational patterns <b>abstract</b>?", options: [
+      { text: "The instantiation process: how objects are created, composed and represented.", correct: true, explain: "The system then depends on interfaces, not on which classes get made or how." },
+      { text: "The algorithms objects run.", explain: "That is behavioral territory (Strategy, Template Method)." },
+      { text: "How classes are combined into larger structures.", explain: "That is what structural patterns (Module 04) are about." }] },
+    { tag: "what", prompt: "In the maze, what does <code>MapSite::enter</code> do for a <b>closed door</b>?", options: [
+      { text: "Nothing moves: you hurt your nose.", correct: true, explain: "The door's own class decides. An open door would pass you to the room on its other side." },
+      { text: "It opens the door and moves you.", explain: "That is what entering an <i>open</i> door does: you pass through. A closed one stops you." },
+      { text: "It asks the maze which room is next.", explain: "The door knows its two rooms itself: <code>otherSideFrom</code>." }] },
+    { tag: "what", prompt: "Which participant does the <b>client</b> talk to?", options: [
+      { text: "Only AbstractFactory and AbstractProduct interfaces.", correct: true, explain: "That is the whole point: concrete class names appear only where the factory is created." },
+      { text: "The ConcreteFactory, so it can pick products.", explain: "The client may <i>create</i> one concrete factory once, but it uses it through the abstract interface." },
+      { text: "The ConcreteProducts, to configure them.", explain: "Then it would name concrete classes again." }] },
+    { tag: "why", prompt: "The book says the problem with the hard-coded <code>CreateMaze</code> isn't its length. What is it?", options: [
+      { text: "It hard-codes the layout and the classes, so reuse means rewriting or editing it.", correct: true, explain: "Overriding means reimplementing everything; editing is error-prone and reuses nothing." },
+      { text: "It is slow.", explain: "Speed isn't the issue; flexibility is." },
+      { text: "It leaks memory.", explain: "Ownership is a separate concern (drift D-C1). The design problem is the named classes." }] },
+    { tag: "why", prompt: "Why does one factory object guarantee a <b>consistent</b> family?", options: [
+      { text: "Every product the client gets comes from the same object, and that object makes one family.", correct: true, explain: "Consequence 3. Mixing needs a second factory or a stray constructor call." },
+      { text: "Because the compiler checks that products match.", explain: "It doesn't: our <code>CarelessFactory</code> compiles fine and mixes families." },
+      { text: "Because products check each other at run time.", explain: "They don't need to; the single factory is the guarantee." }] },
+    { tag: "why", prompt: "Why is adding a new <b>kind</b> of product (say, a <code>Trap</code>) expensive?", options: [
+      { text: "The factory interface fixes the product set: you add <code>makeTrap</code> to it and to every factory.", correct: true, explain: "Consequence 4. Adding a <i>family</i> is the cheap direction." },
+      { text: "Because each product needs its own factory class.", explain: "Factories are per family, not per product." },
+      { text: "Because clients must downcast every trap.", explain: "Only with a single <code>make(kind)</code> (issue 3)." }] },
+    { tag: "how", prompt: "Why is the book's <code>MazeFactory</code> both AbstractFactory and ConcreteFactory?", options: [
+      { text: "It is a concrete class whose virtual <code>make…</code> functions have default bodies.", correct: true, explain: "Subclasses override only what differs: <code>BombedMazeFactory</code> overrides two of four." },
+      { text: "It uses multiple inheritance.", explain: "No: one class, concrete, with virtual functions." },
+      { text: "It is a template.", explain: "Templates come up in Factory Method (03-03), not here." }] },
+    { tag: "how", prompt: "C++20: why does <code>makeRoom</code> return <code>std::unique_ptr&lt;Room&gt;</code>?", options: [
+      { text: "The caller becomes the only owner; the factory keeps nothing.", correct: true, explain: "Here the maze takes it with <code>addRoom</code>. Shared parts such as doors become <code>std::shared_ptr</code>." },
+      { text: "Because <code>Room</code> can't be copied otherwise.", explain: "Copying isn't the issue; ownership is." },
+      { text: "To make rooms faster.", explain: "It is about who deletes, not speed." }] },
+    { tag: "where", prompt: "Which of these is an Abstract Factory you can meet in Java?", options: [
+      { text: "A JDBC <code>Connection</code>, which creates the driver's matching statements.", correct: true, explain: "A family (statements, prepared statements) per driver, behind <code>java.sql</code> interfaces." },
+      { text: "<code>ArrayList</code>.", explain: "A collection; it creates no family of products." },
+      { text: "<code>String.format</code>.", explain: "Formatting text; nothing to do with families." }] },
+    { tag: "notfor", prompt: "When is Abstract Factory the <b>wrong</b> tool?", options: [
+      { text: "When there is one kind of product with several variants.", correct: true, explain: "No family to keep consistent: a factory method or a function is enough." },
+      { text: "When families must not be mixed.", explain: "That is its main strength." },
+      { text: "When tests need a family of fakes.", explain: "A good use: pass a factory of fakes." }] },
+    { tag: "scenario", prompt: "A game has plain, enchanted and bombed mazes. Design adds an <b>icy</b> maze (slippery rooms, frozen doors). What do you write, and what do you not touch?",
+      hint: "Count the new classes, then the edited ones.",
+      reveal: "<p>New: <code>IcyRoom</code>, <code>FrozenDoor</code> (walls may stay plain), and <code>IcyMazeFactory</code> overriding <code>makeRoom</code> and <code>makeDoor</code>. Untouched: <code>MazeGame::createMaze</code>, <code>MazeFactory</code>, the other factories. Then one line where the game picks its factory. A new family is the cheap direction of the pattern.</p>" },
+    { tag: "scenario", prompt: "Your team wants <code>factory.make(\"trap\")</code> so new kinds need no interface change. What do you gain, what do you lose, and how would you limit the damage?",
+      hint: "Issue 3: what type comes back?",
+      reveal: "<p>Gain: new kinds without editing every factory (register a maker). Lose: <code>make</code> returns the base type (<code>MapSite</code>), so callers downcast and the cast can fail; a typo in the name fails only at run time. Limit it: keep typed operations for the kinds everyone uses, check casts (<code>dynamic_cast</code>, <code>instanceof</code>), throw on unknown names, and wrap <code>make</code> in small typed helpers such as <code>asRoom</code>.</p>" },
+  ]));
+</script>
+</body>
+</html>

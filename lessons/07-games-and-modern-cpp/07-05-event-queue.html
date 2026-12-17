@@ -1,0 +1,1599 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>07-05 Event Queue and double buffering · GoF Lab</title>
+  <link rel="stylesheet" href="../../assets/style.css">
+  <style>
+    /* page-local: the step badge in a section title, the memory hook, issue numbers, then/now cards */
+    h2 .step { display: inline-block; margin-right: 8px; padding: 1px 9px; border-radius: 99px; font: 700 12px var(--mono); letter-spacing: .06em;
+      text-transform: uppercase; vertical-align: 3px; color: var(--accent); border: 1px solid var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
+    .hook { margin: 18px 0; padding: 16px 20px; border: 1px solid var(--abstract); border-radius: var(--radius); text-align: center;
+      background: color-mix(in srgb, var(--abstract) 8%, var(--bg-raised)); }
+    .hook b { display: block; font-size: 1.25rem; line-height: 1.35; }
+    .hook span { color: var(--text-dim); font-size: 14.5px; }
+    .cd-roles ul { margin: 4px 0 2px; padding-left: 1.15em; }
+    .fields.plain td:first-child { font-family: var(--sans); font-size: 14px; font-weight: 600; }
+    .issue-n { display: inline-block; min-width: 1.7em; margin-right: 6px; padding: 0 6px; border-radius: 6px; text-align: center; font: 700 13px/1.6 var(--mono);
+      color: var(--on-color); background: var(--plumbing); vertical-align: 1px; }
+    .then-now { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); }
+    .then-now > .card { margin: 0; }
+    .card h4 .chip { margin-left: 6px; vertical-align: 1px; }
+    /* the ring-buffer explainer: N slots on a circle, head and tail tags, the example's own text picture beside it */
+    .rb-wrap { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 26px; }
+    .rb-ring { position: relative; flex: none; width: 270px; height: 270px; }
+    .rb-cell { position: absolute; display: grid; place-items: center; width: var(--s, 52px); height: var(--s, 52px); margin: calc(var(--s, 52px) / -2) 0 0 calc(var(--s, 52px) / -2);
+      border: 2px solid var(--plumbing); border-radius: 10px; font: 700 18px var(--mono); background: var(--bg-raised); }
+    .rb-cell small { position: absolute; top: 1px; left: 4px; font: 11px var(--mono); color: var(--text-dim); }
+    .rb-cell.on { border-color: var(--message); background: color-mix(in srgb, var(--message) 20%, var(--bg-raised)); }
+    .rb-cell.bad { border-color: var(--fail); background: color-mix(in srgb, var(--fail) 24%, var(--bg-raised)); }
+    .rb-cell.out { position: static; margin: 6px 0 0; width: auto; height: auto; padding: 4px 10px; font-size: 13px; border-style: dashed; }
+    .rb-tag { position: absolute; transform: translate(-50%, -50%); padding: 0 7px; border-radius: 99px; font: 700 11.5px/1.6 var(--sans); color: var(--on-color); background: var(--concrete); white-space: nowrap; }
+    .rb-tag.tail { background: var(--creation); }
+    .rb-side { flex: 1 1 220px; min-width: 0; }
+    .rb-op { font: 700 15px var(--mono); }
+    .rb-line { margin: 4px 0; font: 13px/1.6 var(--mono); overflow-wrap: anywhere; }
+    .rb-note { font-size: 13.5px; }
+    .rb-note.bad { color: var(--fail); font-weight: 600; }
+    /* the fire rows inside the double-buffer cards */
+    .fb { display: grid; grid-template-columns: auto 1fr; gap: 3px 10px; align-items: center; padding: 6px 4px; font: 12px var(--sans); color: var(--text-dim); }
+    .fb-row { display: flex; gap: 2px; }
+    .fb-c { display: grid; place-items: center; width: 19px; height: 22px; border-radius: 4px; font: 700 12px var(--mono); color: var(--text); background: color-mix(in srgb, var(--concrete) 22%, transparent); }
+    .fb-c.f { background: color-mix(in srgb, var(--creation) 55%, transparent); }
+    .fb-c.early { outline: 2px solid var(--fail); outline-offset: -2px; }
+  </style>
+  <link rel="manifest" href="../../manifest.webmanifest">
+  <meta name="theme-color" content="#0f1419">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="GoF Lab">
+  <link rel="icon" type="image/svg+xml" href="../../assets/pwa/icon.svg">
+  <link rel="apple-touch-icon" href="../../assets/pwa/apple-touch-icon.png">
+  <link rel="stylesheet" href="../../assets/pwa/pwa.css">
+  <script defer src="../../assets/pwa/pwa.js"></script>
+</head>
+<body>
+<nav class="topbar">
+  <a class="brand" href="../../index.html">GoF Lab</a>
+  <a href="../../index.html#roadmap">Course map</a>
+  <a href="../glossary.html">Glossary</a>
+  <a href="../../index.html#m07">07 Games + modern C++</a>
+  <a href="07-05-event-queue.html">07-05 Event Queue</a>
+</nav>
+
+<main>
+  <span class="lesson-tag">Module 07 · Lesson 05 · ~60 min</span>
+  <h1>Event Queue and Double Buffer: decouple in time</h1>
+  <p class="lede">Observer (05-07) decouples <b>who</b> reacts from who sends, but not <b>when</b>: every listener runs inside the sender's call, right now. An <b>event queue</b> also decouples the time: the sender posts and moves on; the events are handled later, at a point the receiver chooses.
+    Its cousin the <b>double buffer</b> answers a related question: how can readers keep seeing a finished state while the next one is being built? Write into a second copy and swap them in one step.</p>
+
+  <div class="grid lesson-head">
+    <div class="card"><h4>Goals</h4><ul>
+      <li>Draw a sender, a queue and a dispatcher, and say how they differ from Observer</li>
+      <li>Explain three things a queue makes possible: return at once, merge requests, handle them on another schedule or thread</li>
+      <li>Write a ring buffer, and a dispatch that cannot run forever</li>
+      <li>Spot an order-dependent update and fix it with a double buffer</li>
+      <li>Name the queues and double buffers inside an engine (Unreal's render commands, swap chains)</li>
+    </ul></div>
+    <div class="card"><h4>Needs</h4><ul>
+      <li><a href="../05-behavioral/05-07-observer.html">05-07</a> Observer (the synchronous version)</li>
+      <li><a href="../05-behavioral/05-02-command.html">05-02</a> Command (a request as an object, which a queue can hold)</li>
+      <li><a href="07-01-game-loop.html">07-01</a> Game Loop (where in the frame dispatch happens)</li>
+      <li><a href="07-02-update-method.html">07-02</a> Update Method (objects that update in order)</li>
+    </ul></div>
+    <div class="card"><h4>New words</h4><ul>
+      <li><a href="../glossary.html#event-queue">event queue</a>: a first-in-first-out store of events between the code that sends them and the code that handles them</li>
+      <li><a href="../glossary.html#decouple-in-time">decouple in time</a>: let a request be handled later than it was made</li>
+      <li><a href="../glossary.html#dispatch-event-queue">dispatch</a>: deliver the waiting events to their handlers</li>
+      <li><a href="../glossary.html#ring-buffer">ring buffer</a> (circular buffer): a fixed array used as a queue whose read and write positions wrap around</li>
+      <li><a href="../glossary.html#aggregation-coalescing">aggregation</a> (coalescing): merging several waiting requests into one</li>
+      <li><a href="../glossary.html#feedback-loop">feedback loop</a>: handling an event sends an event that leads back to the first handler</li>
+      <li><a href="../glossary.html#double-buffer">double buffer</a>: two copies of a state; readers use the current one, writers fill the next, a swap publishes it</li>
+      <li><a href="../glossary.html#tearing">tearing</a>: the screen showing parts of two different frames at once</li>
+    </ul></div>
+  </div>
+
+  <div class="colorkey">
+    <span class="chip c-client">the sender (posts)</span>
+    <span class="chip c-abstract">the queue's interface: post / dispatch</span>
+    <span class="chip c-concrete">listeners (handle)</span>
+    <span class="chip c-message">an event or a call</span>
+    <span class="chip c-plumbing">the ring buffer, the dispatcher</span>
+    <span class="chip c-state">state: buffers, pending events</span>
+    <span class="chip c-instance">a live object</span>
+    <span class="chip c-fail">what breaks (only in problem steps)</span>
+  </div>
+  <p class="muted small">Beyond the book: <i>Design Patterns</i> has no Event Queue or Double Buffer; it builds on the book's Observer (05-07) and Command (05-02). This lesson follows Nystrom's chapters "Event Queue" and "Double Buffer" in <i>Game Programming Patterns</i> and Epic's threading pages (sources at the end), in our own words and examples.
+    Order: <b>① See it → ② Why → ③ Check it → ④ Do it</b>.</p>
+
+  <!-- ═══════════════════════════════ ① SEE IT -->
+  <h2 id="problem"><span class="step">① See it</span>The problem: every reaction runs inside the sender's call</h2>
+  <p>Combat kills a slime and notifies its listeners. The score listener adds 10 coins and notifies "coins changed"; the toast listener shows "+10 coins". Each of those runs <b>inside</b> the previous call, so the combat code waits for all of it before it can process the next hit.
+    On the third kill the achievement listener fires too. Nothing here is wrong; it is just all happening now, nested, in whatever order the listeners were added.</p>
+  <div id="problem-picture"></div>
+  <div class="grid">
+    <div class="card comp c-fail"><h4>The sender waits</h4><p>Combat can't continue until every listener, and every listener's listener, has returned. A slow listener (loading a sound) slows combat.</p></div>
+    <div class="card comp c-fail"><h4>No chance to merge</h4><p>Three kills in one frame give three "+10 coins" toasts, three sounds stacked on top of each other: each request is handled before the next one exists.</p></div>
+    <div class="card comp c-fail"><h4>Wrong time, wrong thread</h4><p>The handler runs on the sender's thread at the sender's moment, maybe in the middle of a physics step, maybe on a thread that mustn't touch the UI.</p></div>
+  </div>
+
+  <h2 id="solution"><span class="step">① See it</span>The solution: post now, handle later</h2>
+  <p>Put a queue between them. The sender <b>posts</b> an event, a small record with everything the handler will need, and returns at once. At a fixed point of the frame, a <b>dispatcher</b> takes the events out in order and delivers them.
+    Because the events wait, the receiver can do things a synchronous call can't: merge them, handle them on its own schedule or on its own thread, or drop the least important when there are too many.</p>
+  <div id="queue-scene"></div>
+  <div class="grid">
+    <div class="card comp c-client"><h4>1. Post and return</h4><p>The sender never waits for a handler. An event is data (a value), not a call.</p></div>
+    <div class="card comp c-plumbing"><h4>2. A queue in between</h4><p>First in, first out. Often a <b>ring buffer</b>: a fixed array, no allocation per event.</p></div>
+    <div class="card comp c-concrete"><h4>3. Dispatch at a chosen time</h4><p>Once per frame, after the update, or continuously on another thread. Events posted during a dispatch wait for the next one.</p></div>
+  </div>
+
+  <h2 id="analogy"><span class="step">① See it</span>Real-world analogy: a restaurant's order rail</h2>
+  <p>A waiter doesn't walk into the kitchen and wait while the cook makes the dish. He clips the order ticket onto the rail and goes back to the tables. The cook takes tickets from the rail in order, when she is ready, and may cook three identical orders as one batch.
+    The ticket must say everything (table, dish, "no onions"): by the time it is cooked, the waiter is somewhere else. If the rail is full, someone has to decide what waits.</p>
+  <div id="analogy-picture"></div>
+  <div class="table-scroll">
+    <table class="fields plain stack">
+      <tr><th>In the restaurant</th><th>In the code</th><th>Role</th></tr>
+      <tr><td>The waiter</td><td>combat code calling <code>post</code></td><td><b class="s-client">sender</b></td></tr>
+      <tr><td>A ticket</td><td><code>Event{type, text, amount}</code></td><td><b class="s-message">event (data)</b></td></tr>
+      <tr><td>The rail</td><td><code>RingBuffer&lt;Event, 8&gt;</code></td><td><b class="s-plumbing">queue</b></td></tr>
+      <tr><td>The cook taking tickets</td><td><code>dispatch()</code> + listeners</td><td><b class="s-concrete">dispatcher, receivers</b></td></tr>
+      <tr><td>Cooking three as one</td><td>merging pending "coins" events</td><td><b class="s-state">aggregation</b></td></tr>
+    </table>
+  </div>
+  <p class="muted small"><b>Where the analogy stops.</b> A waiter can come back and ask "is it ready?"; a queued event gets no answer. If the sender needs a result, a queue is the wrong tool (<a href="#not-for">not for</a>).</p>
+
+  <h2 id="motivation"><span class="step">① See it</span>The same three kills, both ways</h2>
+  <p>Part 1 is the Observer version: indentation shows the nesting. Part 2 posts the same events into a queue: combat finishes at once, the end of frame 1 handles the three kills, and their reactions wait for frame 2, where the three "+10" have become one "+30".</p>
+  <pre class="out" data-example="07-05/observer-vs-queue">1 synchronous (Observer): each reaction runs inside the call that caused it
+  combat: slime#1 dies
+    score: 10 coins
+      toast: +10 coins
+  combat: slime#2 dies
+    score: 20 coins
+      toast: +10 coins
+  combat: slime#3 dies
+    score: 30 coins
+      toast: +10 coins
+    achievements: Slime Slayer unlocked
+      toast: Slime Slayer!
+  combat continues; deepest nesting of notify calls: 2
+2 queued (Event Queue): combat only posts; reactions run at the end of the frame
+frame 1
+  combat: 3 slimes die, 3 events posted, combat continues at once
+  end of frame: dispatch
+    score: 10 coins (posts +10)
+    score: 20 coins (posts +10)
+    score: 30 coins (posts +10)
+    achievements: Slime Slayer unlocked (posts it)
+  handled 3; waiting for next frame: 2
+frame 2
+  end of frame: dispatch
+    toast: +30 coins
+    toast: Slime Slayer!
+  handled 2; waiting: 0</pre>
+  <p class="muted small">"Waiting for next frame: 2" is one merged coins event and the achievement. Without the merge rule it would be 4. The code is in <a href="#sample-code">④ Sample code</a>.</p>
+
+  <h2 id="structure"><span class="step">① See it</span>The structure: sender, queue, receivers</h2>
+  <p>Our class diagram (ours; the chapter draws none). The numbers are the roles in the list below.</p>
+  <div id="structure-diagram"></div>
+
+  <h3 id="participants">Participants</h3>
+  <ol class="cd-roles" data-for="structure">
+    <li><b>Sender</b> combat code
+      <ul><li>posts events and continues; never learns who handled them or when.</li></ul></li>
+    <li><b>Event</b> <code>Event{type, text, amount}</code>
+      <ul><li>a value that carries everything a handler will need, because the world may have changed by then.</li></ul></li>
+    <li><b>Queue</b> <code>EventQueue</code> (example, lab)
+      <ul><li>stores events in order; may merge or drop them; owns the moment of dispatch.</li></ul></li>
+    <li><b>Storage</b> <code>RingBuffer&lt;T, N&gt;</code>
+      <ul><li>a fixed array with wrapping head and tail; no allocation per event.</li></ul></li>
+    <li><b>Receivers</b> score, achievements, toast
+      <ul><li>handle the events dispatched to them; may post new ones, which wait for the next dispatch.</li></ul></li>
+  </ol>
+
+  <h2 id="ring"><span class="step">① See it</span>The ring buffer, step by step</h2>
+  <p>The queue in the lab is a ring buffer of fixed size. <code>head</code> is the oldest item, <code>tail</code> the slot for the next one; both move forward and wrap from the last slot to slot 0. Nothing is ever shifted.
+    Note the trap: when the ring is empty, <code>head == tail</code>, and when it is full, <code>head == tail</code> too. A count (or one slot always left empty) tells them apart.</p>
+  <pre class="out" data-example="07-05/ring-buffer">push a    [a . . .] head 0 tail 1 count 1
+push b    [a b . .] head 0 tail 2 count 2
+push c    [a b c .] head 0 tail 3 count 3
+pop  a    [. b c .] head 1 tail 3 count 2
+pop  b    [. . c .] head 2 tail 3 count 1
+push d    [. . c d] head 2 tail 0 count 2
+push e    [e . c d] head 2 tail 1 count 3
+push f    [e f c d] head 2 tail 2 count 4
+push g (full, refused) [e f c d] head 2 tail 2 count 4
+pop  c    [e f . d] head 3 tail 2 count 3
+pop  d    [e f . .] head 0 tail 2 count 2
+pop  e    [. f . .] head 1 tail 2 count 1
+pop  f    [. . . .] head 2 tail 2 count 0
+pop  (empty)    [. . . .] head 2 tail 2 count 0</pre>
+  <p>The same run as a ring. Press <b>👁 See it</b> and step through it; the what-ifs break the ring in the ways the lab's tests catch.</p>
+  <div class="formula wrap" id="ring-explain">
+    <span class="eq"><span class="s-plumbing" data-sym="next">next</span> = (<span class="s-plumbing" data-sym="index">index</span> + 1) % <span class="s-plumbing" data-sym="n">N</span></span>
+    <span class="eq">full: <span class="s-state" data-sym="count">count</span> == N · empty: <span class="s-state" data-sym="count">count</span> == 0 · in both: <span class="s-concrete" data-sym="head">head</span> == <span class="s-creation" data-sym="tail">tail</span></span>
+  </div>
+
+  <h2 id="collaborations"><span class="step">① See it</span>Collaborations: one frame of the queue</h2>
+  <p>Posting and dispatching happen at different times. The dispatcher counts the waiting events <b>before</b> it starts, so events posted by listeners during the dispatch (the coins and the achievement) are left for the next frame.</p>
+  <div id="queue-lanes"></div>
+
+  <h2 id="double-buffer"><span class="step">① See it</span>Double Buffer: readers see only finished states</h2>
+  <p>A related problem: code that reads a state while that state is being changed. The classic case is the screen: the display reads the framebuffer pixel by pixel, about 60 times a second; if the game is halfway through drawing, the display shows half of one frame and half of the next (<b>tearing</b>).
+    The fix is two buffers: draw into the hidden <b>next</b> one, then <b>swap</b>, so the display only ever reads a finished frame. The same problem hits game logic when objects read each other during an update: our fire row.</p>
+  <pre class="out" data-example="07-05/double-buffer">start          TTTTFTTTT
+one buffer, updated in place (left to right):
+  frame 1      TTTFFFFFF
+  frame 2      TTFFFFFFF
+  frame 3      TFFFFFFFF
+double buffer (read current, write next, swap):
+  frame 1      TTTFFFTTT
+  frame 2      TTFFFFFTT
+  frame 3      TFFFFFFFT</pre>
+  <div id="double-buffer-picture"></div>
+  <p>In place, the cell at index 6 reads index 5 <b>after</b> index 5 caught fire in this very frame, so the fire crosses the whole right side at once; the left side, read before it changes, moves one tree. The result depends on the loop's direction, not on the rules.
+    With two buffers every cell reads last frame's row; the swap flips one index and copies nothing. Nystrom's chapter calls for a double buffer when four things hold together: the state changes step by step, it may be read during the change, readers must not see the half-done state, and readers shouldn't have to wait.</p>
+
+  <div class="hook" id="hook">
+    <b>Queue: post now, handle later. Double buffer: build the next, show the current, swap.</b>
+    <span>Both separate the moment of writing from the moment of reading.</span>
+  </div>
+
+  <!-- ═══════════════════════════════ ② WHY -->
+  <h2 id="intent"><span class="step">② Why</span>Intent, and when to use it</h2>
+  <div class="callout why">
+    <strong>Intent (our summary)</strong>
+    <b>Event Queue:</b> a sender hands off a message or event and goes on at once; whoever receives it chooses the moment (and the thread) to deal with it.<br>
+    <b>Double Buffer:</b> build the next state out of sight, change by change, then publish it in a single step, so readers only ever see whole states and never one half-made.
+  </div>
+  <p class="muted small">Nystrom gives each pattern a one-sentence intent: one separates sending from processing, the other makes a sequence of operations seem to happen at one instant. Ours keep both parts of each in a sentence structure of their own.</p>
+  <div class="grid">
+    <div class="card"><h4>The problem before</h4><p>Observer's notify runs every handler on the sender's stack and thread. Shared state read during its own update shows half-done changes and order effects.</p></div>
+    <div class="card"><h4>Why it was built this way</h4><p>A queue turns a call into data that can wait: the same idea as Command (05-02), a request as an object. Two buffers turn "change in place" into "build aside, publish at once".</p></div>
+    <div class="card"><h4>Also known as</h4><p>Event queue: <b>message queue</b>, <b>event bus</b> (a central one), <b>mailbox</b> (one per receiver, the actor model), <b>channel</b> (Go). Ring buffer: <b>circular buffer</b>. Double buffer: <b>page flipping</b>, <b>swap chain</b> (graphics), <b>ping-pong buffers</b>.</p></div>
+  </div>
+
+  <h3 id="applicability">Use it when</h3>
+  <div class="pair">
+    <div class="card"><h4>✅ An event queue, when</h4>
+      <ul>
+        <li>The sender must not wait for the handling (audio, saving, network, achievements).</li>
+        <li>The receiver should <b>choose when</b> to handle, or handle on <b>another thread</b>.</li>
+        <li>Requests should be <b>merged, batched, prioritized or dropped</b> before handling.</li>
+        <li>Chains of reactions should not recurse: each round of reactions waits for the next dispatch.</li>
+      </ul></div>
+    <div class="card"><h4>✅ A double buffer, when</h4>
+      <ul>
+        <li>A state is changed <b>bit by bit</b> (pixels, cells, many objects).</li>
+        <li>It may be <b>read while it changes</b> (the display, other objects, another thread).</li>
+        <li>Readers must <b>not see</b> the half-done state, and must <b>not wait</b> for it.</li>
+      </ul></div>
+  </div>
+  <div class="card" id="not-for"><h4>🚫 Not for</h4>
+    <ul>
+      <li><b>Requests that need an answer.</b> A queued event returns nothing. If the sender needs a result now, call; if later, use a future/promise or a reply event.</li>
+      <li><b>Simple, immediate reactions.</b> When timing doesn't matter and there's no recursion risk, Observer is simpler and easier to debug: the stack trace shows who caused what.</li>
+      <li><b>A global event bus for everything.</b> A central queue every system can post to and read from is a global variable with a protocol: anything can trigger anything, later. Keep queues local to the systems that need them.</li>
+      <li><b>Double buffers for huge state on small memory.</b> Two copies cost twice the memory; if swapping costs as much as updating, it buys nothing.</li>
+    </ul></div>
+
+  <h2 id="known-uses"><span class="step">② Why</span>Where it is used</h2>
+  <div class="book-vs"><b>No book; today</b> Epic's pages and API reference checked 2026-12-14 through Epic's search results; other cards say when they are not re-checked.</div>
+  <div class="then-now">
+    <div class="card"><h4>Game thread → render thread <span class="chip c-instance">Unreal</span></h4><p>Unreal renders on its own thread, a frame or two behind the game thread (Epic, "Threaded Rendering"). The game thread sends work to it through a queue of render commands (<code>ENQUEUE_RENDER_COMMAND</code>; Epic's page still shows the older <code>ENQUEUE_UNIQUE_RENDER_COMMAND_…</code> macros) and the render thread runs them when it gets to them.
+      The engine limits the lag: at the end of each tick the game thread blocks until the render thread is back within that margin. What gameplay code must never do is wait for it to catch up completely: <code>FlushRenderingCommands</code> is for offline and editor work.
+      <code>FRenderCommandFence</code> lets the game thread check (or, outside gameplay, wait) for the render thread to reach a point. An event queue between threads, decoupled in time.</p></div>
+    <div class="card"><h4><code>TQueue</code> <span class="chip c-instance">Unreal</span></h4><p>Unreal Core's unbounded, lock-free queue (a linked list) with modes for one or many producers: <code>EQueueMode::Spsc</code> and <code>EQueueMode::Mpsc</code>; newer code also has <code>TSpscQueue</code> and <code>TMpscQueue</code>. Engine plugins use it to hand jobs and audio data between threads.</p></div>
+    <div class="card"><h4>Swap chains <span class="chip c-plumbing">graphics</span></h4><p>Every modern graphics API double (or triple) buffers the screen: you render into a back buffer and "present" it, which swaps it to the front. OpenGL's buffer swap, Direct3D's and Vulkan's swap chains. <span class="muted small">Named from general knowledge, not re-checked for this lesson.</span></p></div>
+    <div class="card"><h4>The JavaScript event loop <span class="chip c-plumbing">JS</span></h4><p>The browser and Node keep queues of tasks: <code>setTimeout</code>, I/O callbacks and events wait in a queue and run one at a time when the current code finishes; <code>queueMicrotask</code> and promise reactions wait in a second, higher-priority queue (MDN).</p></div>
+    <div class="card"><h4>Message queues <span class="chip c-plumbing">backend</span></h4><p>Between services the same idea is a broker (Kafka, RabbitMQ, cloud queues): producers publish, consumers process later. Lesson <a href="../08-backend/08-09-outbox-and-reactive.html">08-09</a> (Transactional Outbox) builds on it.</p></div>
+  </div>
+
+  <h2 id="consequences"><span class="step">② Why</span>What you get, and what it costs</h2>
+  <div class="grid">
+    <div class="card comp c-concrete"><h4>✅ Decoupled in time</h4><p>The sender never waits; the receiver chooses when (and on which thread) to handle.</p></div>
+    <div class="card comp c-concrete"><h4>✅ Room to merge, drop, prioritize</h4><p>Three "+10 coins" become one "+30". Identical sound requests in one frame play once, at the loudest volume.</p></div>
+    <div class="card comp c-concrete"><h4>✅ No recursion</h4><p>Reactions to reactions wait for the next dispatch instead of growing the stack.</p></div>
+    <div class="card comp c-fail"><h4>⚠️ The world moves on</h4><p>When the event is handled, the enemy may already be gone. Events must carry the data they need (a name, a position), not just a pointer.</p></div>
+    <div class="card comp c-fail"><h4>⚠️ Harder to trace</h4><p>The stack trace of a handler no longer shows who sent the event. Log events with their sender when debugging.</p></div>
+    <div class="card comp c-fail"><h4>⚠️ Silent loops</h4><p>A handler that posts an event that leads back to it no longer overflows the stack: it just runs every frame, forever. Avoid posting from a handler what leads back to it, or log cycles.</p></div>
+  </div>
+
+  <h3 id="overuse">🚫 Over-use and pitfalls</h3>
+  <ul>
+    <li><b>Queues where a call would do.</b> Two objects in the same frame that need an answer: just call.</li>
+    <li><b>Pointers in events.</b> An event holding <code>Enemy*</code> may outlive the enemy: copy the data, or use a handle (<a href="07-04-object-pool.html">07-04</a>).</li>
+    <li><b>Dispatch until empty.</b> A listener that always answers keeps the loop running forever (the lab's break-it). Count first.</li>
+    <li><b>Unbounded queues.</b> A producer faster than the consumer grows memory without limit. Bound it and decide what a full queue does (drop, merge, block).</li>
+    <li><b>Double buffering everything.</b> Most game state is fine with in-order updates (<a href="07-02-update-method.html">07-02</a>). Double buffer what is read while it is written.</li>
+  </ul>
+
+  <!-- ═══════════════════════════════ ③ CHECK IT -->
+  <h2 id="check"><span class="step">③ Check it</span>Twelve questions</h2>
+  <p>Ten to choose, two to think through. No score. Every option explains itself after you choose.</p>
+  <div id="queue-quiz"></div>
+
+  <!-- ═══════════════════════════════ ④ DO IT -->
+  <h2 id="how-to-implement"><span class="step">④ Do it</span>How to implement it: 6 steps</h2>
+  <ol class="howto">
+    <li class="c-message"><b>Turn the call into an event value</b>
+      <p>Everything the handler needs, copied in: type, names, amounts, positions. No pointers that may dangle. (<a href="#impl-4">issue 4</a>)</p></li>
+    <li class="c-plumbing"><b>Pick the storage</b>
+      <p>A ring buffer of fixed size (no allocation), or a growable queue. Decide what a full queue does. (<a href="#ring">the ring</a>)</p></li>
+    <li class="c-client"><b>Make <code>post</code> cheap</b>
+      <p>Store and return. Merge here if requests can be combined. (<a href="#impl-2">issue 2</a>)</p></li>
+    <li class="c-concrete"><b>Dispatch at a fixed point</b>
+      <p>Count the waiting events first; deliver exactly those; new ones wait. Who reads: one receiver, every listener, or one of several workers. (<a href="#impl-1">issue 1</a>)</p></li>
+    <li class="c-state"><b>If threads share it, lock it</b>
+      <p>Post and dispatch from different threads need a lock or a lock-free queue. (<a href="#impl-3">issue 3</a>)</p></li>
+    <li class="c-abstract"><b>Double buffer what is read while written</b>
+      <p>Two copies, read <code>current</code>, write <code>next</code>, swap after the whole update. (<a href="#impl-5">issue 5</a>)</p></li>
+  </ol>
+
+  <h2 id="implementation"><span class="step">④ Do it</span>Five design questions</h2>
+  <p class="muted small">Questions 1, 4 and 5 follow the design decisions of Nystrom's two chapters (what goes into the queue and who reads it; who owns a queued object; swap or copy, and how coarse the buffer is, with his note that a swapped-in buffer is two frames old). Merging (2) and threads (3) are points his Event Queue chapter makes too; the examples, measurements and language notes are ours.</p>
+
+  <h3 id="impl-1"><span class="issue-n">1</span>What goes in, and who reads?</h3>
+  <p>An <b>event</b> reports something that happened ("slime died"): usually many listeners, and the sender doesn't care who. A <b>message</b> or request asks for something to happen ("play this sound"): usually one receiver, like an asynchronous method call (Command, <a href="../05-behavioral/05-02-command.html">05-02</a>).
+    Readers come in three shapes: a <b>single</b> receiver that owns the queue (an audio system's private queue); <b>broadcast</b> to every listener (our example); a <b>work queue</b> where each item goes to exactly one of several workers (a thread pool), which needs a rule for choosing.</p>
+
+  <h3 id="impl-2"><span class="issue-n">2</span>Merging, and how big the window is</h3>
+  <p>Merging needs a rule (same type, same sound id) and a search: scanning the pending events is O(n); a hash map from key to pending event makes it O(1). The chance to merge lasts only while the event waits: a dispatcher that is very fast leaves little to merge, one that runs once per frame merges a whole frame's worth.</p>
+
+  <h3 id="impl-3"><span class="issue-n">3</span>Threads</h3>
+  <p>Once the sender only touches the queue, the handler can live on another thread, and the queue is the only shared object. Protect <code>post</code> and <code>dispatch</code> with a mutex (C++ <code>std::mutex</code>, with a <code>std::condition_variable</code> so an idle consumer sleeps instead of spinning), or use a lock-free queue for one producer and one consumer.
+    Java's <code>java.util.concurrent.ArrayBlockingQueue</code> is a bounded blocking queue backed by an array; Unreal has <code>TQueue</code>.</p>
+
+  <h3 id="impl-4"><span class="issue-n">4</span>Who owns a queued event?</h3>
+  <p>A synchronous call's arguments live on the stack until it returns; a queued event outlives the call that made it. Options: the event is a <b>value</b> copied into the queue (our examples; simplest in C++); the queue takes <b>ownership</b> (<code>std::unique_ptr&lt;Event&gt;</code>, moved in); <b>shared</b> ownership (<code>std::shared_ptr</code>) when many receivers keep it; or the queue's slots come from a <b>pool</b> (<a href="07-04-object-pool.html">07-04</a>) that senders fill in place. In Java and JavaScript the garbage collector takes care of it, but a ring buffer should still clear popped slots.</p>
+
+  <h3 id="impl-5"><span class="issue-n">5</span>Double buffer: swap pointers or copy, whole or per object?</h3>
+  <p><b>Swap the index or pointer</b> (our <code>FireGrid</code>): O(1) whatever the size; but outside code can't keep a pointer into "the" buffer, and the next buffer holds the state from <b>two</b> frames ago, which the writer must fully overwrite. <b>Copy</b> next into current: needed when readers hold a fixed address (some display hardware), costs time proportional to the size, fine for small state.
+    One big buffer swaps once; state spread over many objects can keep both copies in each object and switch them all at once with one shared "which is current" index.</p>
+
+  <h2 id="sample-code"><span class="step">④ Do it</span>Sample code</h2>
+  <h3 id="code-observer-vs-queue">Observer vs queue</h3>
+  <p>The program behind <a href="#motivation">the three kills</a>. <code>Bus</code> is a plain synchronous Observer that measures its nesting; <code>EventQueue</code> stores events, merges coins, and dispatches what was waiting.</p>
+  <div class="code-tabs" data-example="07-05/observer-vs-queue">
+<pre data-lang="cpp">// The same three kills, told two ways. Observer: every listener runs NOW, inside the sender's call, and its own
+// reactions run inside that. Event Queue: the sender only posts; a dispatcher handles the events later, at a fixed point.
+#include &lt;algorithm&gt;
+#include &lt;deque&gt;
+#include &lt;functional&gt;
+#include &lt;iostream&gt;
+#include &lt;string&gt;
+#include &lt;vector&gt;
+
+struct Event {
+    std::string type;          // "died", "coins", "achievement"
+    std::string text;          // who died, or the achievement's name
+    int amount = 0;            // coins
+};
+
+// ── 1 Observer (05-07): notify calls every listener right away, on the sender's stack.
+class Bus {
+public:
+    void subscribe(std::function&lt;void(const Event&amp;)&gt; listener) { listeners_.push_back(std::move(listener)); }
+    void notify(const Event&amp; event) {
+        ++depth_;
+        deepest_ = std::max(deepest_, depth_);
+        for (const auto&amp; listener : listeners_) listener(event);
+        --depth_;
+    }
+    int depth() const { return depth_; }
+    int deepest() const { return deepest_; }
+private:
+    std::vector&lt;std::function&lt;void(const Event&amp;)&gt;&gt; listeners_;
+    int depth_ = 0;
+    int deepest_ = 0;
+};
+
+// ── 2 Event Queue: post only stores the event; dispatch handles what was there when it started.
+class EventQueue {
+public:
+    void subscribe(std::function&lt;void(const Event&amp;)&gt; listener) { listeners_.push_back(std::move(listener)); }
+
+    void post(const Event&amp; event) {
+        if (event.type == "coins") {                  // aggregate: one pending "coins" event collects every change
+            for (Event&amp; pending : pending_)
+                if (pending.type == "coins") { pending.amount += event.amount; return; }
+        }
+        pending_.push_back(event);
+    }
+
+    int dispatch() {                                  // events posted while dispatching wait for the next frame
+        std::deque&lt;Event&gt; batch;
+        batch.swap(pending_);
+        for (const Event&amp; event : batch)
+            for (const auto&amp; listener : listeners_) listener(event);
+        return static_cast&lt;int&gt;(batch.size());
+    }
+    std::size_t pending() const { return pending_.size(); }
+
+private:
+    std::vector&lt;std::function&lt;void(const Event&amp;)&gt;&gt; listeners_;
+    std::deque&lt;Event&gt; pending_;
+};
+
+int main() {
+    std::cout &lt;&lt; "1 synchronous (Observer): each reaction runs inside the call that caused it\n";
+    {
+        Bus bus;
+        int coins = 0;
+        int kills = 0;
+        auto indent = [&amp;bus] { return std::string(static_cast&lt;std::size_t&gt;(bus.depth() + 1) * 2, ' '); };
+        bus.subscribe([&amp;](const Event&amp; e) {           // score
+            if (e.type != "died") return;
+            coins += 10;
+            std::cout &lt;&lt; indent() &lt;&lt; "score: " &lt;&lt; coins &lt;&lt; " coins\n";
+            bus.notify({"coins", "", 10});
+        });
+        bus.subscribe([&amp;](const Event&amp; e) {           // achievements
+            if (e.type == "died" &amp;&amp; ++kills == 3) {
+                std::cout &lt;&lt; indent() &lt;&lt; "achievements: Slime Slayer unlocked\n";
+                bus.notify({"achievement", "Slime Slayer", 0});
+            }
+        });
+        bus.subscribe([&amp;](const Event&amp; e) {           // toasts on screen
+            if (e.type == "coins") std::cout &lt;&lt; indent() &lt;&lt; "toast: +" &lt;&lt; e.amount &lt;&lt; " coins\n";
+            if (e.type == "achievement") std::cout &lt;&lt; indent() &lt;&lt; "toast: " &lt;&lt; e.text &lt;&lt; "!\n";
+        });
+        for (int n = 1; n &lt;= 3; ++n) {
+            std::cout &lt;&lt; "  combat: slime#" &lt;&lt; n &lt;&lt; " dies\n";
+            bus.notify({"died", "slime#" + std::to_string(n), 0});
+        }
+        std::cout &lt;&lt; "  combat continues; deepest nesting of notify calls: " &lt;&lt; bus.deepest() &lt;&lt; '\n';
+    }
+
+    std::cout &lt;&lt; "2 queued (Event Queue): combat only posts; reactions run at the end of the frame\n";
+    {
+        EventQueue queue;
+        int coins = 0;
+        int kills = 0;
+        queue.subscribe([&amp;](const Event&amp; e) {
+            if (e.type != "died") return;
+            coins += 10;
+            std::cout &lt;&lt; "    score: " &lt;&lt; coins &lt;&lt; " coins (posts +10)\n";
+            queue.post({"coins", "", 10});
+        });
+        queue.subscribe([&amp;](const Event&amp; e) {
+            if (e.type == "died" &amp;&amp; ++kills == 3) {
+                std::cout &lt;&lt; "    achievements: Slime Slayer unlocked (posts it)\n";
+                queue.post({"achievement", "Slime Slayer", 0});
+            }
+        });
+        queue.subscribe([&amp;](const Event&amp; e) {
+            if (e.type == "coins") std::cout &lt;&lt; "    toast: +" &lt;&lt; e.amount &lt;&lt; " coins\n";
+            if (e.type == "achievement") std::cout &lt;&lt; "    toast: " &lt;&lt; e.text &lt;&lt; "!\n";
+        });
+        std::cout &lt;&lt; "frame 1\n";
+        for (int n = 1; n &lt;= 3; ++n) queue.post({"died", "slime#" + std::to_string(n), 0});
+        std::cout &lt;&lt; "  combat: 3 slimes die, 3 events posted, combat continues at once\n";
+        std::cout &lt;&lt; "  end of frame: dispatch\n";
+        const int handled1 = queue.dispatch();
+        std::cout &lt;&lt; "  handled " &lt;&lt; handled1 &lt;&lt; "; waiting for next frame: " &lt;&lt; queue.pending() &lt;&lt; '\n';
+        std::cout &lt;&lt; "frame 2\n  end of frame: dispatch\n";
+        const int handled2 = queue.dispatch();
+        std::cout &lt;&lt; "  handled " &lt;&lt; handled2 &lt;&lt; "; waiting: " &lt;&lt; queue.pending() &lt;&lt; '\n';
+    }
+}</pre>
+<pre data-lang="java">// The same three kills, told two ways. Observer: every listener runs NOW, inside the sender's call, and its own
+// reactions run inside that. Event Queue: the sender only posts; a dispatcher handles the events later, at a fixed point.
+import java.util.ArrayList;
+import java.util.List;
+import java.util.function.Consumer;
+import java.util.function.Supplier;
+
+public final class Main {
+    static final class Event {
+        final String type;                             // "died", "coins", "achievement"
+        final String text;                             // who died, or the achievement's name
+        int amount;                                    // coins (a pending event may grow by aggregation)
+
+        Event(String type, String text, int amount) { this.type = type; this.text = text; this.amount = amount; }
+
+        String type() { return type; }
+
+        String text() { return text; }
+
+        int amount() { return amount; }
+    }
+
+    // ── 1 Observer (05-07): notify calls every listener right away, on the sender's stack.
+    static final class Bus {
+        private final List&lt;Consumer&lt;Event&gt;&gt; listeners = new ArrayList&lt;&gt;();
+        private int depth = 0;
+        private int deepest = 0;
+
+        void subscribe(Consumer&lt;Event&gt; listener) { listeners.add(listener); }
+
+        void notify(Event event) {
+            depth++;
+            deepest = Math.max(deepest, depth);
+            for (Consumer&lt;Event&gt; listener : listeners) listener.accept(event);
+            depth--;
+        }
+
+        int depth() { return depth; }
+
+        int deepest() { return deepest; }
+    }
+
+    // ── 2 Event Queue: post only stores the event; dispatch handles what was there when it started.
+    static final class EventQueue {
+        private final List&lt;Consumer&lt;Event&gt;&gt; listeners = new ArrayList&lt;&gt;();
+        private List&lt;Event&gt; pending = new ArrayList&lt;&gt;();
+
+        void subscribe(Consumer&lt;Event&gt; listener) { listeners.add(listener); }
+
+        void post(Event event) {
+            if (event.type().equals("coins")) {       // aggregate: one pending "coins" event collects every change
+                for (Event waiting : pending)
+                    if (waiting.type().equals("coins")) { waiting.amount += event.amount(); return; }
+            }
+            pending.add(event);
+        }
+
+        int dispatch() {                               // events posted while dispatching wait for the next frame
+            List&lt;Event&gt; batch = pending;
+            pending = new ArrayList&lt;&gt;();
+            for (Event event : batch)
+                for (Consumer&lt;Event&gt; listener : listeners) listener.accept(event);
+            return batch.size();
+        }
+
+        int pending() { return pending.size(); }
+    }
+
+    public static void main(String[] args) {
+        System.out.println("1 synchronous (Observer): each reaction runs inside the call that caused it");
+        {
+            Bus bus = new Bus();
+            int[] coins = {0};
+            int[] kills = {0};
+            Supplier&lt;String&gt; indent = () -&gt; "  ".repeat(bus.depth() + 1);
+            bus.subscribe(e -&gt; {                       // score
+                if (!e.type().equals("died")) return;
+                coins[0] += 10;
+                System.out.println(indent.get() + "score: " + coins[0] + " coins");
+                bus.notify(new Event("coins", "", 10));
+            });
+            bus.subscribe(e -&gt; {                       // achievements
+                if (e.type().equals("died") &amp;&amp; ++kills[0] == 3) {
+                    System.out.println(indent.get() + "achievements: Slime Slayer unlocked");
+                    bus.notify(new Event("achievement", "Slime Slayer", 0));
+                }
+            });
+            bus.subscribe(e -&gt; {                       // toasts on screen
+                if (e.type().equals("coins")) System.out.println(indent.get() + "toast: +" + e.amount() + " coins");
+                if (e.type().equals("achievement")) System.out.println(indent.get() + "toast: " + e.text() + "!");
+            });
+            for (int n = 1; n &lt;= 3; n++) {
+                System.out.println("  combat: slime#" + n + " dies");
+                bus.notify(new Event("died", "slime#" + n, 0));
+            }
+            System.out.println("  combat continues; deepest nesting of notify calls: " + bus.deepest());
+        }
+
+        System.out.println("2 queued (Event Queue): combat only posts; reactions run at the end of the frame");
+        {
+            EventQueue queue = new EventQueue();
+            int[] coins = {0};
+            int[] kills = {0};
+            queue.subscribe(e -&gt; {
+                if (!e.type().equals("died")) return;
+                coins[0] += 10;
+                System.out.println("    score: " + coins[0] + " coins (posts +10)");
+                queue.post(new Event("coins", "", 10));
+            });
+            queue.subscribe(e -&gt; {
+                if (e.type().equals("died") &amp;&amp; ++kills[0] == 3) {
+                    System.out.println("    achievements: Slime Slayer unlocked (posts it)");
+                    queue.post(new Event("achievement", "Slime Slayer", 0));
+                }
+            });
+            queue.subscribe(e -&gt; {
+                if (e.type().equals("coins")) System.out.println("    toast: +" + e.amount() + " coins");
+                if (e.type().equals("achievement")) System.out.println("    toast: " + e.text() + "!");
+            });
+            System.out.println("frame 1");
+            for (int n = 1; n &lt;= 3; n++) queue.post(new Event("died", "slime#" + n, 0));
+            System.out.println("  combat: 3 slimes die, 3 events posted, combat continues at once");
+            System.out.println("  end of frame: dispatch");
+            int handled1 = queue.dispatch();
+            System.out.println("  handled " + handled1 + "; waiting for next frame: " + queue.pending());
+            System.out.println("frame 2");
+            System.out.println("  end of frame: dispatch");
+            int handled2 = queue.dispatch();
+            System.out.println("  handled " + handled2 + "; waiting: " + queue.pending());
+        }
+    }
+}</pre>
+<pre data-lang="js">// The same three kills, told two ways. Observer: every listener runs NOW, inside the sender's call, and its own
+// reactions run inside that. Event Queue: the sender only posts; a dispatcher handles the events later, at a fixed point.
+// An event: { type: "died" | "coins" | "achievement", text, amount }.
+
+// ── 1 Observer (05-07): notify calls every listener right away, on the sender's stack.
+class Bus {
+  #listeners = [];
+  depth = 0;
+  deepest = 0;
+  subscribe(listener) { this.#listeners.push(listener); }
+  notify(event) {
+    this.depth++;
+    this.deepest = Math.max(this.deepest, this.depth);
+    for (const listener of this.#listeners) listener(event);
+    this.depth--;
+  }
+}
+
+// ── 2 Event Queue: post only stores the event; dispatch handles what was there when it started.
+class EventQueue {
+  #listeners = [];
+  #pending = [];
+  subscribe(listener) { this.#listeners.push(listener); }
+
+  post(event) {
+    if (event.type === "coins") {                    // aggregate: one pending "coins" event collects every change
+      const waiting = this.#pending.find((pending) =&gt; pending.type === "coins");
+      if (waiting) { waiting.amount += event.amount; return; }
+    }
+    this.#pending.push({ ...event });
+  }
+
+  dispatch() {                                       // events posted while dispatching wait for the next frame
+    const batch = this.#pending;
+    this.#pending = [];
+    for (const event of batch)
+      for (const listener of this.#listeners) listener(event);
+    return batch.length;
+  }
+  get pending() { return this.#pending.length; }
+}
+
+console.log("1 synchronous (Observer): each reaction runs inside the call that caused it");
+{
+  const bus = new Bus();
+  let coins = 0;
+  let kills = 0;
+  const indent = () =&gt; "  ".repeat(bus.depth + 1);
+  bus.subscribe((e) =&gt; {                             // score
+    if (e.type !== "died") return;
+    coins += 10;
+    console.log(`${indent()}score: ${coins} coins`);
+    bus.notify({ type: "coins", text: "", amount: 10 });
+  });
+  bus.subscribe((e) =&gt; {                             // achievements
+    if (e.type === "died" &amp;&amp; ++kills === 3) {
+      console.log(`${indent()}achievements: Slime Slayer unlocked`);
+      bus.notify({ type: "achievement", text: "Slime Slayer", amount: 0 });
+    }
+  });
+  bus.subscribe((e) =&gt; {                             // toasts on screen
+    if (e.type === "coins") console.log(`${indent()}toast: +${e.amount} coins`);
+    if (e.type === "achievement") console.log(`${indent()}toast: ${e.text}!`);
+  });
+  for (let n = 1; n &lt;= 3; n++) {
+    console.log(`  combat: slime#${n} dies`);
+    bus.notify({ type: "died", text: `slime#${n}`, amount: 0 });
+  }
+  console.log(`  combat continues; deepest nesting of notify calls: ${bus.deepest}`);
+}
+
+console.log("2 queued (Event Queue): combat only posts; reactions run at the end of the frame");
+{
+  const queue = new EventQueue();
+  let coins = 0;
+  let kills = 0;
+  queue.subscribe((e) =&gt; {
+    if (e.type !== "died") return;
+    coins += 10;
+    console.log(`    score: ${coins} coins (posts +10)`);
+    queue.post({ type: "coins", text: "", amount: 10 });
+  });
+  queue.subscribe((e) =&gt; {
+    if (e.type === "died" &amp;&amp; ++kills === 3) {
+      console.log("    achievements: Slime Slayer unlocked (posts it)");
+      queue.post({ type: "achievement", text: "Slime Slayer", amount: 0 });
+    }
+  });
+  queue.subscribe((e) =&gt; {
+    if (e.type === "coins") console.log(`    toast: +${e.amount} coins`);
+    if (e.type === "achievement") console.log(`    toast: ${e.text}!`);
+  });
+  console.log("frame 1");
+  for (let n = 1; n &lt;= 3; n++) queue.post({ type: "died", text: `slime#${n}`, amount: 0 });
+  console.log("  combat: 3 slimes die, 3 events posted, combat continues at once");
+  console.log("  end of frame: dispatch");
+  const handled1 = queue.dispatch();
+  console.log(`  handled ${handled1}; waiting for next frame: ${queue.pending}`);
+  console.log("frame 2");
+  console.log("  end of frame: dispatch");
+  const handled2 = queue.dispatch();
+  console.log(`  handled ${handled2}; waiting: ${queue.pending}`);
+}</pre>
+</div>
+
+  <h3 id="code-ring-buffer">The ring buffer</h3>
+  <p>The program behind <a href="#ring">the ring, step by step</a>. The count tells full from empty.</p>
+  <div class="code-tabs" data-example="07-05/ring-buffer">
+<pre data-lang="cpp">// A ring buffer: a fixed array used as a queue. head = the oldest item, tail = where the next one goes;
+// both wrap around to 0 at the end, so nothing is ever shifted and nothing is allocated after start-up.
+#include &lt;array&gt;
+#include &lt;cstddef&gt;
+#include &lt;iostream&gt;
+#include &lt;optional&gt;
+#include &lt;string&gt;
+
+template &lt;class T, std::size_t N&gt;
+class RingBuffer {
+public:
+    bool push(T value) {
+        if (count_ == N) return false;                 // full: the caller decides (drop, merge, grow…)
+        items_[tail_] = std::move(value);
+        tail_ = (tail_ + 1) % N;
+        ++count_;
+        return true;
+    }
+
+    std::optional&lt;T&gt; pop() {
+        if (count_ == 0) return std::nullopt;
+        T value = std::move(items_[head_]);
+        head_ = (head_ + 1) % N;
+        --count_;
+        return value;
+    }
+
+    std::string picture() const {                      // occupied slots show their item, free ones a dot
+        std::string text = "[";
+        for (std::size_t slot = 0; slot &lt; N; ++slot) {
+            const bool occupied = (slot + N - head_) % N &lt; count_;
+            text += (slot ? " " : "") + (occupied ? items_[slot] : std::string("."));
+        }
+        return text + "] head " + std::to_string(head_) + " tail " + std::to_string(tail_) + " count " + std::to_string(count_);
+    }
+
+private:
+    std::array&lt;T, N&gt; items_{};
+    std::size_t head_ = 0;
+    std::size_t tail_ = 0;
+    std::size_t count_ = 0;                            // tells full (count == N) from empty (count == 0): head == tail in both
+};
+
+int main() {
+    RingBuffer&lt;std::string, 4&gt; queue;
+    auto push = [&amp;](const std::string&amp; item) {
+        const bool ok = queue.push(item);
+        std::cout &lt;&lt; "push " &lt;&lt; item &lt;&lt; (ok ? "    " : " (full, refused) ") &lt;&lt; queue.picture() &lt;&lt; '\n';
+    };
+    auto pop = [&amp;] {
+        const std::optional&lt;std::string&gt; item = queue.pop();
+        std::cout &lt;&lt; "pop  " &lt;&lt; (item ? *item : std::string("(empty)")) &lt;&lt; "    " &lt;&lt; queue.picture() &lt;&lt; '\n';
+    };
+    push("a");
+    push("b");
+    push("c");
+    pop();
+    pop();
+    push("d");                                         // tail wraps from 3 to 0
+    push("e");
+    push("f");                                         // 4 items: full (head == tail, count 4)
+    push("g");
+    pop();
+    pop();
+    pop();
+    pop();
+    pop();
+}</pre>
+<pre data-lang="java">// A ring buffer: a fixed array used as a queue. head = the oldest item, tail = where the next one goes;
+// both wrap around to 0 at the end, so nothing is ever shifted and nothing is allocated after start-up.
+import java.util.Optional;
+
+public final class Main {
+    static final class RingBuffer&lt;T&gt; {
+        private final Object[] items;
+        private int head = 0;
+        private int tail = 0;
+        private int count = 0;                         // tells full (count == capacity) from empty: head == tail in both
+
+        RingBuffer(int capacity) { items = new Object[capacity]; }
+
+        boolean push(T value) {
+            if (count == items.length) return false;   // full: the caller decides (drop, merge, grow…)
+            items[tail] = value;
+            tail = (tail + 1) % items.length;
+            count++;
+            return true;
+        }
+
+        @SuppressWarnings("unchecked")
+        Optional&lt;T&gt; pop() {
+            if (count == 0) return Optional.empty();
+            T value = (T) items[head];
+            items[head] = null;                        // don't keep the item alive for the garbage collector
+            head = (head + 1) % items.length;
+            count--;
+            return Optional.of(value);
+        }
+
+        String picture() {                             // occupied slots show their item, free ones a dot
+            StringBuilder text = new StringBuilder("[");
+            for (int slot = 0; slot &lt; items.length; slot++) {
+                boolean occupied = (slot + items.length - head) % items.length &lt; count;
+                text.append(slot &gt; 0 ? " " : "").append(occupied ? items[slot] : ".");
+            }
+            return text + "] head " + head + " tail " + tail + " count " + count;
+        }
+    }
+
+    public static void main(String[] args) {
+        RingBuffer&lt;String&gt; queue = new RingBuffer&lt;&gt;(4);
+        java.util.function.Consumer&lt;String&gt; push = item -&gt; {
+            boolean ok = queue.push(item);
+            System.out.println("push " + item + (ok ? "    " : " (full, refused) ") + queue.picture());
+        };
+        Runnable pop = () -&gt; {
+            Optional&lt;String&gt; item = queue.pop();
+            System.out.println("pop  " + item.orElse("(empty)") + "    " + queue.picture());
+        };
+        push.accept("a");
+        push.accept("b");
+        push.accept("c");
+        pop.run();
+        pop.run();
+        push.accept("d");                              // tail wraps from 3 to 0
+        push.accept("e");
+        push.accept("f");                              // 4 items: full (head == tail, count 4)
+        push.accept("g");
+        for (int i = 0; i &lt; 5; i++) pop.run();
+    }
+}</pre>
+<pre data-lang="js">// A ring buffer: a fixed array used as a queue. head = the oldest item, tail = where the next one goes;
+// both wrap around to 0 at the end, so nothing is ever shifted and nothing is allocated after start-up.
+class RingBuffer {
+  #items;
+  #head = 0;
+  #tail = 0;
+  #count = 0;                                        // tells full (count === capacity) from empty: head === tail in both
+
+  constructor(capacity) { this.#items = new Array(capacity).fill(undefined); }
+
+  push(value) {
+    if (this.#count === this.#items.length) return false;   // full: the caller decides (drop, merge, grow…)
+    this.#items[this.#tail] = value;
+    this.#tail = (this.#tail + 1) % this.#items.length;
+    this.#count++;
+    return true;
+  }
+
+  pop() {
+    if (this.#count === 0) return undefined;
+    const value = this.#items[this.#head];
+    this.#items[this.#head] = undefined;             // don't keep the item alive for the garbage collector
+    this.#head = (this.#head + 1) % this.#items.length;
+    this.#count--;
+    return value;
+  }
+
+  picture() {                                        // occupied slots show their item, free ones a dot
+    const n = this.#items.length;
+    const cells = this.#items.map((item, slot) =&gt; ((slot + n - this.#head) % n &lt; this.#count ? item : "."));
+    return `[${cells.join(" ")}] head ${this.#head} tail ${this.#tail} count ${this.#count}`;
+  }
+}
+
+const queue = new RingBuffer(4);
+const push = (item) =&gt; {
+  const ok = queue.push(item);
+  console.log(`push ${item}${ok ? "    " : " (full, refused) "}${queue.picture()}`);
+};
+const pop = () =&gt; {
+  const item = queue.pop();
+  console.log(`pop  ${item ?? "(empty)"}    ${queue.picture()}`);
+};
+push("a");
+push("b");
+push("c");
+pop();
+pop();
+push("d");                                           // tail wraps from 3 to 0
+push("e");
+push("f");                                           // 4 items: full (head === tail, count 4)
+push("g");
+for (let i = 0; i &lt; 5; i++) pop();</pre>
+</div>
+
+  <h3 id="code-double-buffer">The double buffer</h3>
+  <p>The program behind <a href="#double-buffer">the fire row</a>: one function updates in place, <code>FireGrid</code> keeps two rows and flips an index.</p>
+  <div class="code-tabs" data-example="07-05/double-buffer">
+<pre data-lang="cpp">// Double Buffer: fire spreads along a row of trees; a tree catches fire when a neighbor burns.
+// Updated in place, cells read neighbors that were already changed this frame, so the result depends on the loop's
+// direction. With two buffers every cell reads last frame's row and writes the next one; then the two are swapped.
+#include &lt;array&gt;
+#include &lt;cstddef&gt;
+#include &lt;iostream&gt;
+#include &lt;string&gt;
+#include &lt;utility&gt;
+
+constexpr std::size_t kWidth = 9;
+using Row = std::array&lt;char, kWidth&gt;;                  // 'T' tree, 'F' fire
+
+bool neighborBurns(const Row&amp; row, std::size_t i) {
+    return (i &gt; 0 &amp;&amp; row[i - 1] == 'F') || (i + 1 &lt; kWidth &amp;&amp; row[i + 1] == 'F');
+}
+
+std::string text(const Row&amp; row) { return std::string(row.begin(), row.end()); }
+
+// BEFORE: one buffer, updated left to right while it is being read.
+void spreadInPlace(Row&amp; row) {
+    for (std::size_t i = 0; i &lt; kWidth; ++i)
+        if (row[i] == 'T' &amp;&amp; neighborBurns(row, i)) row[i] = 'F';   // i+1 already sees this new fire
+}
+
+// AFTER: read only the current buffer, write only the next one, then swap.
+class FireGrid {
+public:
+    explicit FireGrid(const Row&amp; start) : buffers_{start, start} {}
+
+    void spread() {
+        const Row&amp; current = buffers_[current_];
+        Row&amp; next = buffers_[1 - current_];
+        for (std::size_t i = 0; i &lt; kWidth; ++i)
+            next[i] = current[i] == 'T' &amp;&amp; neighborBurns(current, i) ? 'F' : current[i];
+        current_ = 1 - current_;                         // the swap: one index flip, nothing copied
+    }
+
+    const Row&amp; current() const { return buffers_[current_]; }   // what the renderer reads: always a finished frame
+
+private:
+    std::array&lt;Row, 2&gt; buffers_;
+    std::size_t current_ = 0;
+};
+
+int main() {
+    const Row start{'T', 'T', 'T', 'T', 'F', 'T', 'T', 'T', 'T'};
+    std::cout &lt;&lt; "start          " &lt;&lt; text(start) &lt;&lt; '\n';
+
+    Row inPlace = start;
+    std::cout &lt;&lt; "one buffer, updated in place (left to right):\n";
+    for (int frame = 1; frame &lt;= 3; ++frame) {
+        spreadInPlace(inPlace);
+        std::cout &lt;&lt; "  frame " &lt;&lt; frame &lt;&lt; "      " &lt;&lt; text(inPlace) &lt;&lt; '\n';
+    }
+
+    FireGrid grid(start);
+    std::cout &lt;&lt; "double buffer (read current, write next, swap):\n";
+    for (int frame = 1; frame &lt;= 3; ++frame) {
+        grid.spread();
+        std::cout &lt;&lt; "  frame " &lt;&lt; frame &lt;&lt; "      " &lt;&lt; text(grid.current()) &lt;&lt; '\n';
+    }
+}</pre>
+<pre data-lang="java">// Double Buffer: fire spreads along a row of trees; a tree catches fire when a neighbor burns.
+// Updated in place, cells read neighbors that were already changed this frame, so the result depends on the loop's
+// direction. With two buffers every cell reads last frame's row and writes the next one; then the two are swapped.
+public final class Main {
+    static final int WIDTH = 9;                       // a row: 'T' tree, 'F' fire
+
+    static boolean neighborBurns(char[] row, int i) {
+        return (i &gt; 0 &amp;&amp; row[i - 1] == 'F') || (i + 1 &lt; WIDTH &amp;&amp; row[i + 1] == 'F');
+    }
+
+    // BEFORE: one buffer, updated left to right while it is being read.
+    static void spreadInPlace(char[] row) {
+        for (int i = 0; i &lt; WIDTH; i++)
+            if (row[i] == 'T' &amp;&amp; neighborBurns(row, i)) row[i] = 'F';   // i+1 already sees this new fire
+    }
+
+    // AFTER: read only the current buffer, write only the next one, then swap.
+    static final class FireGrid {
+        private final char[][] buffers;
+        private int current = 0;
+
+        FireGrid(char[] start) { buffers = new char[][] {start.clone(), start.clone()}; }
+
+        void spread() {
+            char[] now = buffers[current];
+            char[] next = buffers[1 - current];
+            for (int i = 0; i &lt; WIDTH; i++)
+                next[i] = now[i] == 'T' &amp;&amp; neighborBurns(now, i) ? 'F' : now[i];
+            current = 1 - current;                    // the swap: one index flip, nothing copied
+        }
+
+        char[] current() { return buffers[current]; } // what the renderer reads: always a finished frame
+    }
+
+    public static void main(String[] args) {
+        char[] start = "TTTTFTTTT".toCharArray();
+        System.out.println("start          " + new String(start));
+
+        char[] inPlace = start.clone();
+        System.out.println("one buffer, updated in place (left to right):");
+        for (int frame = 1; frame &lt;= 3; frame++) {
+            spreadInPlace(inPlace);
+            System.out.println("  frame " + frame + "      " + new String(inPlace));
+        }
+
+        FireGrid grid = new FireGrid(start);
+        System.out.println("double buffer (read current, write next, swap):");
+        for (int frame = 1; frame &lt;= 3; frame++) {
+            grid.spread();
+            System.out.println("  frame " + frame + "      " + new String(grid.current()));
+        }
+    }
+}</pre>
+<pre data-lang="js">// Double Buffer: fire spreads along a row of trees; a tree catches fire when a neighbor burns.
+// Updated in place, cells read neighbors that were already changed this frame, so the result depends on the loop's
+// direction. With two buffers every cell reads last frame's row and writes the next one; then the two are swapped.
+const WIDTH = 9;                                     // a row: "T" tree, "F" fire
+
+const neighborBurns = (row, i) =&gt; (i &gt; 0 &amp;&amp; row[i - 1] === "F") || (i + 1 &lt; WIDTH &amp;&amp; row[i + 1] === "F");
+
+// BEFORE: one buffer, updated left to right while it is being read.
+function spreadInPlace(row) {
+  for (let i = 0; i &lt; WIDTH; i++)
+    if (row[i] === "T" &amp;&amp; neighborBurns(row, i)) row[i] = "F";   // i+1 already sees this new fire
+}
+
+// AFTER: read only the current buffer, write only the next one, then swap.
+class FireGrid {
+  #buffers;
+  #current = 0;
+  constructor(start) { this.#buffers = [[...start], [...start]]; }
+
+  spread() {
+    const now = this.#buffers[this.#current];
+    const next = this.#buffers[1 - this.#current];
+    for (let i = 0; i &lt; WIDTH; i++) next[i] = now[i] === "T" &amp;&amp; neighborBurns(now, i) ? "F" : now[i];
+    this.#current = 1 - this.#current;               // the swap: one index flip, nothing copied
+  }
+
+  get current() { return this.#buffers[this.#current]; }   // what the renderer reads: always a finished frame
+}
+
+const start = [..."TTTTFTTTT"];
+console.log(`start          ${start.join("")}`);
+
+const inPlace = [...start];
+console.log("one buffer, updated in place (left to right):");
+for (let frame = 1; frame &lt;= 3; frame++) {
+  spreadInPlace(inPlace);
+  console.log(`  frame ${frame}      ${inPlace.join("")}`);
+}
+
+const grid = new FireGrid(start);
+console.log("double buffer (read current, write next, swap):");
+for (let frame = 1; frame &lt;= 3; frame++) {
+  grid.spread();
+  console.log(`  frame ${frame}      ${grid.current.join("")}`);
+}</pre>
+</div>
+
+  <h2 id="across-languages"><span class="step">④ Do it</span>🔀 Across languages</h2>
+  <div class="table-scroll">
+    <table class="fields plain stack" style="min-width: 720px">
+      <tr><th></th><th>C++20</th><th>Java 21+</th><th>JavaScript</th></tr>
+      <tr><td>A queue</td><td><code>std::deque</code>, <code>std::queue</code>; a fixed <code>std::array</code> ring for no allocation</td><td><code>ArrayDeque</code>; between threads <code>ArrayBlockingQueue</code>, <code>ConcurrentLinkedQueue</code></td><td>an array (<code>push</code>/<code>shift</code>); the platform's own task queues</td></tr>
+      <tr><td>Built-in event queue</td><td>none (engines bring theirs)</td><td>the AWT/Swing event dispatch thread's queue (desktop UI)</td><td>the event loop: tasks and microtasks (<code>queueMicrotask</code>)</td></tr>
+      <tr><td>Threads</td><td><code>std::mutex</code> + <code>std::condition_variable</code></td><td><code>BlockingQueue.take()</code> sleeps until an item arrives</td><td>one thread per realm; workers talk through <code>postMessage</code> (a queue)</td></tr>
+      <tr><td>Event ownership</td><td>by value, <code>unique_ptr</code>, <code>shared_ptr</code> or pooled</td><td>the GC; clear popped slots</td><td>the GC; clear popped slots</td></tr>
+      <tr><td>Double buffer swap</td><td><code>std::swap</code> of two pointers/arrays, or an index flip</td><td>swap two references</td><td>swap two references; <code>canvas</code> drawing is presented by the browser at the next frame</td></tr>
+    </table>
+  </div>
+  <p class="muted small">The Java and JavaScript platform rows are named from their public documentation's common usage, not re-checked one by one for this lesson; the JS event loop and <code>queueMicrotask</code> are on MDN.</p>
+
+  <h2 id="refactor"><span class="step">④ Do it</span>Refactor: update in place → a double buffer</h2>
+  <div id="buffer-refactor"></div>
+
+  <h2 id="related"><span class="step">④ Do it</span>Related patterns</h2>
+  <div id="related-compare"></div>
+  <div class="grid">
+    <div class="card"><h4>Observer <span class="muted small"><a href="../05-behavioral/05-07-observer.html">05-07</a></span></h4><p>The synchronous twin: decouples who, not when. An event queue is often called the asynchronous Observer.</p></div>
+    <div class="card"><h4>Command <span class="muted small"><a href="../05-behavioral/05-02-command.html">05-02</a></span></h4><p>A request as an object is exactly what a message queue holds; queuing and logging requests are among Command's own uses.</p></div>
+    <div class="card"><h4>Mediator <span class="muted small"><a href="../05-behavioral/05-05-mediator.html">05-05</a></span></h4><p>A central event bus is a mediator in time: systems talk only to it. Keep it from becoming a god object.</p></div>
+    <div class="card"><h4>Game Loop and Update Method <span class="muted small"><a href="07-01-game-loop.html">07-01</a> · <a href="07-02-update-method.html">07-02</a></span></h4><p>Dispatch has a place in the frame; the update order problem is what double buffering removes.</p></div>
+    <div class="card"><h4>Object Pool <span class="muted small"><a href="07-04-object-pool.html">07-04</a></span></h4><p>A ring buffer is a pool of event slots used in order; pooled events avoid allocation per post.</p></div>
+    <div class="card"><h4>Delegates and signals <span class="muted small"><a href="07-09-delegates-and-signals.html">07-09</a></span></h4><p>Unreal's delegates are synchronous Observers; queue their work when it should run later.</p></div>
+  </div>
+
+  <!-- ═══════════════════════════════ one picture -->
+  <h2 id="one-picture">One picture</h2>
+  <div id="one-picture-figure"></div>
+
+  <div class="recap">
+    <h2>Recap</h2>
+    <ul>
+      <li><b>Event Queue</b> = hand an event off now, let the receiver choose when to deal with it; the sender posts and continues, a dispatcher delivers later.</li>
+      <li><b>Gains:</b> the sender never waits; requests can be merged, prioritized, dropped; handled on another schedule or thread; reactions to reactions don't recurse.</li>
+      <li><b>Costs:</b> events must carry their data (the world moves on), tracing is harder, loops become silent; a full queue needs a policy.</li>
+      <li><b>Ring buffer:</b> a fixed array with wrapping head and tail; a count tells full from empty. <b>Dispatch</b> counts first and delivers only those.</li>
+      <li><b>Double Buffer</b> = build the next state out of sight, then publish it in one step, so readers see only whole states: read the current, write the next, swap. Fixes tearing and update-order effects; costs twice the memory.</li>
+      <li><b>Unreal:</b> render commands queue work for the render thread, <code>TQueue</code> passes data between threads; graphics APIs double buffer the screen.</li>
+    </ul>
+  </div>
+
+  <div class="callout">
+    <strong>🧪 Lab: <code>labs/07-05_event_queue/</code></strong>
+    You write a ring buffer (<code>push</code>, <code>pop</code>), an event queue on top of it (<code>post</code> with coins merging, <code>dispatch</code> that delivers only what was waiting), and a double buffer's <code>swap</code>, in C++20.
+    Break it → fix it: dispatch until the queue is empty, and a listener that answers an event is served in the same dispatch: the start of an endless loop.
+    Finished Java and JavaScript versions sit next to yours. Check it with <code>node tools/check-code.mjs labs --only 07-05</code>: ⏳ until done, ✓ when right.
+    <p class="muted small lab-private">The labs and the runnable example projects are part of the private course repo and aren't included on this site. Every example's code is on the page.</p>
+  </div>
+
+  <div class="callout book">
+    <strong>Sources: beyond the book</strong>
+    <i>Design Patterns</i> has neither pattern; this lesson builds on its Observer (05-07) and Command (05-02) and retells the sources below in our own words, with our own examples and code.
+    Added here: the three kills both ways, the merged coins, the ring buffer run, the fire row, the quiz and the lab. Nystrom's four conditions for a double buffer and design questions 1, 4 and 5 are his, credited where they appear.
+    <p class="small"><b>Sources.</b> Robert Nystrom, <i>Game Programming Patterns</i> (2014), chapters <a href="https://gameprogrammingpatterns.com/event-queue.html">"Event Queue"</a> and <a href="https://gameprogrammingpatterns.com/double-buffer.html">"Double Buffer"</a> (read 2026-12-14) ·
+      Epic Games, <a href="https://dev.epicgames.com/documentation/en-us/unreal-engine/threaded-rendering-in-unreal-engine">Rendering thread</a>, <a href="https://dev.epicgames.com/documentation/en-us/unreal-engine/parallel-rendering-overview-for-unreal-engine">Threading Overview</a>, <a href="https://dev.epicgames.com/documentation/unreal-engine/API/Runtime/Core/TQueue">TQueue</a> (via Epic's search results) ·
+      cppreference, <a href="https://en.cppreference.com/w/cpp/thread/condition_variable">std::condition_variable</a> ·
+      Oracle, <a href="https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/ArrayBlockingQueue.html">ArrayBlockingQueue</a> ·
+      MDN, <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Event_loop">The event loop</a>, <a href="https://developer.mozilla.org/en-US/docs/Web/API/Window/queueMicrotask">queueMicrotask()</a>.</p>
+  </div>
+  <div class="next-prev">
+    <a href="07-04-object-pool.html"><small>◀ Back</small>07-04 · Object Pool</a>
+    <a class="next" href="07-06-raii-and-ownership.html"><small>Next ▶</small>07-06 · RAII, ownership and value semantics</a>
+  </div>
+</main>
+
+<script src="../../assets/lab.js"></script>
+<script src="07-05-picture.js"></script>
+<script>
+  GofLab.markCurrentNav();
+  const { $ } = GofLab;
+
+  /* ── ① the problem: reactions nested inside the sender's call. Lines: examples/07-05/observer-vs-queue, part 1 ── */
+  GofLab.infographic($("problem-picture"), {
+    id: "problem-picture", title: "The problem: every reaction runs inside the sender's call", sub: "three kills, Observer style · <code>examples/07-05/observer-vs-queue</code>, part 1",
+    label: "Combat notifies the score and the achievements listeners; each notifies the toast listener; everything runs nested inside combat's call, which waits; three separate plus-ten toasts appear; a listener that answered itself would recurse without end",
+    items: [
+      { id: "combat", icon: "bolt", label: "combat", sub: "slime dies, three times", tone: "client", x: 1, y: 0, compact: { x: 0.5, y: 0 } },
+      { id: "score", icon: "coin", label: "score", sub: "10, 20, 30 coins", tone: "concrete", x: 0.5, y: 1, compact: { x: 0, y: 1 } },
+      { id: "ach", icon: "star", label: "achievements", sub: "third kill: unlocked", tone: "concrete", x: 1.5, y: 1, compact: { x: 1, y: 1 } },
+      { id: "toast", icon: "chat", label: "toast", sub: "+10 coins, three times", tone: "concrete", x: 1, y: 2, compact: { x: 0.5, y: 2 } },
+      { id: "wait", icon: "clock", label: "combat waits", sub: "for every reaction", tone: "fail", x: 2.7, y: 0, compact: { x: 0, y: 3.2 } },
+      { id: "again", icon: "undo", label: "A listener answers itself", sub: "recursion without end", tone: "fail", x: 2.7, y: 2, compact: { x: 1, y: 3.2 } },
+    ],
+    arrows: [
+      { from: "combat", to: "score", n: 1, bend: "vh", note: "<b>notify(died)</b> calls every listener right away, on combat's stack. Combat can't go on to the next hit until they all return." },
+      { from: "combat", to: "ach", n: 1, bend: "vh" },
+      { from: "score", to: "toast", n: 2, bend: "vh", note: "<b>Reactions nest.</b> The score listener notifies “coins changed” from inside its own handler; the toast runs inside that: <code>deepest nesting of notify calls: 2</code>." },
+      { from: "ach", to: "toast", n: 2, bend: "vh" },
+      { from: "toast", to: "again", n: 3, style: "blocked", compact: { bend: "vh" }, note: "<b>Not in our run, but one line away:</b> a listener that answers an event with an event that reaches itself again recurses until the stack overflows." },
+    ],
+    steps: [
+      { title: "Combat waits for every reaction", text: "<code>combat: slime#1 dies</code>, and before combat's next line runs: <code>score: 10 coins</code>, <code>toast: +10 coins</code>. A slow listener slows combat.", highlight: ["combat", "score", "ach", "wait", 1] },
+      { title: "Reactions nest", text: "Each handler runs inside the call that caused it, two deep here. The order is the order the listeners were added.", highlight: ["score", "ach", "toast", 2] },
+      { title: "Three separate “+10 coins” toasts", text: "Each request is handled before the next one exists, so nothing can merge them: three toasts, three sounds on top of each other.", highlight: ["toast"] },
+      { title: "A listener that answers itself", text: "With synchronous notification a feedback loop is a stack overflow.", highlight: ["toast", "again", 3] },
+      { title: "The whole problem", text: "Nothing is wrong with any single call. It is all happening <b>now</b>, nested, on the sender's stack and the sender's thread." },
+    ],
+  });
+
+  /* ── ① the solution as a running queue: examples/07-05/observer-vs-queue, part 2 (every detail line is from expected.txt) ── */
+  GofLab.scene($("queue-scene"), {
+    id: "post", label: "Combat posts events into a queue and continues; at the end of the frame the queue dispatches the waiting events to the score, achievements and toast listeners; what they post waits for the next frame", narrow: "column", labelFit: "wrap",
+    size: { w: 620, h: 400 },
+    nodes: [
+      { id: "combat", x: 80, y: 200, type: "client", icon: "bolt", label: "combat", sub: "posts, then goes on" },
+      { id: "queue", x: 270, y: 200, kind: "plumbing", icon: "queue", label: "EventQueue", sub: "first in, first out", queue: { kind: "message", cols: 8, rows: 1 } },
+      { id: "score", x: 500, y: 70, type: "concrete", label: "score", sub: "a listener" },
+      { id: "ach", x: 500, y: 200, type: "concrete", label: "achievements", sub: "a listener" },
+      { id: "toast", x: 500, y: 330, type: "concrete", icon: "window", label: "toast", sub: "a listener" },
+    ],
+    wires: [
+      { id: "c-q", from: "combat", to: "queue" },
+      { id: "q-s", from: "queue", to: "score", both: true },
+      { id: "q-a", from: "queue", to: "ach", both: true },
+      { id: "q-t", from: "queue", to: "toast" },
+    ],
+    packets: { ev: { kind: "message", label: "an event being posted (it waits in the queue)" }, out: { kind: "concrete", label: "an event being dispatched to a listener" } },
+    legend: [{ kind: "message", label: "a waiting event" }],
+    metrics: [
+      { id: "pending", label: "Waiting", unit: "events", digits: 0, kind: "message" },
+      { id: "handled", label: "Handled", digits: 0 },
+      { id: "coins", label: "Score", unit: "coins", digits: 0 },
+      { id: "toasts", label: "Toasts", digits: 0 },
+    ],
+    detailTitle: "The program prints", detailClass: "wire",
+    steps: [
+      { name: "Post", title: "Frame 1: combat posts three events and goes on",
+        body: ["<code>post</code> only stores the event, a small value with everything a handler will need, and returns.", "No listener has run yet. Combat is already busy with the next thing."],
+        changes: [["+", "3 “died” events waiting"]],
+        metrics: { pending: 3, handled: 0, coins: 0, toasts: 0 },
+        detail: "frame 1\n  combat: 3 slimes die, 3 events posted, combat continues at once",
+        state: { focus: ["combat", "queue"], nodes: { queue: { queue: 3, queueText: "died × 3" } }, wires: { "c-q": { label: "post × 3" } },
+          flows: [{ wire: "c-q", packet: "ev", count: 3, once: true, period: 1.6, spread: 0.5 }] } },
+      { name: "Dispatch", title: "End of frame 1: the three waiting events are delivered",
+        body: ["The dispatcher takes out what is waiting <b>now</b>, three events, and hands them to the listeners in order.", "The score counts 10, 20, 30 coins; on the third kill the achievement unlocks."],
+        changes: [["~", "Waiting 3 → 0 (the batch is out)"], ["~", "Score 0 → 30 coins"]],
+        metrics: { pending: 0, handled: 3, coins: 30, toasts: 0 },
+        detail: "  end of frame: dispatch\n    score: 10 coins (posts +10)\n    score: 20 coins (posts +10)\n    score: 30 coins (posts +10)\n    achievements: Slime Slayer unlocked (posts it)",
+        state: { focus: ["queue", "score", "ach"], nodes: { queue: { queue: 0, queueText: "batch of 3 taken out" }, score: { badge: "30 coins" }, ach: { badge: "unlocked" } }, wires: { "q-s": { label: "died × 3", narrow: { label: "" } } },
+          flows: [{ wire: "q-s", packet: "out", count: 3, once: true, period: 1.8, spread: 0.5 }, { wire: "q-a", packet: "out", count: 3, once: true, period: 1.8, spread: 0.5 }] } },
+      { name: "Reactions", title: "Their reactions are posted, not run",
+        body: ["The score answers each kill with “coins +10”; the achievements listener posts “Slime Slayer”. Both go <b>into the queue</b>.", "The dispatcher finishes its batch of three and stops. What was posted meanwhile waits for the next frame: no nesting, no endless loop."],
+        changes: [["+", "a “coins” event and an “achievement” event waiting"]],
+        metrics: { pending: 2, handled: 3, coins: 30, toasts: 0 },
+        detail: "  handled 3; waiting for next frame: 2",
+        state: { focus: ["queue", "score", "ach"], nodes: { queue: { queue: 2, queueText: "coins · achievement" }, score: { badge: "30 coins" }, ach: { badge: "unlocked" } }, wires: { "q-s": { label: "post +10, × 3", narrow: { label: "" } }, "q-a": { label: "post", narrow: { label: "" } } },
+          flows: [{ wire: "-q-s", packet: "ev", count: 3, once: true, period: 1.8, spread: 0.5 }, { wire: "-q-a", packet: "ev", count: 1, once: true, delay: 0.8, period: 1.4 }] } },
+      { name: "Merge", tag: "technique", title: "While they wait, three “+10” become one “+30”",
+        body: ["<code>post</code> looks at what is already waiting: a pending “coins” event just gets the new amount added.", "Only possible because the events <b>wait</b>. A synchronous call has nothing to merge with."],
+        tip: { label: "Without the merge rule", html: "four events would wait: three “coins +10” and the achievement." },
+        changes: [["~", "coins +10, +10, +10 → one coins +30"]],
+        metrics: { pending: 2, handled: 3, coins: 30, toasts: 0 },
+        detail: "  handled 3; waiting for next frame: 2",
+        state: { focus: ["queue"], nodes: { queue: { queue: 2, queueText: "coins +30 · achievement", badge: "3 merged into 1", badgeTone: "state" } } } },
+      { name: "Frame 2", title: "End of frame 2: two toasts",
+        body: ["The next dispatch delivers the two waiting events. The toast listener shows one “+30 coins” and “Slime Slayer!”.", "Nothing new was posted, so the queue is empty."],
+        changes: [["~", "Waiting 2 → 0"], ["~", "Handled 3 → 5"], ["~", "Toasts 0 → 2"]],
+        metrics: { pending: 0, handled: 5, coins: 30, toasts: 2 },
+        detail: "frame 2\n  end of frame: dispatch\n    toast: +30 coins\n    toast: Slime Slayer!\n  handled 2; waiting: 0",
+        state: { focus: ["queue", "toast"], nodes: { queue: { queue: 0, queueText: "empty" }, toast: { badge: "+30 coins · Slime Slayer!" } }, wires: { "q-t": { label: "dispatch × 2" } },
+          flows: [{ wire: "q-t", packet: "out", count: 2, once: true, period: 1.6, spread: 0.5 }] } },
+      { name: "Whole", tag: "idea", title: "Post now, handle later",
+        body: ["The Observer version of the same three kills: four toasts, calls nested two deep, combat waiting for all of it.", "The queue version: two toasts, no nesting, combat never waits. The price: the reactions arrive one frame later."],
+        metrics: { pending: 0, handled: 5, coins: 30, toasts: 2 },
+        detail: "  handled 3; waiting for next frame: 2\n  handled 2; waiting: 0",
+        state: { nodes: { queue: { queue: 0, queueText: "empty" }, score: { badge: "30 coins" }, toast: { badge: "2 toasts" } },
+          flows: [{ wire: "c-q", packet: "ev", count: 2, period: 3 }, { wire: "q-s", packet: "out", count: 1, period: 3, phase: 0.5 }, { wire: "q-a", packet: "out", count: 1, period: 3, phase: 0.6 }, { wire: "q-t", packet: "out", count: 1, period: 3, phase: 0.8 }] } },
+    ],
+  });
+
+  /* ── ① analogy: a restaurant's order rail ── */
+  GofLab.infographic($("analogy-picture"), {
+    id: "analogy-picture", title: "Real-world analogy: a restaurant's order rail", sub: "the waiter posts · the rail holds · the cook dispatches",
+    label: "A waiter clips order tickets on a rail and goes back to the tables; the cook takes the oldest ticket when ready and cooks three identical orders as one batch; a ticket carries everything; a full rail means something waits",
+    items: [
+      { id: "waiter", icon: "person", label: "Waiter", sub: "clips it, walks off", tone: "client", x: 0, y: 0 },
+      { id: "rail", icon: "list", label: "The rail", sub: "tickets in order", tone: "plumbing", x: 1.5, y: 0 },
+      { id: "cook", icon: "person", label: "Cook", sub: "takes the oldest, when ready", tone: "concrete", x: 3, y: 0 },
+      { id: "full", icon: "alert", label: "A full rail", sub: "something has to wait", tone: "plumbing", x: 0, y: 1 },
+      { id: "ticket", icon: "file", label: "A ticket", sub: "table 4, soup, no onions", tone: "message", x: 1.5, y: 1 },
+      { id: "batch", icon: "copy", label: "One batch", sub: "three identical orders", tone: "state", x: 3, y: 1 },
+    ],
+    arrows: [
+      { from: "waiter", to: "rail", n: 1, style: "fat", note: "<b>Clip the ticket, go back to the tables.</b> The waiter doesn't stand in the kitchen until the dish is done: <code>post</code> returns at once." },
+      { from: "rail", to: "cook", n: 2, style: "fat", note: "<b>In order, when she is ready.</b> The cook decides the moment; the rail keeps the order: <code>dispatch</code>, first in, first out." },
+      { from: "cook", to: "batch", n: 3, style: "dashed", tone: "state", note: "<b>Three identical tickets, one pot.</b> Because the tickets wait, she can see them together and merge them." },
+      { from: "rail", to: "ticket", n: 4, style: "dashed", note: "<b>The ticket says everything.</b> By the time it is cooked the waiter is somewhere else and can't be asked: an event carries its data." },
+      { from: "waiter", to: "full", n: 5, style: "dashed", tone: "plumbing", note: "<b>A full rail.</b> A rail has a length. Someone must decide what waits or is turned away." },
+    ],
+    steps: [
+      { title: "Clip the ticket, go back to the tables", text: "Sending and handling are two moments now.", highlight: ["waiter", "rail", 1] },
+      { title: "The cook takes tickets in order, when ready", text: "The receiver owns the time of handling.", highlight: ["rail", "cook", 2] },
+      { title: "Three identical tickets cooked as one batch", text: "Aggregation: only waiting requests can be merged.", highlight: ["cook", "batch", 3] },
+      { title: "The ticket carries everything", text: "Table 4, the dish, “no onions”. Nobody can ask the waiter later.", highlight: ["rail", "ticket", 4] },
+      { title: "A full rail", text: "Capacity is part of the design: wait, drop, or merge.", highlight: ["waiter", "full", 5] },
+      { title: "The whole kitchen pass", text: "A rail between the dining room and the kitchen lets each side keep its own rhythm." },
+    ],
+  });
+
+  /* ── ① the structure (our diagram): the lab's EventQueue over a RingBuffer ── */
+  GofLab.classDiagram($("structure-diagram"), {
+    id: "structure", label: "A Sender posts Events to an EventQueue; the queue owns a RingBuffer that holds Events by value, and calls its Listeners on dispatch; a Listener may post more",
+    classes: [
+      { id: "Sender", name: "Sender", kind: "client", role: "<b>Combat code.</b> Posts events and continues; never learns who handled them or when." },
+      { id: "EventQueue", name: "EventQueue", kind: "abstract", role: "<b>The queue.</b> Stores events in order, may merge or refuse them, and owns the moment of dispatch.",
+        fields: ["listeners: function list"],
+        methods: ["post(event): bool", { sig: "dispatch(): int", note: "<code>count = pending.size()</code>; deliver exactly <code>count</code> events. What listeners post meanwhile waits for the next dispatch" }, "subscribe(listener)"] },
+      { id: "Listener", name: "Listener", stereotype: "function", role: "<b>Receivers:</b> score, achievements, toast, as function objects (<code>std::function&lt;void(const Event&amp;)&gt;</code>). They may post new events." },
+      { id: "Event", name: "Event", kind: "state", role: "<b>An event.</b> A value that carries everything a handler will need, because the world may have changed by then.",
+        fields: ["type: string", "text: string", "amount: int"] },
+      { id: "RingBuffer", name: "RingBuffer<T, N>", kind: "plumbing", role: "<b>The storage.</b> A fixed array with a wrapping head and tail: no allocation per event.",
+        fields: ["items: array<T, N>", "head, tail, count"], methods: ["push(value): bool", "pop(): optional<T>"] },
+    ],
+    relations: [
+      { from: "Sender", to: "EventQueue", type: "associates", label: "post" },
+      { from: "EventQueue", to: "RingBuffer", type: "composes", label: "pending" },
+      { from: "RingBuffer", to: "Event", type: "composes", label: "by value", many: "0..N" },
+      { from: "EventQueue", to: "Listener", type: "associates", label: "dispatch", many: true },
+    ],
+    layout: { rows: [["Sender", "EventQueue", "Listener"], ["Event", "RingBuffer", null]], grid: true, gapX: 70 },
+    compact: [["Sender"], ["EventQueue"], ["RingBuffer", "Listener"], ["Event"]],
+    callouts: [{ on: "Sender", n: 1 }, { on: "Event", n: 2 }, { on: "EventQueue", n: 3 }, { on: "RingBuffer", n: 4 }, { on: "Listener", n: 5 }],
+    steps: [
+      { title: "The sender", text: "It knows the queue and the event type, nothing else.", highlight: ["Sender", "EventQueue"] },
+      { title: "The event", text: "Plain data, copied into the queue. It names what happened (<code>type</code>) and carries the details.", highlight: ["Event"] },
+      { title: "The queue", text: "<code>post</code> stores, <code>dispatch</code> delivers. Between the two, events can be merged or dropped.", highlight: ["EventQueue"] },
+      { title: "The storage", text: "A ring buffer of fixed size, owned by the queue; the events live <b>in</b> its array (the two filled diamonds). The <a href=\"#ring\">next section</a> walks through it.", highlight: ["EventQueue", "RingBuffer", "Event"] },
+      { title: "The receivers", text: "<code>dispatch</code> calls every subscribed function with every event of the batch. A listener that posts gets no answer now: its event waits.", highlight: ["EventQueue", "Listener", "EventQueue.dispatch"] },
+      { title: "The whole structure", text: "Sender and receivers share only the event type and the queue. Neither knows the other, and neither waits for the other." },
+    ],
+  });
+
+  /* ── ① the ring buffer, operation by operation: a small simulation that replays examples/07-05/ring-buffer ── */
+  const RB_OPS = ["a", "b", "c", null, null, "d", "e", "f", "g", null, null, null, null, null];   /* a letter = push it, null = pop */
+  /* S.n = slots · S.guard: 1 = a count (the example), 0 = nothing but head == tail, 2 = one slot always left empty · S.wrap: 0 = "+ 1" without "% N" */
+  const rbRun = (S) => {
+    const N = S.n, items = Array(N).fill(null), fifo = [], out = [];
+    let head = 0, tail = 0, count = 0, lost = 0, wraps = 0, most = 0, dead = false;
+    RB_OPS.forEach((v) => {
+      let text, note = "", bad = [], wrong = false, over = false;
+      if (dead) { out.push({ ...out[out.length - 1], text: v ? `push ${v}` : "pop", note: "The program has already crashed.", wrong: true }); return; }
+      if (v) {
+        const full = S.guard === 1 ? count === N : S.guard === 2 ? (tail + 1) % N === head : false;
+        if (full) { text = `push ${v} (full, refused)`; note = S.guard === 1 ? `count == N: full. The caller decides what happens to ${v}.` : `(tail + 1) % N == head: “full” with ${count} items. One slot always stays empty.`; }
+        else if (tail >= N) { text = `push ${v}`; over = true; wrong = true; dead = true; lost++; note = `tail is ${tail}: this writes outside the array. Undefined behavior in C++; the lab's test crashes under AddressSanitizer.`; }
+        else {
+          text = `push ${v}`;
+          if (items[tail] !== null) { bad.push(tail); wrong = true; lost++; note = `Slot ${tail} still held ${items[tail]}: it is overwritten and lost. `; fifo.splice(fifo.indexOf(items[tail]), 1); count--; }
+          items[tail] = v; fifo.push(v); count++;
+          tail = S.wrap ? (tail + 1) % N : tail + 1;
+          if (S.wrap && tail === 0) { wraps++; note += `The tail wraps: (${N - 1} + 1) % ${N} = 0.`; }
+          if (!S.wrap && tail === N) note += `tail is now ${N}: one past the last slot.`;
+        }
+      } else {
+        const empty = S.guard === 1 ? count === 0 : head === tail;
+        if (empty) { text = "pop  (empty)"; if (count > 0) { wrong = true; bad = items.map((x, i) => (x === null ? -1 : i)).filter((i) => i >= 0); note = `head == tail reads as “empty”, with ${count} item${count === 1 ? "" : "s"} stuck inside.`; } else note = "Nothing to take: pop returns nothing."; }
+        else {
+          const value = items[head]; text = `pop  ${value}`;
+          if (value !== fifo[0]) { wrong = true; bad.push(head); lost++; note = `${value} comes out before ${fifo[0]}: the order is broken. `; }
+          fifo.splice(fifo.indexOf(value), 1); items[head] = null; count--;
+          head = S.wrap ? (head + 1) % N : head + 1;
+          if (S.wrap && head === 0) { wraps++; note += `The head wraps: (${N - 1} + 1) % ${N} = 0.`; }
+        }
+      }
+      if (!note && head === tail) note = count === N ? "head == tail, and the ring is full." : count === 0 ? "head == tail, and the ring is empty." : "";
+      if (!wrong && head === tail && S.guard === 0 && count > 0) { wrong = true; note = `head == tail, so the ring looks empty, with ${count} items in it.`; }
+      most = Math.max(most, count);
+      out.push({ text, note, bad, wrong, over, items: [...items], head, tail, count, lost, wraps, most,
+        line: `[${items.map((x) => x || ".").join(" ")}] head ${head} tail ${tail} count ${count}` });
+    });
+    return out;
+  };
+  const rbAt = (N, slot, radius, turn = 0) => { const angle = (-90 + (slot * 360) / N + turn) * Math.PI / 180; return `left: ${(135 + radius * Math.cos(angle)).toFixed(1)}px; top: ${(135 + radius * Math.sin(angle)).toFixed(1)}px`; };
+  GofLab.explain($("ring-explain"), {
+    says: "A fixed array used as a circle: head and tail only ever move forward, and after the last slot comes slot 0.",
+    readAloud: [
+      [{ say: "the next index", key: "next" }, "equals", { say: "this index", key: "index" }, "plus one, modulo", { say: "the number of slots", key: "n" }],
+      ["the ring is full when", { say: "the count", key: "count" }, "equals N, and empty when it is zero; in both cases", { say: "head", key: "head" }, "equals", { say: "tail", key: "tail" }],
+    ],
+    parts: [
+      { key: "head", means: "the slot of the oldest item: pop takes from here", fig: "ring" },
+      { key: "tail", means: "the slot the next push writes to", fig: "ring" },
+      { key: "n", means: "the fixed number of slots: 4 in the example, 8 in the lab's queue", fig: "ring" },
+      { key: "next", means: "<code>% N</code> turns “one past the last slot” into slot 0", fig: "note" },
+      { key: "index", means: "head or tail before the step", fig: "line" },
+      { key: "count", means: "how many items are inside: the only thing that tells full from empty", fig: "line" },
+    ],
+    figureTitle: "Fourteen operations on four slots",
+    figure: { kind: "html", label: "A ring of slots with a head tag and a tail tag, and the example's text picture of the ring after each operation", digits: 0,
+      data: () => ({ n: 4, guard: 1, wrap: 1 }),
+      stages: RB_OPS.map((_, i) => `op${i + 1}`),
+      render: (S, shown) => {
+        const run = rbRun(S), s = shown ? run[Math.min(shown, run.length) - 1] : { text: "start", note: "An empty ring: head == tail == 0.", bad: [], items: Array(S.n).fill(null), head: 0, tail: 0, count: 0, line: `[${Array(S.n).fill(".").join(" ")}] head 0 tail 0 count 0` };
+        const N = S.n, size = N > 4 ? 44 : 52, radius = N > 4 ? 82 : 62, tagR = radius + size / 2 + 17;
+        const cells = s.items.map((x, i) => `<span class="rb-cell${s.bad.includes(i) ? " bad" : x ? " on" : ""}" style="--s: ${size}px; ${rbAt(N, i, radius)}"><small>${i}</small>${x || ""}</span>`).join("");
+        const tag = (name, at, turn) => at < N ? `<span class="rb-tag ${name}" style="${rbAt(N, at, tagR, turn)}">${name}</span>` : "";
+        const turn = N > 4 ? 9 : 14;
+        return `<div class="rb-wrap"><div class="rb-ring" data-fig="ring">${cells}${tag("head", s.head, -turn)}${tag("tail", s.tail, turn)}</div>` +
+          `<div class="rb-side"><div class="rb-op">${GofLab.esc(s.text)}</div><div class="rb-line" data-fig="line">${s.line}</div>` +
+          (s.over || s.tail >= N ? `<span class="rb-cell out bad">tail → slot ${s.tail}: outside the array</span>` : "") +
+          `<div class="rb-note${s.wrong ? " bad" : ""}" data-fig="note">${s.note}</div></div></div>`;
+      },
+      values: (S, base) => {
+        const run = rbRun(S), was = rbRun(base || S), end = run[run.length - 1], out = {};
+        run.forEach((s, i) => { out[`t${i + 1}`] = s.text.replace(/\s+/g, " "); out[`s${i + 1}`] = s.line; out[`n${i + 1}`] = s.note; });
+        return { ...out, lost: end.lost, most: end.most, wraps: end.wraps, mostWas: was[was.length - 1].most, stuck: end.count };
+      },
+      results: (S, base) => {
+        const of = (T) => { const run = rbRun(T), end = run[run.length - 1]; return [end.most, end.wraps, end.lost + end.count]; };
+        const now = of(S), was = base ? of(base) : null;
+        const out = [{ label: "most items held", kind: "message", value: now[0] }, { label: "times an index wrapped", kind: "plumbing", value: now[1] }, { label: "items lost, stuck or out of order", kind: now[2] ? "fail" : "concrete", value: now[2] }];
+        if (was) out.forEach((r, i) => { r.before = was[i]; });
+        return out;
+      } },
+    steps: [
+      { title: "Three pushes", html: "<code>{t3}</code>: <code>{s3}</code>. Each push writes at the tail and moves it on. {n3}", stage: "op3" },
+      { title: "Two pops: the head moves, nothing is shifted", html: "<code>{t5}</code>: <code>{s5}</code>. The freed slots stay where they are; only <code>head</code> changed. {n5}", stage: "op5" },
+      { title: "The fourth push reaches the end of the array", html: "<code>{t6}</code>: <code>{s6}</code>. {n6}", stage: "op6" },
+      { title: "Two more pushes: head == tail", html: "<code>{t8}</code>: <code>{s8}</code>. {n8}", stage: "op8" },
+      { title: "One push too many", html: "<code>{t9}</code>: <code>{s9}</code>. {n9}", stage: "op9" },
+      { title: "Pops in the order of arrival", html: "<code>{t11}</code>: <code>{s11}</code>. {n11}", stage: "op11" },
+      { title: "The last pops: head == tail again", html: "<code>{t13}</code>: <code>{s13}</code>. {n13} One more: <code>{t14}</code>. {n14}", stage: "op14" },
+    ],
+    start: 3,
+    whatIf: [
+      { label: "No count: only head == tail", set: { guard: 0 }, step: 4,
+        html: "After <code>push f</code> head == tail, which this version reads as “empty”. So <code>{t9}</code> is not refused: <b>{n9}</b> Then <code>{t10}</code>: {n10} At the end {stuck} items are still inside and can never be popped." },
+      { label: "No count, but one slot always left empty", set: { guard: 2 }, step: 3,
+        html: "The other fix: call the ring full when the tail is one step behind the head. Then head == tail can only mean “empty”. The price: <code>{t8}</code>. {n8} It holds at most <b>{most}</b> items instead of {mostWas}." },
+      { label: "Forget the % N", set: { wrap: 0 }, step: 3,
+        html: "<code>tail = tail + 1</code>: after <code>push d</code> the tail is 4, a slot that doesn't exist. <code>{t7}</code>: <b>{n7}</b>" },
+      { label: "A ring of 8 slots", set: { n: 8 }, step: 4,
+        html: "The same fourteen operations: <code>{s9}</code>. Nothing is refused, and no index wraps (wraps: {wraps}). The lab's event queue uses 8 slots." },
+    ],
+    whatIfReset: "Back to the example's ring",
+    why: ["Nothing is ever shifted or allocated: push and pop each write one slot and move one index.",
+      "head == tail is ambiguous by construction: an N-slot ring has N + 1 fill levels (0 … N) but only N distances between two indexes. A count, or one unused slot, removes the ambiguity."],
+  });
+
+  /* ── ① collaborations: frames 1 and 2 of examples/07-05/observer-vs-queue, part 2 ── */
+  GofLab.lanes($("queue-lanes"), {
+    id: "queue-lanes", title: "Collaborations: post now, dispatch at the end of the frame", sub: "events posted during a dispatch wait for the next one · <code>examples/07-05/observer-vs-queue</code>, part 2",
+    label: "Combat posts three died events; at the end of frame 1 the queue delivers them to the score listener, which posts coins events that merge, and to the achievements listener, which posts an achievement; at the end of frame 2 the queue delivers both to the toast listener",
+    lanes: [
+      { id: "combat", label: "combat", sub: "the sender", kind: "client", icon: "bolt" },
+      { id: "queue", label: "queue", sub: ": EventQueue", kind: "plumbing", icon: "list" },
+      { id: "score", label: "score", sub: "a listener", kind: "concrete", icon: "coin" },
+      { id: "ach", label: "achievements", sub: "a listener", kind: "concrete", icon: "star", short: "achiev." },
+      { id: "toast", label: "toast", sub: "a listener", kind: "concrete", icon: "chat" },
+    ],
+    messages: [
+      { from: "combat", to: "queue", kind: "async", label: "post(died) × 3", note: "returns at once", text: "<b>Frame 1.</b> Three slimes die. Each <code>post</code> stores an event and returns: <code>combat: 3 slimes die, 3 events posted, combat continues at once</code>." },
+      { from: "queue", to: "queue", kind: "self", label: "dispatch()", note: "batch = 3", text: "<b>End of frame 1.</b> The dispatcher first takes out what is waiting: three events. Only these will be delivered in this dispatch." },
+      { from: "queue", to: "score", label: "died slime#1", note: "10 coins", text: "Every listener gets every event of the batch and picks what it cares about. The score adds 10: <code>score: 10 coins (posts +10)</code>." },
+      { from: "score", to: "queue", kind: "async", label: "post(coins +10)", note: "waits", text: "The reaction is <b>posted</b>, not run. No toast appears yet; the “coins” event waits in the queue." },
+      { from: "queue", to: "score", label: "died slime#2", note: "20 coins", text: "<code>score: 20 coins (posts +10)</code>. Its second “coins +10” finds the first one still waiting and is added to it: coins +20." },
+      { from: "queue", to: "score", label: "died slime#3", note: "30 coins", text: "<code>score: 30 coins (posts +10)</code>. Merged again: one waiting event, coins +30." },
+      { from: "queue", to: "ach", label: "died slime#3", note: "third kill", text: "The achievements listener has counted three kills: <code>achievements: Slime Slayer unlocked (posts it)</code>." },
+      { from: "ach", to: "queue", kind: "async", label: "post(unlocked)", note: "waiting: 2", text: "An “achievement” event joins the queue. The batch of three is done: <code>handled 3; waiting for next frame: 2</code>." },
+      { from: "queue", to: "queue", kind: "self", label: "dispatch()", note: "batch = 2", text: "<b>End of frame 2.</b> The two events posted during the last dispatch are the new batch." },
+      { from: "queue", to: "toast", label: "coins +30", text: "<code>toast: +30 coins</code>: one toast for three kills." },
+      { from: "queue", to: "toast", label: "achievement", text: "<code>toast: Slime Slayer!</code> Then <code>handled 2; waiting: 0</code>." },
+    ],
+    groups: [{ from: 2, to: 8, kind: "frame", label: "end of frame 1" }, { from: 9, to: 11, kind: "frame", label: "end of frame 2" }],
+    doneTitle: "Two frames",
+    done: "Post ①, dispatch a counted batch ②–⑧, and what listeners posted meanwhile ④ ⑧ waits for the next dispatch ⑨–⑪. No call is nested inside another listener's call.",
+  });
+
+  /* ── ① double buffer: both runs of examples/07-05/double-buffer, cell by cell ── */
+  const fireRows = (rows, early) => `<div class="fb">${rows.map(([name, cells], r) => `<span>${name}</span><span class="fb-row">${[...cells].map((c, i) =>
+    `<span class="fb-c${c === "F" ? " f" : ""}${early && early[r] && early[r].includes(i) ? " early" : ""}">${c}</span>`).join("")}</span>`).join("")}</div>`;
+  GofLab.compare($("double-buffer-picture"), {
+    id: "double-buffer-picture", title: "A fire in a row of trees: one rule, two ways to update", cols: 2, diff: false,
+    cards: [
+      { title: "One buffer, updated in place", sub: "left to right, reading the row it is writing", tone: "fail", icon: "alert",
+        mini: { html: fireRows([["start", "TTTTFTTTT"], ["frame 1", "TTTFFFFFF"], ["frame 2", "TTFFFFFFF"], ["frame 3", "TFFFFFFFF"]], [[], [6, 7, 8], [], []]) },
+        rows: [
+          { label: "What a cell reads", items: ["Cells to its left: already <b>this</b> frame's value", "Cells to its right: still last frame's"] },
+          { label: "Result", items: ["Frame 1: the fire crosses the whole right side at once (red outline), and moves one tree to the left", "It depends on the loop's direction, not on the rule"] },
+        ] },
+      { title: "Double buffer", sub: "read current, write next, swap", tone: "concrete", icon: "copy",
+        mini: { html: fireRows([["start", "TTTTFTTTT"], ["frame 1", "TTTFFFTTT"], ["frame 2", "TTFFFFFTT"], ["frame 3", "TFFFFFFFT"]]) },
+        rows: [
+          { label: "What a cell reads", items: ["Only the <b>current</b> row: last frame's finished state", "It writes only the <b>next</b> row"] },
+          { label: "Result", items: ["One tree per frame, both ways", "Readers see a finished frame; the swap (one index flip) publishes the next one at once"] },
+        ] },
+    ],
+  });
+
+  /* ── ④ refactor: both panes are examples/07-05/double-buffer/cpp/main.cpp, verbatim ── */
+  GofLab.refactor($("buffer-refactor"), {
+    id: "buffer-refactor", lang: "cpp",
+    before: { title: "One row, read while it is written", code: `
+      // BEFORE: one buffer, updated left to right while it is being read.
+      void spreadInPlace(Row& row) {
+          for (std::size_t i = 0; i < kWidth; ++i)
+              if (row[i] == 'T' && neighborBurns(row, i)) row[i] = 'F';   // i+1 already sees this new fire
+      }` },
+    after: { title: "Read current, write next, swap", code: `
+      // AFTER: read only the current buffer, write only the next one, then swap.
+      class FireGrid {
+      public:
+          explicit FireGrid(const Row& start) : buffers_{start, start} {}
+
+          void spread() {
+              const Row& current = buffers_[current_];
+              Row& next = buffers_[1 - current_];
+              for (std::size_t i = 0; i < kWidth; ++i)
+                  next[i] = current[i] == 'T' && neighborBurns(current, i) ? 'F' : current[i];
+              current_ = 1 - current_;                         // the swap: one index flip, nothing copied
+          }
+
+          const Row& current() const { return buffers_[current_]; }   // what the renderer reads: always a finished frame
+
+      private:
+          std::array<Row, 2> buffers_;
+          std::size_t current_ = 0;
+      };` },
+    moved: [
+      { from: 2, to: [17, 18], kind: "state", label: "One row becomes two, and an index", text: "The function's one <code>Row&amp;</code> turns into a pair of buffers and the number of the current one." },
+      { from: null, to: [7, 8], kind: "instance", label: "Name the two roles", text: "<code>current</code> is <code>const</code>: this frame only reads it. <code>next</code> is the only row written." },
+      { from: 4, to: 10, kind: "message", label: "Read only current, write only next", text: "Before: cell 6 calls <code>neighborBurns(row, 6)</code> after cell 5 was set to <code>'F'</code> in this very pass: <code>TTTFFFFFF</code> after one frame. After: every cell looks at last frame's row, and every cell of <code>next</code> is written, burning or not." },
+      { from: null, to: 11, kind: "creation", label: "The swap is one index flip", text: "Nothing is copied. From this line on, readers get the new frame, all of it at once." },
+      { from: null, to: 14, kind: "client", label: "Readers get a finished frame", text: "The renderer asks for <code>current()</code> and can never see a half-updated row." },
+    ],
+    note: "Frame 1 is now <code>TTTFFFTTT</code>: one tree per frame, both ways, whatever the loop's direction. The cost: twice the memory, and <code>next</code> starts each frame holding the frame before last.",
+  });
+
+  /* ── ④ related patterns ── */
+  const mini = (items, arrows) => ({ compact: "same", items, arrows });
+  GofLab.compare($("related-compare"), {
+    id: "related-compare", title: "Observer · Event Queue · Command · Double Buffer", cols: 2,
+    cards: [
+      { title: "Observer", sub: "05-07: notify now", tone: "abstract", icon: "eye",
+        mini: mini([{ id: "s", label: "Subject", tone: "client", x: 0, y: 0 }, { id: "o", label: "Observer", tone: "concrete", x: 1, y: 0 }], [{ from: "s", to: "o" }]),
+        rows: [
+          { label: "Purpose", items: ["When one object changes, its dependents are told"] },
+          { label: "When the receiver runs", items: ["<b>Now</b>, inside <code>notify</code>, on the sender's stack"] },
+          { label: "Decouples", items: ["Who"] },
+          { label: "Watch out", items: ["Nesting and recursion", "The sender waits"] },
+        ], link: { href: "../05-behavioral/05-07-observer.html", label: "05-07 Observer" } },
+      { title: "Event Queue", sub: "this lesson: post now, handle later", tone: "message", icon: "list", picked: "This lesson",
+        mini: mini([{ id: "s", label: "Sender", tone: "client", x: 0, y: 0 }, { id: "q", label: "Queue", tone: "plumbing", x: 1, y: 0 }, { id: "l", label: "Listener", tone: "concrete", x: 2, y: 0 }], [{ from: "s", to: "q" }, { from: "q", to: "l" }]),
+        rows: [
+          { label: "Purpose", items: ["Post now and go on; the receiver picks when to handle it"] },
+          { label: "When the receiver runs", items: ["<b>Later</b>, at a point the dispatcher chooses, maybe on another thread"] },
+          { label: "Decouples", items: ["Who", "When"] },
+          { label: "Watch out", items: ["Stale data: events must carry values", "Harder to trace", "Silent feedback loops"] },
+        ], link: { href: "#structure", label: "Structure" } },
+      { title: "Command", sub: "05-02: the request as an object", tone: "creation", icon: "envelope",
+        mini: mini([{ id: "i", label: "Invoker", tone: "client", x: 0, y: 0 }, { id: "c", label: "Command", tone: "abstract", x: 1, y: 0 }, { id: "r", label: "Receiver", tone: "concrete", x: 2, y: 0 }], [{ from: "i", to: "c" }, { from: "c", to: "r" }]),
+        rows: [
+          { label: "Purpose", items: ["Turn a request into an object that can be stored, passed on and undone"] },
+          { label: "When the receiver runs", items: ["Whenever the invoker calls <code>execute</code>"] },
+          { label: "Decouples", items: ["Who", "When, once it sits in a queue: a command is what a message queue holds"] },
+          { label: "Watch out", items: ["A class or closure per request"] },
+        ], link: { href: "../05-behavioral/05-02-command.html", label: "05-02 Command" } },
+      { title: "Double Buffer", sub: "this lesson: publish at once", tone: "state", icon: "copy",
+        mini: mini([{ id: "w", label: "Writer", tone: "client", x: 0, y: 0 }, { id: "n", label: "next", tone: "state", x: 1, y: 0 }, { id: "c", label: "current", tone: "state", x: 1, y: 1 }, { id: "r", label: "Reader", tone: "concrete", x: 0, y: 1 }], [{ from: "w", to: "n" }, { from: "r", to: "c" }]),
+        rows: [
+          { label: "Purpose", items: ["Readers see only whole states: build the next one out of sight, then swap"] },
+          { label: "When the receiver runs", items: ["Readers read any time; they see the last <b>finished</b> state"] },
+          { label: "Decouples", items: ["Writing from reading"] },
+          { label: "Watch out", items: ["Twice the memory", "The next buffer holds data two frames old"] },
+        ], link: { href: "#double-buffer", label: "Double Buffer" } },
+    ],
+  });
+
+  /* ── one picture ── */
+  GofLab.onePicture($("one-picture-figure"), "07-05");
+
+  /* ── ③ the quiz ── */
+  /* In the data the right option is written first. PLACES[k] = where question k shows it (0 = A, 1 = B, 2 = C). */
+  const PLACES = [2, 1, 0, 2, 0, 1, 1, 0, 2, 1];
+  const placed = (questions) => { let k = 0; return questions.map((q) => { if (!q.options) return q; const [right, ...rest] = q.options; const at = PLACES[k++ % PLACES.length]; rest.splice(at, 0, right); return { ...q, options: rest }; }); };
+  GofLab.quiz($("queue-quiz"), placed([
+    { tag: "what", prompt: "What does an event queue decouple that Observer does not?", options: [
+      { text: "Time: the event is handled later than it is sent.", correct: true, explain: "Both decouple who reacts; only the queue lets the handling happen at another moment (or on another thread)." },
+      { text: "The sender from the receiver's class.", explain: "Observer already does that through the Observer interface." },
+      { text: "Nothing: it is Observer with a different name.", explain: "Our run shows the difference: nested calls vs reactions in the next frame." }] },
+    { tag: "what", prompt: "In a ring buffer, <code>head == tail</code>. What do you know?", options: [
+      { text: "Only that it is empty or full: you need the count (or a slot kept free) to tell which.", correct: true, explain: "Our run: after 'push f' (full) and after the last pop (empty) head and tail are both 2." },
+      { text: "That it is empty.", explain: "Also true when it's full." },
+      { text: "That it is full.", explain: "Also true when it's empty." }] },
+    { tag: "why", prompt: "Why could the queue show one \"+30 coins\" toast instead of three \"+10\"?", options: [
+      { text: "The three coin events were still waiting in the queue, so post could merge them into one.", correct: true, explain: "With Observer each was handled before the next existed: nothing to merge." },
+      { text: "Because the score listener ran only once.", explain: "It ran three times (10, 20, 30); its posted events were merged." },
+      { text: "Because the toast listener sums all events.", explain: "The toast just prints the amount it gets: 30." }] },
+    { tag: "why", prompt: "Why does dispatch count the waiting events before it starts?", options: [
+      { text: "So events posted by listeners during this dispatch wait for the next one: a listener that always answers can't keep dispatch running forever.", correct: true, explain: "The lab's break-it: popping until empty delivers the echo in the same dispatch." },
+      { text: "To allocate a buffer of the right size.", explain: "The ring buffer allocates nothing." },
+      { text: "To sort them by priority.", explain: "This queue is first in, first out." }] },
+    { tag: "where", prompt: "How does Unreal's game thread hand work to the render thread?", options: [
+      { text: "It enqueues render commands (<code>ENQUEUE_RENDER_COMMAND</code>) that the render thread runs later.", correct: true, explain: "The render thread runs a frame or two behind; the engine caps that lag at the end of each tick, but gameplay code never flushes the render thread (fences let it check progress)." },
+      { text: "It calls render functions directly through a delegate.", explain: "Delegates are synchronous: the render thread would not be involved." },
+      { text: "It waits in FlushRenderingCommands every frame.", explain: "Epic's page reserves blocking for offline/editor work." }] },
+    { tag: "where", prompt: "Which of these is a double buffer?", options: [
+      { text: "A swap chain: the GPU draws into a back buffer that is presented (swapped) when complete.", correct: true, explain: "The display only reads finished frames: no tearing." },
+      { text: "A ring buffer of 2 slots.", explain: "That's a tiny queue: items come and go in order; nothing is published at once." },
+      { text: "A copy of the save file kept as a backup.", explain: "That's a snapshot (Memento-like), not a read/write pair swapped every frame." }] },
+    { tag: "how", prompt: "In the fire row, why does the in-place version burn the whole right side in frame 1?", options: [
+      { text: "Left to right, each cell reads its left neighbor after that neighbor already caught fire in this frame.", correct: true, explain: "Cell 6 reads cell 5's new fire, cell 7 reads 6's, and so on. The left side was read before it changed." },
+      { text: "Because fire spreads faster to the right in the rules.", explain: "The rule is symmetric; the loop direction isn't." },
+      { text: "Because the swap was forgotten.", explain: "There is no swap in the in-place version; that's the point." }] },
+    { tag: "how", prompt: "After a double buffer swaps by flipping an index, what does the next buffer contain?", options: [
+      { text: "The state from two frames ago; the writer must overwrite all of it.", correct: true, explain: "Swapping pointers recycles the old current; copying would give one-frame-old data at a cost." },
+      { text: "A copy of the current state.", explain: "Only if you copy; an index flip copies nothing." },
+      { text: "Nothing: it is cleared by the swap.", explain: "The swap doesn't touch the data." }] },
+    { tag: "notfor", prompt: "When is an event queue the WRONG tool?", options: [
+      { text: "When the sender needs the answer to continue (\"can I afford this item?\").", correct: true, explain: "A queued event returns nothing; call directly, or use a future/reply." },
+      { text: "When a sound should not block gameplay.", explain: "That's a classic use." },
+      { text: "When identical requests in one frame should be merged.", explain: "Also a classic use." }] },
+    { tag: "notfor", prompt: "A teammate stores an <code>Enemy*</code> in a queued \"enemy hit\" event. What is NOT a fix?", options: [
+      { text: "Dispatching the queue twice per frame instead of once.", correct: true, explain: "The enemy can still be destroyed between post and dispatch." },
+      { text: "Copying the data the handler needs (name, position, damage) into the event.", explain: "Values can't dangle." },
+      { text: "Storing a generation-checked handle (07-04) and checking it on dispatch.", explain: "Then a dead enemy is detected." }] },
+    { tag: "scenario", prompt: "Three explosions in one frame each request the same boom sound. Players hear a loud, distorted boom. Design the fix with a queue.",
+      hint: "Post, merge, dispatch where?",
+      reveal: "<p>Make <code>playSound</code> post a request (sound id, volume) into the audio system's own queue and return. In <code>post</code>, if a request with the same sound id is already waiting, keep one request with the louder volume instead of adding another (a hash map from id to pending request makes this O(1)). The audio system dispatches once per frame (or on its own thread, with the queue as the only shared object, protected by a lock): one boom, at the right volume. The window for merging is exactly the time a request waits.</p>" },
+    { tag: "scenario", prompt: "Your crowd simulation updates 1,000 agents in order; each agent steers away from its neighbors' positions. Agents near the start of the list behave differently from those at the end. Why, and what do you change?",
+      hint: "The fire row.",
+      reveal: "<p>Agents later in the list read neighbors that have already moved this frame; earlier ones read last frame's positions. Like the in-place fire, the result depends on list order. Double buffer the positions: every agent reads the current positions and writes its new position into the next buffer; after all 1,000 have updated, swap (flip an index). Now every agent sees the same, finished frame. It costs a second array of positions, and the next buffer must be fully written each frame.</p>" },
+  ]));
+</script>
+</body>
+</html>

@@ -1,0 +1,1613 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>08-09 Transactional Outbox and reactive streams · GoF Lab</title>
+  <link rel="stylesheet" href="../../assets/style.css">
+  <style>
+    /* page-local: the step badge in a section title, the memory hook, issue numbers, then/now cards */
+    h2 .step { display: inline-block; margin-right: 8px; padding: 1px 9px; border-radius: 99px; font: 700 12px var(--mono); letter-spacing: .06em;
+      text-transform: uppercase; vertical-align: 3px; color: var(--accent); border: 1px solid var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
+    .hook { margin: 18px 0; padding: 16px 20px; border: 1px solid var(--abstract); border-radius: var(--radius); text-align: center;
+      background: color-mix(in srgb, var(--abstract) 8%, var(--bg-raised)); }
+    .hook b { display: block; font-size: 1.25rem; line-height: 1.35; }
+    .hook span { color: var(--text-dim); font-size: 14.5px; }
+    .cd-roles ul { margin: 4px 0 2px; padding-left: 1.15em; }
+    .fields.plain td:first-child { font-family: var(--sans); font-size: 14px; font-weight: 600; }
+    .issue-n { display: inline-block; min-width: 1.7em; margin-right: 6px; padding: 0 6px; border-radius: 6px; text-align: center; font: 700 13px/1.6 var(--mono);
+      color: var(--on-color); background: var(--plumbing); vertical-align: 1px; }
+    .then-now { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); }
+    .then-now > .card { margin: 0; }
+    .card h4 .chip { margin-left: 6px; vertical-align: 1px; }
+    pre[data-sketch] { white-space: pre; overflow-x: auto; }
+  </style>
+  <link rel="manifest" href="../../manifest.webmanifest">
+  <meta name="theme-color" content="#0f1419">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="GoF Lab">
+  <link rel="icon" type="image/svg+xml" href="../../assets/pwa/icon.svg">
+  <link rel="apple-touch-icon" href="../../assets/pwa/apple-touch-icon.png">
+  <link rel="stylesheet" href="../../assets/pwa/pwa.css">
+  <script defer src="../../assets/pwa/pwa.js"></script>
+</head>
+<body>
+<nav class="topbar">
+  <a class="brand" href="../../index.html">GoF Lab</a>
+  <a href="../../index.html#roadmap">Course map</a>
+  <a href="../glossary.html">Glossary</a>
+  <a href="../../index.html#m08">08 Backend</a>
+  <a href="08-09-outbox-and-reactive.html">08-09 Outbox and reactive streams</a>
+</nav>
+
+<main>
+  <span class="lesson-tag">Module 08 · Lesson 09 · ~60 min</span>
+  <h1>Transactional Outbox and reactive streams: events that arrive, at a pace you can take</h1>
+  <p class="lede">Services announce what happened: "a book was borrowed". Two things can go wrong with an announcement. It can be <b>lost or invented</b>: the service saves the loan but crashes before telling anyone, or tells everyone about a loan that then rolls back. And it can <b>overwhelm</b> the listener: Observer (05-07) pushes as fast as the subject likes, and a slow consumer cannot say "wait".
+    The <b>Transactional Outbox</b> fixes the first: write the event into the same database transaction as the change, and let a relay deliver it afterwards. <b>Reactive streams</b> fix the second: the consumer says how many items it can take (<code>request(n)</code>), and the producer never sends more.</p>
+
+  <div class="grid lesson-head">
+    <div class="card"><h4>Goals</h4><ul>
+      <li>Explain the two ways a "save, then publish" dual write fails, with the run's output</li>
+      <li>Draw the outbox, the relay and an idempotent consumer, and say why delivery is "at least once"</li>
+      <li>Write a relay that keeps order and a consumer that ignores repeats</li>
+      <li>Explain back-pressure and the reactive-streams signals: <code>onSubscribe</code>, <code>onNext</code>, <code>onError</code>, <code>onComplete</code>, <code>request</code>, <code>cancel</code></li>
+      <li>Write a <code>Flow.Publisher</code> that obeys "never more than requested" without deep recursion</li>
+    </ul></div>
+    <div class="card"><h4>Needs</h4><ul>
+      <li><a href="../05-behavioral/05-07-observer.html">05-07</a> Observer (subject, observers, push)</li>
+      <li><a href="08-03-unit-of-work.html">08-03</a> Unit of Work (one transaction for several changes)</li>
+      <li><a href="08-08-retry-backoff.html">08-08</a> Retry and idempotency keys</li>
+      <li><a href="../05-behavioral/05-02-command.html">05-02</a> Command (a request as a stored object)</li>
+    </ul></div>
+    <div class="card"><h4>New words</h4><ul>
+      <li><a href="../glossary.html#dual-write">dual write</a>: changing two systems (a database and a broker) in two separate steps</li>
+      <li><a href="../glossary.html#outbox">outbox</a>: a table of messages to send, written in the same transaction as the data</li>
+      <li><a href="../glossary.html#message-relay">message relay</a>: the process that publishes outbox rows to the broker and marks them sent</li>
+      <li><a href="../glossary.html#at-least-once-delivery">at-least-once delivery</a>: every message arrives, some maybe more than once</li>
+      <li><a href="../glossary.html#idempotent-consumer">idempotent consumer</a>: a receiver that recognizes repeated messages and ignores them</li>
+      <li><a href="../glossary.html#back-pressure">back-pressure</a>: the consumer limiting how fast the producer may send</li>
+      <li><a href="../glossary.html#demand-reactive-streams">demand</a>: how many items a subscriber has asked for and not yet received</li>
+      <li><a href="../glossary.html#reactive-streams">reactive streams</a>: a standard set of publisher / subscriber / subscription interfaces with back-pressure</li>
+    </ul></div>
+  </div>
+
+  <div class="colorkey">
+    <span class="chip c-client">the service, the subscriber</span>
+    <span class="chip c-abstract">an interface (Broker, Publisher, Subscriber, Subscription)</span>
+    <span class="chip c-concrete">the relay, the consumer, the publisher</span>
+    <span class="chip c-message">a message, a signal (onNext, request)</span>
+    <span class="chip c-instance">an outbox row, an item</span>
+    <span class="chip c-plumbing">the database, the broker, the transaction</span>
+    <span class="chip c-state">sent flags, processed ids, demand</span>
+    <span class="chip c-fail">what breaks (only in problem steps)</span>
+  </div>
+  <p class="muted small">Beyond the book, built on it: reactive streams grow out of Observer (<i>Design Patterns</i> pp. 326–337, lesson 05-07), and an outbox row is a stored request much like a Command. The outbox and the stream standard are beyond the book; this lesson retells Chris Richardson's microservices.io pattern page, the Reactive Streams specification, Oracle's <code>java.util.concurrent.Flow</code> documentation and the RxJS guide in our own words, with our own examples.
+    Order: <b>① See it → ② Why → ③ Check it → ④ Do it</b>.</p>
+
+  <!-- ═══════════════════════════════ ① SEE IT -->
+  <h2 id="problem"><span class="step">① See it</span>The problem: two writes that should be one</h2>
+  <p>A library service lends a book: it inserts a row into <code>loans</code>, and the notification service must hear "Dune borrowed by ana" to send an email. The obvious code does a <b>dual write</b>: commit the database transaction, then publish to the message broker. Two systems, two steps, and no transaction spanning both.
+    If the service crashes between the steps, the loan exists and nobody hears about it. If you publish first and the transaction then fails, everyone hears about a loan that never happened. A distributed transaction (two-phase commit) across database and broker would fix it, but most brokers don't support one, and it couples the service to both.</p>
+  <div id="problem-picture"></div>
+  <div class="grid">
+    <div class="card comp c-fail"><h4>Lost events</h4><p>Commit, crash, no publish: downstream services never learn of the change.</p></div>
+    <div class="card comp c-fail"><h4>Invented events</h4><p>Publish, then roll back: downstream acts on something that did not happen.</p></div>
+    <div class="card comp c-fail"><h4>No shared transaction</h4><p>Database and broker cannot commit together without two-phase commit, which is rarely an option.</p></div>
+  </div>
+
+  <h2 id="solution"><span class="step">① See it</span>The solution: an outbox table and a relay</h2>
+  <p>Make the message part of the data. In the <b>same local transaction</b> as the loan, insert a row into an <b>outbox</b> table: "#1 BookBorrowed: Dune borrowed by ana". The transaction commits both or neither, so the event exists exactly when the loan does.
+    A separate <b>message relay</b> reads unsent outbox rows in order, publishes each to the broker, then marks it sent. If the relay crashes after publishing but before marking, it publishes that row again after a restart: delivery is <b>at least once</b>. So consumers are <b>idempotent</b>: they remember message ids and ignore a repeat.</p>
+  <div id="solution-picture"></div>
+  <div class="grid">
+    <div class="card comp c-concrete"><h4>1. One transaction</h4><p>Loan and message share one commit: no lost or invented events.</p></div>
+    <div class="card comp c-concrete"><h4>2. A relay delivers</h4><p>Publish in order, then mark sent; retry what failed on the next run.</p></div>
+    <div class="card comp c-concrete"><h4>3. Consumers ignore repeats</h4><p>At least once in; a repeat is recognized by its id and skipped. (How close that gets to "once" depends on the work: <a href="#impl-3">issue 3</a>.)</p></div>
+  </div>
+
+  <h2 id="analogy"><span class="step">① See it</span>Real-world analogy: the office out-tray</h2>
+  <p>A clerk approves a request and must tell the applicant. Instead of phoning right away (and maybe forgetting if interrupted), the clerk files the approval and, in the same movement, drops a letter into the out-tray on the desk. If the approval is torn up, the letter goes with it.
+    Twice a day the mail room empties every out-tray, posts the letters, and ticks them off. If the mail room is interrupted after posting but before ticking, a letter goes out twice, so the applicant's office checks the reference number and throws away a second copy.</p>
+  <div id="analogy-picture"></div>
+  <div class="table-scroll">
+    <table class="fields plain stack">
+      <tr><th>In the office</th><th>In the code</th><th>Role</th></tr>
+      <tr><td>The clerk</td><td><code>LoanService.borrow</code></td><td><b class="s-client">sender</b></td></tr>
+      <tr><td>File + out-tray in one movement</td><td>one database transaction</td><td><b class="s-plumbing">transaction</b></td></tr>
+      <tr><td>The out-tray</td><td>the <code>outbox</code> table</td><td><b class="s-instance">outbox</b></td></tr>
+      <tr><td>The mail room</td><td><code>Relay.publishPending</code></td><td><b class="s-concrete">message relay</b></td></tr>
+      <tr><td>Reference numbers checked on arrival</td><td>processed message ids</td><td><b class="s-state">idempotent consumer</b></td></tr>
+    </table>
+  </div>
+  <p class="muted small"><b>Where the analogy stops.</b> A mail room may lose a letter; a relay never marks a row sent unless the broker accepted it, so nothing is lost, only repeated.</p>
+
+  <h2 id="motivation"><span class="step">① See it</span>The run: two dual-write failures, then the outbox</h2>
+  <p>Our simulated database (a transaction works on copies) and broker. First both dual-write failures; then the outbox with a refused third loan, a relay that crashes after its first publish, and a consumer that skips the repeat.</p>
+<pre class="out" data-example="08-09/outbox-relay">dual write (database and broker written separately), two failures:
+  commit, then publish:
+    the loan committed; the service crashed before publishing
+    loans {Dune=ana}, broker []: a loan nobody hears about
+  publish, then commit:
+    the event went out; then the transaction failed (deadlock) and rolled back
+    loans {}, broker [#1 Dune borrowed by ana]: an event for a loan that never happened
+transactional outbox:
+  Dune is already on loan: loan and event both rolled back
+  committed: loans {Dune=ana, Emma=ben}, outbox has 2 unsent messages
+  relay run 1:
+    relay crashed after publishing #1, before marking it sent
+  relay run 2 (after restart): published 2
+  broker received [#1 Dune borrowed by ana, #1 Dune borrowed by ana, #2 Emma borrowed by ben]
+    consumer: #1 seen before, skipped
+  consumer sent 2 emails: [email for Dune borrowed by ana, email for Emma borrowed by ben]</pre>
+  <p class="muted small">The broker received #1 twice: that is the "at least once" the pattern accepts. The consumer turned it into one email. The code is in <a href="#sample-code">④ Sample code</a>.</p>
+
+  <h2 id="structure"><span class="step">① See it</span>The structure: outbox, relay, consumer</h2>
+  <p>Our class diagram (drawn for this lesson), labeled with the participants Richardson's pattern page names: sender, database, message outbox, message relay.</p>
+  <div id="structure-diagram"></div>
+
+  <h3 id="participants">Participants</h3>
+  <ol class="cd-roles" data-for="structure">
+    <li><b>Sender</b> <code>LoanService</code>
+      <ul><li>changes the data and adds the outbox row in one transaction; never talks to the broker.</li></ul></li>
+    <li><b>Database and outbox</b> <code>Database</code>, the <code>outbox</code> table
+      <ul><li>commits the business rows and the message rows together.</li></ul></li>
+    <li><b>Message relay</b> <code>Relay</code>
+      <ul><li>publishes unsent rows in order and marks each sent after the broker accepted it.</li></ul></li>
+    <li><b>Broker</b>
+      <ul><li>delivers to subscribers; may receive a message twice.</li></ul></li>
+    <li><b>Idempotent consumer</b> <code>NotificationConsumer</code>
+      <ul><li>skips messages whose id it has already handled.</li></ul></li>
+  </ol>
+
+  <h2 id="collaborations"><span class="step">① See it</span>Collaborations: crash, restart, repeat</h2>
+  <p>The outbox part of the run as calls, from the commit to the skipped duplicate.</p>
+  <div id="outbox-lanes"></div>
+
+  <h2 id="streams-problem"><span class="step">① See it</span>Part 2. Observer pushes; the consumer cannot say "wait"</h2>
+  <p>Once events flow, a second problem appears: pace. In Observer (05-07) the subject calls <code>update</code> on every observer for every change, at its own speed. A consumer that sends emails, writes to a slow store, or renders on a phone cannot keep up, and it has no way to say so: items pile up in its memory, or it drops them.
+    <b>Reactive streams</b> turn the arrow around for the amount: the subscriber <b>asks</b> with <code>request(n)</code>, the publisher sends at most that many <code>onNext</code> signals, then waits for more <b>demand</b>. That is <b>back-pressure</b>. The stream also has a defined end: <b>at most one</b> <code>onComplete</code> or <code>onError</code>, and nothing after it. (A stream may never end, and a canceled one needs no ending signal.)</p>
+  <div id="streams-protocol"></div>
+
+  <h2 id="streams-run"><span class="step">① See it</span>The run: push vs request(n)</h2>
+  <p>Five readings, first through an Observer subject, then through a reactive-streams publisher three times: a subscriber that asks for 2 at a time, one that cancels after 3 items, and one that asks for 0. In Java this is the real <code>java.util.concurrent.Flow</code> API; the C++ and JavaScript versions declare the same roles.</p>
+<pre class="out" data-example="08-09/reactive-flow">Observer: the subject pushes everything at once
+  the slow observer's inbox after one burst: 5 waiting; it could not say "slow down"
+reactive streams: 2 at a time
+  onSubscribe, request(2)
+  onNext 12
+  onNext 15
+  request(2)
+  onNext 11
+  onNext 18
+  request(2)
+  onNext 14
+  onComplete
+reactive streams: cancel after 3
+  onSubscribe, request(2)
+  onNext 12
+  onNext 15
+  request(2)
+  onNext 11
+  cancel
+reactive streams: request(0)
+  onSubscribe, request(0)
+  onError: request(0): demand must be positive</pre>
+  <p class="muted small">Look at the order: "request(2)" appears between "onNext 15" and "onNext 11", because the subscriber asks for more from inside <code>onNext</code> and the publisher's loop simply continues. It does not call itself recursively; the specification requires a bound on that recursion (rule 3.3).</p>
+
+  <h2 id="streams-structure"><span class="step">① See it</span>The structure: four interfaces</h2>
+  <p>The interfaces of <code>java.util.concurrent.Flow</code> (the JDK's copy of the Reactive Streams interfaces) and our implementation, drawn for this lesson.</p>
+  <div id="flow-diagram"></div>
+
+  <div class="hook" id="hook">
+    <b>Write the event with the data. Deliver it at least once. Let the receiver set the pace.</b>
+    <span>Outbox for "never lost, never invented"; idempotent consumers for "at least once"; request(n) for "not too fast".</span>
+  </div>
+
+  <!-- ═══════════════════════════════ ② WHY -->
+  <h2 id="intent"><span class="step">② Why</span>Intent, and when to use it</h2>
+  <div class="callout why">
+    <strong>Intent (our summary)</strong>
+    <b>Transactional Outbox:</b> make "the data changed" and "others were told" happen together without a distributed transaction: store the outgoing message in the local transaction that changes the data, and let a separate relay deliver stored messages in the order of their ids, perhaps more than once, to receivers that ignore repeats.<br>
+    <b>Reactive streams:</b> let a producer pass a sequence of items to a consumer at the speed the consumer chooses: the consumer states how many it can take, the producer stays within that, and if the stream ends or fails, one last signal says so.
+  </div>
+  <p class="muted small">Our statements. Richardson's page poses the outbox as the question of updating a database and sending a message atomically; the Reactive Streams project states its goal as back-pressure that never blocks, for streams that cross asynchronous boundaries. Neither sentence is reused here.</p>
+  <div class="grid">
+    <div class="card"><h4>Why not just retry the publish?</h4><p>Retries (<a href="08-08-retry-backoff.html">08-08</a>) help when the broker blinks, not when the service process dies between commit and publish. The outbox survives the crash because the message is already in the database.</p></div>
+    <div class="card"><h4>Why Observer is not enough</h4><p>Observer has no channel from observer to subject for "how many", no end-of-stream signal and no error signal. Reactive streams add all three, which is what crossing threads and networks needs.</p></div>
+    <div class="card"><h4>Also known as</h4><p>Outbox relay styles, as Richardson names them: <b>Polling publisher</b> (query the outbox table) and <b>Transaction log tailing</b> (read the database's change log). Reactive libraries: Project Reactor, RxJava, Akka Streams implement Reactive Streams; RxJS is its JavaScript cousin. <span class="muted small">(Libraries other than Flow and RxJS not re-checked.)</span></p></div>
+  </div>
+
+  <h3 id="applicability">Use it when</h3>
+  <div class="pair">
+    <div class="card"><h4>✅ Outbox when</h4>
+      <ul>
+        <li>A service must change its database <b>and</b> publish an event or command, and both must happen or neither.</li>
+        <li>The broker and database cannot share a transaction (the usual case).</li>
+        <li>The events about one thing (one book, one order) must leave <b>in the order</b> they happened.</li>
+      </ul>
+      <h4>✅ Reactive streams when</h4>
+      <ul>
+        <li>A producer can outpace a consumer (network, disk, UI) and buffering everything is not an option.</li>
+        <li>A stream has an end or can fail, and consumers must know.</li>
+        <li>Stages run on different threads and pass items asynchronously.</li>
+      </ul></div>
+    <div class="card"><h4 id="not-for">🚫 Not for</h4>
+      <ul>
+        <li><b>Outbox for a single database.</b> If the "event" is just another table in the same database, write it in the transaction; no relay needed.</li>
+        <li><b>Outbox as exactly-once.</b> Duplicates will happen; without idempotent consumers the pattern is only half done.</li>
+        <li><b>Reactive streams for one value.</b> A single result is a <code>CompletableFuture</code> or a <code>Promise</code>.</li>
+        <li><b>Reactive everywhere.</b> Simple request/response code turned into operator chains is harder to read and debug than plain calls.</li>
+      </ul></div>
+  </div>
+
+  <h2 id="known-uses"><span class="step">② Why</span>Where it is used</h2>
+  <div class="book-vs"><b>The book; today</b> The book's Observer has no back-pressure or completion (05-07); its change manager is the closest idea to a broker. Richardson's outbox page, the Reactive Streams README, Oracle's <code>Flow</code> page and the RxJS Observable guide checked 2026-12-14; the other cards say when they were not re-checked.</div>
+  <div class="then-now">
+    <div class="card"><h4>microservices.io <span class="chip c-plumbing">pattern</span></h4><p>Richardson's page lists the participants (sender, database, message outbox, message relay), the benefits (no two-phase commit; messages sent if and only if the transaction commits; order kept, which the page also asks for when several instances of the service update the same aggregate) and the catch (a message can be published more than once, so consumers must be idempotent). It names Eventuate Tram as an implementation.</p></div>
+    <div class="card"><h4><code>java.util.concurrent.Flow</code> <span class="chip c-concrete">Java 9+</span></h4><p><code>Flow.Publisher</code>, <code>Subscriber</code>, <code>Subscription</code> and <code>Processor</code>, which "correspond to" the Reactive Streams specification. <code>Flow.defaultBufferSize()</code> returns 256 in the current JDK; <code>SubmissionPublisher</code> is the JDK's ready-made publisher.</p></div>
+    <div class="card"><h4>Reactive Streams 1.0.4 <span class="chip c-plumbing">spec</span></h4><p>Four interfaces, a signal order (<code>onSubscribe</code>, then any number of <code>onNext</code>, then at most one of <code>onError</code> / <code>onComplete</code>), and numbered rules: never more <code>onNext</code> than requested (1.1), signals in sequence (1.3), <code>request(n ≤ 0)</code> is an error (3.9), bounded recursion (3.3), <code>Long.MAX_VALUE</code> may mean "unbounded" (3.17).</p></div>
+    <div class="card"><h4>RxJS <span class="chip c-concrete">JavaScript</span></h4><p>An <code>Observable</code> does nothing until someone subscribes; then it sends its values, none or many, to that subscriber when it likes (retold from the RxJS guide). Its contract is any number of <code>next</code>, then at most one <code>error</code> or <code>complete</code>; <code>subscribe</code> returns a <code>Subscription</code> with <code>unsubscribe()</code>. The Observable guide does not describe <code>request(n)</code>-style back-pressure: a fast producer is handled with operators (buffering, throttling, sampling). <span class="muted small">(Operators not re-checked.)</span></p></div>
+    <div class="card"><h4>Debezium, Kafka, Spring <span class="chip c-concrete">elsewhere</span></h4><p>Debezium tails database change logs and is a common outbox relay; Kafka is a common broker; Spring WebFlux is built on Project Reactor. <span class="muted small">(Not re-checked for this lesson.)</span></p></div>
+  </div>
+
+  <h2 id="consequences"><span class="step">② Why</span>What you get, and what it costs</h2>
+  <div class="grid">
+    <div class="card comp c-concrete"><h4>✅ No lost or invented events</h4><p>The message exists exactly when the data change committed.</p></div>
+    <div class="card comp c-concrete"><h4>✅ Order and replay</h4><p>Ids order the rows of one writer, or of one locked aggregate (<a href="#impl-2">issue 2</a>); unsent rows are simply delivered later after an outage.</p></div>
+    <div class="card comp c-concrete"><h4>✅ Bounded memory</h4><p>With back-pressure, a slow consumer limits the producer instead of filling a queue until the process dies.</p></div>
+    <div class="card comp c-fail"><h4>⚠️ Duplicates</h4><p>At-least-once delivery: every consumer needs dedupe (stored ids, unique keys, idempotent operations).</p></div>
+    <div class="card comp c-fail"><h4>⚠️ Delay and moving parts</h4><p>Events leave after the relay's next poll; the relay must be run, monitored and scaled; outbox rows must be cleaned up.</p></div>
+    <div class="card comp c-fail"><h4>⚠️ Harder debugging (reactive)</h4><p>Stack traces cross schedulers; a forgotten <code>request</code> stalls a stream silently.</p></div>
+  </div>
+
+  <h3 id="overuse">🚫 Over-use and pitfalls</h3>
+  <ul>
+    <li><b>Marking before publishing</b> in the relay: a crash in between loses the message for good (the lab's relay test).</li>
+    <li><b>Remembering a message id before the work succeeded</b>: the redelivery is skipped and the work never happens (the lab's break-it).</li>
+    <li><b>Several relays without coordination</b>: two pollers publish the same rows and break order; lock rows or elect one relay.</li>
+    <li><b>Never cleaning the outbox</b>: the table grows forever; delete or archive sent rows.</li>
+    <li><b>Subscribers that never request</b>, or that request <code>Long.MAX_VALUE</code> by habit: the first stalls, the second turns back-pressure off.</li>
+  </ul>
+
+  <!-- ═══════════════════════════════ ③ CHECK IT -->
+  <h2 id="check"><span class="step">③ Check it</span>Twelve questions</h2>
+  <p>Ten to choose, two to think through. No score. Every option explains itself after you choose.</p>
+  <div id="outbox-quiz"></div>
+
+  <!-- ═══════════════════════════════ ④ DO IT -->
+  <h2 id="how-to-implement"><span class="step">④ Do it</span>How to implement it: 7 steps</h2>
+  <ol class="howto">
+    <li class="c-plumbing"><b>Create the outbox table</b>
+      <p>Id (ordered), type, payload, created-at, sent-at (or a sent flag).</p></li>
+    <li class="c-client"><b>Write the row in the business transaction</b>
+      <p>Same connection, same commit; the service never calls the broker (<a href="#impl-1">issue 1</a>).</p></li>
+    <li class="c-concrete"><b>Run one relay</b>
+      <p>Poll unsent rows in id order (or tail the change log); publish; then mark sent (<a href="#impl-2">issue 2</a>).</p></li>
+    <li class="c-state"><b>Make every consumer idempotent</b>
+      <p>Store processed ids with the work, or make the work naturally repeatable (<a href="#impl-3">issue 3</a>).</p></li>
+    <li class="c-message"><b>Clean up and monitor</b>
+      <p>Delete old sent rows; alert on the age of the oldest unsent row.</p></li>
+    <li class="c-abstract"><b>For streams: implement the four interfaces, or use a library</b>
+      <p><code>Flow</code> in Java, a library elsewhere; hand-written publishers must follow the rules (<a href="#impl-5">issue 5</a>).</p></li>
+    <li class="c-instance"><b>Choose a demand strategy</b>
+      <p>Request in batches and refill (<a href="#impl-6">issue 6</a>).</p></li>
+  </ol>
+
+  <h2 id="implementation"><span class="step">④ Do it</span>Six design questions</h2>
+
+  <h3 id="impl-1"><span class="issue-n">1</span>What goes in the outbox row?</h3>
+  <p>Everything a consumer needs, because the consumer cannot query your database: a unique, ordered <b>id</b>, an event <b>type</b> ("BookBorrowed"), the <b>payload</b> (usually JSON), the <b>aggregate id</b> it is about (for per-entity ordering and partitioning), and timestamps. Write it through the same transaction as the change; with an ORM's unit of work (<a href="08-03-unit-of-work.html">08-03</a>) that means adding an outbox entity to the same session.
+    Richardson's page notes the main drawback: a developer can forget to add the outbox row. Put the "change + event" pair behind one method (our <code>borrow</code>), or raise domain events from the aggregate and let the persistence layer write them.</p>
+
+  <h3 id="impl-2"><span class="issue-n">2</span>The relay: polling or log tailing, and why "publish, then mark"</h3>
+  <p>Richardson names two relay designs. A <b>polling publisher</b> runs a query for unsent rows in id order, publishes, and updates them (our code and the lab). <b>Transaction log tailing</b> reads the database's change log (binlog, WAL) and turns inserted outbox rows into messages, with less load and lower delay, but it needs database-specific tooling.</p>
+  <p>Whichever you choose, the order of the two steps decides the failure mode. Publish then mark: a crash in between sends a row twice (recoverable with idempotent consumers). Mark then publish: a crash in between loses the row (not recoverable). Stop at the first broker failure to keep order. With several relay instances, make sure only one handles a row (row locks, or one leader).</p>
+  <p><b>Id order is not always commit order.</b> A database usually hands out the id at the <code>INSERT</code>, before the commit. Say two transactions overlap: one gets #1 and stays open, the other gets #2 and commits. The relay sees only #2 and publishes it; #1 follows on a later run. Nothing is lost, but the order is broken. Our simulated database runs one transaction at a time, so it cannot show this.</p>
+  <p>What you can rely on: ids order the rows of <b>one writer</b>, and the rows about <b>one aggregate</b> if every transaction locks that aggregate's row <i>before</i> it inserts into the outbox (the second writer then waits and gets the higher id). If you need the commit order of everything, read it where the database keeps it: log tailing.</p>
+<pre data-sketch>-- sketch, not compiled: the outbox in SQL (names are ours)
+BEGIN;
+INSERT INTO loans (book, member)
+  VALUES ('Dune', 'ana');
+INSERT INTO outbox (type, payload)
+  VALUES ('BookBorrowed', '{"book":"Dune","member":"ana"}');
+COMMIT;
+
+-- the polling relay, every second. Id order is commit order
+-- only for one writer or one locked aggregate
+SELECT id, type, payload FROM outbox
+  WHERE sent_at IS NULL ORDER BY id LIMIT 100;
+-- for each row: publish it to the broker, then
+UPDATE outbox SET sent_at = CURRENT_TIMESTAMP
+  WHERE id = :id;</pre>
+
+  <h3 id="impl-3"><span class="issue-n">3</span>Idempotent consumers</h3>
+  <p>At-least-once delivery means each consumer must survive a repeat. Three ways: <b>remember ids</b> (a <code>processed_messages</code> table, written in the <b>same</b> transaction as the consumer's own change, so "handled" and "recorded as handled" cannot drift apart); make the work <b>naturally idempotent</b> ("set status to shipped", not "add one"); or use a <b>unique key</b> the work cannot violate twice (the idempotency keys of <a href="08-08-retry-backoff.html">08-08</a>).</p>
+  <p>Never record the id before the work succeeded: the redelivery would be skipped.</p>
+  <p>But "the same transaction" helps only when the work is a database change. An <b>email</b>, this lesson's example, cannot join a transaction: if the consumer crashes after sending and before recording, the redelivery sends it again. Recording afterwards makes a second email rare, not impossible; a mail service that accepts an idempotency key (<a href="08-08-retry-backoff.html">08-08</a>) closes the gap on its side. Richardson points out that consumers usually need this anyway, because brokers themselves can deliver twice.</p>
+
+  <h3 id="impl-4"><span class="issue-n">4</span>From Observer to reactive streams</h3>
+  <p>Map the roles: Observer's <b>subject</b> becomes a <b>Publisher</b>, the <b>observer</b> a <b>Subscriber</b>, and the new object is the <b>Subscription</b>, one per subscriber: the back channel for <code>request(n)</code> and <code>cancel()</code>. Observer's <code>detach</code> becomes <code>cancel</code>; its push becomes "push up to the demand".
+    The book's push model and pull model (05-07) meet here: data is pushed, but only after it was pulled for by a request. Observer's open questions (when does it end? what if the subject fails?) get fixed answers: at most one terminal signal, <code>onComplete</code> or <code>onError</code>, and nothing after it.</p>
+
+  <h3 id="impl-5"><span class="issue-n">5</span>Writing a publisher: the rules that bite</h3>
+  <p>A publisher is easy to write wrong; the specification exists because of that. The rules our <code>ListSubscription</code> follows: never more <code>onNext</code> than the total requested (rule 1.1); <code>request(n ≤ 0)</code> ends the stream with an <code>IllegalArgumentException</code> (3.9); demand adds up, and very large demand saturates at <code>Long.MAX_VALUE</code> meaning "unbounded" (3.17); nothing after a terminal signal or a cancel.
+    And the subtle one, 3.3: a subscriber may call <code>request</code> from inside <code>onNext</code>; if <code>request</code> then calls <code>onNext</code> directly, the stack grows with every item. Our fix is a flag: when <code>request</code> is called while the loop is running, it only adds to the demand. In production code, prefer <code>SubmissionPublisher</code> or a library; they also handle threads (rule 1.3: signals must not overlap).</p>
+
+  <h3 id="impl-6"><span class="issue-n">6</span>How much to request</h3>
+  <p><code>request(1)</code> per item is the strictest back-pressure and the slowest; <code>request(Long.MAX_VALUE)</code> switches back-pressure off. The usual middle: request a batch and refill when part of it is used. Our <code>BatchSubscriber</code> asks for 2 and asks again when both arrived; Oracle's <code>Flow</code> documentation shows a subscriber that requests a buffer's worth and refills at half, and suggests <code>Flow.defaultBufferSize()</code> (256) as a starting point. Pick the batch from what the consumer can hold in memory and how expensive a round trip for more demand is.</p>
+
+  <h2 id="sample-code"><span class="step">④ Do it</span>Sample code</h2>
+  <h3 id="code-outbox">Dual writes, the outbox, the relay and an idempotent consumer</h3>
+  <p>The program behind <a href="#motivation">the first run</a>. <code>Database.transaction</code> works on copies and keeps them only if the work finished; <code>relay</code> can be told to crash after its first publish.</p>
+<div class="code-tabs" data-example="08-09/outbox-relay">
+<pre data-lang="cpp">// Transactional outbox: the loan and the event that announces it are written in ONE database transaction;
+// a separate relay later copies unsent events to the message broker. First the two ways a "dual write" goes wrong,
+// then the outbox, a relay that crashes after publishing (so one event is sent twice), and an idempotent consumer.
+#include &lt;functional&gt;
+#include &lt;iostream&gt;
+#include &lt;set&gt;
+#include &lt;stdexcept&gt;
+#include &lt;string&gt;
+#include &lt;utility&gt;
+#include &lt;vector&gt;
+
+struct Message {
+    long id;
+    std::string text;
+    bool sent = false;
+};
+
+using Loans = std::vector&lt;std::pair&lt;std::string, std::string&gt;&gt;;   // book -&gt; member, in insertion order
+
+bool onLoan(const Loans&amp; loans, const std::string&amp; book) {
+    for (const auto&amp; [title, member] : loans) if (title == book) return true;
+    return false;
+}
+
+// A tiny database: a transaction works on copies and replaces the tables only if the work finishes.
+struct Database {
+    Loans loans;
+    std::vector&lt;Message&gt; outbox;
+    long nextMessageId = 1;
+
+    void transaction(const std::function&lt;void(Loans&amp;, std::vector&lt;Message&gt;&amp;)&gt;&amp; work) {
+        Loans loansCopy = loans;
+        std::vector&lt;Message&gt; outboxCopy = outbox;
+        work(loansCopy, outboxCopy);                     // throws -&gt; nothing below runs: rollback
+        loans = std::move(loansCopy);
+        outbox = std::move(outboxCopy);
+    }
+    Message newMessage(const std::string&amp; text) { return {nextMessageId++, text}; }
+};
+
+struct Broker {
+    std::vector&lt;std::string&gt; delivered;
+    void publish(const Message&amp; message) { delivered.push_back("#" + std::to_string(message.id) + " " + message.text); }
+};
+
+std::string showLoans(const Loans&amp; loans) {
+    std::string text = "{";
+    for (const auto&amp; [book, member] : loans) text += (text.size() &gt; 1 ? ", " : "") + book + "=" + member;
+    return text + "}";
+}
+
+std::string showList(const std::vector&lt;std::string&gt;&amp; list) {
+    std::string text = "[";
+    for (const std::string&amp; item : list) text += (text.size() &gt; 1 ? ", " : "") + item;
+    return text + "]";
+}
+
+// Dual write, failure 1: the transaction commits, then the service dies before it publishes.
+void commitThenCrash(Database&amp; db) {
+    db.transaction([](Loans&amp; loans, std::vector&lt;Message&gt;&amp;) { loans.emplace_back("Dune", "ana"); });
+    std::cout &lt;&lt; "    the loan committed; the service crashed before publishing\n";
+}
+
+// Dual write, failure 2: the event is published first, then the transaction fails.
+void publishThenRollback(Database&amp; db, Broker&amp; broker) {
+    broker.publish(db.newMessage("Dune borrowed by ana"));
+    try {
+        db.transaction([](Loans&amp; loans, std::vector&lt;Message&gt;&amp;) {
+            loans.emplace_back("Dune", "ana");
+            throw std::runtime_error("deadlock");
+        });
+    } catch (const std::runtime_error&amp; failure) {
+        std::cout &lt;&lt; "    the event went out; then the transaction failed (" &lt;&lt; failure.what() &lt;&lt; ") and rolled back\n";
+    }
+}
+
+// The outbox way: the loan and its event commit together, or neither does.
+void borrow(Database&amp; db, const std::string&amp; book, const std::string&amp; member) {
+    db.transaction([&amp;db, &amp;book, &amp;member](Loans&amp; loans, std::vector&lt;Message&gt;&amp; outbox) {
+        if (onLoan(loans, book)) throw std::runtime_error(book + " is already on loan");
+        loans.emplace_back(book, member);
+        outbox.push_back(db.newMessage(book + " borrowed by " + member));
+    });
+}
+
+// The relay: publish unsent messages in order, then mark each one sent. It may crash in between.
+int relay(Database&amp; db, Broker&amp; broker, bool crashAfterPublishingFirst) {
+    int published = 0;
+    for (Message&amp; message : db.outbox) {
+        if (message.sent) continue;
+        broker.publish(message);
+        ++published;
+        if (crashAfterPublishingFirst) {
+            std::cout &lt;&lt; "    relay crashed after publishing #" &lt;&lt; message.id &lt;&lt; ", before marking it sent\n";
+            return published;
+        }
+        message.sent = true;                             // in a real database: UPDATE outbox SET sent = true
+    }
+    return published;
+}
+
+// An idempotent consumer remembers which message ids it has handled: check, do the work, and only then remember.
+class NotificationConsumer {
+public:
+    void handle(const std::string&amp; delivered) {
+        const long id = std::stol(delivered.substr(1, delivered.find(' ') - 1));
+        if (processed_.contains(id)) {
+            std::cout &lt;&lt; "    consumer: #" &lt;&lt; id &lt;&lt; " seen before, skipped\n";
+            return;
+        }
+        emails.push_back("email for " + delivered.substr(delivered.find(' ') + 1));   // the work; if it throws, the id stays unknown
+        processed_.insert(id);
+    }
+    std::vector&lt;std::string&gt; emails;
+private:
+    std::set&lt;long&gt; processed_;
+};
+
+int main() {
+    std::cout &lt;&lt; "dual write (database and broker written separately), two failures:\n";
+    Database first;
+    Broker firstBroker;
+    std::cout &lt;&lt; "  commit, then publish:\n";
+    commitThenCrash(first);
+    std::cout &lt;&lt; "    loans " &lt;&lt; showLoans(first.loans) &lt;&lt; ", broker " &lt;&lt; showList(firstBroker.delivered) &lt;&lt; ": a loan nobody hears about\n";
+    Database second;
+    Broker secondBroker;
+    std::cout &lt;&lt; "  publish, then commit:\n";
+    publishThenRollback(second, secondBroker);
+    std::cout &lt;&lt; "    loans " &lt;&lt; showLoans(second.loans) &lt;&lt; ", broker " &lt;&lt; showList(secondBroker.delivered) &lt;&lt; ": an event for a loan that never happened\n";
+
+    std::cout &lt;&lt; "transactional outbox:\n";
+    Database db;
+    Broker broker;
+    borrow(db, "Dune", "ana");
+    borrow(db, "Emma", "ben");
+    try {
+        borrow(db, "Dune", "cy");
+    } catch (const std::runtime_error&amp; refused) {
+        std::cout &lt;&lt; "  " &lt;&lt; refused.what() &lt;&lt; ": loan and event both rolled back\n";
+    }
+    std::cout &lt;&lt; "  committed: loans " &lt;&lt; showLoans(db.loans) &lt;&lt; ", outbox has " &lt;&lt; db.outbox.size() &lt;&lt; " unsent messages\n";
+    std::cout &lt;&lt; "  relay run 1:\n";
+    relay(db, broker, true);
+    const int publishedAgain = relay(db, broker, false);
+    std::cout &lt;&lt; "  relay run 2 (after restart): published " &lt;&lt; publishedAgain &lt;&lt; '\n';
+    std::cout &lt;&lt; "  broker received " &lt;&lt; showList(broker.delivered) &lt;&lt; '\n';
+
+    NotificationConsumer consumer;
+    for (const std::string&amp; delivered : broker.delivered) consumer.handle(delivered);
+    std::cout &lt;&lt; "  consumer sent " &lt;&lt; consumer.emails.size() &lt;&lt; " emails: " &lt;&lt; showList(consumer.emails) &lt;&lt; '\n';
+}</pre>
+<pre data-lang="java">// Transactional outbox: the loan and the event that announces it are written in ONE database transaction;
+// a separate relay later copies unsent events to the message broker. First the two ways a "dual write" goes wrong,
+// then the outbox, a relay that crashes after publishing (so one event is sent twice), and an idempotent consumer.
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+public final class Main {
+    static final class Message {
+        final long id;
+        final String text;
+        boolean sent;
+        Message(long id, String text) { this.id = id; this.text = text; }
+    }
+
+    // A tiny database: a transaction works on copies and replaces the tables only if the work finishes.
+    static final class Database {
+        Map&lt;String, String&gt; loans = new LinkedHashMap&lt;&gt;();         // book -&gt; member
+        List&lt;Message&gt; outbox = new ArrayList&lt;&gt;();
+        long nextMessageId = 1;
+
+        interface Work { void run(Map&lt;String, String&gt; loans, List&lt;Message&gt; outbox); }
+
+        void transaction(Work work) {
+            Map&lt;String, String&gt; loansCopy = new LinkedHashMap&lt;&gt;(loans);
+            List&lt;Message&gt; outboxCopy = new ArrayList&lt;&gt;(outbox);
+            work.run(loansCopy, outboxCopy);                          // throws -&gt; nothing below runs: rollback
+            loans = loansCopy;
+            outbox = outboxCopy;
+        }
+        Message newMessage(String text) { return new Message(nextMessageId++, text); }
+    }
+
+    static final class Broker {
+        final List&lt;String&gt; delivered = new ArrayList&lt;&gt;();
+        void publish(Message message) { delivered.add("#" + message.id + " " + message.text); }
+    }
+
+    // Dual write, failure 1: the transaction commits, then the service dies before it publishes.
+    static void commitThenCrash(Database db) {
+        db.transaction((loans, outbox) -&gt; loans.put("Dune", "ana"));
+        System.out.println("    the loan committed; the service crashed before publishing");
+    }
+
+    // Dual write, failure 2: the event is published first, then the transaction fails.
+    static void publishThenRollback(Database db, Broker broker) {
+        broker.publish(db.newMessage("Dune borrowed by ana"));
+        try {
+            db.transaction((loans, outbox) -&gt; {
+                loans.put("Dune", "ana");
+                throw new IllegalStateException("deadlock");
+            });
+        } catch (IllegalStateException failure) {
+            System.out.println("    the event went out; then the transaction failed (" + failure.getMessage() + ") and rolled back");
+        }
+    }
+
+    // The outbox way: the loan and its event commit together, or neither does.
+    static void borrow(Database db, String book, String member) {
+        db.transaction((loans, outbox) -&gt; {
+            if (loans.containsKey(book)) throw new IllegalStateException(book + " is already on loan");
+            loans.put(book, member);
+            outbox.add(db.newMessage(book + " borrowed by " + member));
+        });
+    }
+
+    // The relay: publish unsent messages in order, then mark each one sent. It may crash in between.
+    static int relay(Database db, Broker broker, boolean crashAfterPublishingFirst) {
+        int published = 0;
+        for (Message message : db.outbox) {
+            if (message.sent) continue;
+            broker.publish(message);
+            published++;
+            if (crashAfterPublishingFirst) {
+                System.out.println("    relay crashed after publishing #" + message.id + ", before marking it sent");
+                return published;
+            }
+            message.sent = true;                                      // in a real database: UPDATE outbox SET sent = true
+        }
+        return published;
+    }
+
+    // An idempotent consumer remembers which message ids it has handled: check, do the work, and only then remember.
+    static final class NotificationConsumer {
+        private final Set&lt;Long&gt; processed = new HashSet&lt;&gt;();
+        final List&lt;String&gt; emails = new ArrayList&lt;&gt;();
+        void handle(String delivered) {
+            long id = Long.parseLong(delivered.substring(1, delivered.indexOf(' ')));
+            if (processed.contains(id)) {
+                System.out.println("    consumer: #" + id + " seen before, skipped");
+                return;
+            }
+            emails.add("email for " + delivered.substring(delivered.indexOf(' ') + 1));   // the work; if it throws, the id stays unknown
+            processed.add(id);
+        }
+    }
+
+    public static void main(String[] args) {
+        System.out.println("dual write (database and broker written separately), two failures:");
+        Database first = new Database();
+        Broker firstBroker = new Broker();
+        System.out.println("  commit, then publish:");
+        commitThenCrash(first);
+        System.out.println("    loans " + first.loans + ", broker " + firstBroker.delivered + ": a loan nobody hears about");
+        Database second = new Database();
+        Broker secondBroker = new Broker();
+        System.out.println("  publish, then commit:");
+        publishThenRollback(second, secondBroker);
+        System.out.println("    loans " + second.loans + ", broker " + secondBroker.delivered + ": an event for a loan that never happened");
+
+        System.out.println("transactional outbox:");
+        Database db = new Database();
+        Broker broker = new Broker();
+        borrow(db, "Dune", "ana");
+        borrow(db, "Emma", "ben");
+        try {
+            borrow(db, "Dune", "cy");
+        } catch (IllegalStateException refused) {
+            System.out.println("  " + refused.getMessage() + ": loan and event both rolled back");
+        }
+        System.out.println("  committed: loans " + db.loans + ", outbox has " + db.outbox.size() + " unsent messages");
+        System.out.println("  relay run 1:");
+        relay(db, broker, true);
+        System.out.println("  relay run 2 (after restart): published " + relay(db, broker, false));
+        System.out.println("  broker received " + broker.delivered);
+
+        NotificationConsumer consumer = new NotificationConsumer();
+        for (String delivered : broker.delivered) consumer.handle(delivered);
+        System.out.println("  consumer sent " + consumer.emails.size() + " emails: " + consumer.emails);
+    }
+}</pre>
+<pre data-lang="js">// Transactional outbox: the loan and the event that announces it are written in ONE database transaction;
+// a separate relay later copies unsent events to the message broker. First the two ways a "dual write" goes wrong,
+// then the outbox, a relay that crashes after publishing (so one event is sent twice), and an idempotent consumer.
+
+// A tiny database: a transaction works on copies and replaces the tables only if the work finishes.
+class Database {
+  loans = new Map();                                     // book -&gt; member
+  outbox = [];
+  nextMessageId = 1;
+
+  transaction(work) {
+    const loansCopy = new Map(this.loans);
+    const outboxCopy = [...this.outbox];
+    work(loansCopy, outboxCopy);                         // throws -&gt; nothing below runs: rollback
+    this.loans = loansCopy;
+    this.outbox = outboxCopy;
+  }
+  newMessage(text) { return { id: this.nextMessageId++, text, sent: false }; }
+}
+
+class Broker {
+  delivered = [];
+  publish(message) { this.delivered.push(`#${message.id} ${message.text}`); }
+}
+
+const showMap = (map) =&gt; `{${[...map].map(([key, value]) =&gt; `${key}=${value}`).join(", ")}}`;
+const showList = (list) =&gt; `[${list.join(", ")}]`;
+
+// Dual write, failure 1: the transaction commits, then the service dies before it publishes.
+function commitThenCrash(db) {
+  db.transaction((loans) =&gt; loans.set("Dune", "ana"));
+  console.log("    the loan committed; the service crashed before publishing");
+}
+
+// Dual write, failure 2: the event is published first, then the transaction fails.
+function publishThenRollback(db, broker) {
+  broker.publish(db.newMessage("Dune borrowed by ana"));
+  try {
+    db.transaction((loans) =&gt; {
+      loans.set("Dune", "ana");
+      throw new Error("deadlock");
+    });
+  } catch (failure) {
+    console.log(`    the event went out; then the transaction failed (${failure.message}) and rolled back`);
+  }
+}
+
+// The outbox way: the loan and its event commit together, or neither does.
+function borrow(db, book, member) {
+  db.transaction((loans, outbox) =&gt; {
+    if (loans.has(book)) throw new Error(`${book} is already on loan`);
+    loans.set(book, member);
+    outbox.push(db.newMessage(`${book} borrowed by ${member}`));
+  });
+}
+
+// The relay: publish unsent messages in order, then mark each one sent. It may crash in between.
+function relay(db, broker, crashAfterPublishingFirst) {
+  let published = 0;
+  for (const message of db.outbox) {
+    if (message.sent) continue;
+    broker.publish(message);
+    published++;
+    if (crashAfterPublishingFirst) {
+      console.log(`    relay crashed after publishing #${message.id}, before marking it sent`);
+      return published;
+    }
+    message.sent = true;                                 // in a real database: UPDATE outbox SET sent = true
+  }
+  return published;
+}
+
+// An idempotent consumer remembers which message ids it has handled: check, do the work, and only then remember.
+class NotificationConsumer {
+  #processed = new Set();
+  emails = [];
+  handle(delivered) {
+    const id = Number(delivered.slice(1, delivered.indexOf(" ")));
+    if (this.#processed.has(id)) {
+      console.log(`    consumer: #${id} seen before, skipped`);
+      return;
+    }
+    this.emails.push(`email for ${delivered.slice(delivered.indexOf(" ") + 1)}`);   // the work; if it throws, the id stays unknown
+    this.#processed.add(id);
+  }
+}
+
+console.log("dual write (database and broker written separately), two failures:");
+const first = new Database();
+const firstBroker = new Broker();
+console.log("  commit, then publish:");
+commitThenCrash(first);
+console.log(`    loans ${showMap(first.loans)}, broker ${showList(firstBroker.delivered)}: a loan nobody hears about`);
+const second = new Database();
+const secondBroker = new Broker();
+console.log("  publish, then commit:");
+publishThenRollback(second, secondBroker);
+console.log(`    loans ${showMap(second.loans)}, broker ${showList(secondBroker.delivered)}: an event for a loan that never happened`);
+
+console.log("transactional outbox:");
+const db = new Database();
+const broker = new Broker();
+borrow(db, "Dune", "ana");
+borrow(db, "Emma", "ben");
+try {
+  borrow(db, "Dune", "cy");
+} catch (refused) {
+  console.log(`  ${refused.message}: loan and event both rolled back`);
+}
+console.log(`  committed: loans ${showMap(db.loans)}, outbox has ${db.outbox.length} unsent messages`);
+console.log("  relay run 1:");
+relay(db, broker, true);
+console.log(`  relay run 2 (after restart): published ${relay(db, broker, false)}`);
+console.log(`  broker received ${showList(broker.delivered)}`);
+
+const consumer = new NotificationConsumer();
+for (const delivered of broker.delivered) consumer.handle(delivered);
+console.log(`  consumer sent ${consumer.emails.length} emails: ${showList(consumer.emails)}`);</pre>
+</div>
+<pre class="out" data-example="08-09/outbox-relay">dual write (database and broker written separately), two failures:
+  commit, then publish:
+    the loan committed; the service crashed before publishing
+    loans {Dune=ana}, broker []: a loan nobody hears about
+  publish, then commit:
+    the event went out; then the transaction failed (deadlock) and rolled back
+    loans {}, broker [#1 Dune borrowed by ana]: an event for a loan that never happened
+transactional outbox:
+  Dune is already on loan: loan and event both rolled back
+  committed: loans {Dune=ana, Emma=ben}, outbox has 2 unsent messages
+  relay run 1:
+    relay crashed after publishing #1, before marking it sent
+  relay run 2 (after restart): published 2
+  broker received [#1 Dune borrowed by ana, #1 Dune borrowed by ana, #2 Emma borrowed by ben]
+    consumer: #1 seen before, skipped
+  consumer sent 2 emails: [email for Dune borrowed by ana, email for Emma borrowed by ben]</pre>
+
+  <h3 id="code-flow">Observer vs a <code>Flow</code> publisher with back-pressure</h3>
+  <p>The program behind <a href="#streams-run">the second run</a>. The Java tab implements the real <code>java.util.concurrent.Flow</code> interfaces; C++ and JavaScript declare the same roles (C++ has no standard equivalent; JavaScript's closest relative is RxJS, below).</p>
+<div class="code-tabs" data-example="08-09/reactive-flow">
+<pre data-lang="cpp">// From Observer to reactive streams. An Observer subject pushes every value the moment it has it; an observer
+// cannot say "slow down". A reactive-streams Publisher sends only what its Subscriber asked for with request(n)
+// (back-pressure), ends with onComplete or onError, and can be cancelled. Java ships these interfaces as
+// java.util.concurrent.Flow; C++ has no standard equivalent, so the same roles are declared here. One thread.
+#include &lt;cstdint&gt;
+#include &lt;functional&gt;
+#include &lt;iostream&gt;
+#include &lt;limits&gt;
+#include &lt;memory&gt;
+#include &lt;stdexcept&gt;
+#include &lt;string&gt;
+#include &lt;vector&gt;
+
+// ── Observer (05-07): the subject decides the pace.
+class ReadingSubject {
+public:
+    void attach(std::function&lt;void(int)&gt; observer) { observers_.push_back(std::move(observer)); }
+    void publishAll(const std::vector&lt;int&gt;&amp; readings) {
+        for (const int reading : readings) for (const auto&amp; observer : observers_) observer(reading);
+    }
+private:
+    std::vector&lt;std::function&lt;void(int)&gt;&gt; observers_;
+};
+
+// ── Reactive streams: the subscriber decides the pace.
+class Subscription {
+public:
+    virtual ~Subscription() = default;
+    virtual void request(std::int64_t n) = 0;
+    virtual void cancel() = 0;
+};
+
+class Subscriber {
+public:
+    virtual ~Subscriber() = default;
+    virtual void onSubscribe(Subscription&amp; subscription) = 0;
+    virtual void onNext(int item) = 0;
+    virtual void onError(const std::exception&amp; error) = 0;
+    virtual void onComplete() = 0;
+};
+
+class ListSubscription : public Subscription {
+public:
+    ListSubscription(const std::vector&lt;int&gt;&amp; items, Subscriber&amp; subscriber) : items_(items), subscriber_(subscriber) {}
+
+    void request(std::int64_t n) override {
+        if (cancelled_) return;
+        if (n &lt;= 0) {                                    // rule 3.9: a non-positive request is an error
+            cancelled_ = true;
+            subscriber_.onError(std::invalid_argument("request(" + std::to_string(n) + "): demand must be positive"));
+            return;
+        }
+        constexpr std::int64_t unbounded = std::numeric_limits&lt;std::int64_t&gt;::max();
+        demand_ = demand_ &gt; unbounded - n ? unbounded : demand_ + n;
+        if (emitting_) return;                           // called from onNext: the loop below continues
+        emitting_ = true;
+        while (!cancelled_ &amp;&amp; demand_ &gt; 0 &amp;&amp; next_ &lt; items_.size()) {
+            --demand_;
+            subscriber_.onNext(items_[next_++]);          // never more items than requested (rule 1.1)
+        }
+        if (!cancelled_ &amp;&amp; next_ == items_.size()) {
+            cancelled_ = true;                           // done: no more signals after the terminal one
+            subscriber_.onComplete();
+        }
+        emitting_ = false;
+    }
+    void cancel() override { cancelled_ = true; }
+private:
+    const std::vector&lt;int&gt;&amp; items_;
+    Subscriber&amp; subscriber_;
+    std::size_t next_ = 0;
+    std::int64_t demand_ = 0;
+    bool cancelled_ = false;
+    bool emitting_ = false;
+};
+
+class ListPublisher {
+public:
+    explicit ListPublisher(std::vector&lt;int&gt; items) : items_(std::move(items)) {}
+    void subscribe(Subscriber&amp; subscriber) {
+        subscriptions_.push_back(std::make_unique&lt;ListSubscription&gt;(items_, subscriber));   // one per subscriber
+        subscriber.onSubscribe(*subscriptions_.back());
+    }
+private:
+    std::vector&lt;int&gt; items_;
+    std::vector&lt;std::unique_ptr&lt;ListSubscription&gt;&gt; subscriptions_;
+};
+
+// Asks for `batch` items at a time; optionally cancels after `stopAfter` items.
+class BatchSubscriber : public Subscriber {
+public:
+    explicit BatchSubscriber(std::int64_t batch, int stopAfter = std::numeric_limits&lt;int&gt;::max()) : batch_(batch), stopAfter_(stopAfter) {}
+    void onSubscribe(Subscription&amp; subscription) override {
+        subscription_ = &amp;subscription;
+        leftInBatch_ = batch_;
+        std::cout &lt;&lt; "  onSubscribe, request(" &lt;&lt; batch_ &lt;&lt; ")\n";
+        subscription.request(batch_);
+    }
+    void onNext(int reading) override {
+        std::cout &lt;&lt; "  onNext " &lt;&lt; reading &lt;&lt; '\n';
+        if (++received_ == stopAfter_) {
+            std::cout &lt;&lt; "  cancel\n";
+            subscription_-&gt;cancel();
+            return;
+        }
+        if (--leftInBatch_ == 0) {
+            leftInBatch_ = batch_;
+            std::cout &lt;&lt; "  request(" &lt;&lt; batch_ &lt;&lt; ")\n";
+            subscription_-&gt;request(batch_);
+        }
+    }
+    void onError(const std::exception&amp; error) override { std::cout &lt;&lt; "  onError: " &lt;&lt; error.what() &lt;&lt; '\n'; }
+    void onComplete() override { std::cout &lt;&lt; "  onComplete\n"; }
+private:
+    std::int64_t batch_;
+    int stopAfter_;
+    Subscription* subscription_ = nullptr;               // not owned: the publisher owns the subscription
+    std::int64_t leftInBatch_ = 0;
+    int received_ = 0;
+};
+
+int main() {
+    const std::vector&lt;int&gt; readings{12, 15, 11, 18, 14};
+
+    std::cout &lt;&lt; "Observer: the subject pushes everything at once\n";
+    std::vector&lt;int&gt; inbox;
+    ReadingSubject subject;
+    subject.attach([&amp;inbox](int reading) { inbox.push_back(reading); });
+    subject.publishAll(readings);
+    std::cout &lt;&lt; "  the slow observer's inbox after one burst: " &lt;&lt; inbox.size() &lt;&lt; " waiting; it could not say \"slow down\"\n";
+
+    ListPublisher publisher(readings);
+    std::cout &lt;&lt; "reactive streams: 2 at a time\n";
+    BatchSubscriber twoAtATime(2);
+    publisher.subscribe(twoAtATime);
+    std::cout &lt;&lt; "reactive streams: cancel after 3\n";
+    BatchSubscriber cancelling(2, 3);
+    publisher.subscribe(cancelling);
+    std::cout &lt;&lt; "reactive streams: request(0)\n";
+    BatchSubscriber broken(0);
+    publisher.subscribe(broken);
+}</pre>
+<pre data-lang="java">// From Observer to reactive streams. An Observer subject pushes every value the moment it has it; an observer
+// cannot say "slow down". A reactive-streams Publisher sends only what its Subscriber asked for with request(n)
+// (back-pressure), ends with onComplete or onError, and can be cancelled. Java ships these interfaces as
+// java.util.concurrent.Flow; the C++ and JavaScript versions declare the same roles. Everything runs on one thread.
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.Flow;
+import java.util.function.Consumer;
+
+public final class Main {
+    // ── Observer (05-07): the subject decides the pace.
+    static final class ReadingSubject {
+        private final List&lt;Consumer&lt;Integer&gt;&gt; observers = new ArrayList&lt;&gt;();
+        void attach(Consumer&lt;Integer&gt; observer) { observers.add(observer); }
+        void publishAll(List&lt;Integer&gt; readings) {
+            for (int reading : readings) for (Consumer&lt;Integer&gt; observer : observers) observer.accept(reading);
+        }
+    }
+
+    // ── Reactive streams: the subscriber decides the pace.
+    static final class ListPublisher&lt;T&gt; implements Flow.Publisher&lt;T&gt; {
+        private final List&lt;T&gt; items;
+        ListPublisher(List&lt;T&gt; items) { this.items = List.copyOf(items); }
+        @Override public void subscribe(Flow.Subscriber&lt;? super T&gt; subscriber) {
+            subscriber.onSubscribe(new ListSubscription&lt;&gt;(items, subscriber));     // one subscription per subscriber
+        }
+    }
+
+    static final class ListSubscription&lt;T&gt; implements Flow.Subscription {
+        private final List&lt;T&gt; items;
+        private final Flow.Subscriber&lt;? super T&gt; subscriber;
+        private int next;
+        private long demand;
+        private boolean cancelled;
+        private boolean emitting;
+
+        ListSubscription(List&lt;T&gt; items, Flow.Subscriber&lt;? super T&gt; subscriber) {
+            this.items = items;
+            this.subscriber = subscriber;
+        }
+
+        @Override public void request(long n) {
+            if (cancelled) return;
+            if (n &lt;= 0) {                                            // rule 3.9: a non-positive request is an error
+                cancelled = true;
+                subscriber.onError(new IllegalArgumentException("request(" + n + "): demand must be positive"));
+                return;
+            }
+            demand = demand + n &lt; 0 ? Long.MAX_VALUE : demand + n;  // Long.MAX_VALUE means "unbounded"
+            if (emitting) return;                                    // called from onNext: the loop below continues
+            emitting = true;
+            while (!cancelled &amp;&amp; demand &gt; 0 &amp;&amp; next &lt; items.size()) {
+                demand--;
+                subscriber.onNext(items.get(next++));                // never more items than requested (rule 1.1)
+            }
+            if (!cancelled &amp;&amp; next == items.size()) {
+                cancelled = true;                                    // done: no more signals after the terminal one
+                subscriber.onComplete();
+            }
+            emitting = false;
+        }
+
+        @Override public void cancel() { cancelled = true; }
+    }
+
+    // Asks for `batch` items at a time; optionally cancels after `stopAfter` items.
+    static final class BatchSubscriber implements Flow.Subscriber&lt;Integer&gt; {
+        private final long batch;
+        private final int stopAfter;
+        private Flow.Subscription subscription;
+        private long leftInBatch;
+        private int received;
+
+        BatchSubscriber(long batch, int stopAfter) { this.batch = batch; this.stopAfter = stopAfter; }
+
+        @Override public void onSubscribe(Flow.Subscription subscription) {
+            this.subscription = subscription;
+            leftInBatch = batch;
+            System.out.println("  onSubscribe, request(" + batch + ")");
+            subscription.request(batch);
+        }
+        @Override public void onNext(Integer reading) {
+            System.out.println("  onNext " + reading);
+            if (++received == stopAfter) {
+                System.out.println("  cancel");
+                subscription.cancel();
+                return;
+            }
+            if (--leftInBatch == 0) {
+                leftInBatch = batch;
+                System.out.println("  request(" + batch + ")");
+                subscription.request(batch);
+            }
+        }
+        @Override public void onError(Throwable error) { System.out.println("  onError: " + error.getMessage()); }
+        @Override public void onComplete() { System.out.println("  onComplete"); }
+    }
+
+    public static void main(String[] args) {
+        List&lt;Integer&gt; readings = List.of(12, 15, 11, 18, 14);
+
+        System.out.println("Observer: the subject pushes everything at once");
+        List&lt;Integer&gt; inbox = new ArrayList&lt;&gt;();
+        ReadingSubject subject = new ReadingSubject();
+        subject.attach(inbox::add);
+        subject.publishAll(readings);
+        System.out.println("  the slow observer's inbox after one burst: " + inbox.size() + " waiting; it could not say \"slow down\"");
+
+        Flow.Publisher&lt;Integer&gt; publisher = new ListPublisher&lt;&gt;(readings);
+        System.out.println("reactive streams: 2 at a time");
+        publisher.subscribe(new BatchSubscriber(2, Integer.MAX_VALUE));
+        System.out.println("reactive streams: cancel after 3");
+        publisher.subscribe(new BatchSubscriber(2, 3));
+        System.out.println("reactive streams: request(0)");
+        publisher.subscribe(new BatchSubscriber(0, Integer.MAX_VALUE));
+    }
+}</pre>
+<pre data-lang="js">// From Observer to reactive streams. An Observer subject pushes every value the moment it has it; an observer
+// cannot say "slow down". A reactive-streams Publisher sends only what its Subscriber asked for with request(n)
+// (back-pressure), ends with onComplete or onError, and can be cancelled. Java ships these interfaces as
+// java.util.concurrent.Flow; here they are plain objects with the same methods. Everything runs synchronously.
+
+// ── Observer (05-07): the subject decides the pace.
+class ReadingSubject {
+  #observers = [];
+  attach(observer) { this.#observers.push(observer); }
+  publishAll(readings) {
+    for (const reading of readings) for (const observer of this.#observers) observer(reading);
+  }
+}
+
+// ── Reactive streams: the subscriber decides the pace.
+class ListPublisher {
+  #items;
+  constructor(items) { this.#items = [...items]; }
+  subscribe(subscriber) { subscriber.onSubscribe(new ListSubscription(this.#items, subscriber)); }   // one subscription per subscriber
+}
+
+class ListSubscription {
+  #next = 0;
+  #demand = 0;
+  #cancelled = false;
+  #emitting = false;
+  constructor(items, subscriber) { this.items = items; this.subscriber = subscriber; }
+
+  request(n) {
+    if (this.#cancelled) return;
+    if (n &lt;= 0) {                                        // rule 3.9: a non-positive request is an error
+      this.#cancelled = true;
+      this.subscriber.onError(new RangeError(`request(${n}): demand must be positive`));
+      return;
+    }
+    this.#demand = Math.min(Number.MAX_SAFE_INTEGER, this.#demand + n);   // very large = "unbounded"
+    if (this.#emitting) return;                          // called from onNext: the loop below continues
+    this.#emitting = true;
+    while (!this.#cancelled &amp;&amp; this.#demand &gt; 0 &amp;&amp; this.#next &lt; this.items.length) {
+      this.#demand--;
+      this.subscriber.onNext(this.items[this.#next++]);  // never more items than requested (rule 1.1)
+    }
+    if (!this.#cancelled &amp;&amp; this.#next === this.items.length) {
+      this.#cancelled = true;                            // done: no more signals after the terminal one
+      this.subscriber.onComplete();
+    }
+    this.#emitting = false;
+  }
+
+  cancel() { this.#cancelled = true; }
+}
+
+// Asks for `batch` items at a time; optionally cancels after `stopAfter` items.
+class BatchSubscriber {
+  #subscription = null;
+  #leftInBatch = 0;
+  #received = 0;
+  constructor(batch, stopAfter = Infinity) { this.batch = batch; this.stopAfter = stopAfter; }
+
+  onSubscribe(subscription) {
+    this.#subscription = subscription;
+    this.#leftInBatch = this.batch;
+    console.log(`  onSubscribe, request(${this.batch})`);
+    subscription.request(this.batch);
+  }
+  onNext(reading) {
+    console.log(`  onNext ${reading}`);
+    if (++this.#received === this.stopAfter) {
+      console.log("  cancel");
+      this.#subscription.cancel();
+      return;
+    }
+    if (--this.#leftInBatch === 0) {
+      this.#leftInBatch = this.batch;
+      console.log(`  request(${this.batch})`);
+      this.#subscription.request(this.batch);
+    }
+  }
+  onError(error) { console.log(`  onError: ${error.message}`); }
+  onComplete() { console.log("  onComplete"); }
+}
+
+const readings = [12, 15, 11, 18, 14];
+
+console.log("Observer: the subject pushes everything at once");
+const inbox = [];
+const subject = new ReadingSubject();
+subject.attach((reading) =&gt; inbox.push(reading));
+subject.publishAll(readings);
+console.log(`  the slow observer's inbox after one burst: ${inbox.length} waiting; it could not say "slow down"`);
+
+const publisher = new ListPublisher(readings);
+console.log("reactive streams: 2 at a time");
+publisher.subscribe(new BatchSubscriber(2));
+console.log("reactive streams: cancel after 3");
+publisher.subscribe(new BatchSubscriber(2, 3));
+console.log("reactive streams: request(0)");
+publisher.subscribe(new BatchSubscriber(0));</pre>
+</div>
+<pre class="out" data-example="08-09/reactive-flow">Observer: the subject pushes everything at once
+  the slow observer's inbox after one burst: 5 waiting; it could not say "slow down"
+reactive streams: 2 at a time
+  onSubscribe, request(2)
+  onNext 12
+  onNext 15
+  request(2)
+  onNext 11
+  onNext 18
+  request(2)
+  onNext 14
+  onComplete
+reactive streams: cancel after 3
+  onSubscribe, request(2)
+  onNext 12
+  onNext 15
+  request(2)
+  onNext 11
+  cancel
+reactive streams: request(0)
+  onSubscribe, request(0)
+  onError: request(0): demand must be positive</pre>
+
+  <h3 id="code-rxjs">The same idea in RxJS</h3>
+  <p>A sketch (our code, written against the RxJS Observable guide; not run here, the course installs no packages). Note what is missing compared with <code>Flow</code>: there is no <code>request(n)</code>; the observable pushes, and the subscriber can only unsubscribe.</p>
+<pre data-sketch>// sketch, not compiled: needs the rxjs package
+import { Observable } from "rxjs";
+
+const loans = new Observable((subscriber) =&gt; {
+  subscriber.next("Dune -&gt; ana");
+  subscriber.next("Emma -&gt; ben");
+  subscriber.complete();
+  return () =&gt; { /* teardown: release whatever the producer holds */ };
+});
+
+const subscription = loans.subscribe({
+  next: (loan) =&gt; console.log("email for", loan),
+  error: (error) =&gt; console.error("stream failed", error),
+  complete: () =&gt; console.log("no more loans"),
+});
+subscription.unsubscribe();</pre>
+
+  <h2 id="across-languages"><span class="step">④ Do it</span>🔀 Across languages</h2>
+  <div class="table-scroll">
+    <table class="fields plain stack" style="min-width: 720px">
+      <tr><th></th><th>C++20</th><th>Java 21+</th><th>JavaScript</th></tr>
+      <tr><td>Outbox write</td><td>the database client's transaction API</td><td>JDBC / JPA transaction (Spring <code>@Transactional</code>)</td><td>the driver's transaction (e.g. a <code>BEGIN</code> … <code>COMMIT</code> on one connection)</td></tr>
+      <tr><td>Reactive-streams interfaces</td><td>none in the standard; declare them or use a library</td><td><code>java.util.concurrent.Flow</code> (since 9), <code>SubmissionPublisher</code></td><td>none built in; RxJS <code>Observable</code> (push, no <code>request</code>); async iterators pull one at a time</td></tr>
+      <tr><td>"Unbounded" demand</td><td><code>std::numeric_limits&lt;std::int64_t&gt;::max()</code></td><td><code>Long.MAX_VALUE</code> (rule 3.17)</td><td>a cap such as <code>Number.MAX_SAFE_INTEGER</code></td></tr>
+      <tr><td>Bad request(n)</td><td><code>std::invalid_argument</code> to <code>onError</code></td><td><code>IllegalArgumentException</code> to <code>onError</code></td><td>a <code>RangeError</code> to <code>onError</code></td></tr>
+      <tr><td>Ownership</td><td>the publisher owns the subscription; the subscriber keeps a raw, non-owning pointer</td><td>garbage collected</td><td>garbage collected</td></tr>
+    </table>
+  </div>
+
+  <h2 id="refactor"><span class="step">④ Do it</span>Refactor: from a dual write to an outbox row</h2>
+  <div id="outbox-refactor"></div>
+
+  <h2 id="related"><span class="step">④ Do it</span>Related patterns</h2>
+  <div id="related-compare"></div>
+  <div class="grid">
+    <div class="card"><h4>Observer <span class="muted small"><a href="../05-behavioral/05-07-observer.html">05-07</a></span></h4><p>The ancestor of reactive streams: same roles, but no back-pressure, no completion and no error signal. The book's push and pull models become "push what was requested".</p></div>
+    <div class="card"><h4>Unit of Work <span class="muted small"><a href="08-03-unit-of-work.html">08-03</a></span></h4><p>The outbox row is one more registered change: committed with the business rows in one flush.</p></div>
+    <div class="card"><h4>Retry and idempotency keys <span class="muted small"><a href="08-08-retry-backoff.html">08-08</a></span></h4><p>The producer-side twin of the idempotent consumer: both make "the same request twice" harmless.</p></div>
+    <div class="card"><h4>Command <span class="muted small"><a href="../05-behavioral/05-02-command.html">05-02</a></span></h4><p>An outbox row is a request turned into stored data, delivered later: the book's queued and logged commands, made durable.</p></div>
+    <div class="card"><h4>Mediator <span class="muted small"><a href="../05-behavioral/05-05-mediator.html">05-05</a></span></h4><p>A broker keeps senders and receivers from knowing each other, as a mediator does for colleagues.</p></div>
+    <div class="card"><h4>Iterator <span class="muted small"><a href="../05-behavioral/05-04-iterator.html">05-04</a></span></h4><p>Pure pull, one item per call: the opposite end from Observer. <code>request(n)</code> sits between them.</p></div>
+  </div>
+
+  <!-- ═══════════════════════════════ cheat sheet + one picture -->
+  <h2 id="cheat-sheet">Cheat sheet</h2>
+  <p>All of Module 08 on one page: the One picture of every lesson. Print it with the 🖨 button.</p>
+  <div id="cheat-sheet-figure"></div>
+
+  <h2 id="one-picture">One picture</h2>
+  <div id="one-picture-figure"></div>
+  <div class="recap">
+    <h2>Recap</h2>
+    <ul>
+      <li><b>Dual writes</b> lose events (commit, crash) or invent them (publish, roll back).</li>
+      <li><b>Outbox:</b> the message is a row in the same transaction; a relay publishes rows in order, then marks them sent.</li>
+      <li><b>At least once:</b> a relay crash repeats a message; <b>idempotent consumers</b> remember ids, after the work succeeded.</li>
+      <li><b>Reactive streams:</b> Publisher, Subscriber, Subscription, Processor; <code>request(n)</code> is back-pressure; at most one terminal signal.</li>
+      <li><b>Rules that bite:</b> never more than requested; <code>request(n ≤ 0)</code> is an error; no recursion through <code>onNext</code>.</li>
+      <li><b>Java:</b> <code>java.util.concurrent.Flow</code>; <b>JS:</b> RxJS pushes and unsubscribes but has no <code>request(n)</code>.</li>
+    </ul>
+  </div>
+  <div class="callout">
+    <strong>🧪 Lab: <code>labs/08-09_outbox_and_reactive/</code></strong>
+    You write it twice, in Java and in JavaScript: <code>borrow</code> with its outbox row in one transaction, a relay that publishes in order and stops at a broker failure, an idempotent consumer that retries a failed send, a <code>Flow</code>-style publisher that follows rules 1.1, 3.3 and 3.9, and a subscriber that requests in batches.
+    Break it → fix it: remember a message id before sending the email, and a redelivery is skipped for good.
+    The finished C++ version sits next to yours. Check it with <code>node tools/check-code.mjs labs --only 08-09</code>: ⏳ until done, ✓ when right.
+    <p class="muted small lab-private">The labs and the runnable example projects are part of the private course repo and aren't included on this site. Every example's code is on the page.</p>
+  </div>
+  <div class="callout book">
+    <strong>Sources: beyond the book, built on it</strong>
+    Observer is in <i>Design Patterns</i> (pp. 326–337, lesson 05-07), including its push and pull models; the outbox and reactive streams are beyond the book. This lesson retells the sources below in our own words, with our own examples and code.
+    Added here: the library-loan example with both dual-write failures, the crashing relay and its runs, the out-tray analogy, the readings stream and the batch subscriber, the quiz and the lab.
+    Credited, not ours: the pattern and its participants (sender, database, message outbox, message relay), its benefits, the order requirement across service instances, the duplicate-publish issue, consumers that track the ids of processed messages, and the relay names Polling publisher and Transaction log tailing (Chris Richardson, microservices.io); the four interfaces, the signal order and the numbered rules 1.1, 1.3, 3.3, 3.9, 3.17 (Reactive Streams specification); the <code>Flow</code> API, <code>defaultBufferSize</code> and the batch-and-refill subscriber idea (Oracle Javadoc); the Observable contract and <code>unsubscribe</code> (RxJS guide).
+    <p class="small"><b>Sources.</b> Chris Richardson, <a href="https://microservices.io/patterns/data/transactional-outbox.html">"Pattern: Transactional outbox"</a> (microservices.io; read 2026-12-14) ·
+      <a href="https://github.com/reactive-streams/reactive-streams-jvm/blob/master/README.md">Reactive Streams for the JVM, README and specification</a> (version 1.0.4; read 2026-12-14) ·
+      Oracle, <a href="https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/Flow.html"><code>java.util.concurrent.Flow</code></a> (Java SE 21; read 2026-12-14) ·
+      RxJS, <a href="https://rxjs.dev/guide/observable">"Observable"</a> guide (read 2026-12-14 from its source in the RxJS repository).
+      Page numbers follow the electronic edition of the book; printed editions number pages differently.</p>
+  </div>
+  <div class="next-prev">
+    <a href="08-08-retry-backoff.html"><small>◀ Back</small>08-08 · Retry with exponential backoff and jitter</a>
+    <a class="next" href="../09-capstone/09-01-finish-lexi.html"><small>Next ▶</small>09-01 · Finish mini-Lexi</a>
+  </div>
+</main>
+<script src="../../assets/lab.js"></script>
+<script src="08-01-picture.js"></script>
+<script src="08-02-picture.js"></script>
+<script src="08-03-picture.js"></script>
+<script src="08-04-picture.js"></script>
+<script src="08-05-picture.js"></script>
+<script src="08-06-picture.js"></script>
+<script src="08-07-picture.js"></script>
+<script src="08-08-picture.js"></script>
+<script src="08-09-picture.js"></script>
+<script>
+  GofLab.markCurrentNav();
+  const { $ } = GofLab;
+
+  /* ── ① the problem: a dual write fails two ways. Quoted lines: examples/08-09/outbox-relay (expected.txt) ── */
+  GofLab.infographic($("problem-picture"), {
+    id: "problem-picture", title: "The problem: two writes that should be one", sub: "the service writes to the database and to the broker, one after the other · <code>examples/08-09/outbox-relay</code>",
+    compact: "same",
+    label: "A service writes a loan to a database and publishes an event to a broker in two separate steps; in the order commit then publish a crash in between leaves a loan nobody hears about; in the order publish then commit a failed transaction leaves an event for a loan that never happened; no transaction spans both systems",
+    items: [
+      { id: "db1", icon: "database", label: "Database", sub: "loans {Dune=ana}", tone: "plumbing", x: 0, y: 0 },
+      { id: "s1", icon: "server", label: "The service", sub: "commit, then publish", tone: "client", x: 1, y: 0 },
+      { id: "br1", icon: "envelope", label: "Broker", sub: "[ ] nothing arrives", tone: "fail", x: 2, y: 0 },
+      { id: "db2", icon: "database", label: "Database", sub: "loans { } rolled back", tone: "fail", x: 0, y: 1 },
+      { id: "s2", icon: "server", label: "The service", sub: "publish, then commit", tone: "client", x: 1, y: 1 },
+      { id: "br2", icon: "envelope", label: "Broker", sub: "#1 Dune borrowed by ana", tone: "plumbing", x: 2, y: 1 },
+      { id: "tx", icon: "lock", label: "No shared transaction", sub: "two-phase commit: rarely available", tone: "fail", x: 1, y: 2 },
+    ],
+    frames: [{ id: "fa", label: "commit, then publish", tone: "plumbing", items: ["db1", "s1", "br1"] }, { id: "fb", label: "publish, then commit", tone: "plumbing", items: ["db2", "s2", "br2"] }],
+    arrows: [
+      { from: "s1", to: "db1", n: 1, label: "commit", compact: { label: "" }, note: "<b>The loan commits.</b> The database has <code>Dune=ana</code>." },
+      { from: "s1", to: "br1", n: 2, style: "blocked", note: "<b>The service crashes before it publishes.</b> A loan nobody hears about: no email is ever sent." },
+      { from: "s2", to: "br2", n: 3, label: "publish", compact: { label: "" }, note: "<b>The other order: the event goes out first.</b>" },
+      { from: "s2", to: "db2", n: 4, style: "blocked", note: "<b>Then the transaction fails</b> (a deadlock) and rolls back. An event for a loan that never happened." },
+    ],
+    steps: [
+      { title: "Commit, then publish: a crash in between", text: "<code>loans {Dune=ana}, broker []: a loan nobody hears about</code>.", highlight: ["fa", 1, 2] },
+      { title: "Publish, then commit: the transaction fails", text: "<code>loans {}, broker [#1 Dune borrowed by ana]: an event for a loan that never happened</code>.", highlight: ["fb", 3, 4] },
+      { title: "No transaction spans both systems", text: "Each system keeps its own promise; nothing ties the two together. A distributed transaction would, but most brokers do not offer one.", highlight: ["tx", "db1", "br1", "db2", "br2"] },
+      { title: "The whole problem", text: "Two writes, two orders, and each order has a moment where a failure leaves the two systems telling different stories." },
+    ],
+  });
+
+  /* ── ① the solution: one transaction + a relay; a crash, a duplicate, an idempotent consumer. Quoted lines: examples/08-09/outbox-relay ── */
+  GofLab.infographic($("solution-picture"), {
+    id: "solution-picture", title: "The solution: an outbox table and a relay", sub: "the message is a row, written with the loan · <code>examples/08-09/outbox-relay</code>",
+    label: "The service writes the loan and an outbox row in one local transaction; a relay reads unsent outbox rows in order, publishes each to the broker and then marks it sent; it crashes after publishing number 1 and publishes it again after the restart; the consumer has seen number 1 and skips the repeat",
+    items: [
+      { id: "svc", icon: "server", label: "The service", sub: "one transaction", tone: "client", x: 0, y: 0 },
+      { id: "loans", icon: "database", label: "loans", sub: "Dune=ana, Emma=ben", tone: "state", x: 1, y: 0 },
+      { id: "outbox", icon: "list", label: "outbox", sub: "#1, #2: unsent", tone: "instance", x: 1, y: 1 },
+      { id: "relay", icon: "truck", label: "Relay", sub: "publish, then mark sent", tone: "concrete", x: 2, y: 1 },
+      { id: "broker", icon: "envelope", label: "Broker", sub: "gets #1, #1, #2", tone: "plumbing", x: 3, y: 1 },
+      { id: "consumer", icon: "bell", label: "Consumer", sub: "remembers ids: 2 emails", tone: "concrete", x: 3, y: 0 },
+    ],
+    frames: [{ id: "tx", label: "one commit", tone: "plumbing", items: ["loans", "outbox"] }],
+    arrows: [
+      { from: "svc", to: "tx", n: 1, style: "fat", note: "<b>The loan and its event commit together, or neither does.</b> The service never talks to the broker." },
+      { from: "outbox", to: "relay", n: 2, tone: "instance", note: "<b>The relay reads the unsent rows, in order.</b>" },
+      { from: "relay", to: "broker", n: 3, note: "<b>Publish, then mark sent.</b> A crash between the two means the row is published again after the restart: at least once, never zero times." },
+      { from: "broker", to: "consumer", n: 4, note: "<b>The consumer is idempotent.</b> It remembers message ids and skips a repeat." },
+    ],
+    steps: [
+      { title: "The loan and the event commit together", text: "<code>committed: loans {Dune=ana, Emma=ben}, outbox has 2 unsent messages</code>. A third borrow is refused: <code>Dune is already on loan: loan and event both rolled back</code>.", highlight: ["svc", "tx", 1] },
+      { title: "The relay publishes #1", text: "A separate process (or thread) with one job: unsent rows go to the broker, oldest first.", highlight: ["outbox", "relay", "broker", 2, 3] },
+      { title: "The relay crashes before marking #1 sent", text: "<code>relay crashed after publishing #1, before marking it sent</code>. Not a bug to hunt: the one failure the design expects.", highlight: ["relay", "outbox"] },
+      { title: "After the restart: #1 again, then #2", text: "<code>relay run 2 (after restart): published 2</code>. The broker received <code>[#1 Dune borrowed by ana, #1 Dune borrowed by ana, #2 Emma borrowed by ben]</code>.", highlight: ["outbox", "relay", "broker", 2, 3] },
+      { title: "The consumer skips the repeat", text: "<code>consumer: #1 seen before, skipped</code>, and <code>consumer sent 2 emails</code>: one per loan.", highlight: ["broker", "consumer", 4] },
+      { title: "The whole path", text: "Never lost (the row is in the transaction), never invented (no row without the loan), sometimes repeated (so the consumer checks ids)." },
+    ],
+  });
+
+  /* ── ① analogy: the out-tray ── */
+  GofLab.infographic($("analogy-picture"), {
+    id: "analogy-picture", title: "Real-world analogy: the office out-tray", sub: "file the approval and drop the letter in the tray, in one movement",
+    label: "A clerk files an approval and drops a letter into the out-tray in one movement; the mail room empties the tray, posts the letters and ticks them off; interrupted before ticking, it posts one letter twice; the applicant's office checks the reference number and throws the second copy away",
+    items: [
+      { id: "clerk", icon: "person", label: "The clerk", sub: "approves a request", tone: "client", x: 0, y: 0 },
+      { id: "file", icon: "folder", label: "The file", sub: "the approval", tone: "state", x: 1, y: 0 },
+      { id: "tray", icon: "envelope", label: "Out-tray", sub: "a letter, REF-1", tone: "instance", x: 1, y: 1 },
+      { id: "mail", icon: "truck", label: "Mail room", sub: "posts, then ticks off", tone: "concrete", x: 2, y: 1 },
+      { id: "post", icon: "box", label: "The post", sub: "REF-1, twice", tone: "plumbing", x: 3, y: 1 },
+      { id: "office", icon: "store", label: "The applicant", sub: "checks the reference", tone: "concrete", x: 3, y: 0 },
+    ],
+    frames: [{ id: "desk", label: "one movement", tone: "plumbing", items: ["file", "tray"] }],
+    arrows: [
+      { from: "clerk", to: "desk", n: 1, style: "fat", note: "<b>Approve and drop the letter in the out-tray, in one movement.</b> If the approval is torn up, the letter goes with it." },
+      { from: "tray", to: "mail", n: 2, tone: "instance", note: "<b>Twice a day the mail room empties the tray,</b> in order." },
+      { from: "mail", to: "post", n: 3, note: "<b>Post, then tick off.</b> Interrupted between the two, the mail room posts that letter again." },
+      { from: "post", to: "office", n: 4, note: "<b>The applicant's office checks the reference number</b> and throws away a second copy." },
+    ],
+    steps: [
+      { title: "Approve and drop the letter, one movement", text: "No phone call “right away”, which an interruption could make the clerk forget.", highlight: ["clerk", "desk", 1] },
+      { title: "A torn-up approval takes its letter along", text: "There is never a letter without an approval, and never an approval without a letter.", highlight: ["file", "tray"] },
+      { title: "The mail room posts in order and ticks off", text: "Someone else's job, done later, from the tray.", highlight: ["tray", "mail", "post", 2, 3] },
+      { title: "Interrupted before ticking: posted twice", text: "The tick is missing, so the letter looks unsent and goes out again.", highlight: ["mail", "post", 3] },
+      { title: "The receiving office checks the reference", text: "The second copy of REF-1 goes into the bin.", highlight: ["post", "office", 4] },
+      { title: "The whole office", text: "Write the message where the decision is written. Deliver it later, at least once. Let the receiver sort out repeats." },
+    ],
+  });
+
+  /* ── ① the structure (our diagram), with the participant names of Richardson's pattern page. The classes are the lab's;
+        examples/08-09/outbox-relay writes borrow and relay as functions ── */
+  GofLab.classDiagram($("structure-diagram"), {
+    id: "structure", label: "LoanService refers to the Database, which owns the outbox messages; the Relay reads the Database and publishes to the Broker interface; the Broker delivers to the NotificationConsumer",
+    classes: [
+      { id: "LoanService", name: "LoanService", kind: "client", role: "<b>Sender.</b> Changes the data and adds the outbox row in one transaction. It has no reference to the broker.", methods: [{ sig: "borrow(book, member)", note: "one transaction: is the book on loan? add the loan; add the outbox row. An exception rolls back both" }] },
+      { id: "Database", name: "Database", kind: "plumbing", role: "<b>Database.</b> Commits the business rows and the message rows together.", methods: ["transaction(work)", "unsent()", "markSent(id)"] },
+      { id: "OutboxMessage", name: "OutboxMessage", kind: "instance", role: "<b>Message outbox:</b> one row per event that must go out.", fields: ["id", "type, payload", "sent"] },
+      { id: "Relay", name: "Relay", role: "<b>Message relay.</b> Publishes unsent rows in order and marks each one sent after the broker took it.", methods: [{ sig: "publishPending()", note: "for each unsent row, oldest first: <code>publish</code>, <b>then</b> <code>markSent</code>. The other order could lose a message" }] },
+      { id: "Broker", name: "Broker", stereotype: "interface", kind: "abstract", role: "<b>Broker.</b> Delivers to subscribers; may receive (and deliver) a message twice.", methods: [{ sig: "publish(message)", abstract: true }] },
+      { id: "NotificationConsumer", name: "NotificationConsumer", role: "<b>Idempotent consumer.</b> Skips a message whose id it has already handled.", fields: ["processed: Set<id>"], methods: [{ sig: "handle(message)", note: "the id is remembered once the work (the email) has succeeded" }] },
+    ],
+    relations: [
+      { from: "LoanService", to: "Database", type: "associates", label: "db" },
+      { from: "Database", to: "OutboxMessage", type: "composes", label: "outbox", many: true, compact: { label: "" } },
+      { from: "Relay", to: "Database", type: "associates", label: "db" },
+      { from: "Relay", to: "Broker", type: "associates", label: "broker" },
+      { from: "Broker", to: "NotificationConsumer", type: "uses", label: "delivers" },
+    ],
+    layout: { rows: [["LoanService", "Database", "OutboxMessage"], ["Relay", "Broker", "NotificationConsumer"]], grid: true, gapX: 56 },
+    compact: [["LoanService"], ["Database", "OutboxMessage"], ["Relay"], ["Broker"], ["NotificationConsumer"]],
+    callouts: [{ on: "LoanService", n: 1 }, { on: "Database", n: 2 }, { on: "OutboxMessage", n: 2 }, { on: "Relay", n: 3 }, { on: "Broker", n: 4 }, { on: "NotificationConsumer", n: 5 }],
+    steps: [
+      { title: "The sender", text: "<code>LoanService</code> knows the database and nothing else. Look for an arrow from it to the broker: there is none.", highlight: ["LoanService", "Database"] },
+      { title: "The database and its outbox", text: "The outbox is one more table. A row is an event with an id and a <code>sent</code> flag.", highlight: ["Database", "OutboxMessage"] },
+      { title: "The relay", text: "The only class that knows both sides. (In the example program it is a function, <code>relay</code>, and so is <code>borrow</code>; the boxes are the lab's classes.)", highlight: ["Relay", "Database", "Broker"] },
+      { title: "The broker", text: "An interface here: a queue, a topic, a log. It promises delivery, not “exactly once”.", highlight: ["Broker", "Relay"] },
+      { title: "The idempotent consumer", text: "It keeps the set of ids it has handled, so a repeat changes nothing.", highlight: ["Broker", "NotificationConsumer"] },
+      { title: "The whole structure", text: "Sender → database (loan + outbox row) → relay → broker → consumer. The names sender, message outbox and message relay are from Richardson's pattern page." },
+    ],
+  });
+
+  /* ── ① collaborations: the outbox part of examples/08-09/outbox-relay ── */
+  GofLab.lanes($("outbox-lanes"), {
+    id: "outbox-lanes", title: "Collaborations: commit, crash, restart, repeat", sub: "the outbox part of the run · <code>examples/08-09/outbox-relay</code>",
+    label: "The service commits two loans with their outbox rows and a third transaction rolls back; the relay reads the unsent rows, publishes number 1 and crashes; after the restart it publishes number 1 again and number 2 and marks both sent; the broker delivers three messages and the consumer skips the repeated number 1",
+    lanes: [
+      { id: "svc", label: "service", kind: "client", icon: "server", short: "svc" },
+      { id: "db", label: "database", sub: "loans + outbox", kind: "plumbing", icon: "database", short: "db" },
+      { id: "relay", label: "relay", kind: "concrete", icon: "truck" },
+      { id: "broker", label: "broker", kind: "plumbing", icon: "envelope", short: "brkr" },
+      { id: "consumer", label: "consumer", kind: "concrete", icon: "bell", short: "cons" },
+    ],
+    messages: [
+      { from: "svc", to: "db", label: "transaction", note: "Dune + #1", text: "Borrow Dune for ana: the loan row and outbox row #1 in one transaction. Committed." },
+      { from: "svc", to: "db", label: "transaction", note: "Emma + #2", text: "Borrow Emma for ben: a loan row and outbox row #2. Committed." },
+      { from: "svc", to: "db", label: "transaction", note: "Dune again", text: "A third borrow, for a book that is out." },
+      { from: "db", to: "svc", kind: "return", label: "refused", note: "rolled back", text: "<code>Dune is already on loan: loan and event both rolled back</code>. No row, no message." },
+      { from: "relay", to: "db", label: "unsent rows?", text: "Relay run 1. The relay asks for the rows not yet marked sent." },
+      { from: "db", to: "relay", kind: "return", label: "#1, #2", text: "<code>outbox has 2 unsent messages</code>." },
+      { from: "relay", to: "broker", label: "publish(#1)", text: "The first row goes to the broker." },
+      { from: "relay", to: "relay", kind: "self", label: "crash", note: "#1 not marked", tone: "warn", text: "<code>relay crashed after publishing #1, before marking it sent</code>." },
+      { from: "relay", to: "db", label: "unsent rows?", note: "after restart", text: "Relay run 2. The relay remembers nothing; the table does." },
+      { from: "db", to: "relay", kind: "return", label: "#1, #2", text: "#1 is still unsent, as far as the table knows." },
+      { from: "relay", to: "broker", label: "publish(#1)", note: "again", text: "The broker gets #1 a second time. That is “at least once”." },
+      { from: "relay", to: "db", label: "mark #1 sent", text: "Only now, after the broker took it." },
+      { from: "relay", to: "broker", label: "publish(#2)", text: "The next row, in order." },
+      { from: "relay", to: "db", label: "mark #2 sent", text: "<code>relay run 2 (after restart): published 2</code>." },
+      { from: "broker", to: "consumer", kind: "async", label: "#1", note: "email", text: "The broker delivers what it received: <code>[#1 Dune borrowed by ana, #1 Dune borrowed by ana, #2 Emma borrowed by ben]</code>. First #1: an email." },
+      { from: "broker", to: "consumer", kind: "async", label: "#1", note: "skipped", text: "<code>consumer: #1 seen before, skipped</code>." },
+      { from: "broker", to: "consumer", kind: "async", label: "#2", note: "email", text: "<code>consumer sent 2 emails: [email for Dune borrowed by ana, email for Emma borrowed by ben]</code>." },
+    ],
+    groups: [{ from: 1, to: 4, kind: "frame", label: "three borrows" }, { from: 5, to: 8, kind: "frame", label: "relay run 1" }, { from: 9, to: 14, kind: "frame", label: "relay run 2" }, { from: 15, to: 17, kind: "frame", label: "delivery" }],
+    doneTitle: "The whole run",
+    done: "The service's lane never touches the broker's. The crash ⑧ costs one repeated message ⑪, and the consumer absorbs it ⑯.",
+  });
+
+  /* ── ① part 2: Observer pushes; reactive streams let the subscriber ask. The screen = run 2 of examples/08-09/reactive-flow (expected.txt) ── */
+  GofLab.infographic($("streams-protocol"), {
+    id: "streams-protocol", title: "Push at the subject's pace, or at the subscriber's", sub: "five readings: 12, 15, 11, 18, 14 · <code>examples/08-09/reactive-flow</code>",
+    label: "Above, Observer: a subject pushes five readings at once into a slow observer's inbox, which cannot say slow down. Below, reactive streams: the subscriber sends request 2 upstream through its subscription, the publisher sends at most two onNext signals and waits for more demand, and the stream ends with onComplete",
+    compact: "same",
+    items: [
+      { id: "subject", icon: "bell", label: "Subject", sub: "pushes everything", tone: "concrete", x: 0, y: 0 },
+      { id: "observer", icon: "alert", label: "Slow observer", sub: "inbox: 5 waiting", tone: "fail", x: 1, y: 0 },
+      { id: "pub", icon: "bell", label: "Publisher", sub: "sends at most n", tone: "abstract", x: 0, y: 1 },
+      { id: "subscriber", icon: "person", label: "Subscriber", sub: "asks for 2 at a time", tone: "client", x: 1, y: 1 },
+      { id: "subn", icon: "key", label: "Subscription", sub: "request(n) · cancel()", tone: "state", x: 0, y: 2 },
+      { id: "out", label: "2 at a time", tone: "plumbing", x: 2, y: 1, span: 2, compact: { x: 0, y: 3, span: 2 },
+        screen: ["  onSubscribe, request(2)", "  onNext 12", "  onNext 15", "  request(2)", "  onNext 11", "  onNext 18", "  request(2)", "  onNext 14", ["  ", { text: "onComplete", tone: "ok", id: "end" }]] },
+    ],
+    frames: [{ id: "fo", label: "Observer (05-07)", tone: "plumbing", items: ["subject", "observer"] }, { id: "fr", label: "Reactive streams", tone: "plumbing", items: ["pub", "subscriber", "subn"] }],
+    arrows: [
+      { from: "subject", to: "observer", n: 1, style: "fat", tone: "fail", note: "<b>Observer: everything at once.</b> The subject calls <code>update</code> for every change, at its own speed. No arrow leads back." },
+      { from: "subscriber", to: "subn", n: 2, tone: "state", bend: "vh", note: "<b>Demand flows upstream.</b> <code>request(2)</code>: “I can take two more.” <code>cancel()</code>: “no more.”" },
+      { from: "subn", to: "pub", n: 2, tone: "state" },
+      { from: "pub", to: "subscriber", n: 3, style: "fat", note: "<b>Data flows downstream,</b> never more <code>onNext</code> signals than were requested; then at most one <code>onComplete</code> or <code>onError</code>." },
+    ],
+    steps: [
+      { title: "Observer: everything at once", text: "<code>the slow observer's inbox after one burst: 5 waiting; it could not say \"slow down\"</code>.", highlight: ["fo", 1], screen: { out: 0 } },
+      { title: "Subscribe: the publisher hands over a Subscription", text: "<code>onSubscribe</code> gives the subscriber its back channel. It uses it at once: <code>request(2)</code>.", highlight: ["pub", "subn", "subscriber", 2], screen: { out: 1 } },
+      { title: "Two items, then the publisher waits", text: "<code>onNext 12</code>, <code>onNext 15</code>. Demand is used up: the publisher sends nothing until it is asked again.", highlight: ["pub", "subscriber", 3], screen: { out: 3 } },
+      { title: "Ask again, until the end", text: "<code>request(2)</code> twice more; after the fifth reading the publisher signals <code>onComplete</code>, once.", highlight: ["fr", "out", "out.end"] },
+      { title: "cancel: no more signals", text: "In the third run the subscriber cancels after <code>onNext 11</code>. The publisher stops; no <code>onComplete</code> follows.", highlight: ["subscriber", "subn", "pub", 2] },
+      { title: "request(0) is an error", text: "<code>onError: request(0): demand must be positive</code> (rule 3.9 of the specification).", highlight: ["subscriber", "subn", 2] },
+      { title: "The protocol", text: "<code>onSubscribe onNext* (onError | onComplete)?</code>: one subscription, any number of items but never more than requested, at most one ending." },
+    ],
+  });
+
+  /* ── ① the four interfaces of java.util.concurrent.Flow and the example's implementation (our diagram) ── */
+  GofLab.classDiagram($("flow-diagram"), {
+    id: "flow", label: "Publisher, Subscriber, Subscription and Processor are interfaces; a Publisher is given a Subscriber, a Subscriber holds a Subscription; a Processor is both a Subscriber and a Publisher; ListPublisher, BatchSubscriber and ListSubscription implement them; a ListSubscription signals its Subscriber",
+    classes: [
+      { id: "Publisher", name: "Publisher<T>", stereotype: "interface", kind: "abstract", role: "<b>Publisher.</b> A source of items. Its one method takes a subscriber; compare <code>Subject.attach</code> in Observer.", methods: [{ sig: "subscribe(subscriber)", abstract: true }] },
+      { id: "Subscriber", name: "Subscriber<T>", stereotype: "interface", kind: "abstract", role: "<b>Subscriber.</b> Four signals instead of Observer's one <code>update</code>: a start, items, and one of two endings.", methods: [{ sig: "onSubscribe(subscription)", abstract: true }, { sig: "onNext(item)", abstract: true }, { sig: "onError(throwable)", abstract: true }, { sig: "onComplete()", abstract: true }] },
+      { id: "Subscription", name: "Subscription", stereotype: "interface", kind: "abstract", role: "<b>Subscription.</b> The back channel Observer lacks: one per subscriber.", methods: [{ sig: "request(n)", abstract: true, note: "<code>n</code> ≤ 0 is answered with <code>onError</code> (rule 3.9)" }, { sig: "cancel()", abstract: true }] },
+      { id: "ListPublisher", name: "ListPublisher", role: "<b>Our publisher:</b> a fixed list of items.", fields: ["items"], methods: [{ sig: "subscribe(subscriber)", note: "creates one <code>ListSubscription</code> per subscriber and hands it over in <code>onSubscribe</code>" }] },
+      { id: "BatchSubscriber", name: "BatchSubscriber", kind: "client", role: "<b>Our subscriber:</b> asks for <code>batch</code> items, and for the next batch when the last one of a batch has arrived.", fields: ["batch", "leftInBatch"] },
+      { id: "ListSubscription", name: "ListSubscription", role: "<b>Our subscription:</b> where the demand is counted.", fields: ["next", "demand", "emitting"], methods: [{ sig: "request(n)", note: "adds to <code>demand</code> and sends while <code>demand</code> &gt; 0: never more <code>onNext</code> than requested (rule 1.1). A loop guarded by <code>emitting</code>, not recursion (rule 3.3)" }] },
+      { id: "Processor", name: "Processor<T,R>", stereotype: "interface", kind: "abstract", role: "<b>Processor.</b> A subscriber and a publisher in one: a stage in the middle of a pipeline, such as a map step." },
+    ],
+    relations: [
+      { from: "Publisher", to: "Subscriber", type: "uses", label: "signals", compact: { route: "side", side: "left" } },
+      { from: "Subscriber", to: "Subscription", type: "associates", label: "asks", compact: { route: "side", side: "right", label: "" } },
+      { from: "ListPublisher", to: "Publisher", type: "implements" },
+      { from: "BatchSubscriber", to: "Subscriber", type: "implements" },
+      { from: "ListSubscription", to: "Subscription", type: "implements" },
+      { from: "Processor", to: "Publisher", type: "inherits", compact: { route: "side", side: "left" } },
+      { from: "Processor", to: "Subscriber", type: "inherits" },
+    ],
+    layout: { rows: [["Publisher", "Subscriber", "Subscription"], ["ListPublisher", "BatchSubscriber", "ListSubscription"], ["Processor"]], grid: true, gapX: 50 },
+    compact: [["Publisher"], ["ListPublisher"], ["Subscriber"], ["BatchSubscriber"], ["Processor"], ["Subscription"], ["ListSubscription"]],
+    steps: [
+      { title: "Publisher", text: "One method, like <code>attach</code> in Observer. In Java these four interfaces are nested in <code>java.util.concurrent.Flow</code>.", highlight: ["Publisher", "ListPublisher"] },
+      { title: "Subscriber", text: "<code>onNext</code> is Observer's <code>update</code>. New: a defined start and at most one ending.", highlight: ["Subscriber", "BatchSubscriber"] },
+      { title: "Subscription: the back channel", text: "The subscriber holds it and calls <code>request(n)</code> and <code>cancel()</code>. This is the arrow Observer does not have.", highlight: ["Subscriber", "Subscription", "ListSubscription"], relations: [1, 4] },
+      { title: "Where the demand lives", text: "<code>ListSubscription</code> counts what was asked for and what was sent (the lettered note).", highlight: ["ListSubscription", "ListPublisher", "ListSubscription.request"] },
+      { title: "Processor", text: "Both at once: it subscribes upstream and publishes downstream. The example does not need one.", highlight: ["Processor", "Publisher", "Subscriber"] },
+      { title: "Four interfaces", text: "Data goes from the publisher to the subscriber; demand goes back, through the subscription." },
+    ],
+  });
+
+  /* ── ④ refactor: both panes are examples/08-09/outbox-relay/java/Main.java, verbatim ── */
+  GofLab.refactor($("outbox-refactor"), {
+    id: "outbox-refactor", lang: "java",
+    before: { title: "Before: the loan commits alone", code: `
+    // Dual write, failure 1: the transaction commits, then the service dies before it publishes.
+    static void commitThenCrash(Database db) {
+        db.transaction((loans, outbox) -> loans.put("Dune", "ana"));
+        System.out.println("    the loan committed; the service crashed before publishing");
+    }` },
+    after: { title: "After: the event is a row; a relay publishes it", code: `
+    // The outbox way: the loan and its event commit together, or neither does.
+    static void borrow(Database db, String book, String member) {
+        db.transaction((loans, outbox) -> {
+            if (loans.containsKey(book)) throw new IllegalStateException(book + " is already on loan");
+            loans.put(book, member);
+            outbox.add(db.newMessage(book + " borrowed by " + member));
+        });
+    }
+
+    // The relay: publish unsent messages in order, then mark each one sent. It may crash in between.
+    static int relay(Database db, Broker broker, boolean crashAfterPublishingFirst) {
+        int published = 0;
+        for (Message message : db.outbox) {
+            if (message.sent) continue;
+            broker.publish(message);
+            published++;
+            if (crashAfterPublishingFirst) {
+                System.out.println("    relay crashed after publishing #" + message.id + ", before marking it sent");
+                return published;
+            }
+            message.sent = true;                                      // in a real database: UPDATE outbox SET sent = true
+        }
+        return published;
+    }` },
+    moved: [
+      { from: 3, to: 5, kind: "state", label: "The loan is still one put", text: "Before, the transaction holds only the loan. The event was going to be a second step, after the commit." },
+      { from: null, to: 6, kind: "instance", label: "The event is a row in the same transaction", text: "<code>outbox.add(…)</code> sits next to <code>loans.put(…)</code>. Both commit, or the exception in the line above rolls both back." },
+      { from: 4, to: null, kind: "client", label: "No step between commit and publish to die in", text: "Before, a crash here printed <code>loans {Dune=ana}, broker []</code>. After, the service has nothing left to do once the transaction is committed." },
+      { from: null, to: [14, 15], kind: "message", label: "The relay publishes later, in order", text: "A separate loop over the unsent rows. The broker is its business, not the service's." },
+      { from: null, to: 21, kind: "creation", label: "Publish, then mark sent", text: "A crash between the two lines repeats a message. The other order could lose one." },
+    ],
+    note: "The service's failure window is gone; the relay has one, and its outcome is a repeat that the consumer skips: <code>consumer: #1 seen before, skipped</code>.",
+  });
+
+  /* ── ④ related patterns ── */
+  const mini = (items, arrows) => ({ compact: "same", items, arrows });
+  const box = (id, label, tone, x) => ({ id, label, tone, x, y: 0 });
+  GofLab.compare($("related-compare"), {
+    id: "related-compare", title: "Transactional Outbox · reactive streams · Observer · Unit of Work", cols: 2,
+    cards: [
+      { title: "Transactional Outbox", sub: "this lesson, part 1", tone: "concrete", icon: "envelope", picked: "This lesson",
+        mini: mini([box("a", "tx: row", "instance", 0), box("b", "relay", "concrete", 1), box("c", "broker", "plumbing", 2)], [{ from: "a", to: "b" }, { from: "b", to: "c" }]),
+        rows: [
+          { label: "Purpose", items: ["Never lose an event, never invent one"] },
+          { label: "Pace and delivery", items: ["<b>At least once</b>, later, in id order. About durability, not pace"] },
+          { label: "Watch out", items: ["Duplicates: consumers must be idempotent", "Cleaning up sent rows"] },
+        ], link: { href: "#structure", label: "Structure" } },
+      { title: "Reactive streams", sub: "this lesson, part 2", tone: "abstract", icon: "key",
+        mini: mini([box("a", "publisher", "abstract", 0), box("b", "request(n)", "state", 1), box("c", "subscriber", "client", 2)], [{ from: "c", to: "b" }, { from: "b", to: "a" }]),
+        rows: [
+          { label: "Purpose", items: ["A stream whose receiver sets the pace"] },
+          { label: "Pace and delivery", items: ["<b>The subscriber's pace:</b> at most <code>n</code> items per <code>request(n)</code>; at most one ending; <code>cancel</code>"] },
+          { label: "Watch out", items: ["The rules are subtle; use a library's publishers"] },
+        ], link: { href: "#streams-structure", label: "The four interfaces" } },
+      { title: "Observer", sub: "05-07: subject → observers", tone: "abstract", icon: "eye",
+        mini: mini([box("a", "subject", "concrete", 0), box("b", "update()", "message", 1), box("c", "observer", "concrete", 2)], [{ from: "a", to: "b" }, { from: "b", to: "c" }]),
+        rows: [
+          { label: "Purpose", items: ["Tell dependents about a change"] },
+          { label: "Pace and delivery", items: ["<b>The subject's pace.</b> No end, no back channel"] },
+          { label: "Watch out", items: ["A slow observer piles up items or drops them"] },
+        ], link: { href: "../05-behavioral/05-07-observer.html", label: "05-07 Observer" } },
+      { title: "Unit of Work", sub: "08-03: one transaction for several changes", tone: "concrete", icon: "cart",
+        mini: mini([box("a", "changes", "state", 0), box("b", "commit", "concrete", 1), box("c", "database", "plumbing", 2)], [{ from: "a", to: "b" }, { from: "b", to: "c" }]),
+        rows: [
+          { label: "Purpose", items: ["Write a set of changes once, all or nothing"] },
+          { label: "Pace and delivery", items: ["Not its topic. The outbox row is <b>one more change</b> in the unit"] },
+          { label: "Watch out", items: ["It ends at the database: a broker is outside it"] },
+        ], link: { href: "08-03-unit-of-work.html", label: "08-03 Unit of Work" } },
+    ],
+  });
+
+  /* ── the module's cheat sheet, and the lesson in one picture ── */
+  const CHEAT_SHEET_PICTURES = ["08-01", "08-02", "08-03", "08-04", "08-05", "08-06", "08-07", "08-08", "08-09"];
+  GofLab.onePicture.sheet($("cheat-sheet-figure"), {
+    title: "Module 08 · Backend engineering",
+    sub: "One picture per lesson. Each heading opens its lesson. Five patterns inside one service, then four for services that talk to screens and to each other.",
+    pictures: CHEAT_SHEET_PICTURES, cols: 2, flow: false,
+  });
+  GofLab.onePicture($("one-picture-figure"), "08-09");
+
+  /* ── ③ the quiz ── */
+  /* In the data the right option is written first. PLACES[k] = where question k shows it (0 = A, 1 = B, 2 = C). */
+  const PLACES = [1, 0, 2, 0, 2, 1, 2, 0, 1, 1];
+  const placed = (questions) => { let k = 0; return questions.map((q) => { if (!q.options) return q; const [right, ...rest] = q.options; const at = PLACES[k++ % PLACES.length]; rest.splice(at, 0, right); return { ...q, options: rest }; }); };
+  GofLab.quiz($("outbox-quiz"), placed([
+    { tag: "what", prompt: "What does the transactional outbox guarantee?", options: [
+      { text: "The message exists if and only if the data change committed; it is delivered at least once.", correct: true, explain: "Both rows share one local transaction; the relay may repeat a message." },
+      { text: "Every message is delivered exactly once.", explain: "A relay crash between publish and mark repeats a message; the consumer has to recognize the repeat." },
+      { text: "The broker and the database commit together.", explain: "They don't: the broker is only written later by the relay. That is the point." }] },
+    { tag: "what", prompt: "In reactive streams, what is the Subscription for?", options: [
+      { text: "It is the subscriber's channel back to the publisher: <code>request(n)</code> and <code>cancel()</code>.", correct: true, explain: "Observer has no such channel; this object is what makes back-pressure possible." },
+      { text: "It holds the items until they are processed.", explain: "Buffering is an implementation choice; the interface has only request and cancel." },
+      { text: "It is the publisher's list of subscribers.", explain: "That is Observer's subject. Each subscriber gets its own subscription." }] },
+    { tag: "why", prompt: "In the run, why did the broker receive #1 twice?", options: [
+      { text: "The relay published #1 and crashed before marking it sent, so after the restart #1 was still unsent.", correct: true, explain: "Publish, then mark: the safe order, which can repeat but never lose." },
+      { text: "The service wrote #1 into the outbox twice.", explain: "The outbox had 2 rows (#1, #2); the repeat came from the relay." },
+      { text: "The broker duplicated it.", explain: "Brokers can, but here the relay sent it twice." }] },
+    { tag: "why", prompt: "Why must a consumer record a message id only after its work succeeded?", options: [
+      { text: "If it records first and the work fails, the redelivery is seen as a duplicate and skipped: the work never happens.", correct: true, explain: "The lab's break-it: the email is never sent." },
+      { text: "To save memory.", explain: "The order matters for correctness, not memory." },
+      { text: "It doesn't matter when.", explain: "It does: recording early turns \"at least once\" into \"maybe never\"." }] },
+    { tag: "where", prompt: "Since which Java version does <code>java.util.concurrent.Flow</code> exist, and what does it contain?", options: [
+      { text: "Java 9; the interfaces Publisher, Subscriber, Subscription and Processor (plus <code>defaultBufferSize()</code>).", correct: true, explain: "Oracle's Javadoc: they correspond to the Reactive Streams specification." },
+      { text: "Java 8; a stream library like <code>java.util.stream</code>.", explain: "<code>java.util.stream</code> is pull-based and has no back-pressure signals; Flow came in 9." },
+      { text: "Java 17; a full reactive library with operators.", explain: "Flow has only interfaces; operators come from libraries (Reactor, RxJava)." }] },
+    { tag: "where", prompt: "Richardson names two ways to build the message relay. Which?", options: [
+      { text: "Polling publisher and transaction log tailing.", correct: true, explain: "Query the outbox table, or read the database's change log." },
+      { text: "Two-phase commit and saga.", explain: "2PC is what the outbox avoids; a saga is a reason to need it." },
+      { text: "Push and pull model.", explain: "Those are Observer's update styles (05-07)." }] },
+    { tag: "how", prompt: "A subscriber calls <code>request(1)</code> inside every <code>onNext</code>. Your publisher's <code>request</code> calls <code>onNext</code> directly. What happens with 50,000 items?", options: [
+      { text: "onNext → request → onNext → … nests 50,000 deep and overflows the stack; rule 3.3 asks for a bound.", correct: true, explain: "Keep an \"emitting\" flag: a nested request only adds demand; the running loop sends the next item." },
+      { text: "Nothing special; it works.", explain: "It works for small streams and crashes on big ones." },
+      { text: "The publisher sends all 50,000 at once.", explain: "It still sends one per request; the problem is the call depth." }] },
+    { tag: "how", prompt: "What must a publisher do when <code>request(0)</code> is called?", options: [
+      { text: "Signal <code>onError</code> with an <code>IllegalArgumentException</code> (rule 3.9) and send nothing after it.", correct: true, explain: "Our run's third subscriber shows exactly that." },
+      { text: "Ignore it.", explain: "The specification requires an error, so the bug is noticed." },
+      { text: "Treat it as \"unbounded\".", explain: "Unbounded is <code>Long.MAX_VALUE</code> (rule 3.17), not 0." }] },
+    { tag: "notfor", prompt: "Where is an outbox NOT needed?", options: [
+      { text: "When the \"event\" is just another table in the same database, read by the same service.", correct: true, explain: "One local transaction already covers it; no broker, no relay." },
+      { text: "When an order service must publish OrderCreated to a broker for other services.", explain: "The classic case: database change + message." },
+      { text: "When other services must hear about one book's loans in the order they happened.", explain: "An outbox fits: a relay that reads rows in id order keeps the order of one writer, or of one aggregate whose row is locked first. Across transactions that overlap freely, ids do not promise commit order." }] },
+    { tag: "notfor", prompt: "Which is a poor use of reactive streams?", options: [
+      { text: "Returning one user record from a repository.", correct: true, explain: "One value: a future or promise is simpler." },
+      { text: "Streaming rows of a large export to a slow HTTP client.", explain: "A good use: back-pressure keeps memory bounded." },
+      { text: "Passing sensor readings between threads at different speeds.", explain: "A good use: demand controls the pace." }] },
+    { tag: "scenario", prompt: "Customers sometimes get two \"your book is due\" emails. The notification service consumes from a broker fed by an outbox relay. Logs show the relay restarted at those times. What do you change, and where?",
+      hint: "Which side can make the repeat harmless?",
+      reveal: "<p>The relay is working as designed: publish then mark means a restart can repeat a message. Fix it on the consumer: store processed message ids in a table, inserted in the <b>same transaction</b> as the email job (or with a unique constraint on the id), and skip ids already present; record the id only once the job is safely recorded. (The mail server is outside that transaction: a crash right after sending can still repeat one email, so pass it an idempotency key if it takes one.) Keep the relay's order (publish, then mark) and add a metric for republished messages so a relay that restarts too often is visible.</p>" },
+    { tag: "scenario", prompt: "Your export endpoint reads 2 million rows and streams them as CSV. Under load, the service runs out of memory when clients are slow. Sketch a design with back-pressure.",
+      hint: "Who should decide how many rows are in memory?",
+      reveal: "<p>Let the slowest part pull. Read rows from the database in pages and expose them as a publisher; the HTTP writer is the subscriber and requests a batch (say 500 rows) only when it has written the previous batch to the socket. Memory then holds about one batch per client. In Java use <code>Flow</code> types (or a library on Reactive Streams, such as Reactor in Spring WebFlux) instead of loading a <code>List</code>; never <code>request(Long.MAX_VALUE)</code> in the writer; and cancel the subscription when the client disconnects so the query stops.</p>" },
+  ]));
+</script>
+</body>
+</html>

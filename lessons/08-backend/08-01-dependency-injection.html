@@ -1,0 +1,1363 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>08-01 Dependency Injection and Inversion of Control · GoF Lab</title>
+  <link rel="stylesheet" href="../../assets/style.css">
+  <style>
+    /* page-local: the step badge in a section title, the memory hook, issue numbers, then/now cards */
+    h2 .step { display: inline-block; margin-right: 8px; padding: 1px 9px; border-radius: 99px; font: 700 12px var(--mono); letter-spacing: .06em;
+      text-transform: uppercase; vertical-align: 3px; color: var(--accent); border: 1px solid var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
+    .hook { margin: 18px 0; padding: 16px 20px; border: 1px solid var(--abstract); border-radius: var(--radius); text-align: center;
+      background: color-mix(in srgb, var(--abstract) 8%, var(--bg-raised)); }
+    .hook b { display: block; font-size: 1.25rem; line-height: 1.35; }
+    .hook span { color: var(--text-dim); font-size: 14.5px; }
+    .cd-roles ul { margin: 4px 0 2px; padding-left: 1.15em; }
+    .fields.plain td:first-child { font-family: var(--sans); font-size: 14px; font-weight: 600; }
+    .issue-n { display: inline-block; min-width: 1.7em; margin-right: 6px; padding: 0 6px; border-radius: 6px; text-align: center; font: 700 13px/1.6 var(--mono);
+      color: var(--on-color); background: var(--plumbing); vertical-align: 1px; }
+    .then-now { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); }
+    .then-now > .card { margin: 0; }
+    .card h4 .chip { margin-left: 6px; vertical-align: 1px; }
+    pre[data-sketch] { white-space: pre; overflow-x: auto; }
+  </style>
+  <link rel="manifest" href="../../manifest.webmanifest">
+  <meta name="theme-color" content="#0f1419">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="GoF Lab">
+  <link rel="icon" type="image/svg+xml" href="../../assets/pwa/icon.svg">
+  <link rel="apple-touch-icon" href="../../assets/pwa/apple-touch-icon.png">
+  <link rel="stylesheet" href="../../assets/pwa/pwa.css">
+  <script defer src="../../assets/pwa/pwa.js"></script>
+</head>
+<body>
+<nav class="topbar">
+  <a class="brand" href="../../index.html">GoF Lab</a>
+  <a href="../../index.html#roadmap">Course map</a>
+  <a href="../glossary.html">Glossary</a>
+  <a href="../../index.html#m08">08 Backend</a>
+  <a href="08-01-dependency-injection.html">08-01 Dependency Injection</a>
+</nav>
+
+<main>
+  <span class="lesson-tag">Module 08 · Lesson 01 · ~50 min</span>
+  <h1>Dependency Injection and Inversion of Control</h1>
+  <p class="lede">Every backend service needs other objects: a database access object, a mail sender, a clock, a payment client. If the service creates them itself, it is welded to them: you can't test it without sending real mail, and you can't switch the database without editing it.
+    <b>Dependency injection</b> turns this around: the service only <i>says</i> what it needs (in its constructor), and one place at start-up (the <b>composition root</b>, or a <b>container</b> such as Spring's) creates the parts and connects them. This is the pattern behind every <code>@Autowired</code> you have seen at work.</p>
+
+  <div class="grid lesson-head">
+    <div class="card"><h4>Goals</h4><ul>
+      <li>Explain what a dependency is, and what "injecting" it changes for tests and for swapping implementations</li>
+      <li>Write a class with constructor injection and wire it by hand in a composition root</li>
+      <li>Draw how a container resolves a dependency graph, with singleton and transient scopes</li>
+      <li>Choose between constructor injection, setter injection and a service locator</li>
+      <li>Spot the over-use: injecting everything, too many constructor parameters, a singleton holding a short-lived object</li>
+    </ul></div>
+    <div class="card"><h4>Needs</h4><ul>
+      <li><a href="../01-introduction/01-04-program-to-an-interface.html">01-04</a> program to an interface, favor composition</li>
+      <li><a href="../01-introduction/01-05-designing-for-change.html#inversion-of-control">01-05</a> inversion of control in frameworks</li>
+      <li><a href="../03-creational/03-03-factory-method.html">03-03</a> Factory Method (who decides which class)</li>
+      <li><a href="../03-creational/03-05-singleton.html">03-05</a> Singleton (and its refactor to an injected dependency)</li>
+      <li><a href="../03-creational/03-06-creational-discussion.html#today">03-06</a> containers and lambdas as today's factories</li>
+    </ul></div>
+    <div class="card"><h4>New words</h4><ul>
+      <li><a href="../glossary.html#dependency">dependency</a>: an object another object needs to do its job</li>
+      <li><a href="../glossary.html#dependency-injection">dependency injection</a>: handing an object its dependencies from outside instead of letting it create or fetch them</li>
+      <li><a href="../glossary.html#constructor-injection">constructor injection</a>: the dependencies are the constructor's parameters</li>
+      <li><a href="../glossary.html#composition-root">composition root</a>: the one place where the application's objects are created and connected</li>
+      <li><a href="../glossary.html#di-container">DI container</a>: a library that builds objects from registered recipes and fills in their dependencies</li>
+      <li><a href="../glossary.html#scope-lifetime">scope</a> (lifetime): how many instances a container makes of one registration (one per container, one per request, a new one each time)</li>
+      <li><a href="../glossary.html#service-locator">service locator</a>: an object that code asks for its dependencies by name or type</li>
+      <li><a href="../glossary.html#test-double">test double</a>: a stand-in used by a test instead of the real dependency (a fake, a stub, a recording mock)</li>
+    </ul></div>
+  </div>
+
+  <div class="colorkey">
+    <span class="chip c-client">the composition root, the caller</span>
+    <span class="chip c-abstract">a role the service needs (an interface)</span>
+    <span class="chip c-concrete">a concrete implementation</span>
+    <span class="chip c-message">a call, a dependency being passed in</span>
+    <span class="chip c-instance">an object at run time</span>
+    <span class="chip c-creation">creating an object (new, a factory, a recipe)</span>
+    <span class="chip c-plumbing">the container's machinery</span>
+    <span class="chip c-state">scopes, cached singletons</span>
+    <span class="chip c-fail">what breaks (only in problem steps)</span>
+  </div>
+  <p class="muted small">Beyond the book: <i>Design Patterns</i> (1994) has no Dependency Injection; the name comes from Martin Fowler's article of January 2004 (sources at the end). The book does give the pieces: program to an interface (01-04), frameworks that call your code (01-05), and the creational patterns that decide which class is made (Module 03). This lesson retells Fowler's article and the Spring reference in our own words, with our own examples.
+    Order: <b>① See it → ② Why → ③ Check it → ④ Do it</b>.</p>
+
+  <!-- ═══════════════════════════════ ① SEE IT -->
+  <h2 id="problem"><span class="step">① See it</span>The problem: a service that builds its own parts</h2>
+  <p>A sign-up service stores the new user and sends a welcome mail. Written the direct way, it creates its own <code>InMemoryUserStore</code> and its own <code>ConsoleMailer</code> in its field initializers. It works. Then three things happen that every backend team knows.</p>
+  <div id="problem-picture"></div>
+  <div class="grid">
+    <div class="card comp c-fail"><h4>Tests touch the real world</h4><p>The test can't replace the mailer, so every test run sends mail (or needs a mail server). Tests get slow, flaky, or are not written.</p></div>
+    <div class="card comp c-fail"><h4>Changing a part means editing the user</h4><p>Moving from the in-memory store to PostgreSQL edits <code>HardWiredSignup</code>, and every other class that wrote <code>new InMemoryUserStore()</code>.</p></div>
+    <div class="card comp c-fail"><h4>Hidden dependencies</h4><p>The signature <code>HardWiredSignup()</code> says it needs nothing. The truth is in the field initializers (or, worse, in a <code>Singleton.instance()</code> call deep inside a method, lesson <a href="../03-creational/03-05-singleton.html#refactor">03-05</a>).</p></div>
+  </div>
+
+  <h2 id="solution"><span class="step">① See it</span>The solution: ask for the parts, let one place make them</h2>
+  <p>Two moves. First, the service stops creating: its constructor takes a <code>UserStore</code> and a <code>Mailer</code>, both interfaces (<b>constructor injection</b>). Second, one place near program start creates the real parts and passes them in: the <b>composition root</b>. In a test, the test is the composition root, and it passes a <code>RecordingMailer</code> that only remembers.
+    Nothing in <code>SignupService</code> changes between production and test.</p>
+  <div id="solution-picture"></div>
+  <div class="grid">
+    <div class="card comp c-abstract"><h4>1. Depend on roles</h4><p>The fields are interfaces (<code>Mailer</code>), not classes (<code>ConsoleMailer</code>): lesson 01-04's "program to an interface".</p></div>
+    <div class="card comp c-message"><h4>2. Receive, don't create</h4><p>The constructor's parameters are the full list of what the class needs. No <code>new</code>, no global lookup inside.</p></div>
+    <div class="card comp c-client"><h4>3. Wire in one place</h4><p>The composition root (by hand, or a container) is the only code that knows which class plays which role.</p></div>
+  </div>
+
+  <h2 id="analogy"><span class="step">① See it</span>Real-world analogy: an actor and the props department</h2>
+  <p>An actor in a play needs a sword in act 2. A good theater doesn't let each actor bring a sword from home: the <b>props department</b> reads the script's list of props, prepares them, and places them where the actor will reach for them.
+    In rehearsal the sword is a wooden stick; on opening night it is the real prop. The actor's performance doesn't change. And the actor doesn't phone the props department during the scene: the prop is simply there ("don't call us, we'll call you").</p>
+  <div id="analogy-picture"></div>
+  <div class="table-scroll">
+    <table class="fields plain stack">
+      <tr><th>In the theater</th><th>In the code</th><th>Role</th></tr>
+      <tr><td>The actor</td><td><code>SignupService</code></td><td><b class="s-concrete">the service (client of its dependencies)</b></td></tr>
+      <tr><td>The prop list in the script</td><td>the constructor's parameters</td><td><b class="s-abstract">declared dependencies</b></td></tr>
+      <tr><td>The props department</td><td><code>main</code>, or a container</td><td><b class="s-client">composition root</b></td></tr>
+      <tr><td>The wooden stick in rehearsal</td><td><code>RecordingMailer</code></td><td><b class="s-concrete">test double</b></td></tr>
+      <tr><td>Phoning the props room mid-scene</td><td><code>Locator.get(Mailer.class)</code> inside a method</td><td><b class="s-plumbing">service locator</b> (<a href="#service-locator">compared below</a>)</td></tr>
+    </table>
+  </div>
+  <p class="muted small"><b>Where the analogy stops.</b> A props department hands each actor their own sword; a container often hands the <i>same</i> object to many services (a singleton scope). Sharing is a choice per registration, as the next picture shows.</p>
+
+  <h2 id="motivation"><span class="step">① See it</span>The run: before and after, and the same class in a test</h2>
+  <p>The program behind the pictures. The hard-wired version sends mail and can't be told otherwise. The injected version behaves the same in production, refuses a second sign-up because the store is shared, and in the test the recording mailer catches the welcome mail instead of sending it.</p>
+<pre class="out" data-example="08-01/constructor-injection">before: the service creates its own parts
+  mail to ana@example.com: Welcome!
+  signUp(ana@example.com) -&gt; registered
+  a test cannot swap the mailer: every run of HardWiredSignup sends real mail
+after: the composition root creates the parts and passes them in
+  mail to ana@example.com: Welcome!
+  signUp(ana@example.com) -&gt; registered
+  signUp(ana@example.com) -&gt; already registered
+the same class in a test, with a recording mailer
+  signUp(bob@example.com) -&gt; registered
+  recorded mails: [bob@example.com: Welcome!]</pre>
+  <p class="muted small">The "real" mailer prints instead of sending, so the run stays on your machine. The code is in <a href="#sample-code">④ Sample code</a>.</p>
+
+  <h2 id="structure"><span class="step">① See it</span>The structure: roles, implementations and the root</h2>
+  <p>Our class diagram (ours; Fowler's article draws a similar one for its <code>MovieLister</code> example). The numbers are the roles in the list below.</p>
+  <div id="structure-diagram"></div>
+
+  <h3 id="participants">Participants</h3>
+  <ol class="cd-roles" data-for="structure">
+    <li><b>Client of the roles</b> (Fowler: the component) <code>SignupService</code>
+      <ul><li>declares what it needs in its constructor; uses the roles; never creates or looks up an implementation.</li></ul></li>
+    <li><b>Role</b> (an interface) <code>UserStore</code>, <code>Mailer</code>
+      <ul><li>the contract the client programs to. In JavaScript there is no interface keyword: the role is the set of methods the client calls (duck typing, 00-03).</li></ul></li>
+    <li><b>Implementation</b> <code>InMemoryUserStore</code>, <code>ConsoleMailer</code>, <code>RecordingMailer</code>
+      <ul><li>one of possibly many classes that play a role; production and tests pick different ones.</li></ul></li>
+    <li><b>Injector</b> (the composition root, or a container) <code>main</code>, the test, <code>Container</code>
+      <ul><li>knows which implementation plays which role and how many instances exist; creates them in dependency order and passes them in.</li></ul></li>
+  </ol>
+  <p class="muted small">C++ note: our C++ <code>SignupService</code> holds references to parts it does not own; the composition root owns them and must keep them alive longer than the service (<a href="../07-games-and-modern-cpp/07-06-raii-and-ownership.html">07-06</a> RAII). The container version uses <code>std::shared_ptr</code> instead, because the container shares one instance among many services.</p>
+
+  <h2 id="collaborations"><span class="step">① See it</span>Collaborations: a container resolves a graph</h2>
+  <p>By hand, the composition root creates parts in the right order: store and mailer first, then the service. With dozens of services, a <b>DI container</b> does this for you. You register a <b>recipe</b> (a factory function) and a <b>scope</b> per type; <code>resolve(SignupService)</code> runs the recipe, which asks the container for <code>UserStore</code> and <code>Mailer</code> first. A <b>singleton</b> scope (one per container) is made once and remembered; a <b>transient</b> scope is made fresh on every resolve.</p>
+  <div id="container-lanes"></div>
+<pre class="out" data-example="08-01/mini-container">resolve SignupService:
+  made UserStore (singleton)
+  made Mailer (singleton)
+  made SignupService (transient)
+resolve SignupService again:
+  made SignupService (transient)
+two services: same object? false; same Mailer inside? true
+  mail to ana@example.com: Welcome!
+resolve OrderService: error: cycle: OrderService -&gt; PaymentService -&gt; OrderService
+resolve Clock: error: nothing registered for Clock</pre>
+  <p class="muted small">The path the container keeps while it builds (<code>SignupService → UserStore</code>…) is what lets it name the cycle instead of overflowing the stack. Spring reports the same situation with a <code>BeanCurrentlyInCreationException</code> (Spring reference, "Dependency Injection").</p>
+
+  <div class="hook" id="hook">
+    <b>Ask for what you need; don't build it, don't fetch it.</b>
+    <span>One place at start-up decides which class plays each role, and how many exist.</span>
+  </div>
+
+  <!-- ═══════════════════════════════ ② WHY -->
+  <h2 id="intent"><span class="step">② Why</span>Intent, and when to use it</h2>
+  <div class="callout why">
+    <strong>Intent (our summary)</strong>
+    Keep the decision about which implementation a class works with, and how it is configured, out of that class: the class declares its dependencies, and a separate assembler creates them and supplies them, so the same class runs unchanged with real parts, test parts or different products.
+  </div>
+  <p class="muted small">Fowler's core point is to separate <b>configuring</b> services from <b>using</b> them; he presents injection and the service locator as two ways to do that, and counts the separation as more important than the choice between them. Our sentence keeps both halves (the class declares, an assembler supplies) in our own words.</p>
+  <div class="grid">
+    <div class="card"><h4>The problem before</h4><p>In the early 2000s, Java teams reacted to heavyweight J2EE with "lightweight containers" (PicoContainer, Spring) that assemble plain Java objects. Fowler wrote his article to explain how those containers wire components together.</p></div>
+    <div class="card"><h4>Why the name</h4><p>Those containers advertised "Inversion of Control". Fowler found the term too general (every framework inverts control, 01-05) and, after discussing it with the people behind these containers, settled on the narrower <b>Dependency Injection</b>: what is inverted is <i>how a component gets its dependencies</i>.</p></div>
+    <div class="card"><h4>Also known as</h4><p>Fowler lists the older labels: constructor injection was "type 3 IoC", setter injection "type 2", interface injection "type 1". Wiring by hand without a container is often called <b>pure DI</b> (or "poor man's DI").</p></div>
+  </div>
+
+  <h3 id="ioc">Inversion of control, and where DI fits</h3>
+  <p>Lesson 01-05 met <b><a href="../glossary.html#inversion-of-control">inversion of control</a></b> as the difference between a toolkit (you call it) and a framework (it calls you); Template Method's "Hollywood principle" (05-10) is the class-level form. DI is one narrow kind of it: a class gives up control of <b>creating and choosing its collaborators</b>. Not every IoC is DI (an event loop calling your handler is IoC without any injection), and you can do DI without a framework (our composition root is plain <code>main</code>).</p>
+
+  <h3 id="applicability">Use it when</h3>
+  <div class="pair">
+    <div class="card"><h4>✅ Any of these is true</h4>
+      <ul>
+        <li>A class talks to something <b>slow, external or nondeterministic</b>: a database, a mail server, an HTTP API, the clock, a random source. Tests want a stand-in.</li>
+        <li>A role has <b>several implementations</b> (in-memory vs PostgreSQL, sandbox vs live payment provider), chosen by configuration.</li>
+        <li>An object should be <b>shared</b> (one connection pool, one cache) without becoming a global Singleton (03-05).</li>
+        <li>You write a <b>component other teams use</b>: injection keeps your code free of any particular container (Fowler's reason to prefer it for libraries).</li>
+      </ul></div>
+    <div class="card"><h4 id="not-for">🚫 Not for</h4>
+      <ul>
+        <li><b>Values and small helpers.</b> A <code>Money</code>, a <code>List</code>, a pure function like <code>slugify</code>: just create or call them. Injecting them adds parameters and no flexibility.</li>
+        <li><b>Things with one implementation that will never change and never needs a stand-in.</b> <code>new</code> is the clearest code there is (lesson 03-06's advice).</li>
+        <li><b>Hiding a design problem.</b> A constructor with nine injected parameters is a class with too many jobs; a container makes it easy to build, not right.</li>
+        <li><b>Short scripts and tiny tools.</b> A container's start-up cost and indirection buy nothing in a 200-line program.</li>
+      </ul></div>
+  </div>
+
+  <h2 id="three-forms"><span class="step">② Why</span>Three ways to inject, and the service locator</h2>
+  <p>Fowler's article names three kinds of injection (constructor, setter, interface) and compares them with a service locator. His example is a movie lister; ours is the sign-up service's <code>Mailer</code>.</p>
+  <div id="forms-compare"></div>
+  <div class="grid">
+    <div class="card"><h4>Constructor injection</h4><p>The default today. The object is complete as soon as it exists, its fields can be <code>final</code>, and the constructor documents every dependency. Fowler starts with it; the Spring team "generally advocates" it for required dependencies.</p></div>
+    <div class="card"><h4>Setter injection</h4><p>For <b>optional</b> dependencies with a sensible default, or objects that must be re-configured later. Spring suggests it for those cases. The cost: between construction and the setter call, the object is incomplete.</p></div>
+    <div class="card"><h4>Interface injection</h4><p>The class implements an "inject me" interface that the container calls (Fowler names the Avalon framework as a user of it). Every dependency needs its own interface; you will rarely meet it today.</p></div>
+    <div class="card" id="service-locator"><h4>Service locator</h4><p>The class asks a registry: <code>Locator.get(Mailer.class)</code>. It separates configuration from use too, so Fowler treats it as a real alternative for application code. Its costs: the dependency hides in a method body, and every class now depends on the locator. Fowler prefers injection for components others will reuse.</p></div>
+  </div>
+
+  <h2 id="known-uses"><span class="step">② Why</span>Where it is used</h2>
+  <div class="book-vs"><b>No book; today</b> Spring and .NET pages checked 2026-12-14; the other cards say when they were not re-checked.</div>
+  <div class="then-now">
+    <div class="card"><h4>Spring Framework <span class="chip c-concrete">Java</span></h4><p>The "IoC container" builds <b>beans</b> from configuration (annotations, <code>@Bean</code> methods, XML). The reference describes constructor-based and setter-based DI; a bean with a single constructor needs no <code>@Autowired</code>. The default bean scope is <code>singleton</code>, which the reference itself contrasts with the GoF Singleton: one instance <b>per container and bean definition</b>, not one per class loader. Others: <code>prototype</code> (new each time), <code>request</code>, <code>session</code>, <code>application</code>, <code>websocket</code>.</p></div>
+    <div class="card"><h4>.NET <code>Microsoft.Extensions.DependencyInjection</code> <span class="chip c-concrete">C#</span></h4><p>Three lifetimes: <code>AddTransient</code> (new each time), <code>AddScoped</code> (once per web request), <code>AddSingleton</code>. Microsoft's docs warn not to inject a scoped service into a singleton, and in development the container checks for exactly that and throws (scope validation). The check is about scoped services only: a transient one in a singleton passes.</p></div>
+    <div class="card"><h4>Jakarta CDI, Guice, Dagger <span class="chip c-concrete">Java</span></h4><p>Standard <code>@Inject</code> annotations on constructors or fields; Dagger generates the wiring code at compile time instead of using reflection at run time. <span class="muted small">(Not re-checked for this lesson.)</span></p></div>
+    <div class="card"><h4>NestJS, Angular <span class="chip c-concrete">TypeScript</span></h4><p>Constructor parameters typed with a class become injection tokens; providers are registered per module. Plain Node.js (Express) has no container: teams wire by hand in a composition root, like our <code>main</code>. <span class="muted small">(Not re-checked for this lesson.)</span></p></div>
+    <div class="card"><h4>Unreal Engine <span class="chip c-instance">Unreal</span></h4><p>No general DI container; engine services are reached through subsystems (<a href="../07-games-and-modern-cpp/07-08-type-erasure.html">07-08</a>), which the engine creates and whose lifetimes it manages: a service-locator style. <span class="muted small">(Our reading; see <a href="../07-games-and-modern-cpp/07-08-type-erasure.html">07-08</a>.)</span></p></div>
+  </div>
+
+  <h2 id="consequences"><span class="step">② Why</span>What you get, and what it costs</h2>
+  <div class="grid">
+    <div class="card comp c-concrete"><h4>✅ Testable in isolation</h4><p>Pass a fake store and a recording mailer; the class under test can't tell. Our test caught the welcome mail without sending it.</p></div>
+    <div class="card comp c-concrete"><h4>✅ Swappable implementations</h4><p>Changing the database edits one line in the composition root, not every user of the store.</p></div>
+    <div class="card comp c-concrete"><h4>✅ Honest constructors</h4><p>The parameter list is the dependency list. A long one is a visible warning sign, not a hidden one.</p></div>
+    <div class="card comp c-concrete"><h4>✅ Lifetimes in one place</h4><p>"One per app", "one per request" and "new each time" are decided at registration, not in each class.</p></div>
+    <div class="card comp c-fail"><h4>⚠️ Indirection</h4><p>Reading <code>SignupService</code> no longer tells you which mailer runs. You look at the composition root (or the container's configuration).</p></div>
+    <div class="card comp c-fail"><h4>⚠️ Errors move to start-up (or run time)</h4><p>A missing registration or a cycle is found when the container builds the graph, not by the compiler (except with compile-time containers like Dagger).</p></div>
+  </div>
+
+  <h3 id="overuse">🚫 Over-use and pitfalls</h3>
+  <ul>
+    <li><b>Constructor over-injection.</b> Eight parameters mean eight reasons to change. Split the class; don't switch to field injection to hide the list.</li>
+    <li><b>Field injection everywhere.</b> <code>@Autowired private Mailer mailer;</code> hides the dependency again and needs reflection (or the container) to build the object at all, so a plain unit test can't.</li>
+    <li><b>The container as a service locator.</b> Passing the container itself into classes that call <code>container.resolve(...)</code> inside methods brings back every hidden dependency.</li>
+    <li><b>Captive dependency.</b> A singleton that receives a per-request object keeps the first request's object forever (<a href="#impl-2">issue 2</a>).</li>
+    <li><b>An interface for everything.</b> An <code>IFoo</code> with one implementation and no stand-in in any test is ceremony. Inject concrete classes when no variation exists.</li>
+  </ul>
+
+  <!-- ═══════════════════════════════ ③ CHECK IT -->
+  <h2 id="check"><span class="step">③ Check it</span>Twelve questions</h2>
+  <p>Ten to choose, two to think through. No score. Every option explains itself after you choose.</p>
+  <div id="di-quiz"></div>
+
+  <!-- ═══════════════════════════════ ④ DO IT -->
+  <h2 id="how-to-implement"><span class="step">④ Do it</span>How to implement it: 6 steps</h2>
+  <ol class="howto">
+    <li class="c-fail"><b>Find the <code>new</code>s and lookups of collaborators</b>
+      <p>Inside methods and field initializers: <code>new SmtpMailer()</code>, <code>Database.getInstance()</code>, <code>System.currentTimeMillis()</code>. Each one is a dependency the class decides by itself.</p></li>
+    <li class="c-abstract"><b>Name the role</b>
+      <p>An interface for what the class needs (<code>Mailer.send</code>), only where you want a second implementation (production + test counts).</p></li>
+    <li class="c-message"><b>Move each one into the constructor</b>
+      <p>A parameter per dependency, stored in a <code>final</code> field. Optional ones may get a setter with a default (<a href="#impl-1">issue 1</a>).</p></li>
+    <li class="c-client"><b>Write the composition root</b>
+      <p>In <code>main</code> (or the framework's configuration): create the parts in dependency order and pass them in. This is the only place that names concrete classes.</p></li>
+    <li class="c-state"><b>Decide each lifetime</b>
+      <p>One per application, one per request, or new each time. Never let a long-lived object keep a short-lived one (<a href="#impl-2">issue 2</a>).</p></li>
+    <li class="c-concrete"><b>Use a container only when hand-wiring hurts</b>
+      <p>Dozens of services, per-request scopes, or a framework that expects one (Spring, NestJS). Small services do well with pure DI (<a href="#impl-4">issue 4</a>).</p></li>
+  </ol>
+
+  <h2 id="implementation"><span class="step">④ Do it</span>Five design questions</h2>
+
+  <h3 id="impl-1"><span class="issue-n">1</span>Constructor or setter?</h3>
+  <p>Constructor for everything the class can't work without: the object is valid from its first line, fields can be <code>final</code>, and a test can't forget one. Setter for an optional collaborator with a sensible default (a <code>NullLogger</code>, lesson <a href="08-04-null-object.html">08-04</a>), or one that may be replaced while running. This required/optional rule is in Spring's reference.
+    Fowler also starts with constructors, but his reasons to switch are practical: a long parameter list, several valid ways to build the object, plain string arguments that only their position tells apart, and constructors repeated through an inheritance hierarchy. Both sources add that a long constructor often means the class does too much.</p>
+
+  <h3 id="impl-2"><span class="issue-n">2</span>Scopes and the captive dependency</h3>
+  <p>A <b>singleton</b> registration is made once per container (our <code>UserStore</code>); a <b>transient</b> is made on every resolve (our <code>SignupService</code>); web containers add a <b>request</b> scope (one per HTTP request). The trap: a singleton built once receives a request-scoped or transient object <b>once</b>, and keeps it. A per-request database session captured by a singleton serves every later request with the first request's session.
+    Spring's reference describes this case (a prototype injected into a singleton is "the sole instance" it ever gets); .NET's container refuses a <b>scoped</b> service in a singleton during development; a transient one is captured without any error. The rule: an object may depend on objects that live <b>at least as long</b> as itself.</p>
+  <div id="captive-picture"></div>
+
+  <h3 id="impl-3"><span class="issue-n">3</span>Cycles</h3>
+  <p>If <code>OrderService</code> needs <code>PaymentService</code> in its constructor and vice versa, neither can be built first. Our container keeps the path it is building and reports <code>cycle: OrderService -> PaymentService -> OrderService</code>. Containers can break a cycle with setter injection (one side is created first, the other set later), but the better fix is usually design: extract the part both need into a third class, or let one side publish an event (Observer, 05-07) instead of calling the other.</p>
+
+  <h3 id="impl-4"><span class="issue-n">4</span>Pure DI or a container?</h3>
+  <p><b>Pure DI</b> (hand wiring in <code>main</code>) is plain code: the compiler checks every type, you can step through it, and nothing happens by reflection. A <b>container</b> pays off when the graph is large, when you need per-request scopes, or when a framework (Spring Boot, NestJS) builds everything around one. Both keep the same rule: only the composition root knows the concrete classes. The service classes look identical either way, which is why the choice can be changed later.</p>
+
+  <h3 id="impl-5"><span class="issue-n">5</span>Who owns, and who cleans up?</h3>
+  <p>In Java and JavaScript the garbage collector frees objects, but <b>resources</b> (connections, files) still need closing. The rule containers follow: whoever created it disposes of it. Microsoft's guidance says code that resolved a service must never dispose of it; the container disposes of what it built.
+    In C++ the question is ownership itself: our hand-wired <code>SignupService</code> holds references and the composition root owns the parts (they live in <code>main</code>'s scope); the container version shares them with <code>std::shared_ptr</code>.</p>
+
+  <h2 id="sample-code"><span class="step">④ Do it</span>Sample code</h2>
+  <h3 id="code-constructor-injection">Constructor injection and a hand-written composition root</h3>
+  <p>The program behind <a href="#motivation">the run</a>: the hard-wired class, the injected class, production wiring in <code>main</code>, and test wiring with a recording mailer.</p>
+<div class="code-tabs" data-example="08-01/constructor-injection">
+<pre data-lang="cpp">// Dependency injection: a class receives the objects it works with (its dependencies) instead of creating them.
+// Before: SignupService builds its own store and mailer. After: the composition root (main) builds them and passes them in.
+#include &lt;iostream&gt;
+#include &lt;set&gt;
+#include &lt;string&gt;
+#include &lt;vector&gt;
+
+class Mailer {
+public:
+    virtual ~Mailer() = default;
+    virtual void send(const std::string&amp; to, const std::string&amp; text) = 0;
+};
+
+class ConsoleMailer : public Mailer {                // the "real" mailer: here it prints
+public:
+    void send(const std::string&amp; to, const std::string&amp; text) override { std::cout &lt;&lt; "  mail to " &lt;&lt; to &lt;&lt; ": " &lt;&lt; text &lt;&lt; '\n'; }
+};
+
+class RecordingMailer : public Mailer {              // a test double: remembers instead of sending
+public:
+    void send(const std::string&amp; to, const std::string&amp; text) override { sent.push_back(to + ": " + text); }
+    std::vector&lt;std::string&gt; sent;
+};
+
+class UserStore {
+public:
+    virtual ~UserStore() = default;
+    virtual bool exists(const std::string&amp; email) const = 0;
+    virtual void add(const std::string&amp; email) = 0;
+};
+
+class InMemoryUserStore : public UserStore {
+public:
+    bool exists(const std::string&amp; email) const override { return emails_.contains(email); }
+    void add(const std::string&amp; email) override { emails_.insert(email); }
+private:
+    std::set&lt;std::string&gt; emails_;
+};
+
+// BEFORE: the class decides which store and which mailer it gets. A test cannot change that.
+class HardWiredSignup {
+public:
+    std::string signUp(const std::string&amp; email) {
+        if (users_.exists(email)) return "already registered";
+        users_.add(email);
+        mailer_.send(email, "Welcome!");
+        return "registered";
+    }
+private:
+    InMemoryUserStore users_;
+    ConsoleMailer mailer_;
+};
+
+// AFTER: the constructor lists what the class needs; whoever creates it decides which ones.
+// It refers to parts it does not own (references): the composition root keeps them alive.
+class SignupService {
+public:
+    SignupService(UserStore&amp; users, Mailer&amp; mailer) : users_(users), mailer_(mailer) {}
+
+    std::string signUp(const std::string&amp; email) {
+        if (users_.exists(email)) return "already registered";
+        users_.add(email);
+        mailer_.send(email, "Welcome!");
+        return "registered";
+    }
+private:
+    UserStore&amp; users_;
+    Mailer&amp; mailer_;
+};
+
+void show(const std::string&amp; email, const std::string&amp; result) {
+    std::cout &lt;&lt; "  signUp(" &lt;&lt; email &lt;&lt; ") -&gt; " &lt;&lt; result &lt;&lt; '\n';
+}
+
+int main() {
+    std::cout &lt;&lt; "before: the service creates its own parts\n";
+    HardWiredSignup hardWired;
+    show("ana@example.com", hardWired.signUp("ana@example.com"));
+    std::cout &lt;&lt; "  a test cannot swap the mailer: every run of HardWiredSignup sends real mail\n";
+
+    std::cout &lt;&lt; "after: the composition root creates the parts and passes them in\n";
+    InMemoryUserStore users;                         // composition root: create the parts, then connect them
+    ConsoleMailer mailer;
+    SignupService app(users, mailer);
+    show("ana@example.com", app.signUp("ana@example.com"));
+    show("ana@example.com", app.signUp("ana@example.com"));
+
+    std::cout &lt;&lt; "the same class in a test, with a recording mailer\n";
+    InMemoryUserStore testUsers;
+    RecordingMailer recorder;
+    SignupService underTest(testUsers, recorder);
+    show("bob@example.com", underTest.signUp("bob@example.com"));
+    std::string recorded;
+    for (const std::string&amp; mail : recorder.sent) recorded += (recorded.empty() ? "" : ", ") + mail;
+    std::cout &lt;&lt; "  recorded mails: [" &lt;&lt; recorded &lt;&lt; "]\n";
+}</pre>
+<pre data-lang="java">// Dependency injection: a class receives the objects it works with (its dependencies) instead of creating them.
+// Before: SignupService builds its own store and mailer. After: the composition root (main) builds them and passes them in.
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Set;
+import java.util.TreeSet;
+
+public final class Main {
+    interface Mailer {
+        void send(String to, String text);
+    }
+
+    static final class ConsoleMailer implements Mailer {          // the "real" mailer: here it prints
+        @Override public void send(String to, String text) { System.out.println("  mail to " + to + ": " + text); }
+    }
+
+    static final class RecordingMailer implements Mailer {        // a test double: remembers instead of sending
+        final List&lt;String&gt; sent = new ArrayList&lt;&gt;();
+        @Override public void send(String to, String text) { sent.add(to + ": " + text); }
+    }
+
+    interface UserStore {
+        boolean exists(String email);
+        void add(String email);
+    }
+
+    static final class InMemoryUserStore implements UserStore {
+        private final Set&lt;String&gt; emails = new TreeSet&lt;&gt;();
+        @Override public boolean exists(String email) { return emails.contains(email); }
+        @Override public void add(String email) { emails.add(email); }
+    }
+
+    // BEFORE: the class decides which store and which mailer it gets. A test cannot change that.
+    static final class HardWiredSignup {
+        private final UserStore users = new InMemoryUserStore();
+        private final Mailer mailer = new ConsoleMailer();
+
+        String signUp(String email) {
+            if (users.exists(email)) return "already registered";
+            users.add(email);
+            mailer.send(email, "Welcome!");
+            return "registered";
+        }
+    }
+
+    // AFTER: the constructor lists what the class needs; whoever creates it decides which ones.
+    static final class SignupService {
+        private final UserStore users;
+        private final Mailer mailer;
+
+        SignupService(UserStore users, Mailer mailer) {
+            this.users = users;
+            this.mailer = mailer;
+        }
+
+        String signUp(String email) {
+            if (users.exists(email)) return "already registered";
+            users.add(email);
+            mailer.send(email, "Welcome!");
+            return "registered";
+        }
+    }
+
+    static void show(String email, String result) {
+        System.out.println("  signUp(" + email + ") -&gt; " + result);
+    }
+
+    public static void main(String[] args) {
+        System.out.println("before: the service creates its own parts");
+        HardWiredSignup hardWired = new HardWiredSignup();
+        show("ana@example.com", hardWired.signUp("ana@example.com"));
+        System.out.println("  a test cannot swap the mailer: every run of HardWiredSignup sends real mail");
+
+        System.out.println("after: the composition root creates the parts and passes them in");
+        SignupService app = new SignupService(new InMemoryUserStore(), new ConsoleMailer());   // composition root
+        show("ana@example.com", app.signUp("ana@example.com"));
+        show("ana@example.com", app.signUp("ana@example.com"));
+
+        System.out.println("the same class in a test, with a recording mailer");
+        RecordingMailer recorder = new RecordingMailer();
+        SignupService underTest = new SignupService(new InMemoryUserStore(), recorder);
+        show("bob@example.com", underTest.signUp("bob@example.com"));
+        System.out.println("  recorded mails: [" + String.join(", ", recorder.sent) + "]");
+    }
+}</pre>
+<pre data-lang="js">// Dependency injection: a class receives the objects it works with (its dependencies) instead of creating them.
+// Before: SignupService builds its own store and mailer. After: the composition root builds them and passes them in.
+
+class ConsoleMailer {                                // the "real" mailer: here it prints
+  send(to, text) { console.log(`  mail to ${to}: ${text}`); }
+}
+
+class RecordingMailer {                              // a test double: remembers instead of sending
+  sent = [];
+  send(to, text) { this.sent.push(`${to}: ${text}`); }
+}
+
+class InMemoryUserStore {
+  #emails = new Set();
+  exists(email) { return this.#emails.has(email); }
+  add(email) { this.#emails.add(email); }
+}
+
+// BEFORE: the class decides which store and which mailer it gets. A test cannot change that.
+class HardWiredSignup {
+  #users = new InMemoryUserStore();
+  #mailer = new ConsoleMailer();
+
+  signUp(email) {
+    if (this.#users.exists(email)) return "already registered";
+    this.#users.add(email);
+    this.#mailer.send(email, "Welcome!");
+    return "registered";
+  }
+}
+
+// AFTER: the constructor lists what the class needs; whoever creates it decides which ones.
+class SignupService {
+  #users;
+  #mailer;
+
+  constructor(users, mailer) {
+    this.#users = users;
+    this.#mailer = mailer;
+  }
+
+  signUp(email) {
+    if (this.#users.exists(email)) return "already registered";
+    this.#users.add(email);
+    this.#mailer.send(email, "Welcome!");
+    return "registered";
+  }
+}
+
+const show = (email, result) =&gt; console.log(`  signUp(${email}) -&gt; ${result}`);
+
+console.log("before: the service creates its own parts");
+const hardWired = new HardWiredSignup();
+show("ana@example.com", hardWired.signUp("ana@example.com"));
+console.log("  a test cannot swap the mailer: every run of HardWiredSignup sends real mail");
+
+console.log("after: the composition root creates the parts and passes them in");
+const app = new SignupService(new InMemoryUserStore(), new ConsoleMailer());   // composition root
+show("ana@example.com", app.signUp("ana@example.com"));
+show("ana@example.com", app.signUp("ana@example.com"));
+
+console.log("the same class in a test, with a recording mailer");
+const recorder = new RecordingMailer();
+const underTest = new SignupService(new InMemoryUserStore(), recorder);
+show("bob@example.com", underTest.signUp("bob@example.com"));
+console.log(`  recorded mails: [${recorder.sent.join(", ")}]`);</pre>
+</div>
+<pre class="out" data-example="08-01/constructor-injection">before: the service creates its own parts
+  mail to ana@example.com: Welcome!
+  signUp(ana@example.com) -&gt; registered
+  a test cannot swap the mailer: every run of HardWiredSignup sends real mail
+after: the composition root creates the parts and passes them in
+  mail to ana@example.com: Welcome!
+  signUp(ana@example.com) -&gt; registered
+  signUp(ana@example.com) -&gt; already registered
+the same class in a test, with a recording mailer
+  signUp(bob@example.com) -&gt; registered
+  recorded mails: [bob@example.com: Welcome!]</pre>
+
+  <h3 id="code-mini-container">A container in miniature</h3>
+  <p>The program behind <a href="#collaborations">the lanes</a>: a map from type to recipe and scope, a cache of singletons, and the path being built (for cycles). C++ has no readable type names, so each key type carries a <code>kName</code>, and the recipe resolves its two dependencies in separate statements, because C++ leaves the evaluation order of function arguments open (a first build printed <code>Mailer</code> before <code>UserStore</code>).</p>
+<div class="code-tabs" data-example="08-01/mini-container">
+<pre data-lang="cpp">// A dependency-injection container in miniature: a map from a type to a recipe (a factory function) and a scope.
+// resolve&lt;T&gt;() runs the recipe, which resolves the recipe's own dependencies first. Singletons are made once.
+#include &lt;algorithm&gt;
+#include &lt;functional&gt;
+#include &lt;iostream&gt;
+#include &lt;map&gt;
+#include &lt;memory&gt;
+#include &lt;stdexcept&gt;
+#include &lt;string&gt;
+#include &lt;string_view&gt;
+#include &lt;typeindex&gt;
+#include &lt;vector&gt;
+
+enum class Scope { Singleton, Transient };
+
+class Container {
+public:
+    template &lt;class T&gt;
+    void registerType(Scope scope, std::function&lt;std::shared_ptr&lt;T&gt;(Container&amp;)&gt; factory) {
+        registrations_[std::type_index(typeid(T))] = Registration{
+            scope, std::string(T::kName), [factory](Container&amp; c) -&gt; std::shared_ptr&lt;void&gt; { return factory(c); }};
+    }
+
+    template &lt;class T&gt;
+    std::shared_ptr&lt;T&gt; resolve() {
+        const std::type_index key(typeid(T));
+        if (auto made = singletons_.find(key); made != singletons_.end()) return std::static_pointer_cast&lt;T&gt;(made-&gt;second);
+        const auto found = registrations_.find(key);
+        if (found == registrations_.end()) throw std::runtime_error("nothing registered for " + std::string(T::kName));
+        if (std::ranges::find(resolving_, key) != resolving_.end()) throw std::runtime_error("cycle: " + path(key));
+        resolving_.push_back(key);
+        struct PopOnExit {                           // like Java's finally: leave the path clean, even on an error
+            std::vector&lt;std::type_index&gt;&amp; path;
+            ~PopOnExit() { path.pop_back(); }
+        } popOnExit{resolving_};
+        const Registration&amp; registration = found-&gt;second;
+        std::shared_ptr&lt;void&gt; instance = registration.factory(*this);
+        if (registration.scope == Scope::Singleton) singletons_[key] = instance;
+        std::cout &lt;&lt; "  made " &lt;&lt; registration.name &lt;&lt; " (" &lt;&lt; (registration.scope == Scope::Singleton ? "singleton" : "transient") &lt;&lt; ")\n";
+        return std::static_pointer_cast&lt;T&gt;(instance);
+    }
+
+private:
+    struct Registration {
+        Scope scope;
+        std::string name;                            // C++ has no portable readable type name: each key type supplies kName
+        std::function&lt;std::shared_ptr&lt;void&gt;(Container&amp;)&gt; factory;
+    };
+
+    std::string path(std::type_index repeated) const {
+        std::string text;
+        for (auto step = std::ranges::find(resolving_, repeated); step != resolving_.end(); ++step) text += registrations_.at(*step).name + " -&gt; ";
+        return text + registrations_.at(repeated).name;
+    }
+
+    std::map&lt;std::type_index, Registration&gt; registrations_;
+    std::map&lt;std::type_index, std::shared_ptr&lt;void&gt;&gt; singletons_;
+    std::vector&lt;std::type_index&gt; resolving_;           // the path being built right now
+};
+
+class Mailer {
+public:
+    static constexpr std::string_view kName = "Mailer";
+    virtual ~Mailer() = default;
+    virtual void send(const std::string&amp; to, const std::string&amp; text) = 0;
+};
+class ConsoleMailer : public Mailer {
+public:
+    void send(const std::string&amp; to, const std::string&amp; text) override { std::cout &lt;&lt; "  mail to " &lt;&lt; to &lt;&lt; ": " &lt;&lt; text &lt;&lt; '\n'; }
+};
+class UserStore {
+public:
+    static constexpr std::string_view kName = "UserStore";
+    virtual ~UserStore() = default;
+    virtual bool add(const std::string&amp; email) = 0;
+};
+class InMemoryUserStore : public UserStore {
+public:
+    bool add(const std::string&amp; email) override {
+        if (std::ranges::find(emails_, email) != emails_.end()) return false;
+        emails_.push_back(email);
+        return true;
+    }
+private:
+    std::vector&lt;std::string&gt; emails_;
+};
+class SignupService {
+public:
+    static constexpr std::string_view kName = "SignupService";
+    SignupService(std::shared_ptr&lt;UserStore&gt; users, std::shared_ptr&lt;Mailer&gt; mailer) : users_(std::move(users)), mailer_(std::move(mailer)) {}
+    const Mailer* mailer() const { return mailer_.get(); }
+    void signUp(const std::string&amp; email) { if (users_-&gt;add(email)) mailer_-&gt;send(email, "Welcome!"); }
+private:
+    std::shared_ptr&lt;UserStore&gt; users_;
+    std::shared_ptr&lt;Mailer&gt; mailer_;
+};
+
+// Two services that need each other through their constructors: no order of creation can work.
+class PaymentService;
+class OrderService {
+public:
+    static constexpr std::string_view kName = "OrderService";
+    explicit OrderService(std::shared_ptr&lt;PaymentService&gt; payments) : payments_(std::move(payments)) {}
+private:
+    std::shared_ptr&lt;PaymentService&gt; payments_;
+};
+class PaymentService {
+public:
+    static constexpr std::string_view kName = "PaymentService";
+    explicit PaymentService(std::shared_ptr&lt;OrderService&gt; orders) : orders_(std::move(orders)) {}
+private:
+    std::shared_ptr&lt;OrderService&gt; orders_;
+};
+class Clock {
+public:
+    static constexpr std::string_view kName = "Clock";
+};
+
+int main() {
+    Container container;                             // the composition root: every recipe in one place
+    container.registerType&lt;UserStore&gt;(Scope::Singleton, [](Container&amp;) { return std::make_shared&lt;InMemoryUserStore&gt;(); });
+    container.registerType&lt;Mailer&gt;(Scope::Singleton, [](Container&amp;) { return std::make_shared&lt;ConsoleMailer&gt;(); });
+    container.registerType&lt;SignupService&gt;(Scope::Transient,
+        [](Container&amp; c) {
+            auto users = c.resolve&lt;UserStore&gt;();     // one statement each: C++ leaves the order of argument evaluation open
+            auto mailer = c.resolve&lt;Mailer&gt;();
+            return std::make_shared&lt;SignupService&gt;(std::move(users), std::move(mailer));
+        });
+
+    std::cout &lt;&lt; "resolve SignupService:\n";
+    const auto first = container.resolve&lt;SignupService&gt;();
+    std::cout &lt;&lt; "resolve SignupService again:\n";
+    const auto second = container.resolve&lt;SignupService&gt;();
+    std::cout &lt;&lt; std::boolalpha &lt;&lt; "two services: same object? " &lt;&lt; (first == second)
+              &lt;&lt; "; same Mailer inside? " &lt;&lt; (first-&gt;mailer() == second-&gt;mailer()) &lt;&lt; '\n';
+    first-&gt;signUp("ana@example.com");
+
+    container.registerType&lt;OrderService&gt;(Scope::Singleton, [](Container&amp; c) { return std::make_shared&lt;OrderService&gt;(c.resolve&lt;PaymentService&gt;()); });
+    container.registerType&lt;PaymentService&gt;(Scope::Singleton, [](Container&amp; c) { return std::make_shared&lt;PaymentService&gt;(c.resolve&lt;OrderService&gt;()); });
+    try {
+        container.resolve&lt;OrderService&gt;();
+    } catch (const std::runtime_error&amp; error) {
+        std::cout &lt;&lt; "resolve OrderService: error: " &lt;&lt; error.what() &lt;&lt; '\n';
+    }
+    try {
+        container.resolve&lt;Clock&gt;();
+    } catch (const std::runtime_error&amp; error) {
+        std::cout &lt;&lt; "resolve Clock: error: " &lt;&lt; error.what() &lt;&lt; '\n';
+    }
+}</pre>
+<pre data-lang="java">// A dependency-injection container in miniature: a map from a type to a recipe (a factory function) and a scope.
+// resolve(type) runs the recipe, which resolves the recipe's own dependencies first. Singletons are made once.
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.function.Function;
+
+public final class Main {
+    enum Scope { SINGLETON, TRANSIENT }
+
+    static final class Container {
+        private record Registration(Scope scope, Function&lt;Container, ?&gt; factory) {}
+
+        private final Map&lt;Class&lt;?&gt;, Registration&gt; registrations = new HashMap&lt;&gt;();
+        private final Map&lt;Class&lt;?&gt;, Object&gt; singletons = new HashMap&lt;&gt;();
+        private final List&lt;Class&lt;?&gt;&gt; resolving = new ArrayList&lt;&gt;();     // the path being built right now
+
+        &lt;T&gt; void register(Class&lt;T&gt; type, Scope scope, Function&lt;Container, ? extends T&gt; factory) {
+            registrations.put(type, new Registration(scope, factory));
+        }
+
+        &lt;T&gt; T resolve(Class&lt;T&gt; type) {
+            if (singletons.containsKey(type)) return type.cast(singletons.get(type));
+            Registration registration = registrations.get(type);
+            if (registration == null) throw new IllegalStateException("nothing registered for " + type.getSimpleName());
+            if (resolving.contains(type)) throw new IllegalStateException("cycle: " + path(type));
+            resolving.add(type);
+            try {
+                T instance = type.cast(registration.factory().apply(this));
+                if (registration.scope() == Scope.SINGLETON) singletons.put(type, instance);
+                System.out.println("  made " + type.getSimpleName() + " (" + registration.scope().name().toLowerCase() + ")");
+                return instance;
+            } finally {
+                resolving.remove(resolving.size() - 1);
+            }
+        }
+
+        private String path(Class&lt;?&gt; repeated) {
+            StringBuilder text = new StringBuilder();
+            for (Class&lt;?&gt; step : resolving.subList(resolving.indexOf(repeated), resolving.size())) text.append(step.getSimpleName()).append(" -&gt; ");
+            return text.append(repeated.getSimpleName()).toString();
+        }
+    }
+
+    interface Mailer { void send(String to, String text); }
+    static final class ConsoleMailer implements Mailer {
+        @Override public void send(String to, String text) { System.out.println("  mail to " + to + ": " + text); }
+    }
+    interface UserStore { boolean add(String email); }
+    static final class InMemoryUserStore implements UserStore {
+        private final List&lt;String&gt; emails = new ArrayList&lt;&gt;();
+        @Override public boolean add(String email) { return !emails.contains(email) &amp;&amp; emails.add(email); }
+    }
+    static final class SignupService {
+        private final UserStore users;
+        private final Mailer mailer;
+        SignupService(UserStore users, Mailer mailer) { this.users = users; this.mailer = mailer; }
+        Mailer mailer() { return mailer; }
+        void signUp(String email) { if (users.add(email)) mailer.send(email, "Welcome!"); }
+    }
+
+    // Two services that need each other through their constructors: no order of creation can work.
+    static final class OrderService { OrderService(PaymentService payments) {} }
+    static final class PaymentService { PaymentService(OrderService orders) {} }
+    interface Clock { long now(); }
+
+    public static void main(String[] args) {
+        Container container = new Container();             // the composition root: every recipe in one place
+        container.register(UserStore.class, Scope.SINGLETON, c -&gt; new InMemoryUserStore());
+        container.register(Mailer.class, Scope.SINGLETON, c -&gt; new ConsoleMailer());
+        container.register(SignupService.class, Scope.TRANSIENT,
+                c -&gt; new SignupService(c.resolve(UserStore.class), c.resolve(Mailer.class)));
+
+        System.out.println("resolve SignupService:");
+        SignupService first = container.resolve(SignupService.class);
+        System.out.println("resolve SignupService again:");
+        SignupService second = container.resolve(SignupService.class);
+        System.out.println("two services: same object? " + (first == second) + "; same Mailer inside? " + (first.mailer() == second.mailer()));
+        first.signUp("ana@example.com");
+
+        container.register(OrderService.class, Scope.SINGLETON, c -&gt; new OrderService(c.resolve(PaymentService.class)));
+        container.register(PaymentService.class, Scope.SINGLETON, c -&gt; new PaymentService(c.resolve(OrderService.class)));
+        try {
+            container.resolve(OrderService.class);
+        } catch (IllegalStateException error) {
+            System.out.println("resolve OrderService: error: " + error.getMessage());
+        }
+        try {
+            container.resolve(Clock.class);
+        } catch (IllegalStateException error) {
+            System.out.println("resolve Clock: error: " + error.getMessage());
+        }
+    }
+}</pre>
+<pre data-lang="js">// A dependency-injection container in miniature: a map from a type to a recipe (a factory function) and a scope.
+// resolve(type) runs the recipe, which resolves the recipe's own dependencies first. Singletons are made once.
+const Scope = Object.freeze({ SINGLETON: "singleton", TRANSIENT: "transient" });
+
+class Container {
+  #registrations = new Map();                        // key: the class itself (a class is a value in JS)
+  #singletons = new Map();
+  #resolving = [];                                   // the path being built right now
+
+  register(type, scope, factory) {
+    this.#registrations.set(type, { scope, factory });
+  }
+
+  resolve(type) {
+    if (this.#singletons.has(type)) return this.#singletons.get(type);
+    const registration = this.#registrations.get(type);
+    if (registration === undefined) throw new Error(`nothing registered for ${type.name}`);
+    if (this.#resolving.includes(type)) throw new Error(`cycle: ${this.#path(type)}`);
+    this.#resolving.push(type);
+    try {
+      const instance = registration.factory(this);
+      if (registration.scope === Scope.SINGLETON) this.#singletons.set(type, instance);
+      console.log(`  made ${type.name} (${registration.scope})`);
+      return instance;
+    } finally {
+      this.#resolving.pop();
+    }
+  }
+
+  #path(repeated) {
+    const steps = this.#resolving.slice(this.#resolving.indexOf(repeated));
+    return [...steps, repeated].map((step) =&gt; step.name).join(" -&gt; ");
+  }
+}
+
+// JavaScript has no interfaces: these empty classes only serve as keys ("the Mailer role").
+class Mailer {}
+class UserStore {}
+class Clock {}
+
+class ConsoleMailer {
+  send(to, text) { console.log(`  mail to ${to}: ${text}`); }
+}
+class InMemoryUserStore {
+  #emails = new Set();
+  add(email) {
+    if (this.#emails.has(email)) return false;
+    this.#emails.add(email);
+    return true;
+  }
+}
+class SignupService {
+  #users;
+  #mailer;
+  constructor(users, mailer) { this.#users = users; this.#mailer = mailer; }
+  get mailer() { return this.#mailer; }
+  signUp(email) { if (this.#users.add(email)) this.#mailer.send(email, "Welcome!"); }
+}
+
+// Two services that need each other through their constructors: no order of creation can work.
+class OrderService { constructor(payments) { this.payments = payments; } }
+class PaymentService { constructor(orders) { this.orders = orders; } }
+
+const container = new Container();                   // the composition root: every recipe in one place
+container.register(UserStore, Scope.SINGLETON, () =&gt; new InMemoryUserStore());
+container.register(Mailer, Scope.SINGLETON, () =&gt; new ConsoleMailer());
+container.register(SignupService, Scope.TRANSIENT,
+  (c) =&gt; new SignupService(c.resolve(UserStore), c.resolve(Mailer)));
+
+console.log("resolve SignupService:");
+const first = container.resolve(SignupService);
+console.log("resolve SignupService again:");
+const second = container.resolve(SignupService);
+console.log(`two services: same object? ${first === second}; same Mailer inside? ${first.mailer === second.mailer}`);
+first.signUp("ana@example.com");
+
+container.register(OrderService, Scope.SINGLETON, (c) =&gt; new OrderService(c.resolve(PaymentService)));
+container.register(PaymentService, Scope.SINGLETON, (c) =&gt; new PaymentService(c.resolve(OrderService)));
+try {
+  container.resolve(OrderService);
+} catch (error) {
+  console.log(`resolve OrderService: error: ${error.message}`);
+}
+try {
+  container.resolve(Clock);
+} catch (error) {
+  console.log(`resolve Clock: error: ${error.message}`);
+}</pre>
+</div>
+<pre class="out" data-example="08-01/mini-container">resolve SignupService:
+  made UserStore (singleton)
+  made Mailer (singleton)
+  made SignupService (transient)
+resolve SignupService again:
+  made SignupService (transient)
+two services: same object? false; same Mailer inside? true
+  mail to ana@example.com: Welcome!
+resolve OrderService: error: cycle: OrderService -&gt; PaymentService -&gt; OrderService
+resolve Clock: error: nothing registered for Clock</pre>
+
+  <h3 id="frameworks">The same wiring in Spring <span class="muted small">(sketch, not compiled)</span></h3>
+  <p>This course downloads no frameworks, so this listing is a sketch: it is not compiled by the course checker. It shows where our pieces live in a Spring application: <code>@Component</code>/<code>@Service</code> registers a class as a bean (singleton scope by default), a single constructor is used for injection without <code>@Autowired</code>, and a <code>@Configuration</code> class with <code>@Bean</code> methods is a composition root written as recipes.</p>
+<pre data-sketch>// sketch, not compiled: Spring Framework 6 style
+@Service                                   // a bean: one per container (singleton scope)
+public class SignupService {
+    private final UserStore users;
+    private final Mailer mailer;
+
+    public SignupService(UserStore users, Mailer mailer) {   // the only constructor: Spring injects through it
+        this.users = users;
+        this.mailer = mailer;
+    }
+}
+
+@Configuration
+public class AppConfig {                   // recipes, like our container.register(...)
+    @Bean
+    public Mailer mailer() { return new SmtpMailer("smtp.example.com"); }
+
+    @Bean
+    @Scope("prototype")                    // a new one on every request for it (our TRANSIENT)
+    public ReportBuilder reportBuilder(Clock clock) { return new ReportBuilder(clock); }
+}</pre>
+  <p class="muted small">Names checked in the Spring reference ("Dependency Injection", "Using @Autowired", "Bean Scopes"), 2026-12-14. <code>SmtpMailer</code>, <code>ReportBuilder</code> and <code>Clock</code> are made-up application classes.</p>
+
+  <h2 id="across-languages"><span class="step">④ Do it</span>🔀 Across languages</h2>
+  <div class="table-scroll">
+    <table class="fields plain stack" style="min-width: 720px">
+      <tr><th></th><th>C++20</th><th>Java 21+</th><th>JavaScript</th></tr>
+      <tr><td>A role</td><td>abstract class with pure virtual functions</td><td><code>interface</code></td><td>no keyword: the methods the client calls (duck typing); a class can serve as a key</td></tr>
+      <tr><td>Holding a dependency</td><td>a reference (owner elsewhere) or <code>std::shared_ptr</code> (shared ownership); ownership must be decided</td><td>a <code>final</code> field; the GC keeps it alive</td><td>a private field <code>#mailer</code>; the GC keeps it alive</td></tr>
+      <tr><td>Container key</td><td><code>std::type_index</code>, no readable name</td><td><code>Class&lt;T&gt;</code>, with <code>getSimpleName()</code></td><td>the class object itself, with <code>.name</code></td></tr>
+      <tr><td>Containers in use</td><td>rare; engines and apps wire by hand (or use templates)</td><td>Spring, Jakarta CDI, Guice, Dagger</td><td>NestJS, Angular, InversifyJS; plain Node wires by hand</td></tr>
+      <tr><td>A function as the whole recipe</td><td><code>std::function&lt;std::shared_ptr&lt;T&gt;(Container&amp;)&gt;</code></td><td><code>Function&lt;Container, T&gt;</code>, <code>Supplier&lt;T&gt;</code></td><td>an arrow function</td></tr>
+      <tr><td>Clean-up on errors</td><td>a destructor (RAII) pops the path</td><td><code>finally</code></td><td><code>finally</code></td></tr>
+    </table>
+  </div>
+
+  <h2 id="refactor"><span class="step">④ Do it</span>Refactor: build your own parts → receive them</h2>
+  <div id="di-refactor"></div>
+
+  <h2 id="related"><span class="step">④ Do it</span>Related patterns</h2>
+  <div id="related-compare"></div>
+  <div class="grid">
+    <div class="card"><h4>Factory Method and Abstract Factory <span class="muted small"><a href="../03-creational/03-03-factory-method.html">03-03</a> · <a href="../03-creational/03-01-abstract-factory.html">03-01</a></span></h4><p>Both answer "who decides which class is made?". DI answers: neither the class nor a subclass, but the composition root. A container is a configurable factory for the whole application (03-06). A recipe in our container is a factory method passed as a function.</p></div>
+    <div class="card"><h4>Singleton <span class="muted small"><a href="../03-creational/03-05-singleton.html">03-05</a></span></h4><p>Singleton bundles two things: "only one" and "reachable from anywhere". DI keeps the first (a singleton scope) and drops the second (you receive it). Lesson 03-05's refactor is exactly this move.</p></div>
+    <div class="card"><h4>Strategy <span class="muted small"><a href="../05-behavioral/05-09-strategy.html">05-09</a></span></h4><p>An injected role with several implementations is a Strategy, chosen at wiring time. DI is the delivery mechanism; Strategy is the shape.</p></div>
+    <div class="card"><h4>Template Method, frameworks <span class="muted small"><a href="../05-behavioral/05-10-template-method.html">05-10</a> · <a href="../01-introduction/01-05-designing-for-change.html#inversion-of-control">01-05</a></span></h4><p>Inversion of control at the class level (the parent calls your steps) and at the framework level (the framework calls your code). DI inverts one specific thing: who creates your collaborators.</p></div>
+    <div class="card"><h4>Null Object <span class="muted small"><a href="08-04-null-object.html">08-04</a></span></h4><p>A safe default for an optional dependency: inject a <code>NullLogger</code> instead of <code>null</code>, and the class needs no checks.</p></div>
+    <div class="card"><h4>Repository <span class="muted small"><a href="08-02-repository.html">08-02</a></span></h4><p>The most-injected role in a backend: services receive a repository interface; tests pass an in-memory one.</p></div>
+  </div>
+
+  <!-- ═══════════════════════════════ one picture -->
+  <h2 id="one-picture">One picture</h2>
+  <div id="one-picture-figure"></div>
+
+  <div class="recap">
+    <h2>Recap</h2>
+    <ul>
+      <li><b>Dependency injection</b> = a class declares what it needs (constructor parameters typed by roles); a separate assembler creates the parts and supplies them.</li>
+      <li><b>Composition root:</b> the one place that names concrete classes and decides lifetimes; <code>main</code>, a test, or a container's configuration.</li>
+      <li><b>Container:</b> recipes + scopes; resolves dependencies of dependencies; singleton = once per container, transient = every time; reports missing registrations and cycles.</li>
+      <li><b>Prefer constructor injection;</b> setters for optional parts; a service locator pulls instead of pushes and hides dependencies.</li>
+      <li><b>IoC ⊃ DI:</b> DI inverts only who creates and chooses your collaborators.</li>
+      <li><b>Traps:</b> over-injection (split the class), field injection, the container used as a locator, a singleton capturing a shorter-lived object.</li>
+    </ul>
+  </div>
+
+  <div class="callout">
+    <strong>🧪 Lab: <code>labs/08-01_dependency_injection/</code></strong>
+    You write a small container twice, in Java and in JavaScript: find a registration (or fail clearly), make singletons once and transients every time, report a constructor cycle with its exact path, and keep the path clean when a recipe throws. Then you write the composition root for the sign-up service.
+    Break it → fix it: a recipe that calls <code>new</code> instead of asking the container gets a second user store, and the same email signs up twice.
+    The finished C++ version (with RAII instead of <code>finally</code>) sits next to yours. Check it with <code>node tools/check-code.mjs labs --only 08-01</code>: ⏳ until done, ✓ when right.
+    <p class="muted small lab-private">The labs and the runnable example projects are part of the private course repo and aren't included on this site. Every example's code is on the page.</p>
+  </div>
+
+  <div class="callout book">
+    <strong>Sources: beyond the book</strong>
+    <i>Design Patterns</i> has no Dependency Injection; this lesson connects it to the book's ideas (program to an interface, 01-04; inversion of control in frameworks, 01-05; the creational patterns, Module 03) and retells the sources below in our own words, with our own examples and code.
+    Added here: the sign-up service and its test, the miniature container with its cycle report, the quiz and the lab. Credited, not ours: the three forms of injection and the service-locator comparison (Fowler), the scope names and the captive-dependency warning (Spring and Microsoft documentation).
+    <p class="small"><b>Sources.</b> Martin Fowler, <a href="https://martinfowler.com/articles/injection.html">"Inversion of Control Containers and the Dependency Injection pattern"</a> (23 January 2004; read 2026-12-14) ·
+      Spring Framework reference, <a href="https://docs.spring.io/spring-framework/reference/core/beans/dependencies/factory-collaborators.html">"Dependency Injection"</a>, <a href="https://docs.spring.io/spring-framework/reference/core/beans/annotation-config/autowired.html">"Using @Autowired"</a>, <a href="https://docs.spring.io/spring-framework/reference/core/beans/factory-scopes.html">"Bean Scopes"</a> (read 2026-12-14) ·
+      Microsoft Learn, <a href="https://learn.microsoft.com/en-us/dotnet/core/extensions/dependency-injection/service-lifetimes">"Service lifetimes (dependency injection)"</a> (read 2026-12-14).</p>
+  </div>
+  <div class="next-prev">
+    <a href="../07-games-and-modern-cpp/07-09-delegates-and-signals.html"><small>◀ Back</small>07-09 · Delegates, signals and Observer in engines</a>
+    <a class="next" href="08-02-repository.html"><small>Next ▶</small>08-02 · Repository</a>
+  </div>
+</main>
+
+<script src="../../assets/lab.js"></script>
+<script src="08-01-picture.js"></script>
+<script>
+  GofLab.markCurrentNav();
+  const { $ } = GofLab;
+
+  /* ── ① the problem: HardWiredSignup of examples/08-01/constructor-injection ── */
+  GofLab.infographic($("problem-picture"), {
+    id: "problem-picture", title: "The problem: the service builds its own parts", sub: "<code>HardWiredSignup</code> of <code>examples/08-01/constructor-injection</code>",
+    label: "A sign-up service creates its own in-memory store and its own mailer; a test that calls it sends real mail; a real database cannot replace the store without editing the service; its constructor takes no parameters, so nothing says what it needs",
+    items: [
+      { id: "test", icon: "check", label: "A test", sub: "calls signUp", tone: "client", x: 0, y: 0.5, compact: { x: 0.5, y: 0 } },
+      { id: "svc", icon: "gear", label: "Sign-up service", sub: "HardWiredSignup", tone: "concrete", x: 1, y: 0.5, compact: { x: 0.5, y: 1 } },
+      { id: "store", icon: "cabinet", label: "Its store", sub: "InMemoryUserStore", tone: "concrete", x: 2, y: 0, compact: { x: 0, y: 2 } },
+      { id: "mailer", icon: "envelope", label: "Its mailer", sub: "ConsoleMailer", tone: "concrete", x: 2, y: 1, compact: { x: 1, y: 2 } },
+      { id: "db", icon: "database", label: "A real database", sub: "wanted instead", tone: "plumbing", x: 3, y: 0, compact: { x: 0, y: 3 } },
+      { id: "mail", icon: "bell", label: "Real mail", sub: "on every test run", tone: "fail", x: 3, y: 1, compact: { x: 1, y: 3 } },
+      { id: "sig", icon: "eye", label: "Its constructor", sub: "HardWiredSignup(): no parameters", tone: "fail", x: 1, y: 1.5, compact: { x: 0.5, y: 4 } },
+    ],
+    arrows: [
+      { from: "svc", to: "store", n: 1, route: "fan", tone: "creation", note: "<b>It creates its own parts.</b> Two field initializers: <code>new InMemoryUserStore()</code>, <code>new ConsoleMailer()</code>." },
+      { from: "svc", to: "mailer", n: 1, route: "fan", tone: "creation" },
+      { from: "test", to: "svc", n: 2, label: "signUp", note: "<b>A test calls signUp</b> and the service's own mailer sends: the test has no way to hand it another one." },
+      { from: "mailer", to: "mail", n: 2, tone: "fail" },
+      { from: "db", to: "store", n: 3, style: "blocked", note: "<b>A real database can't take the store's place</b> from outside. The class name is written inside the service: edit the service." },
+    ],
+    steps: [
+      { title: "It builds its own parts", text: "The fields are initialized with <code>new</code>. The service has decided which store and which mailer it gets.", highlight: ["svc", "store", "mailer", 1] },
+      { title: "A test runs signUp: a real mail goes out", text: "The test can call the service, but it can't reach the mailer inside it.", highlight: ["test", "svc", "mailer", "mail", 2] },
+      { title: "Switch to a real database: edit the service", text: "Nothing outside the class can swap the store. Every class that wrote <code>new InMemoryUserStore()</code> has to change.", highlight: ["db", "store", "svc", 3] },
+      { title: "What it needs is hidden", text: "The constructor takes nothing, so the signature says “I need nothing”. The truth is in the field initializers.", highlight: ["svc", "sig"] },
+      { title: "The whole problem", text: "The program says it itself: <code>a test cannot swap the mailer: every run of HardWiredSignup sends real mail</code>." },
+    ],
+  });
+
+  /* ── ① the solution: SignupService of the same example; the screen = two lines of its expected.txt ── */
+  GofLab.infographic($("solution-picture"), {
+    id: "solution-picture", title: "The solution: the same service, wired twice", sub: "production above, a test below · nothing in <code>SignupService</code> differs",
+    label: "SignupService asks for a UserStore and a Mailer in its constructor; in production main creates the real parts and passes them in; in a test the test creates a store and a recording mailer and passes them in the same way; the recorder holds the welcome mail",
+    compact: "same",
+    items: [
+      { id: "main", icon: "home", label: "main", sub: "composition root", tone: "client", x: 0, y: 0 },
+      { id: "prod", icon: "envelope", label: "Real parts", sub: "InMemoryUserStore, ConsoleMailer", tone: "concrete", x: 1, y: 0 },
+      { id: "ports", icon: "plug", label: "Two roles", sub: "UserStore, Mailer", tone: "abstract", x: 0, y: 1 },
+      { id: "svc", icon: "gear", label: "SignupService", sub: "asks in its constructor", tone: "concrete", x: 1, y: 1 },
+      { id: "test", icon: "check", label: "A test", sub: "composition root too", tone: "client", x: 0, y: 2 },
+      { id: "fake", icon: "list", label: "Test parts", sub: "InMemoryUserStore, RecordingMailer", tone: "concrete", x: 1, y: 2 },
+      { id: "out", label: "the test's run", tone: "plumbing", x: 0, y: 3, span: 2, screen: ["signUp(bob@example.com) -> registered", ["recorded mails: ", { text: "[bob@example.com: Welcome!]", tone: "ok", id: "rec" }]] },
+    ],
+    arrows: [
+      { from: "svc", to: "ports", n: 1, label: "needs", tone: "abstract", note: "<b>The constructor lists what it needs:</b> <code>SignupService(UserStore users, Mailer mailer)</code>. Two roles (interfaces), no class names." },
+      { from: "main", to: "prod", n: 2, label: "new", tone: "creation", note: "<b>Production: <code>main</code> creates the real parts.</b> It is the only code that names <code>ConsoleMailer</code>." },
+      { from: "prod", to: "svc", n: 3, style: "fat", note: "<b>And passes them in</b> as constructor arguments: injection." },
+      { from: "test", to: "fake", n: 4, label: "new", tone: "creation", note: "<b>A test creates a recorder</b> instead of a mailer that sends." },
+      { from: "fake", to: "svc", n: 5, style: "fat", note: "<b>And passes it in the same way.</b> The service can't tell the difference." },
+    ],
+    steps: [
+      { title: "The constructor lists what it needs", text: "A <code>UserStore</code> and a <code>Mailer</code>: roles, not classes. No <code>new</code> inside.", highlight: ["svc", "ports", 1], hide: ["out"] },
+      { title: "Production: main creates the real parts", text: "The composition root is the one place that knows which class plays which role.", highlight: ["main", "prod", 2], hide: ["out"] },
+      { title: "And passes them in", text: "<code>new SignupService(new InMemoryUserStore(), new ConsoleMailer())</code>.", highlight: ["prod", "svc", 3], hide: ["out"] },
+      { title: "A test passes a recording mailer instead", text: "Same class, other parts. The welcome mail lands in the recorder's list; nothing is sent.", highlight: ["test", "fake", "svc", "out", 4, 5] },
+      { title: "The whole solution", text: "One service, two composition roots. The lines at the bottom are the test's part of the example's output." },
+    ],
+  });
+
+  /* ── ① analogy: the props department ── */
+  GofLab.infographic($("analogy-picture"), {
+    id: "analogy-picture", title: "Real-world analogy: the actor and the props department", sub: "the prop is there when the scene starts",
+    label: "The props department reads the script's prop list, prepares a sword and places it on stage for the actor; in rehearsal a wooden stick takes its place; the actor never phones the props room during the scene",
+    items: [
+      { id: "script", icon: "file", label: "The script", sub: "act 2: a sword", tone: "abstract", x: 0, y: 0, compact: { x: 0, y: 0 } },
+      { id: "props", icon: "team", label: "Props department", sub: "prepares, places", tone: "client", x: 1, y: 0, compact: { x: 0, y: 1 } },
+      { id: "sword", icon: "key", label: "The sword", sub: "opening night", tone: "concrete", x: 2, y: 0, compact: { x: 1, y: 1 } },
+      { id: "call", icon: "phone", label: "A phone call", sub: "mid-scene: never", tone: "plumbing", x: 0, y: 1, compact: { x: 0, y: 3 } },
+      { id: "actor", icon: "person", label: "The actor", sub: "reaches, it is there", tone: "concrete", x: 1, y: 1, compact: { x: 0, y: 2 } },
+      { id: "stick", icon: "brush", label: "A wooden stick", sub: "rehearsal", tone: "concrete", x: 2, y: 1, compact: { x: 1, y: 2 } },
+    ],
+    arrows: [
+      { from: "props", to: "script", n: 1, label: "reads", tone: "abstract", note: "<b>The script lists the props.</b> The constructor's parameter list." },
+      { from: "props", to: "sword", n: 2, label: "makes", tone: "creation", note: "<b>The props department prepares them.</b> The composition root creates the parts." },
+      { from: "props", to: "actor", n: 3, style: "fat", note: "<b>And places them on stage before the scene.</b> Injection." },
+      { from: "stick", to: "actor", n: 4, note: "<b>Rehearsal: a wooden stick.</b> A test double; the performance is the same." },
+      { from: "actor", to: "call", n: 5, style: "dashed", tone: "plumbing", note: "<b>The actor never phones the props room mid-scene.</b> No lookups inside methods: that would be a service locator." },
+    ],
+    badges: [{ on: "call", mark: "never" }],
+    steps: [
+      { title: "The script lists the props", text: "Act 2 needs a sword. Anyone can read what the scene requires.", highlight: ["script", "props", 1] },
+      { title: "The props department prepares them", text: "Not the actor: one department, for the whole play.", highlight: ["props", "sword", 2] },
+      { title: "And places them on stage before the scene", text: "When the actor reaches for the sword, it is there.", highlight: ["props", "actor", 3] },
+      { title: "Rehearsal: a wooden stick, the same performance", text: "The actor's part does not change when the prop does.", highlight: ["stick", "actor", 4] },
+      { title: "The actor never phones the props room mid-scene", text: "“Don't call us, we'll call you.” The dashed arrow is the call that doesn't happen.", highlight: ["actor", "call", 5] },
+      { title: "The whole theater", text: "List what you need; someone else prepares it and puts it in your hand." },
+    ],
+  });
+
+  /* ── ① the structure (our diagram): the classes of examples/08-01/constructor-injection ── */
+  GofLab.classDiagram($("structure-diagram"), {
+    id: "structure", label: "SignupService refers to the interfaces UserStore and Mailer; InMemoryUserStore implements UserStore; ConsoleMailer and RecordingMailer implement Mailer; the composition root creates the implementations and the service",
+    classes: [
+      { id: "SignupService", name: "SignupService", kind: "concrete", role: "<b>Client of the roles.</b> Declares what it needs in its constructor and uses it. Never creates or looks up an implementation.",
+        fields: ["users: UserStore", "mailer: Mailer"],
+        methods: [{ sig: "SignupService(users, mailer)", note: "no <code>new</code> inside: it only receives and stores the two parts" }, "signUp(email): String"] },
+      { id: "UserStore", name: "UserStore", stereotype: "interface", kind: "abstract", role: "<b>A role.</b> The contract the service programs to for storing users.",
+        methods: [{ sig: "exists(email)", abstract: true }, { sig: "add(email)", abstract: true }] },
+      { id: "Mailer", name: "Mailer", stereotype: "interface", kind: "abstract", role: "<b>A role.</b> The contract for sending a mail.",
+        methods: [{ sig: "send(to, text)", abstract: true }] },
+      { id: "InMemoryUserStore", name: "InMemoryUserStore", role: "<b>An implementation</b> of <code>UserStore</code>: a list in memory." },
+      { id: "ConsoleMailer", name: "ConsoleMailer", role: "<b>An implementation</b> of <code>Mailer</code>: the “real” one of the example (it prints)." },
+      { id: "RecordingMailer", name: "RecordingMailer", role: "<b>An implementation</b> of <code>Mailer</code> for tests (a test double): it remembers instead of sending." },
+      { id: "CompositionRoot", name: "CompositionRoot", stereotype: "main, a test, a container", kind: "client", role: "<b>The injector.</b> The only code that names concrete classes: it creates them in dependency order and passes them in." },
+    ],
+    relations: [
+      { from: "SignupService", to: "UserStore", type: "associates", label: "users", labelSide: "left" },
+      { from: "SignupService", to: "Mailer", type: "associates", label: "mailer" },
+      { from: "InMemoryUserStore", to: "UserStore", type: "implements" },
+      { from: "ConsoleMailer", to: "Mailer", type: "implements" },
+      { from: "RecordingMailer", to: "Mailer", type: "implements" },
+      { from: "CompositionRoot", to: "InMemoryUserStore", type: "creates" },
+      { from: "CompositionRoot", to: "ConsoleMailer", type: "creates" },
+      { from: "CompositionRoot", to: "SignupService", type: "creates", label: "passes in" },
+    ],
+    layout: { rows: [["SignupService"], ["UserStore", "Mailer"], ["InMemoryUserStore", "ConsoleMailer", "RecordingMailer"], ["CompositionRoot"]], gapX: 40 },
+    compact: [["SignupService"], ["UserStore", "Mailer"], ["InMemoryUserStore"], ["ConsoleMailer", "RecordingMailer"], ["CompositionRoot"]],
+    callouts: [{ on: "SignupService", n: 1 }, { on: "UserStore", n: 2 }, { on: "Mailer", n: 2 }, { on: "InMemoryUserStore", n: 3 }, { on: "ConsoleMailer", n: 3 }, { on: "RecordingMailer", n: 3 }, { on: "CompositionRoot", n: 4 }],
+    steps: [
+      { title: "The client of the roles", text: "<code>SignupService</code> has two fields typed by interfaces and a constructor that fills them. That constructor is its whole list of needs.", highlight: ["SignupService"] },
+      { title: "The roles", text: "<code>UserStore</code> and <code>Mailer</code>: what the service calls, nothing about who answers.", highlight: ["SignupService", "UserStore", "Mailer"] },
+      { title: "The implementations", text: "Three classes play the two roles. <code>RecordingMailer</code> exists for tests. None of them is named in <code>SignupService</code>.", highlight: ["UserStore", "Mailer", "InMemoryUserStore", "ConsoleMailer", "RecordingMailer"] },
+      { title: "The injector", text: "The composition root (<code>main</code>, a test, or a container) creates the implementations, then the service, passing the parts in. A test's root would create a <code>RecordingMailer</code> instead.", highlight: ["CompositionRoot", "InMemoryUserStore", "ConsoleMailer", "SignupService"], relations: [5, 6, 7] },
+      { title: "The whole structure", text: "Follow the arrows: the service points only at interfaces; only the root points at concrete classes." },
+    ],
+  });
+
+  /* ── ① collaborations: the run of examples/08-01/mini-container ── */
+  GofLab.lanes($("container-lanes"), {
+    id: "container-lanes", title: "Collaborations: a container resolves a graph", sub: "every quoted line is from <code>examples/08-01/mini-container</code>",
+    label: "main asks the container for a SignupService; the container runs its recipe, which asks the container for a UserStore and a Mailer; both are made once and cached; the service is made new; a second resolve makes only a new service; a constructor cycle and a missing registration end in errors",
+    lanes: [
+      { id: "main", label: "main", sub: "the root", kind: "client", icon: "home" },
+      { id: "box", label: "container", sub: "recipes + cache", kind: "plumbing", icon: "cabinet", short: "contnr" },
+      { id: "recipe", label: "recipe", sub: "of SignupService", kind: "factory", icon: "factory" },
+      { id: "store", label: "store", sub: "a UserStore", kind: "object", icon: "database" },
+      { id: "mailer", label: "mailer", sub: "a Mailer", kind: "object", icon: "envelope" },
+    ],
+    messages: [
+      { from: "main", to: "box", label: "resolve()", note: "SignupService", text: "<code>resolve(SignupService)</code>. Not in the cache, and registered as transient: the container puts <code>SignupService</code> on its path and runs the recipe." },
+      { from: "box", to: "recipe", label: "run", text: "The recipe is the function <code>c -&gt; new SignupService(c.resolve(UserStore.class), c.resolve(Mailer.class))</code>. Its arguments come first." },
+      { from: "recipe", to: "box", label: "resolve()", note: "UserStore", text: "The recipe asks the container for the <code>UserStore</code> role. The same <code>resolve</code>, one level deeper." },
+      { from: "box", to: "store", kind: "create", text: "<code>made UserStore (singleton)</code>. Made once and remembered in the container's cache." },
+      { from: "recipe", to: "box", label: "resolve()", note: "Mailer", text: "Then the second argument." },
+      { from: "box", to: "mailer", kind: "create", text: "<code>made Mailer (singleton)</code>. Cached too." },
+      { from: "recipe", to: "box", kind: "return", label: "service 1", note: "transient", text: "The recipe returns <code>new SignupService(store, mailer)</code>. <code>made SignupService (transient)</code>: the container does not keep it." },
+      { from: "box", to: "main", kind: "return", label: "service 1", text: "main gets a complete object. It never saw the store or the mailer." },
+      { from: "main", to: "box", label: "resolve()", note: "SignupService", text: "<code>resolve SignupService again</code>." },
+      { from: "box", to: "recipe", label: "run", note: "parts: from cache", text: "The recipe runs again, but both of its <code>resolve</code> calls are answered from the cache. Only one line is printed: <code>made SignupService (transient)</code>." },
+      { from: "box", to: "main", kind: "return", label: "service 2", text: "<code>two services: same object? false; same Mailer inside? true</code>. Transient: a new service each time. Singleton: one mailer for both." },
+      { from: "main", to: "box", label: "resolve()", note: "OrderService", text: "<code>OrderService</code>'s recipe needs a <code>PaymentService</code>, whose recipe needs an <code>OrderService</code>, which is already on the path." },
+      { from: "box", to: "main", kind: "return", label: "error", note: "cycle", tone: "fail", text: "<code>resolve OrderService: error: cycle: OrderService -&gt; PaymentService -&gt; OrderService</code>. The path lets the container name the cycle instead of overflowing the stack." },
+      { from: "main", to: "box", label: "resolve()", note: "Clock", text: "Nobody registered a recipe for <code>Clock</code>." },
+      { from: "box", to: "main", kind: "return", label: "error", tone: "fail", text: "<code>resolve Clock: error: nothing registered for Clock</code>. A clear error at resolve time, not a null later." },
+    ],
+    groups: [{ from: 1, to: 8, kind: "frame", label: "first resolve" }, { from: 9, to: 11, kind: "frame", label: "again" }, { from: 12, to: 15, kind: "frame", label: "two errors" }],
+    doneTitle: "The whole run",
+    done: "First resolve ① to ⑧: the parts are made once ④ ⑥, the service new ⑦. Again ⑨ to ⑪: only a new service. A cycle ⑬ and a missing registration ⑮ fail with a clear message.",
+  });
+
+  /* ── ② the three forms and the locator (Fowler's list, our example) ── */
+  const mini = (items, arrows) => ({ compact: "same", items, arrows });
+  const push = (door) => mini([{ id: "r", label: "root", tone: "client", x: 0, y: 0 }, { id: "s", label: door, sub: "of the service", tone: "concrete", x: 1, y: 0 }], [{ from: "r", to: "s" }]);
+  GofLab.compare($("forms-compare"), {
+    id: "forms-compare", title: "Constructor · setter · interface injection, and the service locator", cols: 2,
+    cards: [
+      { title: "Constructor injection", sub: "<code>SignupService(UserStore, Mailer)</code>", tone: "concrete", icon: "plug", mini: push("constructor"),
+        rows: [
+          { label: "Direction", items: ["<b>Push:</b> the dependency is handed to the class"] },
+          { label: "Purpose", items: ["Required dependencies, set once, fields that never change"] },
+          { label: "Use when", items: ["By default"] },
+          { label: "Watch out", items: ["A long parameter list means the class has too many jobs"] },
+        ], link: { href: "#solution", label: "The solution" } },
+      { title: "Setter injection", sub: "<code>setMailer(Mailer)</code>", tone: "concrete", icon: "gear", mini: push("a setter"),
+        rows: [
+          { label: "Direction", items: ["<b>Push:</b> the dependency is handed to the class"] },
+          { label: "Purpose", items: ["Optional dependencies with a default, or re-configuration later"] },
+          { label: "Use when", items: ["The class works without the part"] },
+          { label: "Watch out", items: ["The object exists half-configured until the setter runs"] },
+        ], link: { href: "#impl-1", label: "Constructor or setter?" } },
+      { title: "Interface injection", sub: "<code>implements MailerAware</code>", tone: "abstract", icon: "layers", mini: push("inject method"),
+        rows: [
+          { label: "Direction", items: ["<b>Push:</b> the dependency is handed to the class"] },
+          { label: "Purpose", items: ["The container finds what to inject through an “inject me” interface"] },
+          { label: "Use when", items: ["Rarely today"] },
+          { label: "Watch out", items: ["Every dependency needs its own interface"] },
+        ], link: { href: "#three-forms", label: "Three ways to inject" } },
+      { title: "Service locator", sub: "not injection: <code>Locator.get(Mailer.class)</code>", tone: "plumbing", icon: "phone",
+        mini: mini([{ id: "s", label: "a method", sub: "of the service", tone: "concrete", x: 0, y: 0 }, { id: "l", label: "locator", tone: "plumbing", x: 1, y: 0 }], [{ from: "s", to: "l" }]),
+        rows: [
+          { label: "Direction", items: ["<b>Pull:</b> the class fetches the dependency from a registry"] },
+          { label: "Purpose", items: ["One well-known registry that every class asks"] },
+          { label: "Use when", items: ["Application code that is not reused elsewhere (Fowler's view)"] },
+          { label: "Watch out", items: ["The dependency hides in a method body", "Every class depends on the locator"] },
+        ], link: { href: "#service-locator", label: "Service locator" } },
+    ],
+  });
+
+  /* ── ④ design question 2: a captive dependency (our own picture; the names are ours, no program behind it) ── */
+  GofLab.infographic($("captive-picture"), {
+    id: "captive-picture", title: "A captive dependency: the singleton keeps the first request's session", sub: "our sketch of the trap · the names are ours",
+    label: "Request 1 reaches a singleton service that was built with session 1 and keeps it; request 2 reaches the same singleton, which still uses session 1; session 2 is never used",
+    items: [
+      { id: "r1", icon: "person", label: "Request 1", sub: "first of the day", tone: "client", x: 0, y: 0 },
+      { id: "r2", icon: "person", label: "Request 2", sub: "another user", tone: "client", x: 0, y: 1 },
+      { id: "single", icon: "gear", label: "A singleton service", sub: "built once", tone: "concrete", x: 1, y: 0.5 },
+      { id: "s1", icon: "database", label: "Session 1", sub: "request scope: request 1", tone: "state", x: 2, y: 0 },
+      { id: "s2", icon: "database", label: "Session 2", sub: "made for request 2, unused", tone: "plumbing", x: 2, y: 1 },
+    ],
+    arrows: [
+      { from: "r1", to: "single", n: 1, route: "fan", at: 0.2, note: "<b>Request 1 arrives.</b> The container builds the singleton now and injects the session of this request." },
+      { from: "single", to: "s1", n: 2, route: "fan", label: "keeps", tone: "state", note: "<b>The singleton stores it in a field.</b> It is never built again, so it is never handed another." },
+      { from: "r2", to: "single", n: 3, route: "fan", at: 0.2, note: "<b>Request 2 reaches the same singleton.</b>" },
+      { from: "s2", to: "single", n: 4, route: "fan", style: "blocked", note: "<b>Session 2 never gets in.</b> Request 2 is served with request 1's session." },
+    ],
+    steps: [
+      { title: "Request 1: the singleton is built", text: "It asks for a session; the container gives it the one of the current request.", highlight: ["r1", "single", "s1", 1, 2] },
+      { title: "Request 2: the same singleton", text: "The container makes session 2 for this request, but the singleton already has its session.", highlight: ["r2", "single", "s2", 3, 4] },
+      { title: "The whole trap", text: "A long-lived object captured a short-lived one. The rule: depend only on objects that live at least as long as you do." },
+    ],
+  });
+
+  /* ── ④ refactor: both panes are examples/08-01/constructor-injection/java/Main.java, verbatim ── */
+  GofLab.refactor($("di-refactor"), {
+    id: "di-refactor", lang: "java",
+    before: { title: "Before: the fields create their parts", code: `
+    static final class HardWiredSignup {
+        private final UserStore users = new InMemoryUserStore();
+        private final Mailer mailer = new ConsoleMailer();
+
+        String signUp(String email) {
+            if (users.exists(email)) return "already registered";
+            users.add(email);
+            mailer.send(email, "Welcome!");
+            return "registered";
+        }
+    }` },
+    after: { title: "After: the constructor receives them", code: `
+    static final class SignupService {
+        private final UserStore users;
+        private final Mailer mailer;
+
+        SignupService(UserStore users, Mailer mailer) {
+            this.users = users;
+            this.mailer = mailer;
+        }
+
+        String signUp(String email) {
+            if (users.exists(email)) return "already registered";
+            users.add(email);
+            mailer.send(email, "Welcome!");
+            return "registered";
+        }
+    }
+
+        SignupService app = new SignupService(new InMemoryUserStore(), new ConsoleMailer());   // composition root
+
+        RecordingMailer recorder = new RecordingMailer();
+        SignupService underTest = new SignupService(new InMemoryUserStore(), recorder);` },
+    moved: [
+      { from: [2, 3], to: [2, 3], kind: "creation", label: "The fields stop creating", text: "Before, each field is initialized with <code>new</code>: <code>a test cannot swap the mailer: every run of HardWiredSignup sends real mail</code>. After, the fields are only declared." },
+      { from: null, to: [5, 8], kind: "abstract", label: "The constructor receives the parts", text: "Two parameters typed by the roles. The signature now tells the truth about what the class needs." },
+      { from: [5, 10], to: [10, 15], kind: "concrete", label: "The work does not change", text: "<code>signUp</code> is the same six lines. It never cared who made the store and the mailer." },
+      { from: null, to: 18, kind: "client", label: "The composition root passes real parts", text: "The two <code>new</code> calls moved out of the class, to the one place that wires the program." },
+      { from: null, to: [20, 21], kind: "instance", label: "A test passes a recorder", text: "The same class, other parts: <code>recorded mails: [bob@example.com: Welcome!]</code>. No mail leaves the test." },
+    ],
+    note: "The two <code>new</code> calls did not disappear: they moved to the composition root. That one move makes the class testable and its needs visible.",
+  });
+
+  /* ── ④ related patterns ── */
+  GofLab.compare($("related-compare"), {
+    id: "related-compare", title: "Who decides which class is made?", cols: 2,
+    cards: [
+      { title: "Dependency Injection", sub: "this lesson: the composition root decides", tone: "client", icon: "plug", picked: "This lesson",
+        mini: mini([{ id: "r", label: "root", tone: "client", x: 0, y: 0 }, { id: "s", label: "service", tone: "concrete", x: 1, y: 0 }, { id: "p", label: "roles", tone: "abstract", x: 1, y: 1 }], [{ from: "r", to: "s" }, { from: "s", to: "p" }]),
+        rows: [
+          { label: "Purpose", items: ["Decide from outside which implementation a class works with"] },
+          { label: "Who decides", items: ["<b>The composition root</b>, when the program is wired"] },
+          { label: "Watch out", items: ["Over-injection", "Captive dependencies"] },
+        ], link: { href: "#structure", label: "Structure" } },
+      { title: "Factory Method", sub: "03-03: a subclass decides", tone: "creation", icon: "factory",
+        mini: mini([{ id: "c", label: "Creator", tone: "abstract", x: 0, y: 0 }, { id: "p", label: "Product", tone: "abstract", x: 1, y: 0 }, { id: "k", label: "a subclass", tone: "concrete", x: 0, y: 1 }], [{ from: "k", to: "c" }, { from: "c", to: "p" }]),
+        rows: [
+          { label: "Purpose", items: ["Let a subclass choose the class of one product"] },
+          { label: "Who decides", items: ["<b>A subclass</b> of the creator, fixed when the code is compiled"] },
+          { label: "Watch out", items: ["A subclass per choice"] },
+        ], link: { href: "../03-creational/03-03-factory-method.html", label: "03-03 Factory Method" } },
+      { title: "Abstract Factory", sub: "03-01: a factory object decides", tone: "creation", icon: "factory",
+        mini: mini([{ id: "c", label: "Client", tone: "client", x: 0, y: 0 }, { id: "f", label: "Factory", tone: "creation", x: 1, y: 0 }, { id: "p", label: "a family", tone: "concrete", x: 1, y: 1 }], [{ from: "c", to: "f" }, { from: "f", to: "p" }]),
+        rows: [
+          { label: "Purpose", items: ["Create a family of products through one object"] },
+          { label: "Who decides", items: ["<b>The factory object</b> the client was given"] },
+          { label: "Watch out", items: ["A container is a configurable factory for the whole application"] },
+        ], link: { href: "../03-creational/03-01-abstract-factory.html", label: "03-01 Abstract Factory" } },
+      { title: "Singleton", sub: "03-05: one instance, reached globally", tone: "instance", icon: "lock",
+        mini: mini([{ id: "c", label: "any class", tone: "client", x: 0, y: 0 }, { id: "s", label: "instance()", tone: "instance", x: 1, y: 0 }], [{ from: "c", to: "s" }]),
+        rows: [
+          { label: "Purpose", items: ["Exactly one instance, with a global way to reach it"] },
+          { label: "Who decides", items: ["<b>The class itself</b>: it creates and hands out its one instance"] },
+          { label: "Watch out", items: ["A container's singleton scope keeps “one” and drops “global”"] },
+        ], link: { href: "../03-creational/03-05-singleton.html", label: "03-05 Singleton" } },
+    ],
+  });
+
+  /* ── one picture ── */
+  GofLab.onePicture($("one-picture-figure"), "08-01");
+
+  /* ── ③ the quiz ── */
+  /* In the data the right option is written first. PLACES[k] = where question k shows it (0 = A, 1 = B, 2 = C). */
+  const PLACES = [1, 0, 2, 1, 2, 0, 1, 2, 0, 1];
+  const placed = (questions) => { let k = 0; return questions.map((q) => { if (!q.options) return q; const [right, ...rest] = q.options; const at = PLACES[k++ % PLACES.length]; rest.splice(at, 0, right); return { ...q, options: rest }; }); };
+  GofLab.quiz($("di-quiz"), placed([
+    { tag: "what", prompt: "What makes <code>SignupService(UserStore users, Mailer mailer)</code> an example of dependency injection?", options: [
+      { text: "It receives its collaborators from whoever creates it instead of creating or looking them up itself.", correct: true, explain: "The constructor's parameter list is its full list of dependencies; the composition root decides which ones." },
+      { text: "It uses a container library.", explain: "Our composition root is plain <code>main</code>: DI needs no container." },
+      { text: "It is annotated with <code>@Autowired</code>.", explain: "An annotation tells a container where to inject; the pattern is in the constructor, with or without it." }] },
+    { tag: "what", prompt: "What is the composition root?", options: [
+      { text: "The one place near start-up that creates the concrete parts and connects them.", correct: true, explain: "In our example it is <code>main</code> (and, in the test, the test itself)." },
+      { text: "The base class all services inherit from.", explain: "DI needs no common base class." },
+      { text: "The interface every dependency implements.", explain: "Roles are separate interfaces (<code>Mailer</code>, <code>UserStore</code>), not one root type." }] },
+    { tag: "why", prompt: "In the container run, why does the second <code>resolve(SignupService)</code> print only <code>made SignupService (transient)</code>?", options: [
+      { text: "UserStore and Mailer are singletons: they were made on the first resolve and come from the cache.", correct: true, explain: "Hence \"same Mailer inside? true\" while \"same object? false\" for the services." },
+      { text: "The container skips dependencies it has seen in the same program.", explain: "Only singleton registrations are cached; a transient dependency would be made again." },
+      { text: "SignupService's recipe does not ask for its dependencies the second time.", explain: "The recipe is the same function; it asks every time, and the cache answers." }] },
+    { tag: "why", prompt: "Why did Fowler propose the name \"Dependency Injection\" instead of \"Inversion of Control\"?", options: [
+      { text: "Inversion of control describes every framework; the containers inverted one specific thing: how a component gets its dependencies.", correct: true, explain: "IoC is the broader idea (01-05); DI names the narrow case." },
+      { text: "Because IoC was a trademark of Spring.", explain: "Not a reason he gives; IoC was a general term." },
+      { text: "Because DI works only with constructors.", explain: "He describes constructor, setter and interface injection." }] },
+    { tag: "where", prompt: "In a Spring application, what is the default scope of a bean, and how does it differ from the GoF Singleton?", options: [
+      { text: "Singleton: one instance per container and bean definition, reached by injection, not one per class reached through a global method.", correct: true, explain: "Spring's reference makes this contrast itself; a second container (a test) makes its own instance." },
+      { text: "Prototype: a new instance for every injection.", explain: "Prototype exists but is not the default." },
+      { text: "Request: one per HTTP request.", explain: "A web-only scope, not the default." }] },
+    { tag: "where", prompt: "A .NET web app injects a scoped <code>DbContext</code> (one per request) into a singleton cache service. What happens?", options: [
+      { text: "The singleton keeps the first request's context forever (a captive dependency); in development the container refuses with an error.", correct: true, explain: "Microsoft's docs: never resolve a scoped service from a singleton; scope validation throws in development." },
+      { text: "The container gives the singleton a fresh context on every request.", explain: "A singleton is built once; its constructor runs once." },
+      { text: "Nothing: scopes only matter for performance.", explain: "They matter for correctness: shared state leaks between requests." }] },
+    { tag: "how", prompt: "Your container's <code>resolve</code> reports <code>cycle: OrderService -> PaymentService -> OrderService</code>. What is the best first fix?", options: [
+      { text: "Rethink the design: extract what both need into a third class, or let one side publish an event instead of calling the other.", correct: true, explain: "A constructor cycle usually means two classes share a responsibility. Setter injection can break it, but hides the knot." },
+      { text: "Make both services singletons.", explain: "Scope doesn't help: neither can be constructed before the other exists." },
+      { text: "Catch the error and retry.", explain: "The graph is the same on every try." }] },
+    { tag: "how", prompt: "Which dependency should normally be injected by a setter rather than the constructor?", options: [
+      { text: "An optional logger that defaults to a do-nothing logger.", correct: true, explain: "Optional with a sensible default is the setter case (the rule in Spring's reference)." },
+      { text: "The repository the service can't work without.", explain: "Required: constructor, so the object is never half-built." },
+      { text: "The mailer, because tests replace it.", explain: "Replaceable in tests is not optional: constructor injection already lets a test pass a fake." }] },
+    { tag: "notfor", prompt: "Which of these should you NOT inject?", options: [
+      { text: "A <code>Money</code> value or a pure helper function like <code>slugify</code>.", correct: true, explain: "Values and pure helpers have no variation and nothing external: create or call them." },
+      { text: "The payment client that calls an external API.", explain: "External and slow: exactly what tests replace." },
+      { text: "The clock the service reads.", explain: "Time is nondeterministic; injecting a clock makes tests repeatable." }] },
+    { tag: "notfor", prompt: "A colleague passes the container into every service, which calls <code>container.resolve(X.class)</code> inside its methods. What is wrong?", options: [
+      { text: "That is the service-locator style: the dependencies are hidden in method bodies and every class depends on the container.", correct: true, explain: "The constructor no longer tells the truth; tests must set up a container." },
+      { text: "Nothing: it is still dependency injection because a container is involved.", explain: "Injection means the class receives its parts; here it fetches them." },
+      { text: "It is slower, which is the only problem.", explain: "The problem is design (hidden dependencies), not speed." }] },
+    { tag: "scenario", prompt: "Your <code>InvoiceService</code> calls <code>LocalDate.now()</code> and <code>new StripeClient()</code> inside <code>issue()</code>. Tests are slow and fail at midnight. Refactor it, step by step.",
+      hint: "Two hidden dependencies, one composition root.",
+      reveal: "<p>Name the two roles: a <code>Clock</code> (Java has <code>java.time.Clock</code>) and a <code>PaymentGateway</code> interface with a <code>StripeGateway</code> implementation. Add both as constructor parameters stored in <code>final</code> fields; <code>issue()</code> uses <code>LocalDate.now(clock)</code> and <code>gateway.charge(…)</code>. In the composition root (or the Spring configuration) pass <code>Clock.systemUTC()</code> and the real gateway; in tests pass <code>Clock.fixed(…)</code> and a recording fake gateway. The tests now run offline, fast, and never depend on the time of day.</p>" },
+    { tag: "scenario", prompt: "A new service's constructor has nine parameters, and a teammate proposes switching to field injection so it \"looks cleaner\". What do you answer?",
+      hint: "What is the long list telling you?",
+      reveal: "<p>The long list is a symptom, not the problem: the class has several responsibilities. Field injection would hide the list and make the class impossible to build without the container (a plain unit test can't set private fields). Look for groups of parameters used together (e.g., pricing: tax rules, currency, discounts) and extract them into their own classes, each injected as one dependency. Keep constructor injection; aim for a handful of parameters per class.</p>" },
+  ]));
+</script>
+</body>
+</html>

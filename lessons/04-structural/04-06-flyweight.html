@@ -1,0 +1,1840 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>04-06 Flyweight · GoF Lab</title>
+  <link rel="stylesheet" href="../../assets/style.css">
+  <style>
+    /* page-local: the step badge in a section title, the memory hook, issue numbers, then/now cards */
+    h2 .step { display: inline-block; margin-right: 8px; padding: 1px 9px; border-radius: 99px; font: 700 12px var(--mono); letter-spacing: .06em;
+      text-transform: uppercase; vertical-align: 3px; color: var(--accent); border: 1px solid var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
+    .hook { margin: 18px 0; padding: 16px 20px; border: 1px solid var(--abstract); border-radius: var(--radius); text-align: center;
+      background: color-mix(in srgb, var(--abstract) 8%, var(--bg-raised)); }
+    .hook b { display: block; font-size: 1.25rem; line-height: 1.35; }
+    .hook span { color: var(--text-dim); font-size: 14.5px; }
+    .cd-roles ul { margin: 4px 0 2px; padding-left: 1.15em; }
+    .fields.plain td:first-child { font-family: var(--sans); font-size: 14px; font-weight: 600; }
+    .issue-n { display: inline-block; min-width: 1.7em; margin-right: 6px; padding: 0 6px; border-radius: 6px; text-align: center; font: 700 13px/1.6 var(--mono);
+      color: var(--on-color); background: var(--plumbing); vertical-align: 1px; }
+    .then-now { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); }
+    .then-now > .card { margin: 0; }
+    .card h4 .chip { margin-left: 6px; vertical-align: 1px; }
+    /* visual pass: the letter boxes of "logically / physically", the savings ledger, the run list under the font tree */
+    .fw { padding: 8px 10px; overflow-x: auto; }
+    .fw-cap { margin: 6px 0 3px; font: 600 12px var(--sans); color: var(--text-dim); }
+    .fw-line { display: flex; gap: 1px; margin: 2px 0; }
+    .fw-pool { flex-wrap: wrap; row-gap: 3px; }
+    .fw-g { flex: none; box-sizing: border-box; width: 13px; height: 20px; border-radius: 3px; text-align: center; font: 600 11px/18px var(--mono);
+      color: var(--text); border: 1px solid var(--instance); background: color-mix(in srgb, var(--instance) 26%, transparent); }
+    .fw-g.slot { border: 1px dashed var(--text-dim); background: none; color: var(--text-dim); }
+    .fw-g.hit { border: 1.5px solid var(--message); background: color-mix(in srgb, var(--message) 30%, transparent); color: var(--text); }
+    .sv { display: grid; gap: 6px; margin: 6px 0; }
+    .sv-row { display: grid; grid-template-columns: minmax(64px, 0.7fr) 2fr 2fr; gap: 10px; align-items: center; }
+    .sv-head { font: 700 11.5px var(--sans); letter-spacing: .04em; text-transform: uppercase; color: var(--text-dim); }
+    .sv-label small { display: block; color: var(--text-dim); font-size: 11.5px; }
+    .sv-cell { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; min-width: 0; min-height: 22px; }
+    .sv-bar { flex: none; height: 14px; width: var(--w); max-width: 100%; border-radius: 4px; background: var(--c); }
+    .sv-num { font: 12.5px var(--mono); }
+    .sv-total { padding-top: 6px; border-top: 1px solid var(--line); }
+    .bt-runs { display: flex; flex-wrap: wrap; gap: 4px 6px; align-items: center; margin: 8px 0 4px; font: 12px var(--mono); }
+    .bt-runs span { padding: 1px 6px; border-radius: 6px; border: 1px solid var(--state); background: color-mix(in srgb, var(--state) 14%, transparent); }
+    .bt-runs b { font-weight: 600; color: var(--text-dim); }
+    .bt-fonts { font-size: 12.5px; color: var(--text-dim); }
+  </style>
+  <link rel="manifest" href="../../manifest.webmanifest">
+  <meta name="theme-color" content="#0f1419">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="GoF Lab">
+  <link rel="icon" type="image/svg+xml" href="../../assets/pwa/icon.svg">
+  <link rel="apple-touch-icon" href="../../assets/pwa/apple-touch-icon.png">
+  <link rel="stylesheet" href="../../assets/pwa/pwa.css">
+  <script defer src="../../assets/pwa/pwa.js"></script>
+</head>
+<body>
+<nav class="topbar">
+  <a class="brand" href="../../index.html">GoF Lab</a>
+  <a href="../../index.html#roadmap">Course map</a>
+  <a href="../glossary.html">Glossary</a>
+  <a href="../../index.html#m04">04 Structural patterns</a>
+  <a href="04-06-flyweight.html">04-06 Flyweight</a>
+</nav>
+
+<main>
+  <span class="lesson-tag">Module 04 · Lesson 06 · ~60 min</span>
+  <h1>Flyweight: share the parts that are the same, pass in the parts that differ</h1>
+  <p class="lede">A page of text has thousands of letters but only a few dozen different ones. A forest has ten thousand trees of five kinds.
+    <b>Flyweight</b> keeps <b>one shared object per kind</b> and hands it its position and other per-use details when it is used, so you can afford an object for every small thing.</p>
+
+  <div class="grid lesson-head">
+    <div class="card"><h4>Goals</h4><ul>
+      <li>Split an object's state into intrinsic (shared) and extrinsic (passed in)</li>
+      <li>Draw the Flyweight structure, with the factory's pool and the unshared composites</li>
+      <li>Explain the five conditions that must all hold before Flyweight pays off</li>
+      <li>Write a flyweight factory and a client that keeps the extrinsic state</li>
+      <li>Spot the two classic bugs: a shared object that changes, and code that relies on identity</li>
+    </ul></div>
+    <div class="card"><h4>Needs</h4><ul>
+      <li><a href="../02-lexi/02-01-document-structure.html#object-structure">02-01</a> Lexi's glyphs: an object per character</li>
+      <li><a href="04-03-composite.html">04-03</a> Composite (rows and columns of glyphs)</li>
+      <li><a href="../00-oo-foundations/00-01-objects-interfaces-dispatch.html">00-01</a> objects, identity and requests</li>
+    </ul></div>
+    <div class="card"><h4>New words</h4><ul>
+      <li><a href="../glossary.html#flyweight">flyweight</a>: a shared object that can be used in many places at once</li>
+      <li><a href="../glossary.html#intrinsic-state">intrinsic state</a>: what a flyweight stores; the same in every place it is used</li>
+      <li><a href="../glossary.html#extrinsic-state">extrinsic state</a>: what depends on the place of use; the client keeps or computes it and passes it in</li>
+      <li><a href="../glossary.html#flyweight-factory">flyweight factory</a>: the object that owns the pool and hands out the one instance per key</li>
+      <li><a href="../glossary.html#object-identity">object identity</a>: "is this the same object?" (<code>==</code> on references), as opposed to "equal values"</li>
+    </ul></div>
+  </div>
+
+  <div class="colorkey">
+    <span class="chip c-client">client code: keeps the extrinsic state</span>
+    <span class="chip c-abstract">abstract type: Flyweight (Glyph)</span>
+    <span class="chip c-concrete">concrete class: Character, Row, the factory</span>
+    <span class="chip c-message">a call, with extrinsic state as an argument</span>
+    <span class="chip c-instance">a live object</span>
+    <span class="chip c-state">data: intrinsic and extrinsic state</span>
+    <span class="chip c-creation">creation (only inside the factory)</span>
+    <span class="chip c-fail">what breaks (only in problem steps)</span>
+  </div>
+  <p class="muted small">Replaces the book's Flyweight chapter (pages 218–231): every section of it is here, in the order <b>① See it → ② Why → ③ Check it → ④ Do it</b>.
+    Code is in C++, Java and JavaScript: pick a tab once and every listing on the page follows.</p>
+
+  <!-- ═══════════════════════════════ ① SEE IT -->
+  <h2 id="problem"><span class="step">① See it</span>The problem: objects all the way down are too many objects</h2>
+  <p>Lexi made <b>every character an object</b> (lesson <a href="../02-lexi/02-01-document-structure.html#object-structure">02-01</a>). That buys real flexibility: characters and pictures are drawn and formatted the same way,
+    a new character set needs no changes elsewhere, and the object structure mirrors the page. Most real editors stop short of this. Objects for tables and figures, yes; for each letter, no.</p>
+  <div id="problem-picture"></div>
+  <p>The catch is the <b>cost</b>. A moderate document holds hundreds of thousands of characters. One object for each would eat a lot of memory and could slow the editor to a crawl.
+    Lesson 02-01's footnote left the fix "as an exercise". This lesson is the answer.</p>
+
+  <h2 id="solution"><span class="step">① See it</span>The solution: one object per <i>kind</i>, the rest passed in</h2>
+  <p>Look at what each character object really stores. The <b>code</b> ("a") is the same for every "a" in the document. The <b>position</b> and the <b>font</b> depend on where that "a" stands. Keep the first, move the second out.</p>
+  <div id="solution-picture"></div>
+  <div class="grid">
+    <div class="card comp c-state"><h4>1. Intrinsic state stays</h4><p>What is the same <b>everywhere</b> the object is used: the character code. It lives in the shared object.</p></div>
+    <div class="card comp c-message"><h4>2. Extrinsic state comes in</h4><p>What depends on the <b>context</b>: position, font. The client stores or computes it and passes it with each call: <code>draw(canvas, at)</code>.</p></div>
+    <div class="card comp c-concrete"><h4>3. A factory shares</h4><p>Clients never create characters. They ask a factory, which returns the existing object for that code or makes it the first time.</p></div>
+  </div>
+
+  <h2 id="analogy"><span class="step">① See it</span>Real-world analogy: movable type</h2>
+  <p>A printer in 1500 did not carve a new "e" for every "e" on the page. She had a case of metal letters, a few of each, and set them in a frame line by line.
+    Where an "e" sits on the page is decided by the line it is put in, not by the "e".</p>
+  <div id="analogy-picture"></div>
+  <div class="table-scroll">
+    <table class="fields plain stack">
+      <tr><th>In the picture</th><th>In the code</th><th>Role</th></tr>
+      <tr><td>The shape of the letter "e"</td><td><code>Character('e')</code>: stores only its code</td><td><b class="s-concrete">ConcreteFlyweight</b></td></tr>
+      <tr><td>The type case</td><td><code>GlyphFactory</code> and its pool</td><td><b class="s-concrete">FlyweightFactory</b></td></tr>
+      <tr><td>The line in the frame, the frame</td><td><code>Row</code>, <code>Column</code>: hold characters, pass positions</td><td><b class="s-concrete">UnsharedConcreteFlyweight</b></td></tr>
+      <tr><td>Where an "e" lands, which face it is in</td><td>position and font, passed in</td><td><b class="s-state">extrinsic state</b></td></tr>
+    </table>
+  </div>
+  <p class="muted small"><b>Where the analogy stops.</b> A real printer has many pieces of "e" because a piece can only be in one place at a time. A flyweight has <b>exactly one</b> "e",
+    used in every place at once. And a piece of type also carries its font (it is cast in one face); the book's sample keeps the font outside.</p>
+
+  <h2 id="motivation"><span class="step">① See it</span>The book's picture: one object per character, logically and physically</h2>
+  <p>A <b>flyweight</b> is a shared object that can serve many contexts <b>at the same time</b>. In each context it behaves like an independent object: you cannot tell it from an unshared one.
+    It may not assume anything about where it is used. The key idea is the line between <b>intrinsic</b> state (stored in the flyweight, independent of context, so it can be shared)
+    and <b>extrinsic</b> state (depends on the context, so it cannot be shared; clients pass it in when the flyweight needs it).</p>
+  <div id="logical-physical"></div>
+  <p>A document editor can make one flyweight for each letter of the alphabet. Each stores a <b>character code</b>; its <b>position</b> and <b>typographic style</b> follow from the layout
+    algorithms and the formatting commands in force where the letter appears. Code: intrinsic. Position and style: extrinsic.</p>
+
+  <h3 id="glyph-classes">The classes behind it</h3>
+  <p>The abstract class <code>Glyph</code> covers every graphical object, and some of its subclasses are flyweights. Operations that may depend on extrinsic state get it as a parameter: <code>Draw</code> and
+    <code>Intersects</code> need to know the glyph's context before they can work. A flyweight "a" stores only its code, not its location or font. A <code>Row</code> knows where its children go
+    (side by side), so it passes each child its location in the draw request.</p>
+  <div id="glyph-diagram"></div>
+
+  <h3 id="glyph-code">The same thing as code</h3>
+  <p>The flyweight interface, the shared character, the row that passes positions, and the factory with one slot per character code (128, as in the book). Then a client builds three lines of text.</p>
+  <div class="code-tabs" data-example="04-06/glyph-pool">
+<pre data-lang="cpp">// Flyweight: operations that need the context get it as a parameter (extrinsic state).
+class Glyph {
+public:
+    virtual ~Glyph() = default;
+    virtual void draw(Canvas&amp; canvas, Point at) const = 0;
+};
+
+// ConcreteFlyweight: stores only its character code (intrinsic state). Sharable.
+class Character : public Glyph {
+public:
+    explicit Character(char code) : code_(code) {}
+    Character(const Character&amp;) = delete;              // shared by address: a copy would be an unshared duplicate
+    Character&amp; operator=(const Character&amp;) = delete;
+    void draw(Canvas&amp; canvas, Point at) const override { canvas.put(at, code_, *this); }
+    char code() const { return code_; }
+private:
+    const char code_;   // the ONLY field: no position, no font, no parent
+};
+
+// UnsharedConcreteFlyweight: a row is not shared. It holds shared characters and passes each one its position.
+class Row : public Glyph {
+public:
+    void insert(const Glyph&amp; child) { children_.push_back(&amp;child); }   // non-owning: the factory owns characters
+    void draw(Canvas&amp; canvas, Point at) const override {
+        for (std::size_t i = 0; i &lt; children_.size(); ++i) {
+            children_[i]-&gt;draw(canvas, Point{at.x + static_cast&lt;int&gt;(i), at.y});
+        }
+    }
+    std::size_t size() const { return children_.size(); }
+private:
+    std::vector&lt;const Glyph*&gt; children_;
+};
+// …
+// FlyweightFactory: hands out the one Character per code; creates it on first request.
+class GlyphFactory {
+public:
+    static constexpr std::size_t charCodes = 128;
+
+    const Character&amp; createCharacter(char code) {
+        auto&amp; slot = characters_.at(static_cast&lt;unsigned char&gt;(code));
+        if (!slot) slot = std::make_unique&lt;Character&gt;(code);
+        return *slot;
+    }
+    std::unique_ptr&lt;Row&gt; createRow() const { return std::make_unique&lt;Row&gt;(); }          // never shared
+    std::unique_ptr&lt;Column&gt; createColumn() const { return std::make_unique&lt;Column&gt;(); }  // never shared
+
+    std::size_t poolSize() const {
+        std::size_t count = 0;
+        for (const auto&amp; slot : characters_) count += slot ? 1 : 0;
+        return count;
+    }
+private:
+    std::array&lt;std::unique_ptr&lt;Character&gt;, charCodes&gt; characters_{};
+};
+// …
+int main() {
+    const std::vector&lt;std::string&gt; text = {"a flyweight is", "a shared object", "used in many places"};
+
+    GlyphFactory factory;
+    std::unique_ptr&lt;Column&gt; page = factory.createColumn();
+    std::size_t occurrences = 0;
+    for (const std::string&amp; line : text) {
+        Row&amp; row = page-&gt;insert(factory.createRow());
+        for (char c : line) row.insert(factory.createCharacter(c));
+        occurrences += line.size();
+    }
+
+    std::cout &lt;&lt; "characters in the document: " &lt;&lt; occurrences &lt;&lt; '\n';
+    std::cout &lt;&lt; "objects with one Character per occurrence: " &lt;&lt; occurrences &lt;&lt; '\n';
+    std::cout &lt;&lt; "Character objects in the shared pool: " &lt;&lt; factory.poolSize() &lt;&lt; '\n';
+    std::cout &lt;&lt; "createCharacter('e') twice gives the same object: " &lt;&lt; std::boolalpha
+              &lt;&lt; (&amp;factory.createCharacter('e') == &amp;factory.createCharacter('e')) &lt;&lt; '\n';
+
+    Canvas canvas;
+    page-&gt;draw(canvas, Point{0, 0});
+    std::cout &lt;&lt; "drawn:\n";
+    for (const std::string&amp; line : canvas.lines()) std::cout &lt;&lt; "  |" &lt;&lt; line &lt;&lt; "|\n";
+
+    const Character&amp; a = factory.createCharacter('a');
+    const std::vector&lt;Point&gt; cells = canvas.cellsDrawnBy(a);
+    std::cout &lt;&lt; "the one 'a' object was drawn at " &lt;&lt; cells.size() &lt;&lt; " places:";
+    for (const Point&amp; at : cells) std::cout &lt;&lt; " (" &lt;&lt; at.x &lt;&lt; "," &lt;&lt; at.y &lt;&lt; ")";
+    std::cout &lt;&lt; '\n';
+}</pre>
+<pre data-lang="java">/** Flyweight: operations that need the context get it as a parameter (extrinsic state). */
+interface Glyph {
+    void draw(Canvas canvas, Point at);
+}
+
+/** ConcreteFlyweight: stores only its character code (intrinsic state). Sharable. */
+final class Character implements Glyph {
+    private final char code;   // the ONLY field: no position, no font, no parent
+
+    Character(char code) { this.code = code; }
+
+    @Override public void draw(Canvas canvas, Point at) { canvas.put(at, code, this); }
+}
+
+/** UnsharedConcreteFlyweight: a row is not shared. It holds shared characters and passes each one its position. */
+final class Row implements Glyph {
+    private final List&lt;Glyph&gt; children = new ArrayList&lt;&gt;();
+
+    void insert(Glyph child) { children.add(child); }
+
+    @Override public void draw(Canvas canvas, Point at) {
+        for (int i = 0; i &lt; children.size(); i++) children.get(i).draw(canvas, new Point(at.x() + i, at.y()));
+    }
+}
+// …
+/** FlyweightFactory: hands out the one Character per code; creates it on first request. */
+final class GlyphFactory {
+    static final int CHAR_CODES = 128;
+    private final Character[] characters = new Character[CHAR_CODES];
+
+    Character createCharacter(char code) {
+        if (characters[code] == null) characters[code] = new Character(code);
+        return characters[code];
+    }
+
+    Row createRow() { return new Row(); }            // never shared
+    Column createColumn() { return new Column(); }   // never shared
+
+    int poolSize() {
+        int count = 0;
+        for (Character character : characters) if (character != null) count++;
+        return count;
+    }
+}
+// …
+    public static void main(String[] args) {
+        List&lt;String&gt; text = List.of("a flyweight is", "a shared object", "used in many places");
+
+        GlyphFactory factory = new GlyphFactory();
+        Column page = factory.createColumn();
+        int occurrences = 0;
+        for (String line : text) {
+            Row row = page.insert(factory.createRow());
+            for (char c : line.toCharArray()) row.insert(factory.createCharacter(c));
+            occurrences += line.length();
+        }
+
+        System.out.println("characters in the document: " + occurrences);
+        System.out.println("objects with one Character per occurrence: " + occurrences);
+        System.out.println("Character objects in the shared pool: " + factory.poolSize());
+        System.out.println("createCharacter('e') twice gives the same object: "
+                + (factory.createCharacter('e') == factory.createCharacter('e')));
+
+        Canvas canvas = new Canvas();
+        page.draw(canvas, new Point(0, 0));
+        System.out.println("drawn:");
+        for (String line : canvas.lines()) System.out.println("  |" + line + "|");
+
+        Character a = factory.createCharacter('a');
+        List&lt;Point&gt; cells = canvas.cellsDrawnBy(a);
+        StringBuilder places = new StringBuilder();
+        for (Point at : cells) places.append(" (").append(at.x()).append(",").append(at.y()).append(")");
+        System.out.println("the one 'a' object was drawn at " + cells.size() + " places:" + places);
+    }</pre>
+<pre data-lang="js">// Flyweight: draw(canvas, at) — operations that need the context get it as a parameter (extrinsic state).
+
+/** ConcreteFlyweight: stores only its character code (intrinsic state). Sharable. */
+class Character {
+  #code;   // the ONLY field: no position, no font, no parent
+
+  constructor(code) { this.#code = code; Object.freeze(this); }
+
+  draw(canvas, at) { canvas.put(at, this.#code, this); }
+}
+
+/** UnsharedConcreteFlyweight: a row is not shared. It holds shared characters and passes each one its position. */
+class Row {
+  #children = [];
+
+  insert(child) { this.#children.push(child); }
+
+  draw(canvas, at) {
+    this.#children.forEach((child, i) =&gt; child.draw(canvas, { x: at.x + i, y: at.y }));
+  }
+}
+// …
+/** FlyweightFactory: hands out the one Character per code; creates it on first request. */
+class GlyphFactory {
+  static CHAR_CODES = 128;
+  #characters = new Array(GlyphFactory.CHAR_CODES).fill(null);
+
+  createCharacter(c) {
+    const code = c.charCodeAt(0);
+    this.#characters[code] ??= new Character(c);
+    return this.#characters[code];
+  }
+
+  createRow() { return new Row(); }         // never shared
+  createColumn() { return new Column(); }   // never shared
+
+  poolSize() { return this.#characters.filter((character) =&gt; character !== null).length; }
+}
+// …
+const text = ["a flyweight is", "a shared object", "used in many places"];
+
+const factory = new GlyphFactory();
+const page = factory.createColumn();
+let occurrences = 0;
+for (const line of text) {
+  const row = page.insert(factory.createRow());
+  for (const c of line) row.insert(factory.createCharacter(c));
+  occurrences += line.length;
+}
+
+console.log(`characters in the document: ${occurrences}`);
+console.log(`objects with one Character per occurrence: ${occurrences}`);
+console.log(`Character objects in the shared pool: ${factory.poolSize()}`);
+console.log(`createCharacter('e') twice gives the same object: ${factory.createCharacter("e") === factory.createCharacter("e")}`);
+
+const canvas = new Canvas();
+page.draw(canvas, { x: 0, y: 0 });
+console.log("drawn:");
+for (const line of canvas.lines()) console.log(`  |${line}|`);
+
+const a = factory.createCharacter("a");
+const cells = canvas.cellsDrawnBy(a);
+console.log(`the one 'a' object was drawn at ${cells.length} places:${cells.map((at) =&gt; ` (${at.x},${at.y})`).join("")}`);</pre>
+  </div>
+  <pre class="out" data-example="04-06/glyph-pool">characters in the document: 48
+objects with one Character per occurrence: 48
+Character objects in the shared pool: 22
+createCharacter('e') twice gives the same object: true
+drawn:
+  |a flyweight is|
+  |a shared object|
+  |used in many places|
+the one 'a' object was drawn at 5 places: (0,0) (0,1) (4,1) (9,2) (15,2)</pre>
+  <p>The book's numbers: a document in one font and color needs about <b>100</b> character objects (roughly the ASCII set), however long it is. Most documents use no more than
+    about 10 font-color combinations, so that count barely grows in practice. An object per character becomes affordable.</p>
+  <div class="book-vs"><b>The book; here</b> The book draws into a window. Here a <code>Canvas</code> collects the cells, and also notes which object drew each cell, only so the last line can
+    prove that <b>one</b> "a" object was drawn at five positions. The character itself still stores nothing but its code. The space counts as a character too: it is in the pool.</div>
+
+  <h2 id="structure"><span class="step">① See it</span>The structure: a pool, shared objects, unshared ones</h2>
+  <p>The book's Structure (p. 221) as a class diagram, then as objects at run time. The numbers ①–⑤ are the roles in the list below.</p>
+  <div id="structure-diagram"></div>
+  <div id="object-pool"></div>
+
+  <h3 id="participants">Participants</h3>
+  <p class="muted small">In <code>code</code>: who plays the role in the editor.</p>
+  <ol class="cd-roles" data-for="structure">
+    <li><b>Flyweight</b> <code>Glyph</code>
+      <ul><li>declares the interface through which flyweights receive extrinsic state and act on it.</li></ul></li>
+    <li><b>ConcreteFlyweight</b> <code>Character</code>
+      <ul>
+        <li>implements the Flyweight interface; if it has intrinsic state, it adds fields to hold it;</li>
+        <li>must be <b>sharable</b>: everything it stores must be intrinsic, independent of the object's context.</li>
+      </ul></li>
+    <li><b>UnsharedConcreteFlyweight</b> <code>Row, Column</code>
+      <ul>
+        <li>not every Flyweight subclass is shared: the interface <b>allows</b> sharing, it does not <b>force</b> it;</li>
+        <li>often has ConcreteFlyweights as children somewhere below it, as rows and columns hold characters.</li>
+      </ul></li>
+    <li><b>FlyweightFactory</b> <code>GlyphFactory</code>
+      <ul>
+        <li>creates and manages the flyweights;</li>
+        <li>makes sure they are shared properly: on request it supplies an existing instance, or creates one if there is none yet.</li>
+      </ul></li>
+    <li><b>Client</b> <code>the editor, the formatter</code>
+      <ul>
+        <li>holds references to flyweights;</li>
+        <li>computes or stores their extrinsic state.</li>
+      </ul></li>
+  </ol>
+
+  <h2 id="collaborations"><span class="step">① See it</span>Collaborations: split the state, ask the factory</h2>
+  <p>Two rules. First, every piece of state a flyweight needs is classified: <b>intrinsic</b> (stored in the ConcreteFlyweight) or <b>extrinsic</b> (stored or computed by clients, and passed in with each operation).
+    Second, clients <b>never</b> instantiate ConcreteFlyweights themselves. They get them only from the FlyweightFactory, so that sharing actually happens.</p>
+  <div id="draw-lanes"></div>
+
+  <div class="hook" id="hook">
+    <b>Store what is the same; pass in what is different.</b>
+    <span>A flyweight is a value with a body: one object per kind, never changed, told where it is each time it is used.</span>
+  </div>
+
+  <!-- ═══════════════════════════════ ② WHY -->
+  <h2 id="intent"><span class="step">② Why</span>Intent, and when to use it</h2>
+  <div class="callout why">
+    <strong>Intent</strong>
+    Support <b>large numbers</b> of <b>fine-grained</b> objects <b>efficiently</b>, by <b>sharing</b> them.
+  </div>
+  <div class="grid">
+    <div class="card"><h4>The problem before</h4><p>Designs stopped at a coarse level ("an object per paragraph") because an object per small thing cost too much memory and time.</p></div>
+    <div class="card"><h4>Why it was built this way</h4><p>Most of a small object's state is often <b>not its own</b>: it comes from where it sits. Take that out, and thousands of objects collapse into a few.</p></div>
+    <div class="card"><h4>Also known as</h4><p>The book lists <b>no other name</b>. You will hear "interning", "canonical instances", "hash-consing" (for immutable trees) and, in games, "instancing" for the same idea.</p></div>
+  </div>
+
+  <h3 id="applicability">Use it when <i>all</i> of these hold</h3>
+  <p>How well Flyweight works depends heavily on how and where it is used. The book asks for <b>every</b> condition, not just one:</p>
+  <div class="pair">
+    <div class="card"><h4>✅ All five are true</h4>
+      <ol>
+        <li>The program needs a <b>large number</b> of objects.</li>
+        <li>Memory is expensive <b>because there are so many</b> of them.</li>
+        <li>Most of their state <b>can be made extrinsic</b>.</li>
+        <li>Once that state is removed, <b>many groups</b> of objects can be replaced by <b>relatively few</b> shared ones.</li>
+        <li>The application does <b>not depend on object identity</b>: with sharing, identity tests say "same" for objects that are conceptually different.</li>
+      </ol></div>
+    <div class="card"><h4 id="not-for">🚫 Not for</h4>
+      <ul>
+        <li><b>Few objects.</b> Sharing 50 objects saves nothing worth the extra parameters.</li>
+        <li>Objects whose state is mostly <b>their own</b> (a user, an order): nothing to share.</li>
+        <li>Objects that must <b>change</b> one at a time: a shared object changes everywhere (the lab's fire).</li>
+        <li>Code that uses <b>identity</b>: <code>==</code>, an object as a map key "for this cell", a parent pointer.</li>
+        <li>Reusing objects one after another to avoid allocation: that is an <b>Object Pool</b> (lesson <a href="../07-games-and-modern-cpp/07-04-object-pool.html">07-04</a>). A flyweight is used in many places <b>at once</b>.</li>
+      </ul></div>
+  </div>
+  <div class="book-vs"><b>The book; here</b> The book meets this question once before, in the Lexi case study (p. 50, footnote 3): an object per character "for efficiency reasons" is what most editors avoid,
+    and sharing glyphs is left as an exercise. That is lesson <a href="../02-lexi/02-01-document-structure.html#object-structure">02-01</a>. mini-Lexi gets its shared character pool in the capstone (lesson <a href="../09-capstone/09-01-finish-lexi.html">09-01</a>).</div>
+
+  <h2 id="known-uses"><span class="step">② Why</span>Where it is used</h2>
+  <h3 id="uses-then">Then: the book's Known Uses (p. 231)</h3>
+  <div class="then-now">
+    <div class="card"><h4>InterViews 3.0 and Doc <span class="chip c-plumbing">editors</span></h4><p>InterViews 3.0 [CL90] was where the idea was first written up and tried out; to prove it, the InterViews team wrote a document editor called <b>Doc</b> [CL92].
+      Doc makes one glyph per character <b>per style</b>, so a character's intrinsic state is its code <b>and</b> its style (an index into a style table); only the position is extrinsic, which keeps Doc fast.
+      The class <code>Document</code> is also the FlyweightFactory. Measured: a typical document of <b>180,000</b> characters needed only <b>480</b> character objects.</p>
+      <p class="muted small">Footnote 4: the sample code below makes the style extrinsic instead, so only the code is intrinsic. Both are valid splits.</p></div>
+    <div class="card"><h4>ET++ Layouts <span class="chip c-plumbing">UI toolkits</span></h4><p>ET++ [WGM88] uses flyweights for look-and-feel independence. The look-and-feel standard decides the layout of widgets (scroll bars, buttons, menus) and their decorations (shadows, bevels).
+      A widget hands all its layout and drawing to a separate <code>Layout</code> object; swap the Layout and the look changes, even at run time.
+      One Layout class per widget class (<code>ScrollbarLayout</code>, <code>MenubarLayout</code>, …) would <b>double</b> the number of UI objects, so Layouts are flyweights:
+      they are mostly behavior, and the little extrinsic state they need is easy to pass in.</p></div>
+    <div class="card"><h4>ET++ Looks <span class="chip c-plumbing">UI toolkits</span></h4><p><code>Look</code> objects create and manage the Layouts. <code>Look</code> is an <b>Abstract Factory</b> (lesson <a href="../03-creational/03-01-abstract-factory.html">03-01</a>; also Lexi's GUIFactory, <a href="../02-lexi/02-04-look-and-feel.html">02-04</a>) with operations like
+      <code>GetButtonLayout</code> and <code>GetMenuBarLayout</code>; each standard has a subclass (<code>MotifLook</code>, <code>OpenLook</code>). And a Layout is really a <b>Strategy</b> (lesson <a href="../05-behavioral/05-09-strategy.html">05-09</a>): a strategy object implemented as a flyweight.</p></div>
+  </div>
+
+  <h3 id="uses-today">Today</h3>
+  <div class="book-vs"><b>The book; today</b> Drift D-K11. Each claim was checked against the official documentation on 2026-12-13 (sources at the end).</div>
+  <div class="then-now">
+    <div class="card"><h4><code>Integer.valueOf</code> <span class="chip c-plumbing">Java</span></h4><p>The Javadoc promises that <code>Integer.valueOf(int)</code> <b>always</b> caches the values −128 to 127 and may cache more. Two calls with 100 give the same object.
+      That is why <code>==</code> on boxed integers "works" for small numbers and fails for 1000: identity is not equality (applicability condition 5).
+      The <code>new Integer(…)</code> constructors are <b>deprecated since Java 9</b> in favor of this factory. Java 16 (JEP 390) also marked them <b>for removal</b>; Java 25 dropped that mark again, so today they are deprecated but not scheduled for removal.</p></div>
+    <div class="card"><h4>String interning <span class="chip c-plumbing">Java</span></h4><p><code>String</code> keeps a private pool. <code>s.intern()</code> returns the pooled string equal to <code>s</code>, adding <code>s</code> if none exists; all string literals and string-valued constant expressions are interned. The pool is the factory.</p></div>
+    <div class="card"><h4><code>Symbol.for</code> <span class="chip c-plumbing">JavaScript</span></h4><p>MDN: it looks a key up in a runtime-wide symbol registry and returns the existing symbol, or creates one there. <code>Symbol.for("bar") === Symbol.for("bar")</code> is <code>true</code>; two <code>Symbol("bar")</code> are not.</p></div>
+    <div class="card"><h4>Instanced meshes <span class="chip c-instance">Unreal</span></h4><p><code>UInstancedStaticMeshComponent</code> is Epic's component for efficiently rendering many instances of <b>one</b> static mesh: the mesh (geometry, materials) is shared, each instance has only its transform.
+      A forest of 10,000 trees of one kind is one mesh and 10,000 transforms. The GPU idea underneath is called <b>instancing</b>.</p></div>
+    <div class="card"><h4>Text rendering <span class="chip c-plumbing">everywhere</span></h4><p>Font engines and browsers cache one rasterized glyph per character, font and size, and draw it at many positions: Doc's design, still in daily use.
+      <span class="muted small">General practice; not tied to one documented API here.</span></p></div>
+    <div class="card"><h4>Your backend <span class="chip c-plumbing">services</span></h4><p>Enum constants, shared immutable configuration, cached <code>DateTimeFormatter</code>s, a map of currency objects keyed by code: any "one immutable instance per key" registry.</p></div>
+  </div>
+
+  <h2 id="consequences"><span class="step">② Why</span>What you get, and what it costs</h2>
+  <div class="grid">
+    <div class="card comp c-fail"><h4>🚫 Run-time cost</h4><p>Extrinsic state must be passed around, looked up or computed, and that costs time, especially if it used to be stored in the object.</p></div>
+    <div class="card comp c-concrete"><h4>✅ Space savings</h4><p>The time is paid back in memory, and the more flyweights are shared, the bigger the saving.</p></div>
+    <div class="card comp c-concrete"><h4>✅ Best case: computed extrinsic state</h4><p>When objects have lots of intrinsic <b>and</b> lots of extrinsic state, and the extrinsic part can be <b>computed</b> rather than stored, you save twice:
+      sharing shrinks the intrinsic state, and computation replaces the extrinsic state (a row computes positions; nothing stores them).</p></div>
+    <div class="card comp c-fail"><h4>🚫 Shared leaves lose their parent</h4><p>With Composite, sharing turns the tree into a <b>directed acyclic graph</b> with shared leaves. A shared leaf cannot store a parent pointer (it has many parents),
+      so the parent is passed in as extrinsic state. That changes how objects in the hierarchy talk to each other (lesson <a href="04-03-composite.html#impl-2">04-03, issue 2</a>).</p></div>
+  </div>
+  <p>The storage saving depends on three things: how many instances sharing removes, how much intrinsic state each object has, and whether the extrinsic state is computed or stored.</p>
+  <div class="formula wrap" id="savings-formula">
+    <span class="eq">fields before = <span class="s-plumbing" data-sym="n">objects</span> × (intrinsic + extrinsic fields in each)</span>
+    <span class="eq">fields after = <span class="s-instance" data-sym="k">shared objects</span> × intrinsic fields + <span class="s-state" data-sym="e">extrinsic state still stored</span></span>
+  </div>
+  
+
+  <h3 id="overuse">🚫 Over-use</h3>
+  <ul>
+    <li><b>Premature sharing.</b> Turning every small class into a flyweight "for memory" without measuring. Modern allocators and GCs handle many small objects well; measure first.</li>
+    <li><b>Mutable flyweights.</b> A setter on a shared object changes it in every place at once. Make flyweights immutable (C++ <code>const</code>, Java <code>record</code>/<code>final</code>, JS <code>Object.freeze</code>).</li>
+    <li><b>Hidden identity bugs.</b> <code>==</code> on boxed values, objects used as map keys or selection markers: they break silently when two contexts get the same instance.</li>
+    <li><b>Extrinsic state everywhere.</b> If every call needs five context parameters and every client recomputes them, the design got harder to use than the memory it saved.</li>
+    <li><b>A pool that never forgets.</b> A factory that keeps every key ever requested is a memory leak with a pattern name (implementation issue 2).</li>
+  </ul>
+
+  <!-- ═══════════════════════════════ ③ CHECK IT -->
+  <h2 id="check"><span class="step">③ Check it</span>Twelve questions</h2>
+  <p>Ten to choose, two to think through. No score. Every option explains itself after you choose.</p>
+  <div id="flyweight-quiz"></div>
+
+  <!-- ═══════════════════════════════ ④ DO IT -->
+  <h2 id="how-to-implement"><span class="step">④ Do it</span>How to implement it: 7 steps</h2>
+  <ol class="howto">
+    <li class="c-plumbing"><b>Check all five conditions, and measure</b>
+      <p>Many objects, memory that hurts because of their number, mostly removable state, few kinds, no identity tests. One "no": stop. (<a href="#applicability">applicability</a>)</p></li>
+    <li class="c-state"><b>Split the state</b>
+      <p>For each field ask: "is this the same wherever the object is used?" Yes: intrinsic, stays. No: extrinsic, moves out. (<a href="#impl-1">issue 1</a>)</p></li>
+    <li class="c-concrete"><b>Make the flyweight immutable</b>
+      <p>Only intrinsic fields, all set in the constructor, none changed later. Delete copying in C++: a flyweight is shared by address. (the lab)</p></li>
+    <li class="c-message"><b>Pass extrinsic state as parameters</b>
+      <p>Every operation that needs context takes it: <code>draw(canvas, at)</code>, <code>describe(x, y)</code>. (<a href="#glyph-code">code</a>)</p></li>
+    <li class="c-client"><b>Give the extrinsic state a home</b>
+      <p>Compute it (a row computes positions) or store it compactly in a separate structure (a table of font runs). (<a href="#sample-context">GlyphContext</a>)</p></li>
+    <li class="c-creation"><b>Write the factory, and route all creation through it</b>
+      <p>An associative store keyed by the intrinsic state. Decide whether entries are ever freed. (<a href="#impl-2">issue 2</a>, <a href="#sample-factory">code</a>)</p></li>
+    <li class="c-fail"><b>Hunt for identity and mutation</b>
+      <p>Search the clients for <code>==</code> on flyweights, objects as keys, parent pointers in shared leaves, setters. Each one is a bug waiting. (the lab's break-it)</p></li>
+  </ol>
+
+  <h2 id="implementation"><span class="step">④ Do it</span>Two implementation questions</h2>
+  <p>The book lists two issues (pp. 223–224).</p>
+
+  <h3 id="impl-1"><span class="issue-n">1</span>Removing extrinsic state</h3>
+  <p>Whether the pattern applies is decided mostly by how easily you can <b>find</b> the extrinsic state and take it out of the shared objects.
+    Taking it out helps nothing if the extrinsic state comes in about as many variants as there were objects: you would just move the cost.
+    Ideally the extrinsic state can be <b>computed</b> from a separate structure that needs far less storage.</p>
+  <p>In the editor: rather than store a font and type style with each character, keep a separate <b>map of typographic runs</b>: stretches of characters with the same attributes.
+    While the document is drawn, each character is handed its attributes along the way. Documents use only a few fonts and styles, so keeping this outside the characters is far cheaper than keeping it inside.
+    The sample code below builds exactly that map.</p>
+
+  <h3 id="impl-2"><span class="issue-n">2</span>Managing the shared objects</h3>
+  <p>Shared objects must not be created by clients themselves. The FlyweightFactory lets clients <b>find</b> a particular flyweight, usually through an associative store:
+    in the editor, a table of flyweights indexed by character code. Given a code, the factory returns the right flyweight, and creates it first if it does not exist yet.</p>
+  <p>Sharing also raises the question of when a flyweight can be freed: you need <b>reference counting</b> or a <b>garbage collector</b> to find the ones nobody uses any more.
+    Neither is needed when the set of flyweights is <b>small and fixed</b> (the ASCII characters): then they are worth keeping forever.</p>
+  <div class="book-vs"><b>The book; today</b> In C++ the factory owns its pool with <code>std::unique_ptr</code> and hands out references or <code>const</code> pointers; when entries must be freed, a factory can hand out
+    <code>std::shared_ptr</code>s and keep only <code>std::weak_ptr</code>s, so an entry dies with its last user (drift D-C1). Java and JS have garbage collection, but a pool held in a normal map keeps every entry alive;
+    Java's <code>WeakHashMap</code> or JS's <code>WeakRef</code> can loosen that, at the price of complexity (MDN advises avoiding <code>WeakRef</code> where possible, drift D-C10).</div>
+
+  <h2 id="sample-code"><span class="step">④ Do it</span>Sample code: glyphs with fonts kept outside</h2>
+  <p>The book returns to the document formatter (pp. 224–230). Logically glyphs are Composites with graphical attributes that can draw themselves. The sample follows <b>one</b> attribute, the font;
+    any other graphical attribute would work the same way.</p>
+  <div class="book-vs"><b>The book; here</b> The "C++98, as in the book" tabs are <b>this course's code</b> in the book's style, with the book's names (<code>Glyph</code>, <code>Character</code>, <code>GlyphContext</code>, <code>GlyphFactory</code>, <code>NCHARCODES</code>).
+    The book stores the font runs in a <b>BTree</b>; we use a flat list of runs: the same lookup (walk and add up lengths), one level deep, which is enough for a few runs. The modern tabs split the sample in two programs:
+    <code>glyph-pool</code> above (glyphs and the factory) and <code>glyph-context</code> below (the runs). The C++98 tab is one program with all of it.</div>
+
+  <h4 id="sample-glyph">1. Glyph and Character</h4>
+  <p>Every <code>Glyph</code> operation that might need the font takes a <code>GlyphContext&amp;</code>: <code>Draw</code>, <code>SetFont</code>, <code>GetFont</code>, the child traversal
+    (<code>First</code>, <code>Next</code>, <code>IsDone</code>, <code>Current</code>) and child management (<code>Insert</code>, <code>Remove</code>). <code>Character</code> stores just a <code>char _charcode</code>.</p>
+  <div class="code-tabs" data-example="04-06/glyph-pool">
+<pre data-lang="cpp">// Flyweight: operations that need the context get it as a parameter (extrinsic state).
+class Glyph {
+public:
+    virtual ~Glyph() = default;
+    virtual void draw(Canvas&amp; canvas, Point at) const = 0;
+};
+
+// ConcreteFlyweight: stores only its character code (intrinsic state). Sharable.
+class Character : public Glyph {
+public:
+    explicit Character(char code) : code_(code) {}
+    Character(const Character&amp;) = delete;              // shared by address: a copy would be an unshared duplicate
+    Character&amp; operator=(const Character&amp;) = delete;
+    void draw(Canvas&amp; canvas, Point at) const override { canvas.put(at, code_, *this); }
+    char code() const { return code_; }
+private:
+    const char code_;   // the ONLY field: no position, no font, no parent
+};
+
+// UnsharedConcreteFlyweight: a row is not shared. It holds shared characters and passes each one its position.
+class Row : public Glyph {
+public:
+    void insert(const Glyph&amp; child) { children_.push_back(&amp;child); }   // non-owning: the factory owns characters
+    void draw(Canvas&amp; canvas, Point at) const override {
+        for (std::size_t i = 0; i &lt; children_.size(); ++i) {
+            children_[i]-&gt;draw(canvas, Point{at.x + static_cast&lt;int&gt;(i), at.y});
+        }
+    }
+    std::size_t size() const { return children_.size(); }
+private:
+    std::vector&lt;const Glyph*&gt; children_;
+};</pre>
+<pre data-lang="java">/** Flyweight: operations that need the context get it as a parameter (extrinsic state). */
+interface Glyph {
+    void draw(Canvas canvas, Point at);
+}
+
+/** ConcreteFlyweight: stores only its character code (intrinsic state). Sharable. */
+final class Character implements Glyph {
+    private final char code;   // the ONLY field: no position, no font, no parent
+
+    Character(char code) { this.code = code; }
+
+    @Override public void draw(Canvas canvas, Point at) { canvas.put(at, code, this); }
+}
+
+/** UnsharedConcreteFlyweight: a row is not shared. It holds shared characters and passes each one its position. */
+final class Row implements Glyph {
+    private final List&lt;Glyph&gt; children = new ArrayList&lt;&gt;();
+
+    void insert(Glyph child) { children.add(child); }
+
+    @Override public void draw(Canvas canvas, Point at) {
+        for (int i = 0; i &lt; children.size(); i++) children.get(i).draw(canvas, new Point(at.x() + i, at.y()));
+    }
+}</pre>
+<pre data-lang="js">// Flyweight: draw(canvas, at) — operations that need the context get it as a parameter (extrinsic state).
+
+/** ConcreteFlyweight: stores only its character code (intrinsic state). Sharable. */
+class Character {
+  #code;   // the ONLY field: no position, no font, no parent
+
+  constructor(code) { this.#code = code; Object.freeze(this); }
+
+  draw(canvas, at) { canvas.put(at, this.#code, this); }
+}
+
+/** UnsharedConcreteFlyweight: a row is not shared. It holds shared characters and passes each one its position. */
+class Row {
+  #children = [];
+
+  insert(child) { this.#children.push(child); }
+
+  draw(canvas, at) {
+    this.#children.forEach((child, i) =&gt; child.draw(canvas, { x: at.x + i, y: at.y }));
+  }
+}</pre>
+<pre data-lang="book-cpp" data-label="C++98, as in the book (pp. 224–225)">class Glyph {
+public:
+    virtual ~Glyph() {}
+
+    virtual void Draw(Window*, GlyphContext&amp;) {}
+    virtual void SetFont(Font* font, GlyphContext&amp; gc) { gc.SetFont(font, 1); }
+    virtual Font* GetFont(GlyphContext&amp; gc) { return gc.GetFont(); }
+
+    virtual void First(GlyphContext&amp; gc) { gc.First(); }
+    virtual void Next(GlyphContext&amp; gc) { gc.Next(); }
+    virtual bool IsDone(GlyphContext&amp;) { return true; }
+    virtual Glyph* Current(GlyphContext&amp;) { return 0; }
+
+    virtual void Insert(Glyph*, GlyphContext&amp;) {}
+    virtual void Remove(GlyphContext&amp;) {}
+protected:
+    Glyph() {}
+};
+
+class Character : public Glyph {
+public:
+    Character(char c) : _charcode(c) {}
+
+    virtual void Draw(Window* w, GlyphContext&amp; gc) { w-&gt;DrawCharacter(_charcode, gc.GetFont()); }
+private:
+    char _charcode;                              // the only state: intrinsic
+};
+
+class Row : public Glyph {                       // unshared; its children are shared Characters
+public:
+    Row() : _current(0) {}
+    virtual void Draw(Window* w, GlyphContext&amp; gc) {
+        for (First(gc); !IsDone(gc); Next(gc)) {
+            Current(gc)-&gt;Draw(w, gc);
+        }
+    }
+    virtual void First(GlyphContext&amp;) { _current = 0; }
+    virtual void Next(GlyphContext&amp; gc) { ++_current; gc.Next(); }   // the composite keeps gc informed
+    virtual bool IsDone(GlyphContext&amp;) { return _current &gt;= _children.size(); }
+    virtual Glyph* Current(GlyphContext&amp;) { return _children[_current]; }
+    virtual void Insert(Glyph* g, GlyphContext&amp; gc) { _children.push_back(g); gc.Insert(1); gc.Next(); }
+private:
+    vector&lt;Glyph*&gt; _children;                    // not owned: the factory owns the Characters
+    size_t _current;
+};</pre>
+  </div>
+  <p class="muted small">In the C++98 tab, <code>Row::Next</code> calls <code>gc.Next()</code>: a composite glyph must keep the context's index in step with the traversal, or every font lookup after it is off.</p>
+
+  <h4 id="sample-context">2. GlyphContext: the repository of extrinsic state</h4>
+  <p>To avoid a font field in every glyph, the font lives <b>outside</b>, in a <code>GlyphContext</code>. It keeps a compact mapping from a glyph (by its index in the traversal) to its font, and to any other attributes, in different contexts.
+    Any operation that needs a glyph's font in a given context receives the <code>GlyphContext</code> and asks it. Because the context depends on where the glyph sits in the structure, every Glyph operation that walks or changes children
+    must <b>update the context</b> as it goes: <code>Next(step)</code> moves the index, <code>Insert(quantity)</code> tells it that glyphs were added, <code>SetFont(font, span)</code> sets the font of <code>span</code> glyphs from the current index.</p>
+  <div class="formula wrap" id="btree-explain">
+    <span class="eq">font at <span class="s-client" data-sym="at">index</span> = the leaf where the <span class="s-state" data-sym="sum">lengths, added up</span>, first reach the index</span>
+  </div>
+  <p>The book's tree: each node is labeled with the <b>length</b> of the stretch of text it covers. Leaves point at a font; interior nodes split their stretch into one sub-stretch per child.
+    The tree is updated when fonts change and when glyphs are added or removed. Looking up a font descends the tree, <b>adding up lengths</b> until it reaches the current index.
+    Fonts change rarely, so the tree stays small compared with the glyph structure: storage stays low and lookups stay fast. Footnote 3: lookup time grows with how <b>often</b> the font changes;
+    the worst case, a new font on every character, is rare in practice.</p>
+  <p>The book's scenario: at index 102, set the six letters of "expect" to the surrounding Times 12 (<code>gc.SetFont(times12, 6)</code>), then insert "don't " (six characters, with the trailing space)
+    in Times Italic 12 before "expect" (<code>gc.Insert(6); gc.SetFont(timesItalic12, 6)</code>).</p>
+  <div class="code-tabs" data-example="04-06/glyph-context">
+<pre data-lang="cpp">class GlyphContext {
+public:
+    void first() { index_ = 1; }                   // glyph indices count from 1, as in the book's figure
+    void next(int step = 1) { index_ += step; }
+    int index() const { return index_; }
+
+    // `quantity` new glyphs at the current index. They take the font of the run they land in.
+    void insert(int quantity = 1) {
+        if (runs_.empty()) {
+            runs_.push_back(Run{quantity, nullptr});
+            return;
+        }
+        int start = 1;
+        for (Run&amp; run : runs_) {
+            if (index_ &lt; start + run.length || &amp;run == &amp;runs_.back()) {
+                run.length += quantity;
+                return;
+            }
+            start += run.length;
+        }
+    }
+
+    // The font of the glyph at the current index: walk the runs, adding up their lengths.
+    const Font* getFont() const {
+        int start = 1;
+        for (const Run&amp; run : runs_) {
+            if (index_ &lt; start + run.length) return run.font;
+            start += run.length;
+        }
+        return nullptr;
+    }
+
+    // `span` glyphs from the current index get `font`.
+    void setFont(const Font&amp; font, int span = 1) {
+        splitAt(index_);
+        splitAt(index_ + span);
+        std::vector&lt;Run&gt; result;
+        int start = 1;
+        bool placed = false;
+        for (const Run&amp; run : runs_) {
+            const bool covered = start &gt;= index_ &amp;&amp; start &lt; index_ + span;
+            if (!covered) result.push_back(run);
+            else if (!placed) {
+                result.push_back(Run{span, &amp;font});
+                placed = true;
+            }
+            start += run.length;
+        }
+        runs_ = std::move(result);
+        mergeNeighbors();
+    }
+// …
+int main() {
+    const Font times24("Times-24"), times12("Times-12"), timesItalic12("Times-Italic-12"),
+        timesBold12("Times-Bold-12"), courier24("Courier-24");
+
+    // The book's document: 500 glyphs in 8 runs.
+    GlyphContext gc;
+    gc.insert(500);
+    const std::vector&lt;std::pair&lt;const Font*, int&gt;&gt; layout = {
+        {&amp;times24, 1}, {&amp;times12, 100}, {&amp;timesItalic12, 6}, {&amp;times12, 194},
+        {&amp;timesBold12, 8}, {&amp;times12, 1}, {&amp;courier24, 3}, {&amp;times12, 187}};
+    for (const auto&amp; [font, span] : layout) {
+        gc.setFont(*font, span);
+        gc.next(span);
+    }
+    std::cout &lt;&lt; "start:  " &lt;&lt; gc.describe() &lt;&lt; '\n';
+
+    for (int at : {1, 102, 302, 400}) {
+        gc.first();
+        gc.next(at - 1);
+        std::cout &lt;&lt; "font at " &lt;&lt; gc.index() &lt;&lt; ": " &lt;&lt; gc.getFont()-&gt;name() &lt;&lt; '\n';
+    }
+
+    gc.first();
+    gc.next(101);   // index 102: the word "expect"
+    gc.setFont(times12, 6);
+    std::cout &lt;&lt; "at 102, setFont(times12, 6):\n        " &lt;&lt; gc.describe() &lt;&lt; '\n';
+
+    gc.insert(6);   // "don't " goes in before "expect"
+    gc.setFont(timesItalic12, 6);
+    std::cout &lt;&lt; "at 102, insert(6) then setFont(timesItalic12, 6):\n        " &lt;&lt; gc.describe() &lt;&lt; '\n';
+    std::cout &lt;&lt; "font at " &lt;&lt; gc.index() &lt;&lt; ": " &lt;&lt; gc.getFont()-&gt;name() &lt;&lt; '\n';
+}</pre>
+<pre data-lang="java">final class GlyphContext {
+    private static final class Run {
+        int length;
+        final Font font;   // shared, not owned
+        Run(int length, Font font) { this.length = length; this.font = font; }
+    }
+
+    private int index = 1;   // glyph indices count from 1, as in the book's figure
+    private List&lt;Run&gt; runs = new ArrayList&lt;&gt;();
+
+    void first() { index = 1; }
+    void next(int step) { index += step; }
+    int index() { return index; }
+
+    /** {@code quantity} new glyphs at the current index. They take the font of the run they land in. */
+    void insert(int quantity) {
+        if (runs.isEmpty()) {
+            runs.add(new Run(quantity, null));
+            return;
+        }
+        int start = 1;
+        for (Run run : runs) {
+            if (index &lt; start + run.length || run == runs.get(runs.size() - 1)) {
+                run.length += quantity;
+                return;
+            }
+            start += run.length;
+        }
+    }
+
+    /** The font of the glyph at the current index: walk the runs, adding up their lengths. */
+    Font getFont() {
+        int start = 1;
+        for (Run run : runs) {
+            if (index &lt; start + run.length) return run.font;
+            start += run.length;
+        }
+        return null;
+    }
+
+    /** {@code span} glyphs from the current index get {@code font}. */
+    void setFont(Font font, int span) {
+        splitAt(index);
+        splitAt(index + span);
+        List&lt;Run&gt; result = new ArrayList&lt;&gt;();
+        int start = 1;
+        boolean placed = false;
+        for (Run run : runs) {
+            boolean covered = start &gt;= index &amp;&amp; start &lt; index + span;
+            if (!covered) result.add(run);
+            else if (!placed) {
+                result.add(new Run(span, font));
+                placed = true;
+            }
+            start += run.length;
+        }
+        runs = result;
+        mergeNeighbors();
+    }
+// …
+    public static void main(String[] args) {
+        Font times24 = new Font("Times-24"), times12 = new Font("Times-12"), timesItalic12 = new Font("Times-Italic-12"),
+                timesBold12 = new Font("Times-Bold-12"), courier24 = new Font("Courier-24");
+
+        // The book's document: 500 glyphs in 8 runs.
+        GlyphContext gc = new GlyphContext();
+        gc.insert(500);
+        List&lt;Span&gt; layout = List.of(new Span(times24, 1), new Span(times12, 100), new Span(timesItalic12, 6), new Span(times12, 194),
+                new Span(timesBold12, 8), new Span(times12, 1), new Span(courier24, 3), new Span(times12, 187));
+        for (Span span : layout) {
+            gc.setFont(span.font(), span.length());
+            gc.next(span.length());
+        }
+        System.out.println("start:  " + gc.describe());
+
+        for (int at : new int[] {1, 102, 302, 400}) {
+            gc.first();
+            gc.next(at - 1);
+            System.out.println("font at " + gc.index() + ": " + gc.getFont().name());
+        }
+
+        gc.first();
+        gc.next(101);   // index 102: the word "expect"
+        gc.setFont(times12, 6);
+        System.out.println("at 102, setFont(times12, 6):\n        " + gc.describe());
+
+        gc.insert(6);   // "don't " goes in before "expect"
+        gc.setFont(timesItalic12, 6);
+        System.out.println("at 102, insert(6) then setFont(timesItalic12, 6):\n        " + gc.describe());
+        System.out.println("font at " + gc.index() + ": " + gc.getFont().name());
+    }</pre>
+<pre data-lang="js">class GlyphContext {
+  #index = 1;   // glyph indices count from 1, as in the book's figure
+  #runs = [];   // { length, font }: font is shared, not owned
+
+  first() { this.#index = 1; }
+  next(step = 1) { this.#index += step; }
+  index() { return this.#index; }
+
+  /** `quantity` new glyphs at the current index. They take the font of the run they land in. */
+  insert(quantity = 1) {
+    if (this.#runs.length === 0) {
+      this.#runs.push({ length: quantity, font: null });
+      return;
+    }
+    let start = 1;
+    for (const run of this.#runs) {
+      if (this.#index &lt; start + run.length || run === this.#runs.at(-1)) {
+        run.length += quantity;
+        return;
+      }
+      start += run.length;
+    }
+  }
+
+  /** The font of the glyph at the current index: walk the runs, adding up their lengths. */
+  getFont() {
+    let start = 1;
+    for (const run of this.#runs) {
+      if (this.#index &lt; start + run.length) return run.font;
+      start += run.length;
+    }
+    return null;
+  }
+
+  /** `span` glyphs from the current index get `font`. */
+  setFont(font, span = 1) {
+    this.#splitAt(this.#index);
+    this.#splitAt(this.#index + span);
+    const result = [];
+    let start = 1;
+    let placed = false;
+    for (const run of this.#runs) {
+      const covered = start &gt;= this.#index &amp;&amp; start &lt; this.#index + span;
+      if (!covered) result.push(run);
+      else if (!placed) {
+        result.push({ length: span, font });
+        placed = true;
+      }
+      start += run.length;
+    }
+    this.#runs = result;
+    this.#mergeNeighbors();
+  }
+// …
+const times24 = new Font("Times-24"), times12 = new Font("Times-12"), timesItalic12 = new Font("Times-Italic-12"),
+  timesBold12 = new Font("Times-Bold-12"), courier24 = new Font("Courier-24");
+
+// The book's document: 500 glyphs in 8 runs.
+const gc = new GlyphContext();
+gc.insert(500);
+const layout = [[times24, 1], [times12, 100], [timesItalic12, 6], [times12, 194],
+  [timesBold12, 8], [times12, 1], [courier24, 3], [times12, 187]];
+for (const [font, span] of layout) {
+  gc.setFont(font, span);
+  gc.next(span);
+}
+console.log(`start:  ${gc.describe()}`);
+
+for (const at of [1, 102, 302, 400]) {
+  gc.first();
+  gc.next(at - 1);
+  console.log(`font at ${gc.index()}: ${gc.getFont().name}`);
+}
+
+gc.first();
+gc.next(101);   // index 102: the word "expect"
+gc.setFont(times12, 6);
+console.log(`at 102, setFont(times12, 6):\n        ${gc.describe()}`);
+
+gc.insert(6);   // "don't " goes in before "expect"
+gc.setFont(timesItalic12, 6);
+console.log(`at 102, insert(6) then setFont(timesItalic12, 6):\n        ${gc.describe()}`);
+console.log(`font at ${gc.index()}: ${gc.getFont().name}`);</pre>
+<pre data-lang="book-cpp" data-label="C++98, as in the book (pp. 225–229)">class GlyphContext {
+public:
+    GlyphContext() : _index(1) {}
+    virtual ~GlyphContext() {}
+
+    virtual void Next(int step = 1) { _index += step; }
+    virtual void Insert(int quantity = 1);
+    virtual Font* GetFont();
+    virtual void SetFont(Font*, int span = 1);
+
+    void First() { _index = 1; }
+    int Index() const { return _index; }
+    string Describe() const;
+private:
+    struct Run {
+        int length;
+        Font* font;
+    };
+    void SplitAt(int position);
+    void MergeNeighbors();
+
+    int _index;
+    vector&lt;Run&gt; _fonts;                          // the book: BTree* _fonts;
+};
+// …
+Font* GlyphContext::GetFont () {                 // descend, adding up lengths, until the index is covered
+    int start = 1;
+    for (size_t i = 0; i &lt; _fonts.size(); ++i) {
+        if (_index &lt; start + _fonts[i].length) {
+            return _fonts[i].font;
+        }
+        start += _fonts[i].length;
+    }
+    return 0;
+}
+
+void GlyphContext::SetFont (Font* font, int span) {
+    SplitAt(_index);
+    SplitAt(_index + span);
+    vector&lt;Run&gt; result;
+    int start = 1;
+    bool placed = false;
+    for (size_t i = 0; i &lt; _fonts.size(); ++i) {
+        bool covered = start &gt;= _index &amp;&amp; start &lt; _index + span;
+        if (!covered) {
+            result.push_back(_fonts[i]);
+        } else if (!placed) {
+            Run run = { span, font };
+            result.push_back(run);
+            placed = true;
+        }
+        start += _fonts[i].length;
+    }
+    _fonts = result;
+    MergeNeighbors();
+// …
+int main () {
+    Font times24("Times-24"), times12("Times-12"), timesItalic12("Times-Italic-12"),
+        timesBold12("Times-Bold-12"), courier24("Courier-24");
+
+    GlyphContext gc;
+    gc.Insert(500);
+    Font* fonts[] = { &amp;times24, &amp;times12, &amp;timesItalic12, &amp;times12, &amp;timesBold12, &amp;times12, &amp;courier24, &amp;times12 };
+    int spans[] = { 1, 100, 6, 194, 8, 1, 3, 187 };
+    for (int i = 0; i &lt; 8; ++i) {
+        gc.SetFont(fonts[i], spans[i]);
+        gc.Next(spans[i]);
+    }
+    cout &lt;&lt; "start:  " &lt;&lt; gc.Describe() &lt;&lt; "\n";
+
+    gc.First();
+    gc.Next(101);                                // index 102: the word "expect"
+    gc.SetFont(&amp;times12, 6);
+    cout &lt;&lt; "at 102, SetFont(times12, 6):\n        " &lt;&lt; gc.Describe() &lt;&lt; "\n";
+
+    gc.Insert(6);                                // "don't " goes in before "expect"
+    gc.SetFont(&amp;timesItalic12, 6);
+    cout &lt;&lt; "at 102, Insert(6) then SetFont(timesItalic12, 6):\n        " &lt;&lt; gc.Describe() &lt;&lt; "\n";</pre>
+  </div>
+  <pre class="out" data-example="04-06/glyph-context">start:  1 Times-24 | 100 Times-12 | 6 Times-Italic-12 | 194 Times-12 | 8 Times-Bold-12 | 1 Times-12 | 3 Courier-24 | 187 Times-12  (500 glyphs, 8 runs)
+font at 1: Times-24
+font at 102: Times-Italic-12
+font at 302: Times-Bold-12
+font at 400: Times-12
+at 102, setFont(times12, 6):
+        1 Times-24 | 300 Times-12 | 8 Times-Bold-12 | 1 Times-12 | 3 Courier-24 | 187 Times-12  (500 glyphs, 6 runs)
+at 102, insert(6) then setFont(timesItalic12, 6):
+        1 Times-24 | 100 Times-12 | 6 Times-Italic-12 | 200 Times-12 | 8 Times-Bold-12 | 1 Times-12 | 3 Courier-24 | 187 Times-12  (506 glyphs, 8 runs)
+font at 102: Times-Italic-12</pre>
+  <p class="muted small">The run counts match the book's figures: 8 runs, then one run of 300 where there were three, then 306 split into 100 + 6 + 200.
+    The C++98 tab prints the same three run lines (without the lookups), then draws a four-letter row ("abba") with two <code>Character</code> objects in two fonts.</p>
+  <div class="book-vs"><b>The book; here</b> The book labels one font in its figures "Time-Bold 12"; it means Times Bold 12. Our code calls it <code>Times-Bold-12</code>. Its example code creates the fonts with <code>new Font(…)</code>
+    and never frees them; here the fonts are plain local objects that outlive the context.</div>
+
+  <h4 id="sample-factory">3. GlyphFactory: the FlyweightFactory</h4>
+  <p>The last piece creates glyphs and makes sure they are shared properly. <code>GlyphFactory</code> creates <code>Character</code>s and the other glyphs, but <b>shares only characters</b>:
+    composite glyphs are far less common, and their important state (their children) is intrinsic anyway. Its <code>_character</code> array holds one pointer per character code (<code>NCHARCODES</code> = 128), all null at first.
+    <code>CreateCharacter</code> returns the glyph in that slot, creating and storing it first if the slot is empty. <code>CreateRow</code> and <code>CreateColumn</code> make a new object every time.</p>
+  <div class="code-tabs" data-example="04-06/glyph-pool">
+<pre data-lang="cpp">// FlyweightFactory: hands out the one Character per code; creates it on first request.
+class GlyphFactory {
+public:
+    static constexpr std::size_t charCodes = 128;
+
+    const Character&amp; createCharacter(char code) {
+        auto&amp; slot = characters_.at(static_cast&lt;unsigned char&gt;(code));
+        if (!slot) slot = std::make_unique&lt;Character&gt;(code);
+        return *slot;
+    }
+    std::unique_ptr&lt;Row&gt; createRow() const { return std::make_unique&lt;Row&gt;(); }          // never shared
+    std::unique_ptr&lt;Column&gt; createColumn() const { return std::make_unique&lt;Column&gt;(); }  // never shared
+
+    std::size_t poolSize() const {
+        std::size_t count = 0;
+        for (const auto&amp; slot : characters_) count += slot ? 1 : 0;
+        return count;
+    }
+private:
+    std::array&lt;std::unique_ptr&lt;Character&gt;, charCodes&gt; characters_{};
+};</pre>
+<pre data-lang="java">/** FlyweightFactory: hands out the one Character per code; creates it on first request. */
+final class GlyphFactory {
+    static final int CHAR_CODES = 128;
+    private final Character[] characters = new Character[CHAR_CODES];
+
+    Character createCharacter(char code) {
+        if (characters[code] == null) characters[code] = new Character(code);
+        return characters[code];
+    }
+
+    Row createRow() { return new Row(); }            // never shared
+    Column createColumn() { return new Column(); }   // never shared
+
+    int poolSize() {
+        int count = 0;
+        for (Character character : characters) if (character != null) count++;
+        return count;
+    }
+}</pre>
+<pre data-lang="js">/** FlyweightFactory: hands out the one Character per code; creates it on first request. */
+class GlyphFactory {
+  static CHAR_CODES = 128;
+  #characters = new Array(GlyphFactory.CHAR_CODES).fill(null);
+
+  createCharacter(c) {
+    const code = c.charCodeAt(0);
+    this.#characters[code] ??= new Character(c);
+    return this.#characters[code];
+  }
+
+  createRow() { return new Row(); }         // never shared
+  createColumn() { return new Column(); }   // never shared
+
+  poolSize() { return this.#characters.filter((character) =&gt; character !== null).length; }
+}</pre>
+<pre data-lang="book-cpp" data-label="C++98, as in the book (pp. 229–230)">// ---- the FlyweightFactory ----------------------------------------------------
+const int NCHARCODES = 128;
+
+class GlyphFactory {
+public:
+    GlyphFactory();
+    virtual ~GlyphFactory();
+
+    virtual Character* CreateCharacter(char);
+    virtual Row* CreateRow();
+    virtual Column* CreateColumn();
+    // ...
+    int PoolSize() const;
+private:
+    Character* _character[NCHARCODES];
+};
+
+GlyphFactory::GlyphFactory () {
+    for (int i = 0; i &lt; NCHARCODES; ++i) {
+        _character[i] = 0;
+    }
+}
+
+GlyphFactory::~GlyphFactory () {                 // the book shows no destructor body; the factory owns the pool
+    for (int i = 0; i &lt; NCHARCODES; ++i) {
+        delete _character[i];
+    }
+}
+
+Character* GlyphFactory::CreateCharacter (char c) {
+    if (!_character[(unsigned char) c]) {
+        _character[(unsigned char) c] = new Character(c);
+    }
+    return _character[(unsigned char) c];
+}
+
+Row* GlyphFactory::CreateRow () {
+    return new Row;
+}
+
+Column* GlyphFactory::CreateColumn () {
+    return new Column;
+}
+
+int GlyphFactory::PoolSize () const {
+    int count = 0;
+    for (int i = 0; i &lt; NCHARCODES; ++i) {
+        if (_character[i]) ++count;
+    }
+    return count;
+}</pre>
+  </div>
+  <p><b>Why keep <code>CreateRow</code> at all?</b> Clients could just say <code>new Row</code>. But if rows ever become sharable, every client that creates one would have to change.
+    Routing <b>all</b> glyph creation through the factory keeps that door open for free.</p>
+
+  <h2 id="across-languages"><span class="step">④ Do it</span>🔀 Across languages</h2>
+  <p>The pattern is the same everywhere. What differs is how each language <b>protects</b> a shared object and how the pool <b>lets go</b> of it.</p>
+  <div class="table-scroll">
+    <table class="fields plain stack" style="min-width: 760px">
+      <tr><th>Question</th><th>C++20</th><th>Java 21+</th><th>JavaScript</th></tr>
+      <tr><td>Making the flyweight immutable</td><td><code>const</code> members; hand out <code>const T&amp;</code>; delete the copy constructor (shared by address)</td><td>a <code>record</code> (all fields final) or a final class with final fields</td><td><code>Object.freeze(this)</code> in the constructor; <code>#private</code> fields</td></tr>
+      <tr><td>The pool</td><td><code>std::array</code> for a small fixed key set; <code>std::unordered_map&lt;Key, std::unique_ptr&lt;T&gt;&gt;</code> otherwise</td><td><code>HashMap</code> + <code>computeIfAbsent</code>; <code>ConcurrentHashMap</code> when threads share it</td><td><code>Map</code>, or <code>??=</code> on an array slot</td></tr>
+      <tr><td>Who owns a flyweight?</td><td>the factory (<code>unique_ptr</code>); clients hold non-owning pointers or references and must not outlive it</td><td>the GC: alive while the pool or any client refers to it</td><td>the same as Java</td></tr>
+      <tr><td>Freeing unused entries</td><td><code>shared_ptr</code> to clients + <code>weak_ptr</code> in the pool</td><td><code>WeakHashMap</code> (weak keys) or a cache library with eviction</td><td><code>WeakRef</code> + <code>FinalizationRegistry</code> (MDN: avoid if you can)</td></tr>
+      <tr><td>Identity vs equality</td><td><code>&amp;a == &amp;b</code> vs <code>a == b</code></td><td><code>==</code> vs <code>equals</code> (boxed <code>Integer</code> 127 vs 128!)</td><td><code>===</code> on objects is identity; there is no built-in value equality for objects</td></tr>
+      <tr><td>Built-in flyweights</td><td>none in the standard library; string literals may be merged by the compiler (not guaranteed)</td><td><code>Integer.valueOf</code> cache, <code>String.intern</code>, enum constants</td><td><code>Symbol.for</code> registry; small values like strings are values, not objects you can share</td></tr>
+    </table>
+  </div>
+  <div class="callout">
+    <strong>Heading to Unreal C++?</strong>
+    Flyweight is everyday engine work: one mesh, many instances (<code>UInstancedStaticMeshComponent</code>); one material, many material instances with a few parameters; one class default object per class.
+    The same two rules apply: the shared part never changes per instance, and per-instance data lives outside it. <span class="chip c-instance">Unreal</span> <span class="muted small">Module 07 (Object Pool, ECS) goes there.</span>
+  </div>
+
+  <h2 id="refactor"><span class="step">④ Do it</span>Refactor: fat objects → shared objects + outside state</h2>
+  <p>The smell: thousands of objects whose fields are mostly copies of each other, plus a few fields that describe <b>where</b> each one is.</p>
+  <div id="flyweight-refactor"></div>
+  <pre class="out" data-example="04-06/fat-to-shared">document: 10 lines, 430 characters, title line in bold
+before: 430 objects, 1720 stored fields (code, font, x, y each)
+after: 27 shared objects (one code each) + 2 font runs; x and y are computed while drawing
+same drawing: true</pre>
+  <p class="muted small">The last line compares the full drawings of both versions, character by character: the refactor changed the memory picture, not the behavior. The 27 shared objects are the 26 letters and the space.</p>
+
+  <h2 id="related"><span class="step">④ Do it</span>Related patterns</h2>
+  <p>Four ideas are often confused with Flyweight. They differ in <b>why</b> objects are shared or reused, and <b>when</b>.</p>
+  <div id="related-compare"></div>
+
+  <h3 id="related-book">How the book connects them (p. 231)</h3>
+  <div class="grid">
+    <div class="card"><h4>Composite <span class="muted small"><a href="04-03-composite.html">04-03</a></span></h4><p>Often combined: a logically hierarchical structure is built as a <b>directed acyclic graph</b> with shared leaf nodes (the characters in rows). Shared leaves take their parent as a parameter.</p></div>
+    <div class="card"><h4>State <span class="muted small"><a href="../05-behavioral/05-08-state.html">05-08</a></span></h4><p>State objects are often best implemented as flyweights: if a state has no fields of its own, every context can share one instance of it.</p></div>
+    <div class="card"><h4>Strategy <span class="muted small"><a href="../05-behavioral/05-09-strategy.html">05-09</a></span></h4><p>The same for strategies: a stateless strategy (a comparator, a layout like ET++'s) can be one shared object. Lexi's compositors (<a href="../02-lexi/02-02-formatting.html">02-02</a>) could be.</p></div>
+    <div class="card"><h4>Also met in this lesson</h4><p><b>Abstract Factory</b> (<a href="../03-creational/03-01-abstract-factory.html">03-01</a>): ET++'s <code>Look</code> hands out flyweight Layouts. The book's footnote 5 points to it as another route to look-and-feel independence.</p></div>
+  </div>
+
+  <!-- ═══════════════════════════════ one picture -->
+  <h2 id="one-picture">One picture</h2>
+  <div id="one-picture-figure"></div>
+
+  <div class="recap">
+    <h2>Recap</h2>
+    <ul>
+      <li><b>Flyweight</b> = share objects so you can afford very many fine-grained ones. One shared object per kind, used in many contexts at once.</li>
+      <li><b>Intrinsic</b> state (independent of context) lives in the flyweight; <b>extrinsic</b> state (depends on context) is kept or computed by clients and passed in.</li>
+      <li><b>Roles:</b> Flyweight (interface taking extrinsic state), ConcreteFlyweight (sharable, intrinsic only), UnsharedConcreteFlyweight (sharing allowed, not forced), FlyweightFactory (supplies existing instances or creates them), Client.</li>
+      <li><b>Use it only when all hold:</b> many objects, storage cost from their number, mostly extrinsic state, few shared objects can replace many, no reliance on identity.</li>
+      <li><b>Costs:</b> time to pass, find or compute extrinsic state, paid for by space; best when the extrinsic state is computed. With Composite you get a DAG, and shared leaves cannot store their parent.</li>
+      <li><b>Issues:</b> remove extrinsic state into a compact structure (runs of fonts) · manage the pool (associative store; reference counting or GC unless the set is small and fixed).</li>
+      <li><b>Sample code:</b> <code>Glyph</code> operations take a <code>GlyphContext</code>; <code>Character</code> stores a <code>char</code>; <code>GlyphContext</code> maps indices to fonts with a tree of runs; <code>GlyphFactory</code> shares only characters.</li>
+      <li><b>Today:</b> <code>Integer.valueOf</code>, <code>String.intern</code>, <code>Symbol.for</code>, instanced meshes. <b>Rule:</b> flyweights never change and are never compared by identity.</li>
+    </ul>
+  </div>
+
+  <div class="callout">
+    <strong>🧪 Lab: <code>labs/04-06_flyweight/</code></strong>
+    You write a tile map for a game in C++20: a factory that hands out one <code>TileType</code> per kind (10,000 grass cells, 1 object), painting, positions passed in, path costs.
+    Break it → fix it: one match sets the whole meadow on fire, because "burning" was stored in the shared object; you move it where it belongs.
+    The lab is independent of mini-Lexi. Finished Java and JavaScript versions sit next to yours. Check it with <code>node tools/check-code.mjs labs --only 04-06</code>: ⏳ until done, ✓ when right.
+    <p class="muted small lab-private">The labs and the runnable example projects are part of the private course repo and aren't included on this site. Every example's code is on the page.</p>
+  </div>
+
+  <div class="callout book">
+    <strong>The book: Flyweight (pages 218–231)</strong>
+    This lesson covers every section: Intent, Motivation (an object per character, logical vs physical, the Glyph classes, the 100-object estimate), Applicability, Structure (class and object diagrams), Participants,
+    Collaborations, Consequences, the two Implementation issues, Sample Code (<code>Glyph</code>, <code>Character</code>, <code>GlyphContext</code> and its BTree with the 500-glyph example and both edits, footnote 3,
+    <code>GlyphFactory</code> with <code>CreateCharacter</code>, <code>CreateRow</code>, <code>CreateColumn</code>), Known Uses (InterViews/Doc with footnote 4, ET++ Layouts and Looks with footnote 5) and Related Patterns.
+    The book has no "Also Known As" for this pattern. Lexi's "object per character" (p. 50, footnote 3) is lesson 02-01. Drift D-K11, D-C1 and D-C10 are labeled.
+    Added here, beyond the book: the movable-type analogy, the savings formula, the how-to steps, the run list as running code in three languages, today's known uses, the across-languages table, the refactor, the over-use list.
+    <p class="small"><b>Sources.</b> Gamma, Helm, Johnson, Vlissides, <i>Design Patterns</i> (1994), pp. 218–231 and 50 ·
+      <a href="https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Integer.html#valueOf(int)">Oracle: Integer.valueOf(int)</a> ·
+      <a href="https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/String.html#intern()">Oracle: String.intern()</a> ·
+      <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Symbol/for">MDN: Symbol.for()</a> ·
+      <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/WeakRef">MDN: WeakRef</a> ·
+      <a href="https://dev.epicgames.com/documentation/en-us/unreal-engine/API/Runtime/Engine/UInstancedStaticMeshComponent">Epic: UInstancedStaticMeshComponent</a> ·
+      <a href="https://en.cppreference.com/w/cpp/memory/weak_ptr">cppreference: std::weak_ptr</a>.</p>
+    <p class="small">Page numbers follow the electronic edition of the book; printed editions number pages differently.</p>
+  </div>
+  <div class="next-prev">
+    <a href="04-05-facade.html"><small>◀ Back</small>04-05 · Façade</a>
+    <a class="next" href="04-07-proxy.html"><small>Next ▶</small>04-07 · Proxy</a>
+  </div>
+</main>
+
+<script src="../../assets/lab.js"></script>
+<script src="04-06-picture.js"></script>
+<script>
+  GofLab.markCurrentNav();
+  const { $ } = GofLab;
+
+  /* VISUAL PASS: the widgets, in page order (the quiz follows) */
+  /* The three lines of examples/04-06/glyph-pool. Every count below is computed from them: 48 characters, 22 distinct. */
+  const LINES = ["a flyweight is", "a shared object", "used in many places"];
+  const LETTERS = LINES.join("");
+  const POOL = [...new Set(LETTERS)];
+  const show = (c) => (c === " " ? "␣" : c);
+  const markA = (line) => line.split(/(a)/).filter(Boolean).map((part) => (part === "a" ? { text: "a", tone: "message" } : part));
+
+  /* ── ① the problem: one object per character ── */
+  GofLab.infographic($("problem-picture"), {
+    id: "problem-picture", title: "The problem: one object per character", sub: `three short lines of text are already ${LETTERS.length} objects`,
+    label: "A page of three lines is 48 character objects; each stores its code, font and position; a real document has hundreds of thousands",
+    items: [
+      { id: "page", label: "the page", screen: LINES, tone: "plumbing", x: 0, y: 0, span: 2, compact: { x: 0, y: 0, span: 3 } },
+      { id: "objects", icon: "shapes", label: `${LETTERS.length} objects`, sub: "one per letter", tone: "instance", x: 2.4, y: 0, compact: { x: 0, y: 1.3 } },
+      { id: "one", icon: "list", label: "Each object", sub: "code, font, x, y", tone: "state", x: 3.5, y: 0, compact: { x: 1.5, y: 1.3 } },
+      { id: "document", icon: "file", label: "A real document", sub: "hundreds of thousands", tone: "fail", x: 2.4, y: 1.25, compact: { x: 0, y: 2.6 } },
+      { id: "cost", icon: "alert", label: "Memory, time", sub: "grow with every letter", tone: "fail", x: 3.5, y: 1.25, compact: { x: 1.5, y: 2.6 } },
+    ],
+    arrows: [
+      { from: "page", to: "objects", n: 1, note: `<b>One object per character:</b> ${LETTERS.length} objects for ${LETTERS.length} letters and spaces.` },
+      { from: "objects", to: "one", n: 2, style: "dashed", note: "<b>Each object stores four fields:</b> its code (\"a\"), its font, its x and its y." },
+      { from: "objects", to: "document", n: 3, tone: "fail", note: "<b>A moderate document</b> holds hundreds of thousands of characters: that many objects." },
+      { from: "document", to: "cost", n: 4, tone: "fail", note: "<b>The cost:</b> memory and time grow with every letter typed." },
+    ],
+    steps: [
+      { title: "One object per character", text: `Three short lines: <b>${LETTERS.length}</b> objects for ${LETTERS.length} characters. Uniform and flexible, as Lexi wanted.`, highlight: ["page", "objects", 1] },
+      { title: "Each one stores its code, font and position", text: "Four fields per object. The code \"a\" is the same in all five a's; only the position differs.", highlight: ["objects", "one", 2] },
+      { title: "A real document", text: "Not 48 characters: hundreds of thousands. One object each.", highlight: ["objects", "document", 3] },
+      { title: "Memory and time grow with every letter", text: "The design is right and the bill is too high. That is why most editors stop at an object per paragraph.", highlight: ["document", "cost", 4] },
+      { title: "The question", text: "Can we keep an object per character <b>and</b> not pay for one?" },
+    ],
+  });
+
+  /* ── ① the solution: one object per kind, the rest passed in ── */
+  GofLab.infographic($("solution-picture"), {
+    id: "solution-picture", title: "The solution: one shared object per character code", sub: `${POOL.length} objects instead of ${LETTERS.length}; the five a's are one object`,
+    label: "The rows of the page hold pointers into a pool of 22 shared character objects; a row passes each character its position when drawing; fonts live in a table of runs",
+    items: [
+      { id: "page", label: "the page", screen: LINES.map(markA), tone: "plumbing", x: 0, y: 0, span: 2, compact: { x: 0, y: 0, span: 3 } },
+      { id: "rows", icon: "list", label: "3 Rows", sub: "hold pointers, know positions", tone: "concrete", x: 0.5, y: 1.35, compact: { x: 0, y: 1.4 } },
+      { id: "runs", icon: "text", label: "Font runs", sub: "a small table, outside", tone: "state", x: 0.5, y: 2.6, compact: { x: 0, y: 2.7 } },
+      { id: "a", label: "a", sub: "code only: 1 object", tone: "instance", x: 2.6, y: 1.35, compact: { x: 2, y: 1.4 } },
+      { id: "rest", label: `${POOL.length - 1} more`, sub: "one per code", tone: "instance", x: 2.6, y: 2.6, compact: { x: 2, y: 2.7 } },
+    ],
+    frames: [{ id: "pool", label: `Pool: ${POOL.length}`, tone: "plumbing", items: ["a", "rest"] }],
+    arrows: [
+      { from: "page", to: "rows", n: 1, note: "<b>The page is 3 rows.</b> A row holds one <b>pointer</b> per letter, not a letter object of its own." },
+      { from: "rows", to: "a", n: 2, label: "draw(…)", style: "fat", note: "<b>Every a points at the one a object.</b> The row passes the position with each call: <code>draw(canvas, (4,1))</code>." },
+      { from: "runs", to: "rows", n: 3, style: "dashed", tone: "state", note: "<b>Fonts</b> come from a small table of runs, looked up while drawing (<a href=\"#sample-context\">GlyphContext</a>)." },
+    ],
+    badges: [{ on: "a", mark: "ok" }],
+    steps: [
+      { title: "Store the code once per kind", text: `The pool holds one object per distinct character: <b>${POOL.length}</b> shared objects for ${LETTERS.length} characters.`, highlight: ["pool"] },
+      { title: "Every occurrence points at the shared object", text: "The five a's on the page (marked) are five pointers to <b>one</b> object. It was drawn at (0,0) (0,1) (4,1) (9,2) (15,2).", highlight: ["page", "rows", "a", 1] },
+      { title: "The row passes the position", text: "A row knows where its children stand: side by side. It tells each one when drawing: <code>draw(canvas, (4,1))</code>. The object stores no x and no y.", highlight: ["rows", "a", 2] },
+      { title: "Fonts live in a small table", text: "A run says \"the next 100 characters are Times 12\". A few runs cover a whole document.", highlight: ["runs", "rows", 3] },
+      { title: "The whole solution", text: `${LETTERS.length} → <b>${POOL.length}</b> objects. What is the same everywhere is stored once; what differs is passed in.` },
+    ],
+  });
+
+  /* ── ① analogy: movable type ── */
+  GofLab.infographic($("analogy-picture"), {
+    id: "analogy-picture", title: "Real-world analogy: movable type", sub: "one letter shape, printed in many places",
+    label: "A compositor takes the letter e from a type case; the line in the frame decides where it goes; the same shape prints in many places on the page",
+    items: [
+      { id: "compositor", icon: "person", label: "Compositor", sub: "sets the text", tone: "client", x: 0, y: 0, compact: { x: 0, y: 0 } },
+      { id: "case", icon: "cabinet", label: "Type case", sub: "one compartment per letter", tone: "creation", x: 1.2, y: 0, compact: { x: 1.5, y: 0 } },
+      { id: "e", label: "e", sub: "a letter shape", tone: "instance", x: 2.4, y: 0, compact: { x: 1.5, y: 1.4 } },
+      { id: "line", icon: "list", label: "Line in the frame", sub: "decides the place", tone: "concrete", x: 2.4, y: 1.3, compact: { x: 0, y: 1.4 } },
+      { id: "paper", icon: "file", label: "The page", sub: "e, in many places", tone: "state", x: 3.6, y: 0, compact: { x: 1.5, y: 2.8 } },
+    ],
+    arrows: [
+      { from: "compositor", to: "case", n: 1, note: "<b>The case:</b> the compositor never carves a letter. She asks the case." },
+      { from: "case", to: "e", n: 2, tone: "creation", note: "<b>The case hands out the e.</b> Only the case does: it is the factory and its pool." },
+      { from: "line", to: "e", n: 3, note: "<b>The line decides where it goes.</b> The place comes from the frame, not from the letter." },
+      { from: "e", to: "paper", n: 4, note: "<b>The same shape prints in many places.</b> One source, many prints." },
+    ],
+    steps: [
+      { title: "The case: one compartment per letter", text: "All the letter shapes of the shop, sorted by letter. That is the pool.", highlight: ["compositor", "case", 1] },
+      { title: "The compositor takes an e", text: "She does not make one. She gets it from the case, every time.", highlight: ["case", "e", 2] },
+      { title: "The line decides where it goes", text: "An e knows nothing about pages. Where it lands is decided by the line it is set in.", highlight: ["line", "e", 3] },
+      { title: "One shape, many prints", text: "The same e appears all over the page. The shape is stored once; the positions are not stored in it at all.", highlight: ["e", "paper", 4] },
+      { title: "The whole picture", text: "A case that hands out shapes, a line that decides places, and one shape behind every print of a letter." },
+    ],
+  });
+
+  /* ── ① the book's two pictures (p. 219): logically, physically ── */
+  const glyphLine = (line, cls) => `<div class="fw-line">${[...line].map((c) => `<span class="fw-g ${cls(c)}">${c === " " ? "&nbsp;" : c}</span>`).join("")}</div>`;
+  const logical = `<div class="fw"><div class="fw-cap">3 rows, one object per occurrence</div>${LINES.map((line) => glyphLine(line, (c) => (c === "a" ? "hit" : ""))).join("")}</div>`;
+  const physical = `<div class="fw"><div class="fw-cap">3 rows of pointers</div>${LINES.map((line) => glyphLine(line, (c) => (c === "a" ? "slot hit" : "slot"))).join("")}`
+    + `<div class="fw-cap">↓ every slot points into the pool</div><div class="fw-line fw-pool">${POOL.map((c) => `<span class="fw-g ${c === "a" ? "hit" : ""}">${show(c)}</span>`).join("")}</div></div>`;
+  GofLab.compare($("logical-physical"), {
+    id: "logical-physical", title: "The same page, logically and physically", cols: 2,
+    cards: [
+      { title: "Logically", sub: "what the design says", tone: "instance", icon: "shapes", mini: { html: logical },
+        rows: [
+          { label: "Character objects", items: [`<b>${LETTERS.length}</b>: one per occurrence`] },
+          { label: "The five a's", items: ["five objects"] },
+          { label: "Position and font", items: ["belong to each character"] },
+          { label: "Rows and column", items: ["3 rows and 1 column, unshared"] },
+        ] },
+      { title: "Physically", sub: "what is in memory", tone: "concrete", icon: "layers", mini: { html: physical },
+        rows: [
+          { label: "Character objects", items: [`<b>${POOL.length}</b>: one per distinct code, in a pool`] },
+          { label: "The five a's", items: ["five pointers to <b>one</b> object"] },
+          { label: "Position and font", items: ["passed in by the row when drawing"] },
+          { label: "Rows and column", items: ["3 rows and 1 column, unshared"] },
+        ] },
+    ],
+  });
+
+  /* ── ① the Glyph classes (our drawing of the book's figure, p. 220) ── */
+  GofLab.classDiagram($("glyph-diagram"), {
+    id: "glyph", label: "Glyph with draw and intersects, both taking a context; Character stores only its code; Row and Column hold shared glyphs",
+    classes: [
+      { id: "glyph", name: "Glyph", abstract: true, role: "<b>Flyweight.</b> Every graphical object. Operations that may need extrinsic state take it as a parameter: the <code>Context</code>.",
+        methods: [{ sig: "draw(Window, Context)", abstract: true }, { sig: "intersects(Point, Context)", abstract: true }] },
+      { id: "character", name: "Character", role: "<b>ConcreteFlyweight.</b> Stores only its character code. No position, no font: both arrive in the <code>Context</code>.",
+        fields: ["c: char"], methods: ["draw(Window, Context)", "intersects(Point, Context)"] },
+      { id: "row", name: "Row", role: "<b>UnsharedConcreteFlyweight.</b> Holds glyphs side by side and tells each child where it stands when drawing.", methods: ["draw(Window, Context)"] },
+      { id: "column", name: "Column", role: "<b>UnsharedConcreteFlyweight.</b> Holds rows one under the other. Rows are not shared: in this lesson's code a column owns its rows.", methods: ["draw(Window, Context)"] },
+    ],
+    relations: [
+      { from: "character", to: "glyph", type: "inherits" },
+      { from: "row", to: "glyph", type: "inherits" },
+      { from: "column", to: "glyph", type: "inherits" },
+      { from: "row", to: "glyph", type: "aggregates", label: "children", many: true },
+      { from: "column", to: "row", type: "composes", label: "rows", many: true },
+    ],
+    notes: [{ id: "shared", on: "row", text: "hollow diamond: the characters\nare shared. A shared child\nhas many parents." }],
+    legend: { aggregates: "refers to shared parts (not owned)", composes: "owns its parts" },
+    layout: { rows: [[null, "glyph", null], ["character", "column", "row"], [null, null, "shared"]], grid: true, gapX: 40 },
+    compact: [["glyph"], ["character"], ["row"], ["column"], ["shared"]],
+    steps: [
+      { title: "The flyweight interface", text: "<code>Glyph</code>: every operation that depends on where the glyph is gets a <code>Context</code>.", highlight: ["glyph"], relations: [] },
+      { title: "The shared one stores only its code", text: "<code>Character</code> has one field. An \"a\" object is the same wherever it is used.", highlight: ["glyph", "character", "character.c"], relations: [0] },
+      { title: "The unshared ones hold the structure", text: "<code>Row</code> and <code>Column</code> are glyphs too, but each exists once. A row's characters are <b>shared</b>: a hollow diamond. A column <b>owns</b> its rows: a filled one.", highlight: ["glyph", "row", "column"], relations: [1, 2, 3, 4], notes: ["shared"] },
+      { title: "Context = the extrinsic state", text: "Position and font are not in any <code>Character</code>. They travel in the <code>Context</code> parameter of <code>draw</code> and <code>intersects</code>.",
+        highlight: ["glyph", "character", "glyph.draw", "glyph.intersects", "character.draw", "character.intersects"], relations: [0] },
+      { title: "The whole picture", text: "One interface; one sharable class with almost no state; containers that pass the context down." },
+    ],
+  });
+
+  /* ── ① Structure (the book's figure, p. 221), in steps ── */
+  GofLab.classDiagram($("structure-diagram"), {
+    id: "structure", label: "Flyweight: a FlyweightFactory owns a pool of Flyweights; ConcreteFlyweight and UnsharedConcreteFlyweight implement Flyweight; the Client asks the factory and uses both",
+    classes: [
+      { id: "FlyweightFactory", name: "FlyweightFactory", kind: "creation", role: "<b>FlyweightFactory</b> (GlyphFactory). Creates and manages flyweights; hands out the existing one for a key, or creates it first.",
+        methods: [{ sig: "getFlyweight(key)", note: "if <code>flyweight[key]</code> exists, return it; else create one, add it to the pool and return it" }] },
+      { id: "flyweight", name: "Flyweight", abstract: true, role: "<b>Flyweight</b> (Glyph). The interface through which flyweights receive extrinsic state and act on it.",
+        methods: [{ sig: "operation(extrinsicState)", abstract: true }] },
+      { id: "concrete", name: "ConcreteFlyweight", role: "<b>ConcreteFlyweight</b> (Character). Sharable: everything it stores is intrinsic.", fields: ["intrinsicState"], methods: ["operation(extrinsicState)"] },
+      { id: "unshared", name: "UnsharedConcreteFlyweight", role: "<b>UnsharedConcreteFlyweight</b> (Row, Column). Same interface, not shared: it keeps all its state.", fields: ["allState"], methods: ["operation(extrinsicState)"] },
+      { id: "client", name: "Client", kind: "client", role: "<b>Client.</b> Holds references to flyweights; computes or stores their extrinsic state." },
+    ],
+    relations: [
+      { from: "FlyweightFactory", to: "flyweight", type: "composes", label: "flyweights", many: true },
+      { from: "concrete", to: "flyweight", type: "inherits" },
+      { from: "unshared", to: "flyweight", type: "inherits" },
+      { from: "client", to: "FlyweightFactory", type: "associates" },
+      { from: "client", to: "concrete", type: "associates" },
+      { from: "client", to: "unshared", type: "associates" },
+    ],
+    callouts: [{ on: "flyweight", n: 1 }, { on: "concrete", n: 2 }, { on: "unshared", n: 3 }, { on: "FlyweightFactory", n: 4 }, { on: "client", n: 5 }],
+    layout: { rows: [["FlyweightFactory", "flyweight", null], [null, "concrete", "unshared"], ["client", null, null]], grid: true, gapX: 50 },
+    compact: [["FlyweightFactory"], ["flyweight"], ["concrete", "client"], ["unshared"]],
+    steps: [
+      { title: "① The interface takes extrinsic state", text: "<b>Flyweight</b> declares <code>operation(extrinsicState)</code>: what depends on the context comes in as an argument.", highlight: ["flyweight"], relations: [] },
+      { title: "② The shared kind", text: "<b>ConcreteFlyweight</b> stores intrinsic state only, so one object can serve every context.", highlight: ["flyweight", "concrete"], relations: [1] },
+      { title: "③ The unshared kind", text: "<b>UnsharedConcreteFlyweight</b> has the same interface and keeps all its state. Sharing is allowed, not forced.", highlight: ["flyweight", "unshared"], relations: [2] },
+      { title: "④ The factory owns the pool", text: "<b>FlyweightFactory</b> returns the pooled flyweight for a key, creating it the first time. The filled diamond: the pool belongs to the factory.", highlight: ["FlyweightFactory", "flyweight", "FlyweightFactory.getFlyweight"], relations: [0] },
+      { title: "⑤ The client asks, and keeps the context", text: "The <b>Client</b> never calls <code>new</code> on a ConcreteFlyweight. It asks the factory, holds the references, and supplies the extrinsic state.", highlight: ["client", "FlyweightFactory", "concrete", "unshared"], relations: [3, 4, 5] },
+      { title: "The whole pattern", text: "A pool behind a factory, an interface that takes the context, and clients that keep what differs." },
+    ],
+  });
+
+  /* ── ① the objects at run time (our drawing of the book's object diagram, p. 221) ── */
+  GofLab.infographic($("object-pool"), {
+    id: "object-pool", title: "At run time: two clients, one pool", sub: "both clients point at the same flyweight",
+    label: "Two clients each refer to two of the three flyweights in a factory's pool; the middle flyweight is used by both clients",
+    items: [
+      { id: "c1", icon: "laptop", label: "aClient", sub: "keeps extrinsic state", tone: "client", x: 1.3, y: 0, compact: { x: 0, y: 0 } },
+      { id: "c2", icon: "laptop", label: "aClient", sub: "keeps extrinsic state", tone: "client", x: 3.3, y: 0, compact: { x: 0, y: 2 } },
+      { id: "factory", icon: "factory", label: "the factory", sub: "owns the pool", tone: "creation", x: 0, y: 1.5, compact: { x: 2.4, y: 1 } },
+      { id: "f1", label: "a flyweight", sub: "shared, intrinsic state", tone: "instance", x: 1.3, y: 1.5, compact: { x: 1.2, y: 0 } },
+      { id: "f2", label: "a flyweight", sub: "shared, intrinsic state", tone: "instance", x: 2.3, y: 1.5, compact: { x: 1.2, y: 1 } },
+      { id: "f3", label: "a flyweight", sub: "shared, intrinsic state", tone: "instance", x: 3.3, y: 1.5, compact: { x: 1.2, y: 2 } },
+    ],
+    frames: [{ id: "pool", label: "the pool", tone: "plumbing", items: ["f1", "f2", "f3"] }],
+    arrows: [
+      { from: "factory", to: "pool", n: 1, tone: "creation", note: "<b>The factory</b> (aFlyweightFactory) creates each ConcreteFlyweight once and keeps it in its pool. Clients ask it; they never create one." },
+      { from: "c1", to: "f1", n: 2, note: "<b>Each client holds references</b> to pooled instances." },
+      { from: "c2", to: "f3", n: 2 },
+      { from: "c1", to: "f2", n: 3, bend: "hv", compact: { bend: "vh" }, note: "<b>Two clients, one instance.</b> Neither can tell that the other uses it too." },
+      { from: "c2", to: "f2", n: 3, bend: "hv", compact: { bend: "vh" } },
+    ],
+    steps: [
+      { title: "Clients ask the factory", text: "Both clients get their flyweights from the same factory. That is the only way to get one.", highlight: ["c1", "c2", "factory"] },
+      { title: "The factory returns pooled instances", text: "Three flyweights exist, however many clients ask.", highlight: ["factory", "pool", 1] },
+      { title: "Two clients share one instance", text: "The middle flyweight has two users. It cannot store anything that belongs to one of them.", highlight: ["c1", "c2", "f2", 3] },
+      { title: "The clients keep the extrinsic state", text: "Whatever differs between the two uses (a position, a font) stays with each client and is passed in with every call." },
+    ],
+  });
+
+  /* ── ① Collaborations: the real run of examples/04-06/glyph-pool ── */
+  GofLab.lanes($("draw-lanes"), {
+    id: "draw-lanes", title: "Collaborations: ask the factory, pass the position", sub: "the one <code>a</code> object, drawn twice by row 2",
+    label: "The client asks the glyph factory for the character a twice and gets the same object; row 2 draws that object twice, passing a different position each time",
+    lanes: [
+      { id: "client", label: "client", sub: "the editor", kind: "client", icon: "laptop" },
+      { id: "factory", label: "factory", sub: "GlyphFactory", kind: "factory", icon: "factory" },
+      { id: "row", label: "row 2", sub: "a Row, unshared", kind: "concrete", icon: "list" },
+      { id: "a", label: "a", sub: "the shared one", kind: "object", icon: "text" },
+      { id: "canvas", label: "canvas", sub: "what is drawn", kind: "plumbing", icon: "window" },
+    ],
+    messages: [
+      { from: "client", to: "factory", label: "createCharacter", note: "'a'" },
+      { from: "factory", to: "a", label: "", kind: "create" },
+      { from: "factory", to: "client", label: "a", kind: "return", note: "the a object" },
+      { from: "client", to: "factory", label: "createCharacter", note: "'a' again" },
+      { from: "factory", to: "client", label: "a", kind: "return", note: "same object" },
+      { from: "client", to: "row", label: "insert(a) × 2", note: "\"a shared object\"" },
+      { from: "client", to: "row", label: "draw(canvas, at)", note: "via the column: (0,1)" },
+      { from: "row", to: "a", label: "draw(…, (0,1))" },
+      { from: "a", to: "canvas", label: "put(…)", note: "'a' at (0,1)" },
+      { from: "row", to: "a", label: "draw(…, (4,1))" },
+      { from: "a", to: "canvas", label: "put(…)", note: "'a' at (4,1)" },
+    ],
+    steps: [
+      { title: "The client asks the factory", text: "<code>createCharacter('a')</code>. No <code>a</code> object exists yet, so the factory creates one and stores it in its pool.", upto: 3, highlight: [1, 2, 3] },
+      { title: "It asks again", text: "The second <code>createCharacter('a')</code> returns <b>the same object</b>: a pool hit, nothing is created.", upto: 5, highlight: [4, 5] },
+      { title: "The row takes both", text: "Row 2 (\"a shared object\") gets the same object twice: at places 0 and 4. It stores two pointers.", upto: 6 },
+      { title: "Drawing starts", text: "The client draws the column at (0,0); the column tells row 2: draw at (0,1).", upto: 7 },
+      { title: "The position is an argument", text: "Row 2 calls <code>draw(canvas, (0,1))</code> on the <code>a</code> object. The object puts its code on the canvas at the place it was given.", upto: 9, highlight: [8, 9] },
+      { title: "Same object, other position", text: "Four places further, the row calls the <b>same</b> object with (4,1). Nothing in the object changed in between.", upto: 11, highlight: [10, 11] },
+      { title: "The whole exchange", text: "Two rules at work: all creation goes through the factory (① ④), and the extrinsic state is passed in (⑧ ⑩). In the full run the one <code>a</code> object is drawn at 5 places: (0,0) (0,1) (4,1) (9,2) (15,2).", all: true },
+    ],
+  });
+
+  /* ── ② the saving, with the numbers of examples/04-06/fat-to-shared ── */
+  const SAVE = { n: 430, k: 27, runs: 2, storeXY: 0 };
+  const ledger = (S) => {
+    const rows = [
+      { key: "code", label: "code", note: "intrinsic", before: S.n, after: S.k, how: "shared objects", kind: "instance" },
+      { key: "font", label: "font", note: "extrinsic", before: S.n, after: 2 * S.runs, how: `fields: ${S.runs} runs × (length + font)`, kind: "state" },
+      { key: "xy", label: "x, y", note: "extrinsic", before: 2 * S.n, after: S.storeXY ? 2 * S.n : 0, how: S.storeXY ? "stored outside" : "computed while drawing", kind: "client" },
+    ];
+    return { rows, before: rows.reduce((sum, r) => sum + r.before, 0), after: rows.reduce((sum, r) => sum + r.after, 0) };
+  };
+  GofLab.explain($("savings-formula"), {
+    says: "Count what is stored before and after. Sharing shrinks the intrinsic part; the extrinsic part shrinks only if it can be computed or stored compactly.",
+    readAloud: [
+      ["fields before", "equals", { say: "objects", key: "n" }, "times", "the fields in each: intrinsic and extrinsic"],
+      ["fields after", "equals", { say: "shared objects", key: "k" }, "times", "their intrinsic fields", "plus", { say: "the extrinsic state that is still stored", key: "e" }],
+    ],
+    parts: [
+      { key: "n", means: "how many objects the design has without sharing: one per character", fig: "before" },
+      { key: "k", means: "how many shared objects replace them: one per distinct code", fig: "code" },
+      { key: "e", means: "extrinsic state kept in a separate structure; state that is computed costs nothing here", fig: "font xy" },
+    ],
+    figureTitle: "Count the stored fields", open: true, start: "last",
+    figure: { kind: "html", label: "Stored fields before and after sharing, for code, font and position", digits: 0,
+      data: () => ({ ...SAVE }),
+      stages: ["before", "code", "font", "xy", "total"],
+      render: (S, shown) => {
+        const L = ledger(S), most = Math.max(...L.rows.map((r) => Math.max(r.before, r.after)), 1);
+        const bar = (value, kind, text) => `<span class="sv-bar" style="--c: var(--${kind}); --w: ${Math.max(value ? 1.5 : 0, (100 * value) / most).toFixed(1)}%"></span><span class="sv-num"><b>${value}</b>${text ? " " + text : ""}</span>`;
+        let html = `<div class="sv"><div class="sv-row sv-head"><span>stored field</span><span>before: in every object</span><span>after</span></div>`;
+        L.rows.forEach((r, k) => {
+          html += `<div class="sv-row" data-fig="${r.key}"><span class="sv-label"><b>${r.label}</b> <small>${r.note}</small></span>`
+            + `<span class="sv-cell" data-fig="before">${shown >= 1 ? bar(r.before, "plumbing", "") : ""}</span>`
+            + `<span class="sv-cell">${shown >= k + 2 ? bar(r.after, r.kind, r.how) : ""}</span></div>`;
+        });
+        if (shown >= 5) html += `<div class="sv-row sv-total"><span class="sv-label"><b>total</b></span><span class="sv-cell"><span class="sv-num"><b>${L.before}</b> fields</span></span><span class="sv-cell"><span class="sv-num"><b>${L.after}</b> fields</span></span></div>`;
+        return html + `</div>`;
+      },
+      calc: (S) => { const L = ledger(S); return `${S.n} objects × 4 fields = ${L.before} &nbsp;→&nbsp; ${S.k} × 1 + ${L.after - S.k} = ${L.after}`; },
+      item: () => "Counted in stored fields, not bytes: an illustration of the proportions.",
+      values: (S, base) => {
+        const L = ledger(S), was = ledger(base || S);
+        return { before: L.before, after: L.after, saved: L.before - L.after, afterWas: was.after, beforeWas: was.before, xyBefore: 2 * S.n, xyAfter: L.rows[2].after, extra: L.after - was.after };
+      },
+      results: (S, base) => {
+        const L = ledger(S), before = { label: "fields before", kind: "plumbing", value: L.before }, after = { label: "fields after", kind: "concrete", value: L.after };
+        if (base) { const was = ledger(base); before.before = was.before; after.before = was.after; }
+        return [before, after];
+      } },
+    steps: [
+      { title: "Before: four fields in every object", html: "{n} characters, each with its code, its font, its x and its y: {before} stored fields.", stage: "before" },
+      { title: "Share the code", html: "The code is intrinsic. {n} copies become <b>{k}</b> shared objects: 26 letters and the space.", stage: "code" },
+      { title: "Move the font out", html: "The font is extrinsic. It moves into a table of <b>{runs}</b> runs (bold title line, then normal text); each run stores two fields, its length and its font.", stage: "font" },
+      { title: "Compute the position", html: "x and y are extrinsic too, and they can be <b>computed</b> while the rows are walked: {xyBefore} stored fields become {xyAfter}.", stage: "xy" },
+      { title: "The saving", html: "{before} → <b>{after}</b> stored fields. With the example's own numbers this is the line it prints: 430 objects, 1720 fields → 27 shared objects + 2 font runs.", stage: "total" },
+    ],
+    whatIf: [
+      { label: "Store x and y instead of computing them", set: { storeXY: 1 }, step: 4,
+        html: "The x, y row: {xyBefore} → <b>{xyAfter}</b>. Nothing is saved on positions; they only moved. After: {afterWas} → <b>{after}</b> fields. Extrinsic state pays off when it is <b>computed</b>." },
+      { label: "Every character in its own font", set: { fn: (d) => ({ runs: d.n }) }, step: 4,
+        html: "The font row: {n} → <b>{runs}</b> runs. The table is as long as the document, and each run also stores a length: moving the font out made it worse (<a href=\"#impl-1\">issue 1</a>'s warning). After: {afterWas} → <b>{after}</b> fields." },
+      { label: "A document 10× longer", set: { scale: { n: 10 } }, step: 4,
+        html: "{n} characters of the same alphabet: still <b>{k}</b> shared objects and {runs} runs. Before: {beforeWas} → <b>{before}</b> fields. After: still <b>{after}</b>. The bill no longer grows with the text." },
+    ],
+    whatIfReset: "Back to the example: 430 characters",
+    why: ["Sharing only pays when <b>few</b> shared objects replace <b>many</b>: 27 for 430.",
+      "Extrinsic state is not free. It is a win when it is computed, or stored once for many objects (a run), and a wash when every object needs its own."],
+  });
+
+  /* ── ④ the book's font tree (pp. 226–229): the 500-glyph document, a lookup, and the two edits ── */
+  const FONTS = ["Times-24", "Times-12", "Times-Italic-12", "Times-Bold-12", "Courier-24"];
+  const TAIL = { len: 199, runs: [[8, "Times-Bold-12"], [1, "Times-12"], [3, "Courier-24"], [187, "Times-12"]] };
+  const HEAD = { len: 1, runs: [[1, "Times-24"]] };
+  const TREES = [
+    { code: "the document as loaded", changed: -1, kids: [HEAD, { len: 300, runs: [[100, "Times-12"], [6, "Times-Italic-12"], [194, "Times-12"]] }, TAIL] },
+    { code: "at 102: SetFont(times12, 6)", changed: 1, kids: [HEAD, { len: 300, runs: [[300, "Times-12"]] }, TAIL] },
+    { code: "at 102: Insert(6); SetFont(timesItalic12, 6)", changed: 1, kids: [HEAD, { len: 306, runs: [[100, "Times-12"], [6, "Times-Italic-12"], [200, "Times-12"]] }, TAIL] },
+  ];
+  const treeOf = (shown) => TREES[shown >= 4 ? 2 : shown >= 3 ? 1 : 0];
+  const totalOf = (tree) => tree.kids.reduce((sum, kid) => sum + kid.len, 0);
+  const runsOf = (tree) => tree.kids.flatMap((kid) => kid.runs);
+  /* descend the tree, adding up lengths, until the sum reaches the index: { kid, run, font, trail } */
+  const lookup = (tree, at) => {
+    let sum = 0; const trail = [];
+    for (let i = 0; i < tree.kids.length; i++) {
+      const kid = tree.kids[i];
+      if (at > sum + kid.len) { sum += kid.len; trail.push(`skip ${kid.len} (sum ${sum})`); continue; }
+      trail.push(`enter ${kid.len}`);
+      for (let j = 0; j < kid.runs.length; j++) {
+        const [len, font] = kid.runs[j];
+        if (at > sum + len) { sum += len; trail.push(`skip ${len} (sum ${sum})`); continue; }
+        trail.push(`${sum} &lt; ${at} ≤ ${sum + len}`);
+        return { kid: i, run: j, font, trail };
+      }
+    }
+    return { kid: -1, run: -1, font: "none", trail };
+  };
+  GofLab.explain($("btree-explain"), {
+    says: "The fonts of 500 glyphs are stored as a small tree of run lengths. To find the font at an index, walk down and add up lengths.",
+    parts: [
+      { key: "at", means: "the glyph's place in the traversal, counted from 1", fig: "hit" },
+      { key: "sum", means: "the lengths of everything to the left, added up on the way down", fig: "hit root" },
+    ],
+    figureTitle: "The tree of runs", open: true, start: "last",
+    figure: { kind: "html", label: "A tree whose nodes are lengths of text and whose leaves point at fonts; a lookup; two edits", digits: 0,
+      data: () => ({ at: 102 }),
+      stages: ["tree", "lookup", "set", "insert"],
+      render: (S, shown, h) => {
+        const tree = treeOf(shown), total = totalOf(tree), found = shown >= 2 ? lookup(tree, S.at) : null;
+        let from = 1;
+        const cards = tree.kids.map((kid, i) => {
+          const first = from; let at = from; from += kid.len;
+          const lines = kid.runs.map(([len, font], j) => { const line = { html: `${len} → ${h.esc(font)} (${at}${len > 1 ? "–" + (at + len - 1) : ""})`, mark: !!found && found.kid === i && found.run === j, fig: found && found.kid === i && found.run === j ? "hit" : "" }; at += len; return line; });
+          return h.card({ title: `${kid.len} glyph${kid.len > 1 ? "s" : ""}`, lines, note: `index ${first}${kid.len > 1 ? "–" + (from - 1) : ""}`,
+            state: tree.changed === i ? "new" : found && found.kid === i ? "in" : "", kind: "plumbing" });
+        });
+        const runs = runsOf(tree);
+        return h.code(tree.code)
+          + h.row({ fig: "root", label: "root", value: `${total} glyphs = ${tree.kids.map((kid) => kid.len).join(" + ")}`, kind: "plumbing", state: tree.changed >= 0 && total !== 500 ? "win" : "" })
+          + h.cards(cards)
+          + (found ? h.out({ fig: "hit", html: `font at ${S.at}: <b>${h.esc(found.font)}</b>`, note: found.trail.join(" → "), tone: "act" }) : "")
+          + `<div class="bt-runs">${runs.map(([len, font]) => `<span>${len} ${h.esc(font)}</span>`).join("")}<b>(${total} glyphs, ${runs.length} runs)</b></div>`
+          + `<div class="bt-fonts">${FONTS.length} Font objects, shared by all the leaves: ${FONTS.join(" · ")}</div>`;
+      },
+      values: (S) => ({ fontA: lookup(TREES[0], S.at).font, fontB: lookup(TREES[1], S.at).font, fontC: lookup(TREES[2], S.at).font, pathA: lookup(TREES[0], S.at).trail.join(" → "),
+        runsA: runsOf(TREES[0]).length, runsB: runsOf(TREES[1]).length, runsC: runsOf(TREES[2]).length, totalC: totalOf(TREES[2]) }),
+      results: (S) => [{ label: "start", kind: "plumbing", value: lookup(TREES[0], S.at).font }, { label: "after SetFont", kind: "state", value: lookup(TREES[1], S.at).font }, { label: "after Insert", kind: "concrete", value: lookup(TREES[2], S.at).font }] },
+    steps: [
+      { title: "500 glyphs, {runsA} runs", html: "The root covers the whole text: 500 = 1 + 300 + 199. Each node is the <b>length</b> of a stretch; each leaf points at a font. Five font objects serve all {runsA} runs.", stage: "tree" },
+      { title: "Look up index {at}", html: "Walk down and add up lengths: {pathA}. The font is <b>{fontA}</b>.", stage: "lookup" },
+      { title: "SetFont(times12, 6) at 102", html: "The six letters of \"expect\" take the surrounding font. Three runs (100, 6, 194) merge into <b>one run of 300</b>: {runsA} runs become {runsB}. Only the middle branch changed. Index {at} is now <b>{fontB}</b>.", stage: "set" },
+      { title: "Insert(6), then SetFont(timesItalic12, 6)", html: "Six new glyphs (\"don't \") in italics before \"expect\". The middle branch becomes 306 = 100 + 6 + 200, the root <b>{totalC}</b>: {runsC} runs again. Index {at} is <b>{fontC}</b>.", stage: "insert" },
+    ],
+    whatIf: [
+      { label: "Look up index 302", set: { at: 302 }, step: 1,
+        html: "In the start tree: {pathA}: <b>{fontA}</b>, the bold word. Step on to the insert: the same index then gives <b>{fontC}</b>, because everything behind index 102 moved six places back." },
+      { label: "Look up index 400", set: { at: 400 }, step: 1,
+        html: "{pathA}: <b>{fontA}</b>. This index lies behind both edits in the last branch, which no edit touched: {fontB} after SetFont, {fontC} after Insert." },
+      { label: "Look up index 1", set: { at: 1 }, step: 1,
+        html: "{pathA}: <b>{fontA}</b>, the big first letter. The walk stops in the first branch; the other 499 glyphs are never looked at." },
+    ],
+    whatIfReset: "Back to index 102",
+    why: ["Fonts change rarely, so the tree stays tiny next to the 500 glyphs it describes.",
+      "A lookup costs one walk down the tree. It grows with how often the font changes, not with the length of the text (the book's footnote 3).",
+      "The book stores the runs in a BTree; the example code on this page keeps the same runs in a flat list, printed under the tree."],
+  });
+
+  /* ── ④ refactor: fat objects → shared objects + outside state (the code is examples/04-06/fat-to-shared/cpp/main.cpp) ── */
+  GofLab.refactor($("flyweight-refactor"), {
+    id: "flyweight-refactor", lang: "cpp",
+    before: { title: "Every character stores everything", code: `
+      struct FatCharacter {
+          char code;
+          std::string font;
+          int x;
+          int y;
+          std::string draw() const { return std::string(1, code) + "@" + std::to_string(x) + "," + std::to_string(y) + ":" + font + " "; }
+      };
+
+      std::vector<FatCharacter> layOutFat(const std::vector<std::string>& lines) {
+          std::vector<FatCharacter> characters;
+          for (std::size_t y = 0; y < lines.size(); ++y) {
+              for (std::size_t x = 0; x < lines[y].size(); ++x) {
+                  const std::string font = y == 0 ? "Times-Bold-12" : "Times-12";
+                  characters.push_back(FatCharacter{lines[y][x], font, static_cast<int>(x), static_cast<int>(y)});
+              }
+          }
+          return characters;
+      }` },
+    after: { title: "One shared object per code; the rest comes in", code: `
+      class SharedCharacter {
+      public:
+          explicit SharedCharacter(char code) : code_(code) {}
+          SharedCharacter(const SharedCharacter&) = delete;   // shared by address: no copies
+          SharedCharacter& operator=(const SharedCharacter&) = delete;
+          std::string draw(int x, int y, const std::string& font) const {   // position and font come from the caller
+              return std::string(1, code_) + "@" + std::to_string(x) + "," + std::to_string(y) + ":" + font + " ";
+          }
+      private:
+          const char code_;
+      };
+
+      class CharacterFactory {
+      public:
+          const SharedCharacter& get(char code) {
+              auto& slot = pool_[code];
+              if (!slot) slot = std::make_unique<SharedCharacter>(code);
+              return *slot;
+          }
+          std::size_t size() const { return pool_.size(); }
+      private:
+          std::map<char, std::unique_ptr<SharedCharacter>> pool_;
+      };
+      // …
+          std::string draw() const {   // the traversal computes x and y, and walks the font runs alongside
+              std::string drawing;
+              int index = 0;
+              for (std::size_t y = 0; y < rows_.size(); ++y) {
+                  for (std::size_t x = 0; x < rows_[y].size(); ++x, ++index) {
+                      drawing += rows_[y][x]->draw(static_cast<int>(x), static_cast<int>(y), fontAt(index));
+                  }
+              }
+              return drawing;
+          }` },
+    moved: [
+      { from: 2, to: 8, label: "Keep only the code", text: "The code is the same wherever this character appears: intrinsic. It stays, and becomes <code>const</code>.", kind: "instance" },
+      { from: [3, 5], to: null, label: "Font, x and y leave the object", text: "They differ from place to place: extrinsic. A shared object must not store them.", kind: "state" },
+      { from: 6, to: [4, 6], label: "They come back as arguments", text: "<code>draw(x, y, font)</code>: the same text is produced, from values the caller passes in.", kind: "message" },
+      { from: null, to: [11, 20], label: "A factory makes one per code", text: "<code>get(code)</code> returns the pooled object, creating it the first time. Nobody else constructs a <code>SharedCharacter</code>.", kind: "creation" },
+      { from: [11, 16], to: [25, 30], label: "The page computes x, y and walks the font runs", text: "The loop that used to <b>store</b> a position and a font in every object now <b>passes</b> them while drawing.", kind: "client" },
+    ],
+    note: "430 objects with 1720 stored fields became 27 shared objects + 2 font runs; x and y are computed while drawing. Same drawing: true.",
+  });
+
+  /* ── ④ Related patterns: four ways to have fewer objects ── */
+  const mini = (items, arrows) => ({ compact: "same", items, arrows });
+  GofLab.compare($("related-compare"), {
+    id: "related-compare", title: "Flyweight · Singleton · Object Pool · Prototype", cols: 2,
+    cards: [
+      { title: "Flyweight", sub: "this lesson: shared, at the same time", tone: "instance", icon: "shapes", picked: "This lesson",
+        mini: mini([{ id: "a", label: "user", tone: "client", x: 0, y: 0 }, { id: "b", label: "user", tone: "client", x: 0, y: 1 }, { id: "o", label: "one per key", tone: "instance", x: 1.4, y: 0.5 }],
+          [{ from: "a", to: "o" }, { from: "b", to: "o" }]),
+        rows: [
+          { label: "Purpose", items: ["Share objects, to afford very many fine-grained ones"] },
+          { label: "How many instances", items: ["One per <b>key</b> (per distinct intrinsic state)"] },
+          { label: "Used by", items: ["Many clients <b>at once</b>"] },
+          { label: "Mutable?", items: ["No: immutable"] },
+          { label: "Use when", items: ["Huge counts, few kinds, state that can move out"] },
+          { label: "Watch out", items: ["No identity tests, no setters"] },
+        ], link: { href: "#structure", label: "Structure" } },
+      { title: "Singleton", sub: "03-05: exactly one", tone: "creation", icon: "star",
+        mini: mini([{ id: "a", label: "user", tone: "client", x: 0, y: 0 }, { id: "b", label: "user", tone: "client", x: 0, y: 1 }, { id: "o", label: "the one", tone: "creation", x: 1.4, y: 0.5 }],
+          [{ from: "a", to: "o" }, { from: "b", to: "o" }]),
+        rows: [
+          { label: "Purpose", items: ["Exactly one instance of a class, reachable from everywhere"] },
+          { label: "How many instances", items: ["One per <b>class</b>"] },
+          { label: "Used by", items: ["Many clients <b>at once</b>"] },
+          { label: "Mutable?", items: ["Often yes"] },
+          { label: "Use when", items: ["There must be only one: a registry, a device"] },
+          { label: "Watch out", items: ["Global access; Flyweight needs neither \"one\" nor \"global\""] },
+        ], link: { href: "../03-creational/03-05-singleton.html", label: "03-05 Singleton" } },
+      { title: "Object Pool", sub: "07-04: lent out and returned", tone: "plumbing", icon: "undo",
+        mini: mini([{ id: "a", label: "user", tone: "client", x: 0, y: 0 }, { id: "b", label: "waits", tone: "plumbing", x: 0, y: 1 }, { id: "o", label: "lent out", tone: "state", x: 1.4, y: 0 }],
+          [{ from: "a", to: "o" }]),
+        rows: [
+          { label: "Purpose", items: ["Avoid the cost of allocating objects again and again"] },
+          { label: "How many instances", items: ["A fixed stock"] },
+          { label: "Used by", items: ["<b>One</b> client at a time, then returned"] },
+          { label: "Mutable?", items: ["Yes: reset on return"] },
+          { label: "Use when", items: ["Creation is expensive: connections, bullets, threads"] },
+          { label: "Watch out", items: ["Using an object after giving it back"] },
+        ], link: { href: "../07-games-and-modern-cpp/07-04-object-pool.html", label: "07-04 Object Pool" } },
+      { title: "Prototype", sub: "03-04: copied", tone: "abstract", icon: "copy",
+        mini: mini([{ id: "p", label: "prototype", tone: "abstract", x: 0, y: 0.5 }, { id: "a", label: "copy", tone: "concrete", x: 1.4, y: 0 }, { id: "b", label: "copy", tone: "concrete", x: 1.4, y: 1 }],
+          [{ from: "p", to: "a", tone: "creation" }, { from: "p", to: "b", tone: "creation" }]),
+        rows: [
+          { label: "Purpose", items: ["Make new objects by cloning a configured one"] },
+          { label: "How many instances", items: ["One <b>more</b> with every clone"] },
+          { label: "Used by", items: ["Each copy has its own client"] },
+          { label: "Mutable?", items: ["Yes: each copy changes on its own"] },
+          { label: "Use when", items: ["Objects differ a little and are costly to set up"] },
+          { label: "Watch out", items: ["It makes copies: the opposite of sharing"] },
+        ], link: { href: "../03-creational/03-04-prototype.html", label: "03-04 Prototype" } },
+    ],
+  });
+
+  /* ── one picture ── */
+  GofLab.onePicture($("one-picture-figure"), "04-06");
+
+  /* ── ③ the quiz ── */
+  /* In the data the right option is written first. PLACES[k] = where question k shows it (0 = A, 1 = B, 2 = C). */
+  const PLACES = [1, 0, 2, 1, 2, 0, 2, 1, 0, 1];
+  const placed = (questions) => { let k = 0; return questions.map((q) => { if (!q.options) return q; const [right, ...rest] = q.options; const at = PLACES[k++ % PLACES.length]; rest.splice(at, 0, right); return { ...q, options: rest }; }); };
+  GofLab.quiz($("flyweight-quiz"), placed([
+    { tag: "what", prompt: "In the editor, which state is <b>intrinsic</b> to a <code>Character</code> flyweight?", options: [
+      { text: "Its character code.", correct: true, explain: "The code of an \"a\" is the same wherever it appears, so it can be stored once and shared." },
+      { text: "Its position on the page.", explain: "Position depends on the context: the row computes it and passes it in. That is extrinsic." },
+      { text: "Its parent row.", explain: "A shared character has many parents. The parent must be passed in (extrinsic)." }] },
+    { tag: "what", prompt: "What does the FlyweightFactory do when asked for a key it has not seen yet?", options: [
+      { text: "Creates the flyweight, stores it in its pool, and returns it.", correct: true, explain: "Next time the same key returns the same object." },
+      { text: "Throws: clients must register flyweights first.", explain: "The factory creates on demand. (A key outside the catalog may be refused, as in the lab.)" },
+      { text: "Returns a fresh copy every time.", explain: "Then nothing is shared: the pattern is gone." }] },
+    { tag: "why", prompt: "Why must clients get ConcreteFlyweights only from the factory?", options: [
+      { text: "Otherwise two objects for the same key appear and the sharing (and the memory saving) quietly breaks.", correct: true, explain: "The book's collaboration rule: the factory is the one place that guarantees proper sharing." },
+      { text: "Because constructors of flyweights are always private.", explain: "Often they are not (the lab's TileType has a public constructor). The rule is a convention unless you enforce it." },
+      { text: "So that the factory can count how many times each object is drawn.", explain: "The factory does not watch usage." }] },
+    { tag: "why", prompt: "When does Flyweight save the <b>most</b> memory?", options: [
+      { text: "When objects carry a lot of both kinds of state, and the context-dependent part can be computed instead of stored.", correct: true, explain: "Sharing shrinks the intrinsic part; computing removes the extrinsic part. Two savings at once." },
+      { text: "When there are about as many kinds of extrinsic state as objects.", explain: "That is the case where removing extrinsic state helps nothing (issue 1)." },
+      { text: "When each object is used in exactly one place.", explain: "Then there is nothing to share." }] },
+    { tag: "where", prompt: "Why does <code>Integer.valueOf(127) == Integer.valueOf(127)</code> print <code>true</code> in Java, but the same with 1000 usually <code>false</code>?", options: [
+      { text: "valueOf always caches −128…127 (a flyweight pool); larger values are usually new objects, and <code>==</code> compares identity.", correct: true, explain: "The Javadoc guarantees the small range. Use <code>equals</code> for values: condition 5, don't depend on identity." },
+      { text: "Java compares numbers by value only below 1000.", explain: "<code>==</code> on references is always identity; the cache makes small values identical." },
+      { text: "It is a JVM bug.", explain: "It is documented behavior of a flyweight factory." }] },
+    { tag: "where", prompt: "Which of these is <b>not</b> a flyweight?", options: [
+      { text: "A database connection pool that lends a connection to one request at a time.", correct: true, explain: "That is an Object Pool: exclusive, one-at-a-time use of mutable objects (lesson 07-04)." },
+      { text: "<code>Symbol.for(\"id\")</code> returning the same symbol for the same key.", explain: "A runtime-wide registry with one instance per key: a flyweight factory." },
+      { text: "One shared tree mesh drawn at 10,000 positions.", explain: "Instancing: shared geometry, per-instance transforms." }] },
+    { tag: "how", prompt: "Where does the book's sample keep each character's font?", options: [
+      { text: "In a GlyphContext: runs of glyphs with the same font, looked up by the glyph's index.", correct: true, explain: "A BTree in the book, a run list here: 500 glyphs need only 8 runs." },
+      { text: "In a <code>_font</code> field of each Character.", explain: "Then every \"a\" in another font would need its own object, and the font would be intrinsic." },
+      { text: "In the GlyphFactory, next to each character.", explain: "The factory only knows codes; fonts depend on position." }] },
+    { tag: "how", prompt: "Why must <code>Row::Next</code> call <code>gc.Next()</code> in the book's design?", options: [
+      { text: "The context finds fonts by index; if composites don't advance it during traversal, every later lookup gives the wrong font.", correct: true, explain: "The book: child iteration and manipulation must keep the GlyphContext informed." },
+      { text: "To create the next character.", explain: "Next only moves the traversal; creation is the factory's job." },
+      { text: "Because Character cannot draw without it.", explain: "Character draws fine; it would just get the wrong font." }] },
+    { tag: "notfor", prompt: "Which condition rules Flyweight out?", options: [
+      { text: "The program keeps a <code>Map&lt;Glyph, Selection&gt;</code> keyed by glyph object.", correct: true, explain: "Identity is relied on: all \"a\"s share one key, so selecting one selects them all." },
+      { text: "There are millions of small objects.", explain: "That is a reason for it." },
+      { text: "Most of the objects' state depends on where they are used.", explain: "That is condition 3: the state can be made extrinsic." }] },
+    { tag: "notfor", prompt: "A teammate adds <code>setColor()</code> to the shared <code>Character</code> \"to highlight a search hit\". What happens?", options: [
+      { text: "Every occurrence of that letter in the document turns that color.", correct: true, explain: "A shared object changes everywhere at once. Highlighting is extrinsic: keep it in a structure of ranges (like the font runs)." },
+      { text: "Only the hit is highlighted.", explain: "There is only one object for that letter." },
+      { text: "It fails to compile in every language.", explain: "In C++ it fails only if the object is const (and nobody wrote <code>mutable</code>). Java and JS let it through unless the class is immutable." }] },
+    { tag: "scenario", prompt: "A map service renders 2 million points of interest (POIs), each with a category (restaurant, fuel…) holding an icon (40 KB), a color and a label style. There are 30 categories. Design it.",
+      hint: "Split the state; count the objects.",
+      reveal: "<p><b>Intrinsic</b>, in 30 shared <code>Category</code> flyweights: icon bitmap, color, label style. <b>Extrinsic</b>, per POI: coordinates, name, id (a compact array of records, not 2 million fat objects). A <code>CategoryFactory</code> keyed by category code. Draw: <code>category.draw(canvas, position, name)</code>. Saving: 2 million icons (≈ 80 GB) → 30 icons (≈ 1.2 MB). Check the five conditions: many objects ✓, memory from their number ✓, most state extrinsic ✓, few kinds ✓, identity: make sure nothing keys on the Category object for one POI.</p>" },
+    { tag: "scenario", prompt: "Your shared <code>TreeType</code> flyweights work, but the designers want each tree to sway slightly differently, and burnt trees to look black. Where does each change go?",
+      hint: "Is it the same for every tree of this kind?",
+      reveal: "<p>Sway phase differs per tree: <b>extrinsic</b>, compute it from the tree's position (a hash), so nothing new is stored. \"Burnt\" is per tree too: store it outside, e.g. a set of burnt tree ids in the forest (like the lab's fire). Black bark for burnt trees can be a <b>second</b> flyweight kind, <code>burnt-oak</code>, that the forest points to after the fire: changing which shared object a cell points to is fine; changing the shared object is not.</p>" },
+  ]));
+</script>
+</body>
+</html>

@@ -1,0 +1,1374 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>04-05 Façade · GoF Lab</title>
+  <link rel="stylesheet" href="../../assets/style.css">
+  <style>
+    /* page-local: the step badge in a section title, the memory hook, issue numbers, then/now cards */
+    h2 .step { display: inline-block; margin-right: 8px; padding: 1px 9px; border-radius: 99px; font: 700 12px var(--mono); letter-spacing: .06em;
+      text-transform: uppercase; vertical-align: 3px; color: var(--accent); border: 1px solid var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
+    .hook { margin: 18px 0; padding: 16px 20px; border: 1px solid var(--abstract); border-radius: var(--radius); text-align: center;
+      background: color-mix(in srgb, var(--abstract) 8%, var(--bg-raised)); }
+    .hook b { display: block; font-size: 1.25rem; line-height: 1.35; }
+    .hook span { color: var(--text-dim); font-size: 14.5px; }
+    .cd-roles ul { margin: 4px 0 2px; padding-left: 1.15em; }
+    .fields.plain td:first-child { font-family: var(--sans); font-size: 14px; font-weight: 600; }
+    .issue-n { display: inline-block; min-width: 1.7em; margin-right: 6px; padding: 0 6px; border-radius: 6px; text-align: center; font: 700 13px/1.6 var(--mono);
+      color: var(--on-color); background: var(--plumbing); vertical-align: 1px; }
+    .then-now { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); }
+    .then-now > .card { margin: 0; }
+    .card h4 .chip { margin-left: 6px; vertical-align: 1px; }
+  </style>
+  <link rel="manifest" href="../../manifest.webmanifest">
+  <meta name="theme-color" content="#0f1419">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="GoF Lab">
+  <link rel="icon" type="image/svg+xml" href="../../assets/pwa/icon.svg">
+  <link rel="apple-touch-icon" href="../../assets/pwa/apple-touch-icon.png">
+  <link rel="stylesheet" href="../../assets/pwa/pwa.css">
+  <script defer src="../../assets/pwa/pwa.js"></script>
+</head>
+<body>
+<nav class="topbar">
+  <a class="brand" href="../../index.html">GoF Lab</a>
+  <a href="../../index.html#roadmap">Course map</a>
+  <a href="../glossary.html">Glossary</a>
+  <a href="../../index.html#m04">04 Structural patterns</a>
+  <a href="04-05-facade.html">04-05 Façade</a>
+</nav>
+
+<main>
+  <span class="lesson-tag">Module 04 · Lesson 05 · ~50 min</span>
+  <h1>Façade: one simple front door to a busy subsystem</h1>
+  <p class="lede">A compiler is a scanner, a parser, a tree builder, a tree and a code generator. Most callers only want "compile this".
+    <b>Façade</b> puts one small class in front of the whole group: the common job becomes one call, and the parts stay usable for the few who need them.</p>
+
+  <div class="grid lesson-head">
+    <div class="card"><h4>Goals</h4><ul>
+      <li>Draw the Façade structure: clients, one facade, the subsystem classes behind it</li>
+      <li>Explain what a facade knows and what the subsystem must not know</li>
+      <li>Tell a facade apart from Mediator, Adapter and Abstract Factory</li>
+      <li>Write a facade that does its own work (ordering, undo) and still leaves the subsystem open</li>
+    </ul></div>
+    <div class="card"><h4>Needs</h4><ul>
+      <li><a href="../00-oo-foundations/00-04-composition-and-delegation.html">00-04</a> composition and delegation</li>
+      <li><a href="../01-introduction/01-05-designing-for-change.html">01-05</a> designing for change (coupling, layers)</li>
+      <li><a href="04-03-composite.html">04-03</a> Composite (the parse tree in the sample code)</li>
+    </ul></div>
+    <div class="card"><h4>New words</h4><ul>
+      <li><a href="../glossary.html#subsystem">subsystem</a>: a group of classes that work together on one set of jobs</li>
+      <li><a href="../glossary.html#facade">facade</a>: one object that offers a simpler interface to a subsystem</li>
+      <li><a href="../glossary.html#layering">layering</a>: subsystems stacked so each one talks only to the facade of the layer below</li>
+      <li><a href="../glossary.html#public-vs-private-subsystem-classes">public vs private subsystem classes</a>: the classes outsiders may use vs the ones only extenders touch</li>
+      <li><a href="../glossary.html#coupling">coupling</a> (revisited): how much one part must know about another to work</li>
+    </ul></div>
+  </div>
+
+  <div class="colorkey">
+    <span class="chip c-client">client code: the caller</span>
+    <span class="chip c-abstract">abstract type / interface</span>
+    <span class="chip c-concrete">concrete class: the facade, the subsystem classes</span>
+    <span class="chip c-message">a call between objects</span>
+    <span class="chip c-instance">a live object</span>
+    <span class="chip c-state">data: a return value</span>
+    <span class="chip c-plumbing">the subsystem boundary</span>
+    <span class="chip c-fail">what breaks (only in problem steps)</span>
+  </div>
+  <p class="muted small">Replaces the book's Façade chapter (pages 208–217): every section of it is here, in the order <b>① See it → ② Why → ③ Check it → ④ Do it</b>.
+    Code is in C++, Java and JavaScript: pick a tab once and every listing on the page follows. The book spells it "Facade" in most places; both spellings mean the same pattern.</p>
+
+  <!-- ═══════════════════════════════ ① SEE IT -->
+  <h2 id="problem"><span class="step">① See it</span>The problem: every client wires the whole subsystem</h2>
+  <p>An online shop takes an order in four steps: reserve the stock, charge the card, book the parcel, mail the customer. Four services, written by four teams.
+    The web controller does the four calls. So does the mobile API. So does the nightly batch that retries failed orders.</p>
+  <div id="problem-picture"></div>
+  <p>Each client knows <b>every</b> service, <b>and</b> the order of the steps, <b>and</b> the rule for undoing a half-done order. That knowledge is copied into each client. The services themselves are fine. What hurts is the wiring around them.</p>
+
+  <h2 id="solution"><span class="step">① See it</span>The solution: one object in front of the group</h2>
+  <p>Put the four steps in one place: a class whose only job is to know which service does what, and in which order. Clients call that class.</p>
+  <div id="solution-picture"></div>
+  <div class="grid">
+    <div class="card comp c-concrete"><h4>1. One front door</h4><p>The facade offers a few <b>simple operations</b> for what most clients want: <code>placeOrder</code>, <code>compile</code>.</p></div>
+    <div class="card comp c-message"><h4>2. It delegates</h4><p>The services still do the real work. The facade <b>knows who does which step</b> and passes the request on, translating where it must.</p></div>
+    <div class="card comp c-plumbing"><h4>3. The door is not a wall</h4><p>The subsystem classes stay public. A client that needs more than the simple case can <b>go around</b> the facade.</p></div>
+  </div>
+
+  <h2 id="analogy"><span class="step">① See it</span>Real-world analogy: a hotel front desk</h2>
+  <p>A guest wants a late checkout, a taxi at six and a wake-up call. She does not phone housekeeping, the taxi company and the night porter. She tells the front desk once.</p>
+  <div id="analogy-picture"></div>
+  <div class="table-scroll">
+    <table class="fields plain stack">
+      <tr><th>In the picture</th><th>In the code</th><th>Role</th></tr>
+      <tr><td>The guest, who asks once</td><td>the web controller, a CLI, a test</td><td><b class="s-client">Client</b></td></tr>
+      <tr><td>The front desk: knows who does what</td><td><code>CheckoutFacade</code>, <code>Compiler</code></td><td><b class="s-concrete">Facade</b></td></tr>
+      <tr><td>Housekeeping, the taxi firm, the porter</td><td><code>Inventory</code>, <code>Payments</code>; <code>Scanner</code>, <code>Parser</code></td><td><b class="s-concrete">subsystem classes</b></td></tr>
+      <tr><td>Phoning housekeeping yourself</td><td>using a subsystem class directly</td><td>allowed: the facade is not a wall</td></tr>
+    </table>
+  </div>
+  <p class="muted small"><b>Where the analogy stops.</b> A front desk is a person who may take decisions and invent services. A facade adds <b>no new behavior</b>: it only makes what the subsystem
+    can already do easier to reach. A desk that coordinates staff who all report back to it is closer to Mediator (lesson <a href="../05-behavioral/05-05-mediator.html">05-05</a>; the difference is in <a href="#related">related patterns</a>).</p>
+
+  <h2 id="motivation"><span class="step">① See it</span>The book's example: a compiler behind a <code>Compiler</code> class</h2>
+  <p>Splitting a system into <b>subsystems</b> makes each part easier to understand. A common design goal then is to keep the traffic and the dependencies <b>between</b> subsystems small.
+    The book's example (p. 208) is a programming environment whose compiler subsystem is built from <code>Scanner</code>, <code>Parser</code>, <code>ProgramNode</code>,
+    <code>BytecodeStream</code> and <code>ProgramNodeBuilder</code>. A few special tools (a debugger, a syntax highlighter) need those classes. Most callers just want source in and code out,
+    and the powerful low-level classes only get in their way. So the subsystem also offers a <code>Compiler</code> class: one entry point that glues the parts together <b>without hiding them</b>.</p>
+  <div id="compile-lanes"></div>
+  <div class="grid">
+    <div class="card"><h4>Without the facade</h4><p>Every caller creates a scanner, a builder and a parser, runs the parse, picks a code generator and walks the tree: <b>five</b> classes and their order (part 2 of the <a href="#sample-code">sample output</a>).</p></div>
+    <div class="card"><h4>With the facade</h4><p><code>compiler.compile(input, output)</code>: <b>two</b> classes. The order of the steps lives in one method of one class.</p></div>
+    <div class="card"><h4>Nothing is hidden</h4><p>The scanner, parser and generators are still there. A tool that needs a different target (part 2 uses a stack machine) builds the pipeline itself.</p></div>
+  </div>
+
+  <h2 id="structure"><span class="step">① See it</span>The structure: a facade and the classes behind it</h2>
+  <p>The book's Structure diagram (p. 210) has no inheritance and no interface: just one class in front of a cloud of others. The numbers are the roles in the list below.</p>
+  <div id="structure-diagram"></div>
+
+  <h3 id="participants">Participants</h3>
+  <p class="muted small">In <code>code</code>: who plays the role in the compiler, then in the checkout.</p>
+  <ol class="cd-roles" data-for="structure">
+    <li><b>Facade</b> <code>Compiler</code> · <code>CheckoutFacade</code>
+      <ul>
+        <li>knows which subsystem classes handle which part of a request;</li>
+        <li>passes each client request on to the right subsystem objects.</li>
+      </ul></li>
+    <li><b>subsystem classes</b> <code>Scanner, Parser, ProgramNode, …</code> · <code>Inventory, PaymentGateway, …</code>
+      <ul>
+        <li>do the actual work of the subsystem;</li>
+        <li>handle the jobs the facade hands them;</li>
+        <li>know <b>nothing</b> about the facade: they hold no reference to it.</li>
+      </ul></li>
+    <li><b>Client</b> <code>the code that compiles</code> · <code>the web controller</code>
+      <ul>
+        <li>talks to the facade for the common case; may use subsystem classes for the rest. (The book does not list Client as a participant; it is in the diagram.)</li>
+      </ul></li>
+  </ol>
+
+  <h2 id="collaborations"><span class="step">① See it</span>Collaborations: forward, and translate when needed</h2>
+  <p>Clients send their requests to the facade, and the facade forwards them to the subsystem objects that can answer. The subsystem objects do the work,
+    but the facade may need to do some of its own: turning its simple interface into the subsystem's richer one. In the checkout that is real work:
+    the facade releases a reservation when the card is declined. Undoing a half-done sequence still counts as doing the subsystem's job in the right order:
+    it adds no feature the subsystem lacks, so it fits the book's "no new functionality" (new business rules would not: see the god facade under over-use).
+    Clients of the facade never touch the subsystem objects themselves.</p>
+  <div id="checkout-lanes"></div>
+  <pre class="out" data-example="04-05/checkout">before: the web controller calls 4 subsystem classes itself
+  inventory: reserve 1 x book-42 -&gt; ok, 2 left
+  payments: charge ana $30 -&gt; receipt R-1
+  shipping: book-42 to ana -&gt; tracking T-1
+  mail to ana: order confirmed, tracking T-1
+after: the web controller calls 1 facade
+  inventory: reserve 1 x book-42 -&gt; ok, 1 left
+  payments: charge ana $30 -&gt; receipt R-2
+  shipping: book-42 to ana -&gt; tracking T-2
+  mail to ana: order confirmed, tracking T-2
+  result: confirmed, tracking T-2
+issue 1: the same facade class, configured with another gateway
+  inventory: reserve 1 x book-42 -&gt; ok, 0 left
+  payments: charge ana $30 -&gt; declined
+  inventory: release 1 x book-42, 1 left
+  result: payment declined
+out of stock: the facade stops before charging
+  inventory: reserve 5 x book-42 -&gt; out of stock
+  result: out of stock</pre>
+  <p class="muted small">Lines 1–5: the controller does the steps itself. Lines 6–11: the same steps behind one call. Lines 12–16: the same facade class with another gateway (implementation issue 1); line 15 is the facade's own work. Lines 17–19: no stock, so the card is never charged.</p>
+
+  <div class="hook" id="hook">
+    <b>A facade is a front door, not a wall.</b>
+    <span>It knows the order of the steps so its clients don't have to. Anyone who needs more may walk around it.</span>
+  </div>
+
+  <!-- ═══════════════════════════════ ② WHY -->
+  <h2 id="intent"><span class="step">② Why</span>Intent, and when to use it</h2>
+  <div class="callout why">
+    <strong>Intent</strong>
+    Give the many interfaces of a subsystem <b>one unified interface</b>. That interface sits at a <b>higher level</b> than the parts, so the subsystem becomes <b>easier to use</b>.
+  </div>
+  <div class="grid">
+    <div class="card"><h4>The problem before</h4><p>Subsystems lower complexity inside, but their clients still had to learn every class and every step. Every client copied the same wiring.</p></div>
+    <div class="card"><h4>Why it was built this way</h4><p>Most clients need the <b>common case</b>; a few need everything. One extra class serves the many without taking anything from the few.</p></div>
+    <div class="card"><h4>Also known as</h4><p>The book lists <b>no other name</b>. Today you hear "service layer", "API client", "SDK client", "wrapper" or "gateway" for things that are often facades.</p></div>
+  </div>
+
+  <h3 id="applicability">Use it when</h3>
+  <div class="pair">
+    <div class="card"><h4>✅ Any of these is true</h4>
+      <ul>
+        <li>You want a <b>simple interface to a complex subsystem</b>. Subsystems grow more complex as they evolve, and applying patterns leaves <b>more and smaller</b> classes: easier to reuse and customize, harder to use for a client that just wants the default.
+          A facade gives that client a default view that is good enough; only clients that customize look past it.</li>
+        <li>Clients depend on <b>many implementation classes</b> of an abstraction. A facade decouples the subsystem from its clients and from other subsystems, so it can be moved and ported on its own.</li>
+        <li>You want to <b>layer</b> subsystems. Each layer gets a facade as its entry point; layers that depend on each other talk <b>only through facades</b>, which keeps the dependencies between them simple.</li>
+      </ul></div>
+    <div class="card"><h4 id="not-for">🚫 Not for</h4>
+      <ul>
+        <li>A subsystem with <b>one class</b> or a client that really needs every knob: the facade would be a copy of the interface it hides.</li>
+        <li><b>Changing</b> an interface to one a client expects: that is Adapter (lesson <a href="04-01-adapter.html">04-01</a>). A facade defines a <b>new</b>, simpler interface.</li>
+        <li><b>Coordinating</b> objects that talk to each other: that is Mediator (lesson <a href="../05-behavioral/05-05-mediator.html">05-05</a>). The subsystem never calls a facade.</li>
+        <li>A place to put <b>new business rules</b>. A facade that grows features is a "god class" with a nice name.</li>
+      </ul></div>
+  </div>
+
+  <h2 id="known-uses"><span class="step">② Why</span>Where it is used</h2>
+  <h3 id="uses-then">Then: the book's Known Uses (pp. 215–216)</h3>
+  <div class="then-now">
+    <div class="card"><h4>ObjectWorks\Smalltalk compiler <span class="chip c-plumbing">compilers</span></h4><p>The sample code's compiler subsystem is modeled on it [Par90].</p></div>
+    <div class="card"><h4>ET++ ProgrammingEnvironment <span class="chip c-plumbing">frameworks</span></h4><p>ET++ applications can carry built-in browsers that inspect objects at run time. They live in their own subsystem, reached through a facade class,
+      <code>ProgrammingEnvironment</code>, with operations such as <code>InspectObject</code> and <code>InspectClass</code>.
+      An application built without browsers still has the facade: its operations then <b>do nothing</b>. Only the subclass <code>ETProgrammingEnvironment</code> really opens browsers.
+      The application cannot tell which one it has: the coupling is <b>abstract</b> (implementation issue 1 in action).</p></div>
+    <div class="card"><h4>Choices operating system <span class="chip c-plumbing">OS</span></h4><p>Choices [CIRM93] combines many frameworks through facades. Its key abstractions are processes, storage and address spaces; each has a subsystem, built as a framework so Choices can be ported to many machines.
+      Two of them have a "representative", that is, a facade: <code>FileSystemInterface</code> for storage and <code>Domain</code> for address spaces.</p></div>
+    <div class="card"><h4>Choices: the <code>Domain</code> facade <span class="chip c-plumbing">OS</span></h4><p>A <code>Domain</code> is an address space: it maps virtual addresses to offsets in memory objects, files or backing store.
+      Its main operations add a memory object at an address, remove one, and handle a page fault. Behind it: <code>MemoryObject</code> (a data store),
+      <code>MemoryObjectCache</code> (keeps a memory object's data in physical memory; a <b>Strategy</b> for the caching policy, lesson <a href="../05-behavioral/05-09-strategy.html">05-09</a>) and <code>AddressTranslation</code> (the address-translation hardware).
+      On a page-fault interrupt, <code>RepairFault</code> finds the memory object at the faulting address and hands the repair to that object's cache. Swapping a domain's parts customizes it.</p></div>
+  </div>
+  <div id="domain-diagram"></div>
+
+  <h3 id="uses-today">Today</h3>
+  <div class="book-vs"><b>The book; today</b> None of the book's three systems is in daily use. These are facades a backend developer meets now (drift D-K10).
+    Each claim was checked against the vendor's own documentation on 2026-12-13, except where a card says otherwise.</div>
+  <div class="then-now">
+    <div class="card"><h4>SLF4J <span class="chip c-plumbing">Java</span></h4><p>Its name says it: the "Simple Logging Facade for Java". Code logs through one small API; the real logging framework (Logback, Log4j 2, java.util.logging) is plugged in at deployment time.
+      Strictly it is a facade <b>and</b> a bridge to many back ends (lesson <a href="04-02-bridge.html">04-02</a>).</p></div>
+    <div class="card"><h4>SDK clients <span class="chip c-plumbing">cloud</span></h4><p>The AWS SDK for Java's <code>S3TransferManager</code> is documented as a <b>high-level</b> transfer utility: one <code>uploadFile</code> call, and underneath it multipart uploads, byte-range downloads and progress tracking on the lower-level S3 client.
+      The low-level <code>S3AsyncClient</code> stays available: the facade is not a wall.</p></div>
+    <div class="card"><h4>Service facades <span class="chip c-plumbing">backend</span></h4><p>An application-service class such as <code>CheckoutService.placeOrder</code> in front of repositories, payment and messaging clients is this lesson's example.
+      Controllers call one method; the order of steps and the undo live in one place.</p></div>
+    <div class="card"><h4>API gateways <span class="chip c-plumbing">microservices</span></h4><p>Microsoft's "Gateway Aggregation" pattern: the client sends one request, the gateway calls several back-end services and returns one combined answer.
+      A facade across the network. Unlike an in-process facade it adds latency, a possible bottleneck and a single point of failure, so it needs timeouts and circuit breakers (lesson <a href="../08-backend/08-07-circuit-breaker.html">08-07</a>).</p></div>
+    <div class="card"><h4>Module exports <span class="chip c-plumbing">languages</span></h4><p>A package whose <code>index.js</code> exports one function, a Java module that <code>exports</code> one package, a C++20 module interface: all <b>choose</b> what outsiders see (implementation issue 2).</p></div>
+    <div class="card"><h4>Game engines <span class="chip c-instance">Unreal</span></h4><p><code>UGameplayStatics</code> gathers static helpers (play a sound, spawn an effect, open a level) over several engine subsystems.
+      <span class="muted small">Not verified: Epic's API page did not load on 2026-12-13; treat the class list as unchecked.</span></p></div>
+  </div>
+
+  <h2 id="consequences"><span class="step">② Why</span>What you get, and what it costs</h2>
+  <div class="grid">
+    <div class="card comp c-concrete"><h4>✅ Fewer objects to deal with</h4><p>The facade shields clients from the subsystem's parts, so a client handles fewer objects and the subsystem is easier to use (2 classes instead of 5 in the sample).</p></div>
+    <div class="card comp c-concrete"><h4>✅ Weak coupling</h4><p>The parts of a subsystem are often tightly coupled to each other. With a facade in front, they can change without the clients noticing.
+      Facades help to layer a system, and they can remove complex or <b>circular</b> dependencies: important when client and subsystem are built by different teams.</p></div>
+    <div class="card comp c-concrete"><h4>✅ Fewer compile dependencies</h4><p>In big systems, recompiling costs time. If clients include only the facade's header, a change deep in the subsystem recompiles less.
+      Porting gets easier too: building one subsystem no longer needs all the others.</p></div>
+    <div class="card comp c-concrete"><h4>✅ Ease of use <b>or</b> generality</h4><p>Applications may still use subsystem classes when they need to. Each client picks: the simple facade, or the full power behind it.</p></div>
+    <div class="card comp c-fail"><h4>🚫 The facade can rot</h4><p>Every client asks for "just one more option". Parameters pile up until the facade is as hard to use as what it hides (the book's own warning in the <a href="#sample-code">sample code</a>).</p></div>
+    <div class="card comp c-fail"><h4>🚫 A second way in</h4><p>Because the subsystem stays open, two paths can drift apart: the facade undoes a reservation, the client that went around it does not (the lab's break-it 2).</p></div>
+  </div>
+  <p>The coupling consequence as a rule of thumb, with this page's numbers:</p>
+  <div class="formula wrap" id="coupling-formula">
+    <span class="eq">dependencies = <span class="s-client" data-sym="clients">clients</span> × <span class="s-concrete" data-sym="parts">parts they call</span> &nbsp;→&nbsp; <span class="s-client">clients</span> + <span class="s-concrete">parts the facade calls</span></span>
+  </div>
+  <p class="muted small">Checkout: 3 clients × 4 services = 12 dependencies before; 3 + 4 = 7 after. The saving grows with every new client.</p>
+
+  <h3 id="overuse">🚫 Over-use</h3>
+  <ul>
+    <li><b>A facade per class.</b> Wrapping one class in a "facade" that repeats its methods adds a layer and gains nothing.</li>
+    <li><b>The god facade.</b> Business rules move into the facade until it is the system. Keep it thin: order the steps, translate, undo; the rules stay in the subsystem.</li>
+    <li><b>The facade as a wall.</b> Making every subsystem class private "to force the facade" punishes the clients that need more. Hide what is truly internal (issue 2), not everything.</li>
+    <li><b>Leaky results.</b> A facade that returns subsystem objects (a parser's tree, a gateway's receipt type) hands the coupling right back to its clients.</li>
+  </ul>
+
+  <!-- ═══════════════════════════════ ③ CHECK IT -->
+  <h2 id="check"><span class="step">③ Check it</span>Twelve questions</h2>
+  <p>Ten to choose, two to think through. No score. Every option explains itself after you choose.</p>
+  <div id="facade-quiz"></div>
+
+  <!-- ═══════════════════════════════ ④ DO IT -->
+  <h2 id="how-to-implement"><span class="step">④ Do it</span>How to implement it: 6 steps</h2>
+  <ol class="howto">
+    <li class="c-client"><b>Find the common case</b>
+      <p>Read what the clients do with the subsystem. The steps they all repeat, in the same order, are the facade's operations. (<a href="#problem">the problem</a>)</p></li>
+    <li class="c-concrete"><b>Write the facade class with a small interface</b>
+      <p>A handful of operations named after what the client wants (<code>compile</code>, <code>placeOrder</code>), not after the subsystem's steps. (<a href="#sample-facade">code</a>)</p></li>
+    <li class="c-message"><b>Delegate, and translate where needed</b>
+      <p>Each operation calls the subsystem objects in order. Put the facade's own work here: converting arguments, undoing half-done steps. (<a href="#collaborations">collaborations</a>)</p></li>
+    <li class="c-state"><b>Decide how the facade gets its subsystem objects</b>
+      <p>Hard-code them (the book's <code>Compiler</code>), take them in the constructor (<code>CheckoutFacade</code>), or make the facade abstract with one subclass per subsystem implementation. (<a href="#impl-1">issue 1</a>)</p></li>
+    <li class="c-plumbing"><b>Decide what stays public</b>
+      <p>The facade is public. So are the subsystem classes power users need. Hide the rest with namespaces, packages or modules. (<a href="#impl-2">issue 2</a>)</p></li>
+    <li class="c-client"><b>Move the clients, and keep the subsystem unaware</b>
+      <p>Replace each client's wiring with one facade call. Check that no subsystem class includes, imports or calls the facade. (<a href="#refactor">the refactor</a>, the lab)</p></li>
+  </ol>
+
+  <h2 id="implementation"><span class="step">④ Do it</span>Two implementation questions</h2>
+  <p>The book lists two issues (pp. 211–212).</p>
+
+  <h3 id="impl-1"><span class="issue-n">1</span>Reducing client-subsystem coupling even more</h3>
+  <p>Clients already depend only on the facade. To go further, make the facade <b>abstract</b> and give it one concrete subclass per implementation of the subsystem.
+    Clients program to the abstract facade and cannot tell which implementation runs (the ET++ <code>ProgrammingEnvironment</code> above does exactly this).
+    The alternative to subclassing: <b>configure</b> one facade class with different subsystem objects. To customize it, replace one or more of them.</p>
+  <p>The checkout facade takes the configuring route: the same class, built once with a working gateway and once with a declining one.</p>
+  <div class="code-tabs" data-example="04-05/checkout">
+<pre data-lang="cpp">class CheckoutFacade {
+public:
+    // Issue 1: the facade is configured with subsystem objects, so another gateway is one argument away.
+    CheckoutFacade(Inventory&amp; inventory, PaymentGateway&amp; payments, Shipping&amp; shipping, Mailer&amp; mailer)
+        : inventory_(inventory), payments_(payments), shipping_(shipping), mailer_(mailer) {}
+
+    std::string placeOrder(const Order&amp; order) {
+        if (!inventory_.reserve(order.sku, order.quantity)) return "out of stock";
+        const auto receipt = payments_.charge(order.customer, order.amount);
+        if (!receipt) {
+            inventory_.release(order.sku, order.quantity);   // the facade's own work: undo the reservation
+            return "payment declined";
+        }
+        const std::string tracking = shipping_.schedule(order.customer, order.sku);
+        mailer_.send(order.customer, "order confirmed, tracking " + tracking);
+        return "confirmed, tracking " + tracking;
+    }
+
+private:
+    Inventory&amp; inventory_;
+    PaymentGateway&amp; payments_;
+    Shipping&amp; shipping_;
+    Mailer&amp; mailer_;
+};
+// …
+    std::cout &lt;&lt; "issue 1: the same facade class, configured with another gateway\n";
+    DecliningGateway declining;
+    CheckoutFacade strictCheckout(inventory, declining, shipping, mailer);
+    report(strictCheckout.placeOrder(order));</pre>
+<pre data-lang="java">final class CheckoutFacade {
+    private final Inventory inventory;
+    private final PaymentGateway payments;
+    private final Shipping shipping;
+    private final Mailer mailer;
+
+    /** Issue 1: the facade is configured with subsystem objects, so another gateway is one argument away. */
+    CheckoutFacade(Inventory inventory, PaymentGateway payments, Shipping shipping, Mailer mailer) {
+        this.inventory = inventory;
+        this.payments = payments;
+        this.shipping = shipping;
+        this.mailer = mailer;
+    }
+
+    String placeOrder(Order order) {
+        if (!inventory.reserve(order.sku(), order.quantity())) return "out of stock";
+        Optional&lt;String&gt; receipt = payments.charge(order.customer(), order.amount());
+        if (receipt.isEmpty()) {
+            inventory.release(order.sku(), order.quantity());   // the facade's own work: undo the reservation
+            return "payment declined";
+        }
+        String tracking = shipping.schedule(order.customer(), order.sku());
+        mailer.send(order.customer(), "order confirmed, tracking " + tracking);
+        return "confirmed, tracking " + tracking;
+    }
+}
+// …
+        System.out.println("issue 1: the same facade class, configured with another gateway");
+        CheckoutFacade strictCheckout = new CheckoutFacade(inventory, new DecliningGateway(), shipping, mailer);
+        report(strictCheckout.placeOrder(order));</pre>
+<pre data-lang="js">class CheckoutFacade {
+  #inventory;
+  #payments;
+  #shipping;
+  #mailer;
+
+  /** Issue 1: the facade is configured with subsystem objects, so another gateway is one argument away. */
+  constructor(inventory, payments, shipping, mailer) {
+    this.#inventory = inventory;
+    this.#payments = payments;
+    this.#shipping = shipping;
+    this.#mailer = mailer;
+  }
+
+  placeOrder(order) {
+    if (!this.#inventory.reserve(order.sku, order.quantity)) return "out of stock";
+    const receipt = this.#payments.charge(order.customer, order.amount);
+    if (receipt === null) {
+      this.#inventory.release(order.sku, order.quantity);   // the facade's own work: undo the reservation
+      return "payment declined";
+    }
+    const tracking = this.#shipping.schedule(order.customer, order.sku);
+    this.#mailer.send(order.customer, `order confirmed, tracking ${tracking}`);
+    return `confirmed, tracking ${tracking}`;
+  }
+}
+// …
+console.log("issue 1: the same facade class, configured with another gateway");
+const strictCheckout = new CheckoutFacade(inventory, new DecliningGateway(), shipping, mailer);
+report(strictCheckout.placeOrder(order));</pre>
+  </div>
+  <div class="book-vs"><b>The book; today</b> Passing the subsystem objects in through the constructor is what is now called <b>constructor injection</b>; a dependency-injection container (Spring, for example) builds the facade with the right objects (lesson <a href="../08-backend/08-01-dependency-injection.html">08-01</a>).
+    In C++ the facade above holds <b>references</b>, so the subsystem objects must outlive it.</div>
+
+  <h3 id="impl-2"><span class="issue-n">2</span>Public or private subsystem classes?</h3>
+  <p>Think of a subsystem as a big class. Each has an interface and hides something inside: a class hides its state and operations, a subsystem hides <b>classes</b>.
+    So a subsystem, like a class, has a public interface (the classes every client may use) and a private one (the classes only for people who extend the subsystem).
+    The facade is part of the public interface, but not all of it: in the compiler, <code>Scanner</code> and <code>Parser</code> are public too.</p>
+  <p>Hiding the private classes would help, but in 1994 few languages could. C++ and Smalltalk had one global name space for classes; C++ had only just added namespaces.</p>
+  <div class="book-vs"><b>The book; today</b> Every language you use can now say what a subsystem exports (drift D-L8):</div>
+  <div class="table-scroll">
+    <table class="fields plain stack">
+      <tr><th>Language</th><th>How a subsystem hides its private classes</th><th>Since</th></tr>
+      <tr><td>C++</td><td>a <code>namespace detail</code> by convention (still visible); <b>modules</b>: only declarations marked <code>export</code> in the module interface are visible to importers</td><td>namespaces: C++98 · modules: C++20</td></tr>
+      <tr><td>Java</td><td>package-private classes (no <code>public</code>); the <b>module system</b>: a <code>module-info.java</code> <code>exports</code> only the packages outsiders may use, the rest is strongly encapsulated</td><td>packages: Java 1.0 · modules: Java 9 (JEP 261)</td></tr>
+      <tr><td>JavaScript</td><td><b>ES modules</b>: whatever a file does not <code>export</code> is private to it; a package's <code>"exports"</code> field picks its public entry points</td><td>ES2015</td></tr>
+    </table>
+  </div>
+  <p class="muted small">The examples on this page keep every class in one file so they run as one program; in a real project the facade and the public classes would be the exported part.</p>
+
+  <h2 id="sample-code"><span class="step">④ Do it</span>Sample code: a compiler behind one call</h2>
+  <p>The book's sample (pp. 212–215) builds the compiler subsystem class by class, then puts <code>Compiler</code> in front. Ours compiles a toy language
+    (assignments, <code>+</code>, <code>return</code>) for real. The classes, then the code.</p>
+  <div id="compiler-diagram"></div>
+  <div class="book-vs"><b>The book; here</b> The "C++98, as in the book" tab is <b>this course's code</b> in the book's style, with the book's class and operation names (<code>Scan</code>, <code>Parse</code>, <code>NewVariable</code>, <code>Traverse</code>, <code>Visit</code>).
+    The book shows declarations and two function bodies; the toy language and the other bodies are ours. Its <code>List</code>/<code>ListIterator</code> are replaced by <code>std::vector</code>.
+    The book's <code>Token&amp;</code>, <code>istream&amp;</code> and <code>BytecodeStream</code> stay; a <code>Bytecode</code> is a string here.
+    The modern tabs use one <code>visit</code> per node kind instead of the book's two (<code>Visit(StatementNode*)</code>, <code>Visit(ExpressionNode*)</code>), so no generator needs a <code>switch</code>.</div>
+
+  <h4 id="sample-subsystem">1. The subsystem: what the book defines before the facade</h4>
+  <ul>
+    <li><code>BytecodeStream</code>: a stream of bytecodes; a bytecode can stand for machine instructions. <code>Token</code>: one token of the language.</li>
+    <li><code>Scanner</code>: takes a stream of characters, hands out one token at a time (<code>scan()</code>).</li>
+    <li><code>Parser</code>: builds a parse tree from a scanner's tokens. It does not create nodes itself: it <b>calls back</b> on a <code>ProgramNodeBuilder</code>, which builds the tree step by step. That is the <b>Builder</b> pattern (lesson <a href="../03-creational/03-02-builder.html">03-02</a>).
+      The book's builder has <code>NewVariable</code>, <code>NewAssignment</code>, <code>NewReturnStatement</code>, <code>NewCondition</code> and <code>GetRootNode</code>; our language has no <code>if</code>, so it has <code>newNumber</code> and <code>newAdd</code> instead of <code>NewCondition</code>.</li>
+    <li><code>ProgramNode</code>: the parse tree is a <b>Composite</b> (lesson <a href="04-03-composite.html">04-03</a>). Subclasses are statement and expression nodes. The book's interface: node manipulation (<code>GetSourcePosition</code>), child manipulation (<code>Add</code>, <code>Remove</code>) and <code>Traverse(CodeGenerator&amp;)</code>.</li>
+    <li><code>CodeGenerator</code>: a <b>Visitor</b> (lesson <a href="../05-behavioral/05-11-visitor.html">05-11</a>). <code>Traverse</code> hands each node to it; it writes bytecodes to a <code>BytecodeStream</code>. Subclasses target different hardware: <code>StackMachineCodeGenerator</code>, <code>RISCCodeGenerator</code>.</li>
+    <li>Each node's <code>Traverse</code> traverses its children, and they theirs, recursively. The book's <code>ExpressionNode::Traverse</code> visits the node <b>first</b> and walks the children with a <code>ListIterator</code> after.</li>
+  </ul>
+  <div class="code-tabs" data-example="04-05/compiler">
+<pre data-lang="cpp">// ProgramNode: the parse tree is a Composite (lesson 04-03).
+class ProgramNode {
+public:
+    virtual ~ProgramNode() = default;
+    void add(std::unique_ptr&lt;ProgramNode&gt; child) { children_.push_back(std::move(child)); }
+
+    // Children first, then this node: a stack machine needs the operands before the operation.
+    void traverse(CodeGenerator&amp; generator) const {
+        for (const auto&amp; child : children_) child-&gt;traverse(generator);
+        accept(generator);
+    }
+
+protected:
+    virtual void accept(CodeGenerator&amp; generator) const = 0;
+
+private:
+    std::vector&lt;std::unique_ptr&lt;ProgramNode&gt;&gt; children_;
+};
+// …
+// CodeGenerator: a Visitor (lesson 05-11). One subclass per target machine.
+class CodeGenerator {
+public:
+    virtual ~CodeGenerator() = default;
+    virtual void visit(const NumberNode&amp; node) = 0;
+    virtual void visit(const VariableNode&amp; node) = 0;
+    virtual void visit(const AddNode&amp; node) = 0;
+    virtual void visit(const AssignmentNode&amp; node) = 0;
+    virtual void visit(const ReturnNode&amp; node) = 0;
+protected:
+    explicit CodeGenerator(BytecodeStream&amp; output) : output_(output) {}
+    BytecodeStream&amp; output_;
+};
+// …
+class ProgramNodeBuilder {
+public:
+    ProgramNodeBuilder() : root_(std::make_unique&lt;BlockNode&gt;()) {}
+
+    std::unique_ptr&lt;ProgramNode&gt; newNumber(int value) const { return std::make_unique&lt;NumberNode&gt;(value); }
+    std::unique_ptr&lt;ProgramNode&gt; newVariable(std::string name) const { return std::make_unique&lt;VariableNode&gt;(std::move(name)); }
+    std::unique_ptr&lt;ProgramNode&gt; newAdd(std::unique_ptr&lt;ProgramNode&gt; left, std::unique_ptr&lt;ProgramNode&gt; right) const {
+        return withChildren(std::make_unique&lt;AddNode&gt;(), std::move(left), std::move(right));
+    }
+    std::unique_ptr&lt;ProgramNode&gt; newAssignment(std::string variable, std::unique_ptr&lt;ProgramNode&gt; expression) const {
+        return withChildren(std::make_unique&lt;AssignmentNode&gt;(std::move(variable)), std::move(expression));
+    }
+    std::unique_ptr&lt;ProgramNode&gt; newReturnStatement(std::unique_ptr&lt;ProgramNode&gt; value) const {
+        return withChildren(std::make_unique&lt;ReturnNode&gt;(), std::move(value));
+    }
+
+    void addStatement(std::unique_ptr&lt;ProgramNode&gt; statement) { root_-&gt;add(std::move(statement)); }
+    std::unique_ptr&lt;ProgramNode&gt; getRootNode() { return std::move(root_); }
+</pre>
+<pre data-lang="java">/** ProgramNode: the parse tree is a Composite (lesson 04-03). */
+abstract class ProgramNode {
+    private final List&lt;ProgramNode&gt; children = new ArrayList&lt;&gt;();
+
+    void add(ProgramNode child) { children.add(child); }
+
+    /** Children first, then this node: a stack machine needs the operands before the operation. */
+    final void traverse(CodeGenerator generator) {
+        for (ProgramNode child : children) child.traverse(generator);
+        accept(generator);
+    }
+
+    protected abstract void accept(CodeGenerator generator);
+}
+// …
+/** CodeGenerator: a Visitor (lesson 05-11). One subclass per target machine. */
+abstract class CodeGenerator {
+    protected final BytecodeStream output;
+    protected CodeGenerator(BytecodeStream output) { this.output = output; }
+    abstract void visit(NumberNode node);
+    abstract void visit(VariableNode node);
+    abstract void visit(AddNode node);
+    abstract void visit(AssignmentNode node);
+    abstract void visit(ReturnNode node);
+}
+// …
+/** ProgramNodeBuilder: the Parser calls back on it to build the tree (Builder, lesson 03-02). */
+final class ProgramNodeBuilder {
+    private final BlockNode root = new BlockNode();
+
+    ProgramNode newNumber(int value) { return new NumberNode(value); }
+    ProgramNode newVariable(String name) { return new VariableNode(name); }
+    ProgramNode newAdd(ProgramNode left, ProgramNode right) { return withChildren(new AddNode(), left, right); }
+    ProgramNode newAssignment(String variable, ProgramNode expression) { return withChildren(new AssignmentNode(variable), expression); }
+    ProgramNode newReturnStatement(ProgramNode value) { return withChildren(new ReturnNode(), value); }
+
+    void addStatement(ProgramNode statement) { root.add(statement); }
+    ProgramNode getRootNode() { return root; }</pre>
+<pre data-lang="js">/** ProgramNode: the parse tree is a Composite (lesson 04-03). */
+class ProgramNode {
+  #children = [];
+
+  add(child) { this.#children.push(child); }
+
+  /** Children first, then this node: a stack machine needs the operands before the operation. */
+  traverse(generator) {
+    for (const child of this.#children) child.traverse(generator);
+    this.accept(generator);
+  }
+}
+// …
+/** CodeGenerator: a Visitor (lesson 05-11). One subclass per target machine. */
+class CodeGenerator {
+  constructor(output) { this.output = output; }
+}
+// …
+/** ProgramNodeBuilder: the Parser calls back on it to build the tree (Builder, lesson 03-02). */
+class ProgramNodeBuilder {
+  #root = new BlockNode();
+
+  newNumber(value) { return new NumberNode(value); }
+  newVariable(name) { return new VariableNode(name); }
+  newAdd(left, right) { return withChildren(new AddNode(), left, right); }
+  newAssignment(variable, expression) { return withChildren(new AssignmentNode(variable), expression); }
+  newReturnStatement(value) { return withChildren(new ReturnNode(), value); }
+
+  addStatement(statement) { this.#root.add(statement); }
+  getRootNode() { return this.#root; }
+}</pre>
+<pre data-lang="book-cpp" data-label="C++98, as in the book (pp. 212–214)">class ProgramNode {                          // a Composite
+public:
+    virtual ~ProgramNode() {
+        for (size_t i = 0; i &lt; _children.size(); ++i) delete _children[i];
+    }
+    // program node manipulation
+    virtual void GetSourcePosition(int&amp; line, int&amp; index) { line = 1; index = 0; }
+
+    // child manipulation
+    virtual void Add(ProgramNode* child) { _children.push_back(child); }
+    virtual void Remove(ProgramNode*) {}
+
+    virtual void Traverse(CodeGenerator&amp;) = 0;
+protected:
+    ProgramNode() {}
+    vector&lt;ProgramNode*&gt; _children;
+};
+// …
+class CodeGenerator {                        // a Visitor
+public:
+    virtual ~CodeGenerator() {}
+    virtual void Visit(StatementNode*) = 0;
+    virtual void Visit(ExpressionNode*) = 0;
+protected:
+    CodeGenerator(BytecodeStream&amp; output) : _output(output) {}
+protected:
+    BytecodeStream&amp; _output;
+};
+
+// The book's ExpressionNode::Traverse visits the node first, then its children.
+// A stack machine needs the operands first, so ours traverses the children, then visits.
+void ExpressionNode::Traverse (CodeGenerator&amp; cg) {
+    for (size_t i = 0; i &lt; _children.size(); ++i) {
+        _children[i]-&gt;Traverse(cg);
+    }
+    cg.Visit(this);
+}
+
+void StatementNode::Traverse (CodeGenerator&amp; cg) {
+    for (size_t i = 0; i &lt; _children.size(); ++i) {
+        _children[i]-&gt;Traverse(cg);
+    }
+    cg.Visit(this);
+}
+// …
+class ProgramNodeBuilder {                   // the Builder the Parser calls back on
+public:
+    ProgramNodeBuilder() : _node(new StatementNode(BLOCK_STATEMENT, "")) {}
+
+    virtual ProgramNode* NewVariable(const char* variableName) const {
+        return new ExpressionNode(VARIABLE_EXPRESSION, variableName);
+    }
+    virtual ProgramNode* NewNumber(const char* digits) const {
+        return new ExpressionNode(NUMBER_EXPRESSION, digits);
+    }
+    virtual ProgramNode* NewAdd(ProgramNode* left, ProgramNode* right) const {
+        ProgramNode* node = new ExpressionNode(ADD_EXPRESSION, "+");
+        node-&gt;Add(left);
+        node-&gt;Add(right);
+        return node;
+    }
+    virtual ProgramNode* NewAssignment(const char* variableName, ProgramNode* expression) const {
+        ProgramNode* node = new StatementNode(ASSIGN_STATEMENT, variableName);
+        node-&gt;Add(expression);
+        return node;
+    }
+    virtual ProgramNode* NewReturnStatement(ProgramNode* value) const {
+        ProgramNode* node = new StatementNode(RETURN_STATEMENT, "return");
+        node-&gt;Add(value);
+        return node;
+    }
+    // ... NewCondition(condition, truePart, falsePart) in the book; this toy language has no "if"
+
+    void AddStatement(ProgramNode* statement) { _node-&gt;Add(statement); }
+    ProgramNode* GetRootNode() { return _node; }
+private:
+    ProgramNode* _node;
+};</pre>
+  </div>
+  <div class="book-vs"><b>The book; here</b> Visiting the node first (pre-order) would give a stack machine <code>add</code> before its operands. A stack machine needs the operands first, so every tab here traverses the children, then visits the node (post-order).
+    The choice belongs to the tree and its generators; the facade does not care.</div>
+
+  <h4 id="sample-facade">2. The facade, and two kinds of client</h4>
+  <p><code>Compiler::Compile</code> creates a scanner on the input, a builder and a parser, runs the parse, creates a RISC code generator on the output, takes the root node and traverses it.
+    Client 1 needs one line. Client 2, which wants stack-machine code, goes past the facade and wires the parts itself: nothing stopped it.</p>
+  <div class="code-tabs" data-example="04-05/compiler">
+<pre data-lang="cpp">// Compiler: one simple operation for the common case. It knows which subsystem class does which step.
+class Compiler {
+public:
+    void compile(std::istream&amp; input, BytecodeStream&amp; output) const {
+        Scanner scanner(input);
+        ProgramNodeBuilder builder;
+        Parser parser;
+        parser.parse(scanner, builder);
+
+        RISCCodeGenerator generator(output);   // the target is hard-coded, as in the book
+        builder.getRootNode()-&gt;traverse(generator);
+    }
+};
+// …
+int main() {
+    const std::string source = "a = 2 + 3; b = a + 4; return b;";
+    std::cout &lt;&lt; "source: " &lt;&lt; source &lt;&lt; '\n';
+
+    std::cout &lt;&lt; "\n1. most clients: the facade (classes used: Compiler, BytecodeStream)\n";
+    {
+        std::istringstream input(source);
+        BytecodeStream output;
+        Compiler compiler;
+        compiler.compile(input, output);
+        print(output);
+    }
+
+    std::cout &lt;&lt; "\n2. a client that needs another target goes past the facade\n";
+    std::cout &lt;&lt; "   (classes used: Scanner, ProgramNodeBuilder, Parser, StackMachineCodeGenerator, BytecodeStream)\n";
+    {
+        std::istringstream input(source);
+        BytecodeStream output;
+        Scanner scanner(input);
+        ProgramNodeBuilder builder;
+        Parser parser;
+        parser.parse(scanner, builder);
+        StackMachineCodeGenerator generator(output);
+        builder.getRootNode()-&gt;traverse(generator);
+        print(output);
+    }</pre>
+<pre data-lang="java">/** Compiler: one simple operation for the common case. It knows which subsystem class does which step. */
+final class Compiler {
+    void compile(String input, BytecodeStream output) {
+        Scanner scanner = new Scanner(input);
+        ProgramNodeBuilder builder = new ProgramNodeBuilder();
+        Parser parser = new Parser();
+        parser.parse(scanner, builder);
+
+        RISCCodeGenerator generator = new RISCCodeGenerator(output);   // the target is hard-coded, as in the book
+        builder.getRootNode().traverse(generator);
+    }
+}
+// …
+    public static void main(String[] args) {
+        String source = "a = 2 + 3; b = a + 4; return b;";
+        System.out.println("source: " + source);
+
+        System.out.println("\n1. most clients: the facade (classes used: Compiler, BytecodeStream)");
+        {
+            BytecodeStream output = new BytecodeStream();
+            new Compiler().compile(source, output);
+            print(output);
+        }
+
+        System.out.println("\n2. a client that needs another target goes past the facade");
+        System.out.println("   (classes used: Scanner, ProgramNodeBuilder, Parser, StackMachineCodeGenerator, BytecodeStream)");
+        {
+            BytecodeStream output = new BytecodeStream();
+            Scanner scanner = new Scanner(source);
+            ProgramNodeBuilder builder = new ProgramNodeBuilder();
+            Parser parser = new Parser();
+            parser.parse(scanner, builder);
+            StackMachineCodeGenerator generator = new StackMachineCodeGenerator(output);
+            builder.getRootNode().traverse(generator);
+            print(output);
+        }</pre>
+<pre data-lang="js">/** Compiler: one simple operation for the common case. It knows which subsystem class does which step. */
+class Compiler {
+  compile(input, output) {
+    const scanner = new Scanner(input);
+    const builder = new ProgramNodeBuilder();
+    const parser = new Parser();
+    parser.parse(scanner, builder);
+
+    const generator = new RISCCodeGenerator(output);   // the target is hard-coded, as in the book
+    builder.getRootNode().traverse(generator);
+  }
+}
+// …
+const source = "a = 2 + 3; b = a + 4; return b;";
+console.log(`source: ${source}`);
+
+console.log("\n1. most clients: the facade (classes used: Compiler, BytecodeStream)");
+{
+  const output = new BytecodeStream();
+  new Compiler().compile(source, output);
+  print(output);
+}
+
+console.log("\n2. a client that needs another target goes past the facade");
+console.log("   (classes used: Scanner, ProgramNodeBuilder, Parser, StackMachineCodeGenerator, BytecodeStream)");
+{
+  const output = new BytecodeStream();
+  const scanner = new Scanner(source);
+  const builder = new ProgramNodeBuilder();
+  const parser = new Parser();
+  parser.parse(scanner, builder);
+  const generator = new StackMachineCodeGenerator(output);
+  builder.getRootNode().traverse(generator);
+  print(output);
+}</pre>
+<pre data-lang="book-cpp" data-label="C++98, as in the book (p. 215)">class Compiler {
+public:
+    Compiler() {}
+
+    virtual void Compile(istream&amp;, BytecodeStream&amp;);
+};
+
+void Compiler::Compile (
+    istream&amp; input, BytecodeStream&amp; output
+) {
+    Scanner scanner(input);
+    ProgramNodeBuilder builder;
+    Parser parser;
+
+    try {
+        parser.Parse(scanner, builder);
+    } catch (...) {
+        delete builder.GetRootNode();        // the book never deletes the tree; we must, or it leaks
+        throw;
+    }
+
+    RISCCodeGenerator generator(output);
+    ProgramNode* parseTree = builder.GetRootNode();
+    parseTree-&gt;Traverse(generator);
+    delete parseTree;
+}
+// …
+int main () {
+    const string source = "a = 2 + 3; b = a + 4; return b;";
+    cout &lt;&lt; "source: " &lt;&lt; source &lt;&lt; "\n";
+
+    cout &lt;&lt; "\n1. most clients: the facade (classes used: Compiler, BytecodeStream)\n";
+    {
+        istringstream input(source);
+        BytecodeStream output;
+        Compiler compiler;
+        compiler.Compile(input, output);
+        Print(output);
+    }
+
+    cout &lt;&lt; "\n2. a client that needs another target goes past the facade\n";
+    cout &lt;&lt; "   (classes used: Scanner, ProgramNodeBuilder, Parser, StackMachineCodeGenerator, BytecodeStream)\n";
+    {
+        istringstream input(source);
+        BytecodeStream output;
+        Scanner scanner(input);
+        ProgramNodeBuilder builder;
+        Parser parser;
+        parser.Parse(scanner, builder);
+        StackMachineCodeGenerator generator(output);
+        ProgramNode* parseTree = builder.GetRootNode();
+        parseTree-&gt;Traverse(generator);
+        delete parseTree;
+        Print(output);
+    }</pre>
+  </div>
+  <pre class="out" data-example="04-05/compiler">source: a = 2 + 3; b = a + 4; return b;
+
+1. most clients: the facade (classes used: Compiler, BytecodeStream)
+  li r1, 2
+  li r2, 3
+  add r3, r1, r2
+  sw r3, a
+  lw r4, a
+  li r5, 4
+  add r6, r4, r5
+  sw r6, b
+  lw r7, b
+  ret r7
+
+2. a client that needs another target goes past the facade
+   (classes used: Scanner, ProgramNodeBuilder, Parser, StackMachineCodeGenerator, BytecodeStream)
+  push 2
+  push 3
+  add
+  store a
+  load a
+  push 4
+  add
+  store b
+  load b
+  ret
+
+3. an error comes back through the facade
+  error: expected a number or a name, got ';'</pre>
+  <p class="muted small">All four tabs print this. Part 3 shows that errors from deep inside the subsystem (the parser) reach the client through the facade unchanged.
+    The C++98 tab must also free the tree by hand on every path, including the error path; the modern C++ tab's <code>std::unique_ptr</code> does it (drift D-C1).</p>
+
+  <h4 id="hard-coded">3. The hard-coded target: the book's own warning</h4>
+  <p>The facade picks the RISC generator itself, so callers need not name a target. That is fine while there is <b>one</b> target. If there are several, the constructor could take a
+    <code>CodeGenerator</code>, and the facade could take a scanner and a builder too. Each parameter adds flexibility, but each one also works <b>against</b> the facade's purpose:
+    making the <b>common case</b> simple. A good compromise is a default (RISC) that a second constructor may override, while rare needs go around the facade, as client 2 did.</p>
+
+  <h2 id="across-languages"><span class="step">④ Do it</span>🔀 Across languages</h2>
+  <p>Façade needs no language feature at all: it is one ordinary class. The languages differ in how they <b>hide</b> what is behind it and how the facade <b>gets</b> its parts.</p>
+  <div class="table-scroll">
+    <table class="fields plain stack" style="min-width: 760px">
+      <tr><th>Question</th><th>C++20</th><th>Java 21+</th><th>JavaScript</th></tr>
+      <tr><td>What is the facade?</td><td>a class (or a set of free functions in a namespace)</td><td>a class, often a Spring <code>@Service</code></td><td>a class, or simply a module that exports a few functions</td></tr>
+      <tr><td>How does it hold its parts?</td><td>by value (it owns them), by reference (someone else owns them: they must outlive it), or <code>std::unique_ptr</code></td><td>final fields set in the constructor</td><td>private <code>#fields</code></td></tr>
+      <tr><td>Hiding private subsystem classes</td><td><code>export</code> in a C++20 module; before that, a <code>detail</code> namespace and not shipping the header</td><td>package-private classes; <code>exports</code> in <code>module-info.java</code></td><td>not exporting them from the ES module</td></tr>
+      <tr><td>Fewer compile dependencies</td><td>real: clients include only the facade's header (ideally with a pimpl, drift D-C8)</td><td>small: separate compilation is per class anyway</td><td>none: no compile step (bundlers can tree-shake what is not imported)</td></tr>
+      <tr><td>An abstract facade (issue 1)</td><td>abstract class with pure <code>virtual</code> operations</td><td>an <code>interface</code></td><td>any object with the same methods (duck typing)</td></tr>
+      <tr><td>A "no-op" facade (ET++)</td><td>a subclass whose operations do nothing</td><td>the same, or a <code>default</code> method</td><td>an object literal with empty methods</td></tr>
+    </table>
+  </div>
+  <div class="callout">
+    <strong>Heading to Unreal C++?</strong>
+    Engines are subsystems of subsystems (rendering, audio, physics, networking). Expect many facades and "function libraries" with static helpers in front of them; read their headers to see which lower-level classes they call. <span class="muted small">Module 07 goes there.</span>
+  </div>
+
+  <h2 id="refactor"><span class="step">④ Do it</span>Refactor: copied wiring → a facade</h2>
+  <p>The smell: the same sequence of calls on the same group of classes, copied into several clients. Move the sequence into one class and leave one call in each client.</p>
+  <div id="facade-refactor"></div>
+  <p class="muted small">The output at <a href="#collaborations">Collaborations</a> shows both versions doing the same four calls.</p>
+
+  <h2 id="related"><span class="step">④ Do it</span>Related patterns</h2>
+  <p>Four patterns put an object between a client and other objects. They differ in <b>what</b> the object adds and <b>who</b> knows about it.</p>
+  <div id="related-compare"></div>
+
+  <h3 id="related-book">How the book connects them (p. 217)</h3>
+  <div class="grid">
+    <div class="card"><h4>Abstract Factory <span class="muted small"><a href="../03-creational/03-01-abstract-factory.html">03-01</a></span></h4><p>Can work <b>with</b> a facade: the facade gets subsystem objects from a factory, so it stays independent of the concrete subsystem. Can also work <b>instead of</b> a facade to hide platform-specific classes.</p></div>
+    <div class="card"><h4>Mediator <span class="muted small"><a href="../05-behavioral/05-05-mediator.html">05-05</a></span></h4><p>Also abstracts the functionality of existing classes. But a mediator exists to manage <b>arbitrary communication between colleagues</b>, and often holds behavior that belongs to none of them;
+      the colleagues know it and talk to it instead of to each other. A facade only makes the subsystem's interface easier to use: it <b>adds no new behavior</b>, and the subsystem classes <b>do not know it</b>.</p></div>
+    <div class="card"><h4>Singleton <span class="muted small"><a href="../03-creational/03-05-singleton.html">03-05</a></span></h4><p>A system usually needs <b>one</b> facade object per subsystem, so facades are often Singletons. Today a DI container's single scope does the same without a global (lesson <a href="../08-backend/08-01-dependency-injection.html">08-01</a>).</p></div>
+    <div class="card"><h4>Also met in this lesson</h4><p>Inside the compiler: <b>Builder</b> (<a href="../03-creational/03-02-builder.html">03-02</a>, the node builder), <b>Composite</b> (<a href="04-03-composite.html">04-03</a>, the parse tree), <b>Visitor</b> (<a href="../05-behavioral/05-11-visitor.html">05-11</a>, the code generators); in Choices: <b>Strategy</b> (<a href="../05-behavioral/05-09-strategy.html">05-09</a>, the cache).
+      Adapter (<a href="04-01-adapter.html">04-01</a>) and Bridge (<a href="04-02-bridge.html">04-02</a>) are compared with Façade in the structural discussion (<a href="04-08-structural-discussion.html">04-08</a>).</p></div>
+  </div>
+
+  <!-- ═══════════════════════════════ one picture -->
+  <h2 id="one-picture">One picture</h2>
+  <div id="one-picture-figure"></div>
+
+  <div class="recap">
+    <h2>Recap</h2>
+    <ul>
+      <li><b>Façade</b> = one unified, higher-level interface to the many interfaces of a subsystem, so the subsystem is easier to use.</li>
+      <li><b>Roles:</b> the Facade knows which subsystem class handles what and delegates; the subsystem classes do the work and keep no reference to the facade; clients call the facade.</li>
+      <li><b>Collaborations:</b> the facade forwards requests and may translate them (or undo half-done steps); its clients never touch the subsystem objects.</li>
+      <li><b>Use it</b> for a simple default view of a complex subsystem, to decouple clients from implementation classes, and to give each layer one entry point.</li>
+      <li><b>You get</b> fewer objects to handle, weak coupling (layers, no circular dependencies, fewer recompiles, easier porting), and a choice between ease of use and generality: the subsystem stays open.</li>
+      <li><b>Two issues:</b> an abstract facade or a facade configured with different subsystem objects · public vs private subsystem classes (today: modules and exports).</li>
+      <li><b>Sample code:</b> <code>Compiler::Compile</code> wires <code>Scanner</code>, <code>ProgramNodeBuilder</code> (Builder), <code>Parser</code>, the <code>ProgramNode</code> tree (Composite) and a <code>CodeGenerator</code> (Visitor); every new parameter weakens the simple case.</li>
+      <li><b>Not</b> Mediator (adds behavior, colleagues know it), <b>not</b> Adapter (converts an interface). Facades are often single objects.</li>
+    </ul>
+  </div>
+
+  <div class="callout">
+    <strong>🧪 Lab: <code>labs/04-05_facade/</code></strong>
+    You write <code>AccountsFacade</code> in C++20: a sign-up that checks, hashes, saves, mails and audits in the right order, plus closing an account and changing a password, all in front of four given subsystem classes that log every call.
+    Break it → fix it: when the mail server is down, the test shows a half-made account left behind until you write the facade's undo.
+    Finished Java and JavaScript versions sit next to yours. Check it with <code>node tools/check-code.mjs labs --only 04-05</code>: ⏳ until done, ✓ when right.
+    <p class="muted small lab-private">The labs and the runnable example projects are part of the private course repo and aren't included on this site. Every example's code is on the page.</p>
+  </div>
+
+  <div class="callout book">
+    <strong>The book: Façade (pages 208–217)</strong>
+    This lesson covers every section: Intent, Motivation (the compiler subsystem), Applicability, Structure, Participants, Collaborations, the three Consequences, the two Implementation issues,
+    Sample Code (<code>BytecodeStream</code>, <code>Token</code>, <code>Scanner</code>, <code>Parser</code>, <code>ProgramNodeBuilder</code>, <code>ProgramNode</code>, <code>CodeGenerator</code> and its two subclasses, <code>ExpressionNode::Traverse</code>, <code>Compiler::Compile</code>, the hard-coded target),
+    Known Uses (ObjectWorks\Smalltalk, ET++ ProgrammingEnvironment, Choices with <code>FileSystemInterface</code> and <code>Domain</code>) and Related Patterns. The book has no "Also Known As" for this pattern.
+    The glossary term "subsystem" (Appendix A) is taught here. Drift D-L8, D-K10 and D-C1 are labeled.
+    Added here, beyond the book: the checkout problem and its refactor, the front-desk analogy, the dependency count, the how-to steps, today's facades, the modules table, a compiler that really runs in three languages, the over-use list.
+    <p class="small"><b>Sources.</b> Gamma, Helm, Johnson, Vlissides, <i>Design Patterns</i> (1994), pp. 208–217 and 403 ·
+      <a href="https://www.slf4j.org/">SLF4J: Simple Logging Facade for Java</a> ·
+      <a href="https://docs.aws.amazon.com/sdk-for-java/latest/developer-guide/transfer-manager.html">AWS SDK for Java 2.x: S3 Transfer Manager</a> ·
+      <a href="https://learn.microsoft.com/en-us/azure/architecture/patterns/gateway-aggregation">Azure Architecture Center: Gateway Aggregation pattern</a> ·
+      <a href="https://openjdk.org/jeps/261">JEP 261: Module System</a> ·
+      <a href="https://en.cppreference.com/cpp/language/modules">cppreference: Modules (since C++20)</a> ·
+      <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Statements/export">MDN: export</a>.</p>
+    <p class="small">Page numbers follow the electronic edition of the book; printed editions number pages differently.</p>
+  </div>
+  <div class="next-prev">
+    <a href="04-04-decorator.html"><small>◀ Back</small>04-04 · Decorator</a>
+    <a class="next" href="04-06-flyweight.html"><small>Next ▶</small>04-06 · Flyweight</a>
+  </div>
+</main>
+
+<script src="../../assets/lab.js"></script>
+<script src="04-05-picture.js"></script>
+<script>
+  GofLab.markCurrentNav();
+  const { $ } = GofLab;
+
+  /* VISUAL PASS: the widgets, in page order (the quiz follows) */
+  /* ── ① the problem: every client wires the subsystem (3 clients × 4 services = 12 arrows) ── */
+  const SERVICES = [
+    { id: "inventory", icon: "box", label: "Inventory", sub: "reserve, release" },
+    { id: "payments", icon: "coin", label: "Payments", sub: "charge" },
+    { id: "shipping", icon: "truck", label: "Shipping", sub: "schedule" },
+    { id: "mailer", icon: "envelope", label: "Mailer", sub: "send" },
+  ];
+  const CLIENTS = [
+    { id: "web", icon: "laptop", label: "Web controller", sub: "client" },
+    { id: "mobile", icon: "phone", label: "Mobile API", sub: "client" },
+    { id: "batch", icon: "clock", label: "Retry batch", sub: "client" },
+  ];
+  const fan = (from, n, trunk, note) => SERVICES.map((s, k) => ({ from, to: s.id, n, route: "fan", trunk, tone: "fail", ...(k === 0 ? { note } : {}) }));
+  GofLab.infographic($("problem-picture"), {
+    id: "problem-picture", title: "The problem: three clients, four services, twelve arrows", sub: "every client repeats the same four calls, in the same order",
+    label: "A web controller, a mobile API and a retry batch each call Inventory, Payments, Shipping and Mailer themselves: twelve dependencies",
+    items: [
+      ...CLIENTS.map((c, k) => ({ ...c, tone: "client", x: 0, y: k + 0.5, compact: { x: 0, y: k + 0.5 } })),
+      ...SERVICES.map((s, k) => ({ ...s, tone: "concrete", x: 2.6, y: k, compact: { x: 2, y: k } })),
+    ],
+    frames: [{ id: "subsystem", label: "Subsystem", tone: "plumbing", items: SERVICES.map((s) => s.id) }],
+    arrows: [
+      ...fan("web", 1, 0.3, "<b>The web controller</b> calls <code>reserve</code>, <code>charge</code>, <code>schedule</code>, <code>send</code>: 4 arrows."),
+      ...fan("mobile", 2, 0.5, "<b>The mobile API</b> repeats the same four calls: 8 arrows."),
+      ...fan("batch", 3, 0.7, "<b>The retry batch</b> repeats them again: 3 × 4 = <b>12</b> arrows. A changed step means three edits."),
+    ],
+    badges: CLIENTS.map((c) => ({ on: c.id, mark: "warn" })),
+    steps: [
+      { title: "The web controller does four calls", text: "<code>reserve</code>, <code>charge</code>, <code>schedule</code>, <code>send</code>: it knows all four services and the order of the steps.", highlight: ["web", "subsystem", 1] },
+      { title: "The mobile API repeats them", text: "The same four calls, the same order, written a second time.", highlight: ["mobile", "subsystem", 2] },
+      { title: "The retry batch repeats them again", text: "A third copy. Now <b>12 arrows</b> run into the subsystem.", highlight: ["batch", "subsystem", 3] },
+      { title: "Payments changes", text: "New rule: a declined card must <b>release</b> the stock. Three places to edit. Forget one, and that client leaves stock reserved forever.", highlight: ["web", "mobile", "batch", "payments", "inventory"] },
+      { title: "The whole problem", text: "3 clients × 4 services = <b>12 dependencies</b>. The services are fine; the wiring around them is copied." },
+    ],
+  });
+
+  /* ── ① the solution: one facade at the subsystem's edge (3 + 4 arrows) ── */
+  GofLab.infographic($("solution-picture"), {
+    id: "solution-picture", title: "The solution: three clients, one facade, four services", sub: "the order of the steps lives in one class",
+    label: "Three clients call placeOrder on a CheckoutFacade; the facade calls Inventory, Payments, Shipping and Mailer in order; an admin tool still calls Inventory directly",
+    items: [
+      { id: "admin", icon: "gear", label: "Admin tool", sub: "needs more", tone: "client", x: 0, y: 0, compact: { x: 0, y: 0 } },
+      ...CLIENTS.map((c, k) => ({ ...c, tone: "client", x: 0, y: k + 1, compact: { x: 0, y: k + 1 } })),
+      { id: "facade", icon: "home", label: "Checkout facade", sub: "placeOrder", tone: "concrete", x: 1.3, y: 2, compact: { x: 1, y: 1.5 } },
+      ...SERVICES.map((s, k) => ({ ...s, tone: "concrete", x: 2.6, y: k, compact: { x: 2, y: k } })),
+    ],
+    frames: [{ id: "subsystem", label: "Subsystem", tone: "plumbing", items: SERVICES.map((s) => s.id) }],
+    arrows: [
+      { from: "web", to: "facade", n: 1, note: "<b>One call per client:</b> <code>placeOrder(order)</code>. 3 arrows." },
+      { from: "mobile", to: "facade", n: 1 },
+      { from: "batch", to: "facade", n: 1 },
+      { from: "facade", to: "inventory", n: 2, route: "fan", note: "<code>reserve</code>: is the item in stock? If the card is declined later, the facade calls <code>release</code> on this same arrow." },
+      { from: "facade", to: "payments", n: 3, route: "fan", note: "<code>charge</code> the card." },
+      { from: "facade", to: "shipping", n: 4, route: "fan", note: "<code>schedule</code> the parcel." },
+      { from: "facade", to: "mailer", n: 5, route: "fan", note: "<code>send</code> the confirmation. 4 arrows, written once." },
+      { from: "admin", to: "inventory", n: 6, style: "dashed", tone: "client", note: "<b>Not a wall.</b> A client that needs more than the common case still uses a subsystem class directly." },
+    ],
+    badges: [{ on: "facade", mark: "ok" }],
+    steps: [
+      { title: "Each client makes one call", text: "<code>placeOrder(order)</code>. The clients know one class and nothing about the steps.", highlight: ["web", "mobile", "batch", "facade", 1] },
+      { title: "The facade makes the four calls, in order", text: "It knows which service does which step: ② reserve, ③ charge, ④ schedule, ⑤ send.", highlight: ["facade", "subsystem", 2, 3, 4, 5] },
+      { title: "A declined card: the facade cleans up", text: "When ③ is refused, the facade itself calls <code>release</code> on Inventory. The undo rule is written once.", highlight: ["facade", "inventory", "payments", 2, 3] },
+      { title: "The subsystem stays open", text: "An admin tool that corrects stock by hand talks to Inventory directly. Nobody forces it through the facade.", highlight: ["admin", "inventory", 6] },
+      { title: "The whole solution", text: "<b>3 + 4 = 7</b> arrows instead of 12. A fourth client adds one arrow, not four." },
+    ],
+  });
+
+  /* ── ① analogy ── */
+  GofLab.infographic($("analogy-picture"), {
+    id: "analogy-picture", title: "Real-world analogy: the hotel front desk", sub: "one request at the desk; the desk knows who does what",
+    label: "A guest asks the front desk once; the desk calls housekeeping, the taxi company and the night porter; a regular guest may still phone housekeeping directly",
+    items: [
+      { id: "guest", icon: "person", label: "Guest", sub: "asks once", tone: "client", x: 0, y: 1, compact: { x: 0, y: 0 } },
+      { id: "desk", icon: "bell", label: "Front desk", sub: "knows who does what", tone: "concrete", x: 1.3, y: 1, compact: { x: 0, y: 1.5 } },
+      { id: "housekeeping", icon: "brush", label: "Housekeeping", sub: "late checkout", tone: "concrete", x: 2.6, y: 0, compact: { x: 1.5, y: 0 } },
+      { id: "taxi", icon: "truck", label: "Taxi company", sub: "a taxi at six", tone: "concrete", x: 2.6, y: 1, compact: { x: 1.5, y: 1 } },
+      { id: "porter", icon: "clock", label: "Night porter", sub: "wake-up call", tone: "concrete", x: 2.6, y: 2, compact: { x: 1.5, y: 2 } },
+    ],
+    frames: [{ id: "staff", label: "Staff", tone: "plumbing", items: ["housekeeping", "taxi", "porter"] }],
+    arrows: [
+      { from: "guest", to: "desk", n: 1, note: "<b>One request:</b> late checkout, a taxi at six, a wake-up call." },
+      { from: "desk", to: "housekeeping", n: 2, route: "fan", note: "<b>The desk passes each part on</b> to whoever handles it. The staff do their job; they do not call the desk for orders." },
+      { from: "desk", to: "taxi", n: 2, route: "fan" },
+      { from: "desk", to: "porter", n: 2, route: "fan" },
+      { from: "guest", to: "housekeeping", n: 3, style: "dashed", tone: "client", bend: "vh", compact: { bend: "hv" }, note: "<b>Still allowed:</b> a regular guest phones housekeeping herself." },
+    ],
+    steps: [
+      { title: "One request at the desk", text: "The guest does not need three phone numbers. She says what she wants, once.", highlight: ["guest", "desk", 1] },
+      { title: "The desk knows who handles each part", text: "It calls housekeeping, the taxi company and the night porter.", highlight: ["desk", "staff", 2] },
+      { title: "The staff never call the desk for orders", text: "They do their job and report the result. No arrow points back at the desk: the staff would work the same without it.", highlight: ["staff"] },
+      { title: "A regular guest may go around", text: "She knows housekeeping's number and calls it directly. The desk is a convenience, not a gate.", highlight: ["guest", "housekeeping", 3] },
+      { title: "The whole picture", text: "One request in, three jobs out, no orders coming back, and a side door that stays open." },
+    ],
+  });
+
+  /* ── ① the Motivation as a real run: examples/04-05/compiler, part 1 ── */
+  GofLab.lanes($("compile-lanes"), {
+    id: "compile-lanes", title: "One <code>compile</code> call, and what the facade does with it", sub: "source: <code>a = 2 + 3; b = a + 4; return b;</code>",
+    label: "A client calls compile on the Compiler facade; the facade creates a scanner, a node builder and a parser, runs the parse, takes the tree and walks it with a RISC code generator",
+    lanes: [
+      { id: "client", label: "client", sub: "names 2 classes", kind: "client", icon: "laptop" },
+      { id: "compiler", label: "Compiler", sub: "the facade", kind: "concrete", icon: "home", short: "facade" },
+      { id: "parser", label: "Parser", sub: "+ Scanner", kind: "object", icon: "list" },
+      { id: "builder", label: "builder", sub: "node builder", kind: "object", icon: "gear" },
+      { id: "tree", label: "tree", sub: "ProgramNodes", kind: "object", icon: "tree" },
+    ],
+    messages: [
+      { from: "client", to: "compiler", label: "compile(in, out)" },
+      { from: "compiler", to: "builder", label: "", kind: "create" },
+      { from: "compiler", to: "parser", label: "", kind: "create" },
+      { from: "compiler", to: "parser", label: "parse(…)", note: "scanner, builder" },
+      { from: "parser", to: "parser", label: "scan() × 16", kind: "self", note: "15 tokens + end" },
+      { from: "parser", to: "builder", label: "newX(…) × 10", note: "one per construct" },
+      { from: "builder", to: "tree", label: "", kind: "create" },
+      { from: "compiler", to: "builder", label: "getRootNode()" },
+      { from: "builder", to: "compiler", label: "the tree", kind: "return" },
+      { from: "compiler", to: "compiler", label: "new generator", kind: "self", note: "RISC, on output" },
+      { from: "compiler", to: "tree", label: "traverse(gen)", note: "visit × 10" },
+      { from: "compiler", to: "client", label: "done", kind: "return", note: "10 instructions" },
+    ],
+    steps: [
+      { title: "The client asks once", text: "<code>compiler.compile(input, output)</code>. The client named two classes: <code>Compiler</code> and <code>BytecodeStream</code>.", upto: 1 },
+      { title: "The facade creates the parts", text: "A <code>Scanner</code> on the input, a <code>ProgramNodeBuilder</code>, a <code>Parser</code>. The client never sees them. (The scanner shares the parser's lane in this picture.)", upto: 3, highlight: [2, 3] },
+      { title: "It starts the parse", text: "<code>parser.parse(scanner, builder)</code>: the facade hands the parser the two objects it works with.", upto: 4 },
+      { title: "The parser pulls tokens", text: "It calls <code>scan()</code> on the scanner 16 times: <code>a</code> <code>=</code> <code>2</code> <code>+</code> <code>3</code> <code>;</code> … 15 tokens and the end mark.", upto: 5 },
+      { title: "…and calls back on the builder", text: "<code>newNumber(2)</code>, <code>newNumber(3)</code>, <code>newAdd(…)</code>, <code>newAssignment(\"a\", …)</code> …: 10 calls, one per construct. The builder creates the nodes of the tree.", upto: 7, highlight: [6, 7] },
+      { title: "The facade takes the tree", text: "<code>getRootNode()</code> returns the finished parse tree.", upto: 9, highlight: [8, 9] },
+      { title: "It picks the code generator", text: "A <code>RISCCodeGenerator</code> on the output stream. The target is the facade's choice, not the client's.", upto: 10 },
+      { title: "The tree is walked", text: "<code>traverse(generator)</code> on the root: the tree hands each node to the generator (<code>visit</code>, 10 times), and 10 instructions are written: <code>li r1, 2</code> … <code>ret r7</code>.", upto: 11 },
+      { title: "Back to the client", text: "Nothing is returned; <code>output</code> now holds 10 instructions. The client named 2 classes, the facade 5: part 1 of the <a href=\"#sample-facade\">sample output</a>.", all: true },
+    ],
+  });
+
+  /* ── ① Structure (the book's figure, p. 210), in steps ── */
+  const sub = (id, letter) => ({ id, name: "Class" + letter, role: "<b>A subsystem class.</b> Does part of the real work, uses its neighbors, and holds no reference to the Facade." });
+  GofLab.classDiagram($("structure-diagram"), {
+    id: "structure", label: "Façade: a Client uses a Facade; the Facade delegates to subsystem classes that also use each other; a second client uses one subsystem class directly",
+    classes: [
+      { id: "client", name: "Client", kind: "client", role: "<b>Client.</b> Sends its requests to the Facade and names no subsystem class." },
+      { id: "power", name: "Client", kind: "client", role: "<b>Another client.</b> It needs more than the common case, so it uses a subsystem class directly. That is allowed." },
+      { id: "facade", name: "Facade", role: "<b>Facade</b> (Compiler, CheckoutFacade). Knows which subsystem class handles which part of a request, and delegates.", methods: ["simpleOperation()"] },
+      sub("s1", "A"), sub("s2", "B"), sub("s3", "C"), sub("s4", "D"), sub("s5", "E"),
+    ],
+    relations: [
+      { from: "client", to: "facade", type: "associates" },
+      { from: "facade", to: "s1", type: "associates" },
+      { from: "facade", to: "s2", type: "associates" },
+      { from: "facade", to: "s3", type: "associates" },
+      { from: "s1", to: "s2", type: "associates" },
+      { from: "s2", to: "s3", type: "associates" },
+      { from: "s1", to: "s4", type: "associates" },
+      { from: "s2", to: "s5", type: "associates" },
+      { from: "s4", to: "s5", type: "associates" },
+      { from: "s3", to: "s5", type: "associates" },
+      { from: "power", to: "s3", type: "uses" },
+    ],
+    frames: [{ id: "subsystem", label: "subsystem classes", compact: { label: "subsystem" }, classes: ["facade", "s1", "s2", "s3", "s4", "s5"], kind: "plumbing" }],
+    notes: [{ id: "noback", on: "s3", text: "no subsystem class\nrefers to the Facade" }],
+    callouts: [{ on: "facade", n: 1 }, { on: "s1", n: 2 }, { on: "s2", n: 2 }, { on: "s3", n: 2 }, { on: "s4", n: 2 }, { on: "s5", n: 2 }, { on: "client", n: 3 }, { on: "power", n: 3 }],
+    legend: { associates: "refers to, calls", uses: "may still use" },
+    layout: { rows: [["client", null, "power", null], [null, "facade", null, null], ["s1", "s2", "s3", "noback"], ["s4", "s5", null, null]], grid: true, gapX: 56 },
+    compact: { rows: [["client", "power"], ["facade", "s3"], ["s1", "s4"], ["s2", "s5"], ["noback"]], gapX: 40 },
+    steps: [
+      { title: "A subsystem", text: "A group of classes that work together. They use each other freely: inside the frame, coupling is normal.", highlight: ["s1", "s2", "s3", "s4", "s5"], relations: [4, 5, 6, 7, 8, 9] },
+      { title: "One class in front", text: "The <b>Facade</b> belongs to the subsystem and offers a few simple operations.", highlight: ["facade", "facade.simpleOperation"], relations: [] },
+      { title: "It delegates", text: "<code>simpleOperation()</code> is written as calls on the subsystem classes that do the work. The Facade knows them; that is its whole job.", highlight: ["facade", "s1", "s2", "s3"], relations: [1, 2, 3] },
+      { title: "The client sees the facade", text: "One arrow crosses the subsystem's edge. The client depends on one class.", highlight: ["client", "facade"], relations: [0] },
+      { title: "The way around stays open", text: "A client with special needs may still use a subsystem class. The dashed arrow is allowed, not forbidden.", highlight: ["power", "s3"], relations: [10] },
+      { title: "No arrow back", text: "Look for an arrow <b>into</b> the Facade from inside the subsystem: there is none. The subsystem works the same with or without it. This is the whole pattern." },
+    ],
+  });
+
+  /* ── ① Collaborations: the real run "issue 1" of examples/04-05/checkout ── */
+  GofLab.lanes($("checkout-lanes"), {
+    id: "checkout-lanes", title: "Collaborations: <code>placeOrder</code> with a card that is declined",
+    label: "The web controller calls placeOrder on the facade; the facade reserves stock, the gateway declines the card, the facade releases the stock and returns payment declined; shipping and mail are never called",
+    lanes: [
+      { id: "web", label: "controller", sub: "web, the client", kind: "client", icon: "laptop", short: "client" },
+      { id: "facade", label: "facade", sub: ": CheckoutFacade", kind: "object", icon: "home" },
+      { id: "inventory", label: "inventory", sub: ": Inventory", kind: "object", icon: "box", short: "stock" },
+      { id: "gateway", label: "gateway", sub: ": DecliningGateway", kind: "object", icon: "coin" },
+      { id: "rest", label: "ship, mail", sub: "never reached", kind: "plumbing", icon: "truck", short: "others" },
+    ],
+    messages: [
+      { from: "web", to: "facade", label: "placeOrder(o)", note: "ana, book-42, 1, $30" },
+      { from: "facade", to: "inventory", label: "reserve(…)", note: "1 × book-42" },
+      { from: "inventory", to: "facade", label: "true", kind: "return", note: "ok, 0 left" },
+      { from: "facade", to: "gateway", label: "charge(ana, 30)" },
+      { from: "gateway", to: "facade", label: "declined", kind: "return", tone: "warn", note: "no receipt" },
+      { from: "facade", to: "inventory", label: "release(…)", note: "1 left again" },
+      { from: "facade", to: "web", label: "result", kind: "return", note: "declined" },
+    ],
+    steps: [
+      { title: "One call from the client", text: "<code>placeOrder</code> for ana: 1 × book-42, $30. The controller knows nothing about the steps behind it.", upto: 1 },
+      { title: "Reserve the stock", text: "The facade forwards to <code>Inventory</code>. Answer: ok, 0 left.", upto: 3, highlight: [2, 3] },
+      { title: "Charge the card: declined", text: "This gateway refuses the charge and returns no receipt. That is an answer, not a bug.", upto: 5, highlight: [4, 5] },
+      { title: "The facade's own work", text: "Stock is reserved for an order that will not happen. The facade calls <code>release</code>: 1 left again. No client had to remember this.", upto: 6 },
+      { title: "One result for the client", text: "<code>\"payment declined\"</code>. Shipping and the mailer were never called.", upto: 7 },
+      { title: "The whole exchange", text: "Forward (② ④), and translate where needed (⑥). These are lines 12–16 of the output below.", all: true },
+    ],
+  });
+
+  /* ── ② Known use: the Choices virtual-memory framework (our drawing of the book's figure, p. 216) ── */
+  GofLab.classDiagram($("domain-diagram"), {
+    id: "domain", label: "Choices: the Domain facade in front of MemoryObject, MemoryObjectCache with two caching policies, and AddressTranslation",
+    classes: [
+      { id: "domain", name: "Domain", role: "<b>The facade:</b> one address space. Its three operations are all most callers need.", methods: ["addMemory(object, address)", "removeMemory(object)", "repairFault(address)"] },
+      { id: "mobj", name: "MemoryObject", role: "<b>A data store</b> mapped into the address space: a file, or backing store." },
+      { id: "cache", name: "MemoryObjectCache", abstract: true, role: "Keeps a memory object's data in physical memory. It is a <b>Strategy</b> (05-09): each subclass is one caching policy.", methods: [{ sig: "repairFault()", abstract: true }] },
+      { id: "polA", name: "PolicyA", role: "One caching policy. <i>The name is ours, for illustration: the book's figure does not name the subclasses we draw here.</i>" },
+      { id: "polB", name: "PolicyB", role: "Another caching policy. <i>Illustrative name.</i>" },
+      { id: "addr", name: "AddressTranslation", role: "Wraps the machine's address-translation hardware (the MMU)." },
+    ],
+    relations: [
+      { from: "domain", to: "mobj", type: "aggregates", many: true },
+      { from: "domain", to: "addr", type: "associates" },
+      { from: "mobj", to: "cache", type: "associates", label: "cache" },
+      { from: "polA", to: "cache", type: "inherits" },
+      { from: "polB", to: "cache", type: "inherits" },
+    ],
+    frames: [{ id: "vm", label: "virtual memory framework", classes: ["domain", "mobj", "cache", "polA", "polB", "addr"], kind: "plumbing", compact: { label: "virtual memory" } }],
+    layout: { rows: [["domain", "addr", null], ["mobj", "cache", null], [null, "polA", "polB"]], grid: true, gapX: 50 },
+    compact: [["addr"], ["domain"], ["mobj"], ["cache"], ["polA", "polB"]],
+    steps: [
+      { title: "A page fault arrives", text: "The interrupt handler calls one operation on the facade: <code>Domain.repairFault(address)</code>.", highlight: ["domain", "domain.repairFault"], relations: [] },
+      { title: "The domain finds the memory object", text: "It looks up which of its <code>MemoryObject</code>s is mapped at the faulting address.", highlight: ["domain", "mobj"], relations: [0] },
+      { title: "…and hands the repair to its cache", text: "<code>repairFault()</code> on that object's <code>MemoryObjectCache</code>. Which policy runs depends on the subclass.", highlight: ["mobj", "cache", "cache.repairFault", "polA", "polB"], relations: [2, 3, 4] },
+      { title: "Customize by swapping parts", text: "The facade stays the same; a Domain is customized by changing its components (another cache policy, other translation hardware)." },
+    ],
+  });
+
+  /* ── ④ the sample code's classes (examples/04-05/compiler) ── */
+  GofLab.classDiagram($("compiler-diagram"), {
+    id: "compiler", label: "The compiler subsystem: Compiler in front of Scanner, Parser, ProgramNodeBuilder, the ProgramNode tree, CodeGenerator with two targets, and BytecodeStream",
+    classes: [
+      { id: "compiler", name: "Compiler", role: "<b>The Facade.</b> <code>compile</code> creates the scanner, builder and parser, runs the parse, then walks the tree with a RISC generator.", methods: ["compile(input, output)"] },
+      { id: "scanner", name: "Scanner", role: "Turns a stream of characters into tokens, one per <code>scan()</code>. A <code>Token</code> is plain data: a kind and its text.", methods: ["scan(): Token"] },
+      { id: "parser", name: "Parser", role: "Reads tokens from a <code>Scanner</code> and calls back on a <code>ProgramNodeBuilder</code>. It never creates a node itself.", methods: ["parse(scanner, builder)"] },
+      { id: "builder", name: "ProgramNodeBuilder", kind: "creation", role: "<b>A Builder</b> (03-02): builds the parse tree step by step as the parser calls it.",
+        methods: ["newNumber()", "newVariable()", "newAdd()", "newAssignment()", "newReturnStatement()", "getRootNode()"] },
+      { id: "node", name: "ProgramNode", abstract: true, role: "<b>A Composite</b> (04-03): the parse tree. Six subclasses, not drawn: <code>NumberNode</code>, <code>VariableNode</code>, <code>AddNode</code> (expressions), <code>AssignmentNode</code>, <code>ReturnNode</code>, <code>BlockNode</code> (statements).",
+        methods: ["add(child)", "traverse(generator)"] },
+      { id: "generator", name: "CodeGenerator", abstract: true, role: "<b>A Visitor</b> (05-11): <code>traverse</code> hands it every node; it writes bytecodes. One <code>visit</code> operation per kind of node.", methods: [{ sig: "visit…(node)", abstract: true }] },
+      { id: "risc", name: "RISCCodeGenerator", role: "Code for a register machine: <code>li r1, 2</code>. The target the facade picks." },
+      { id: "stack", name: "StackMachineCodeGenerator", role: "Code for a stack machine: <code>push 2</code>. Client 2 picks it, past the facade." },
+      { id: "stream", name: "BytecodeStream", role: "Collects the generated instructions. The client creates it and reads the result from it.", methods: ["write(bytecode)"] },
+    ],
+    relations: [
+      { from: "compiler", to: "scanner", type: "uses" },
+      { from: "compiler", to: "parser", type: "uses" },
+      { from: "compiler", to: "builder", type: "uses" },
+      { from: "parser", to: "scanner", type: "associates", label: "tokens" },
+      { from: "parser", to: "builder", type: "associates", label: "calls back" },
+      { from: "builder", to: "node", type: "creates" },
+      { from: "node", to: "node", type: "composes", many: true },
+      { from: "node", to: "generator", type: "uses", label: "visit" },
+      { from: "risc", to: "generator", type: "inherits" },
+      { from: "stack", to: "generator", type: "inherits" },
+      { from: "generator", to: "stream", type: "associates", label: "writes" },
+      { from: "compiler", to: "risc", type: "creates" },
+    ],
+    frames: [{ id: "subsystem", label: "compiler subsystem", classes: ["compiler", "scanner", "parser", "builder", "node", "generator", "risc", "stack", "stream"], kind: "plumbing", compact: { label: "compiler" } }],
+    callouts: [{ on: "compiler", n: 1 }, { on: "scanner", n: 2 }, { on: "parser", n: 2 }, { on: "builder", n: 3 }, { on: "node", n: 4 }, { on: "generator", n: 5 }],
+    legend: { uses: "delegates to, calls", creates: "creates", composes: "owns (children)" },
+    layout: { rows: [[null, "compiler", null], ["scanner", "parser", "builder"], ["stream", "generator", "node"], ["risc", "stack", null]], grid: true, gapX: 56 },
+    compact: [["compiler"], ["scanner", "parser"], ["builder"], ["node", "stream"], ["generator"], ["risc"], ["stack"]],
+    steps: [
+      { title: "① The facade", text: "<code>Compiler</code> offers one operation. It delegates to the scanner, the parser and the builder, and creates the code generator.", highlight: ["compiler", "scanner", "parser", "builder", "risc"], relations: [0, 1, 2, 11] },
+      { title: "② Scanning and parsing", text: "The <code>Parser</code> pulls tokens from the <code>Scanner</code>. Both stay public: a syntax highlighter can use them without compiling anything.", highlight: ["scanner", "parser"], relations: [3] },
+      { title: "③ A Builder inside", text: "The parser does not create nodes. It calls <code>newNumber</code>, <code>newAdd</code>, … on the <code>ProgramNodeBuilder</code>, which creates them.", highlight: ["parser", "builder", "node"], relations: [4, 5] },
+      { title: "④ A Composite inside", text: "A <code>ProgramNode</code> owns its child nodes. <code>traverse</code> walks the children, then visits the node itself.", highlight: ["node", "node.traverse", "node.add"], relations: [6] },
+      { title: "⑤ A Visitor inside", text: "Each node hands itself to the <code>CodeGenerator</code>. Its two subclasses write code for two machines into a <code>BytecodeStream</code>.", highlight: ["node", "generator", "risc", "stack", "stream"], relations: [7, 8, 9, 10] },
+      { title: "The whole subsystem", text: "Three patterns work together inside. A client of <code>Compiler</code> needs to know none of them." },
+    ],
+  });
+
+  /* ── ④ refactor: copied wiring → a facade (the code is examples/04-05/checkout/cpp/main.cpp) ── */
+  GofLab.refactor($("facade-refactor"), {
+    id: "facade-refactor", lang: "cpp",
+    before: { title: "Every client owns the steps", code: `
+      void checkoutByHand(Inventory& inventory, PaymentGateway& payments, Shipping& shipping, Mailer& mailer, const Order& order) {
+          if (!inventory.reserve(order.sku, order.quantity)) return;
+          const auto receipt = payments.charge(order.customer, order.amount);
+          if (!receipt) {
+              inventory.release(order.sku, order.quantity);
+              return;
+          }
+          const std::string tracking = shipping.schedule(order.customer, order.sku);
+          mailer.send(order.customer, "order confirmed, tracking " + tracking);
+      }
+      // …
+          std::cout << "before: the web controller calls 4 subsystem classes itself\\n";
+          checkoutByHand(inventory, cards, shipping, mailer, order);` },
+    after: { title: "One class owns them", code: `
+      class CheckoutFacade {
+      public:
+          // Issue 1: the facade is configured with subsystem objects, so another gateway is one argument away.
+          CheckoutFacade(Inventory& inventory, PaymentGateway& payments, Shipping& shipping, Mailer& mailer)
+              : inventory_(inventory), payments_(payments), shipping_(shipping), mailer_(mailer) {}
+
+          std::string placeOrder(const Order& order) {
+              if (!inventory_.reserve(order.sku, order.quantity)) return "out of stock";
+              const auto receipt = payments_.charge(order.customer, order.amount);
+              if (!receipt) {
+                  inventory_.release(order.sku, order.quantity);   // the facade's own work: undo the reservation
+                  return "payment declined";
+              }
+              const std::string tracking = shipping_.schedule(order.customer, order.sku);
+              mailer_.send(order.customer, "order confirmed, tracking " + tracking);
+              return "confirmed, tracking " + tracking;
+          }
+
+      private:
+          Inventory& inventory_;
+          PaymentGateway& payments_;
+          Shipping& shipping_;
+          Mailer& mailer_;
+      };
+      // …
+          std::cout << "after: the web controller calls 1 facade\\n";
+          CheckoutFacade checkout(inventory, cards, shipping, mailer);
+          report(checkout.placeOrder(order));` },
+    moved: [
+      { from: [2, 9], to: [8, 16], label: "The steps move into <code>placeOrder</code>", text: "The same four calls in the same order, with the undo. Before, every client carried a copy of these lines. Now each step also reports a result.", kind: "creation" },
+      { from: 1, to: [3, 5], label: "The subsystem objects come in once", text: "They were parameters of every checkout function. Now the constructor takes them (<a href=\"#impl-1\">issue 1</a>): another gateway is one argument away.", kind: "message" },
+      { from: null, to: [20, 23], label: "The facade keeps them", text: "Four references. The arrows that pointed from every client into the subsystem now start here.", kind: "state" },
+      { from: 13, to: [27, 28], label: "Each client keeps one call", text: "<code>checkout.placeOrder(order)</code>: the client names one class and gets one result back.", kind: "client" },
+    ],
+    note: "3 clients × 4 services = 12 dependencies became 3 + 4 = 7. The service lines of the output are the same before and after: the refactor moved the wiring, not the behavior.",
+  });
+
+  /* ── ④ Related patterns: four objects that stand between a client and other objects ── */
+  const mini = (items, arrows) => ({ compact: "same", items, arrows });
+  GofLab.compare($("related-compare"), {
+    id: "related-compare", title: "Façade · Mediator · Adapter · Abstract Factory", cols: 2,
+    cards: [
+      { title: "Façade", sub: "this lesson: a simpler way in", tone: "concrete", icon: "home", picked: "This lesson",
+        mini: mini([{ id: "c", label: "Client", tone: "client", x: 0, y: 0.5 }, { id: "f", label: "Facade", tone: "concrete", x: 1, y: 0.5 }, { id: "a", label: "part", tone: "plumbing", x: 2, y: 0 }, { id: "b", label: "part", tone: "plumbing", x: 2, y: 1 }],
+          [{ from: "c", to: "f" }, { from: "f", to: "a" }, { from: "f", to: "b" }]),
+        rows: [
+          { label: "Purpose", items: ["A simpler interface to many classes"] },
+          { label: "Who knows whom", items: ["The facade knows the subsystem", "The subsystem does <b>not</b> know the facade"] },
+          { label: "Behind it", items: ["Many objects"] },
+          { label: "New behavior", items: ["None: it orders and forwards what is there"] },
+          { label: "Use when", items: ["Most clients need the common case"] },
+          { label: "Watch out", items: ["It grows into a god class when rules move in"] },
+        ], link: { href: "#structure", label: "Structure" } },
+      { title: "Mediator", sub: "05-05: a hub between peers", tone: "message", icon: "chat",
+        mini: mini([{ id: "a", label: "Colleague", tone: "concrete", x: 0, y: 0 }, { id: "m", label: "Mediator", tone: "message", x: 1, y: 0.5 }, { id: "b", label: "Colleague", tone: "concrete", x: 2, y: 0 }, { id: "c", label: "Colleague", tone: "concrete", x: 1, y: 1.6 }],
+          [{ from: "a", to: "m" }, { from: "m", to: "b" }, { from: "c", to: "m" }]),
+        rows: [
+          { label: "Purpose", items: ["Centralize how peers talk to each other"] },
+          { label: "Who knows whom", items: ["The mediator knows the colleagues", "The colleagues <b>know the mediator</b> and talk to it"] },
+          { label: "Behind it", items: ["Many objects"] },
+          { label: "New behavior", items: ["Often: coordination that belongs to no colleague"] },
+          { label: "Use when", items: ["Many objects talk to many"] },
+          { label: "Watch out", items: ["The mediator becomes the complex part"] },
+        ], link: { href: "../05-behavioral/05-05-mediator.html", label: "05-05 Mediator" } },
+      { title: "Adapter", sub: "04-01: a converter", tone: "abstract", icon: "plug",
+        mini: mini([{ id: "c", label: "Client", tone: "client", x: 0, y: 0 }, { id: "a", label: "Adapter", tone: "abstract", x: 1, y: 0 }, { id: "e", label: "Adaptee", tone: "plumbing", x: 2, y: 0 }],
+          [{ from: "c", to: "a" }, { from: "a", to: "e" }]),
+        rows: [
+          { label: "Purpose", items: ["Make an existing interface fit the one a client expects"] },
+          { label: "Who knows whom", items: ["The adapter knows the adaptee", "The adaptee does <b>not</b> know the adapter"] },
+          { label: "Behind it", items: ["Usually one object"] },
+          { label: "New behavior", items: ["None: it converts calls"] },
+          { label: "Use when", items: ["One class has the wrong interface"] },
+          { label: "Watch out", items: ["It converts; it does not simplify"] },
+        ], link: { href: "04-01-adapter.html", label: "04-01 Adapter" } },
+      { title: "Abstract Factory", sub: "03-01: creation behind an interface", tone: "creation", icon: "factory",
+        mini: mini([{ id: "c", label: "Client", tone: "client", x: 0, y: 0 }, { id: "f", label: "Factory", tone: "creation", x: 1, y: 0 }, { id: "p", label: "Product", tone: "concrete", x: 2, y: 0 }],
+          [{ from: "c", to: "f" }, { from: "f", to: "p", tone: "creation" }]),
+        rows: [
+          { label: "Purpose", items: ["Create a family of subsystem objects without naming their classes"] },
+          { label: "Who knows whom", items: ["The factory knows the product classes", "The products do <b>not</b> know the factory"] },
+          { label: "Behind it", items: ["A family of product classes"] },
+          { label: "New behavior", items: ["None: only creation"] },
+          { label: "Use when", items: ["With a facade, or instead of one, to hide platform classes"] },
+          { label: "Watch out", items: ["It creates; using the products is still the client's job"] },
+        ], link: { href: "../03-creational/03-01-abstract-factory.html", label: "03-01 Abstract Factory" } },
+    ],
+  });
+
+  /* ── one picture ── */
+  GofLab.onePicture($("one-picture-figure"), "04-05");
+
+  /* ── ③ the quiz ── */
+  /* In the data the right option is written first. PLACES[k] = where question k shows it (0 = A, 1 = B, 2 = C). */
+  const PLACES = [1, 0, 2, 1, 2, 0, 2, 1, 0, 1];
+  const placed = (questions) => { let k = 0; return questions.map((q) => { if (!q.options) return q; const [right, ...rest] = q.options; const at = PLACES[k++ % PLACES.length]; rest.splice(at, 0, right); return { ...q, options: rest }; }); };
+  GofLab.quiz($("facade-quiz"), placed([
+    { tag: "what", prompt: "What does a facade add to a subsystem?", options: [
+      { text: "A simpler, higher-level interface for the common case.", correct: true, explain: "It makes the subsystem easier to use. The work is still done by the subsystem classes." },
+      { text: "New features the subsystem classes cannot do.", explain: "That would make it more than a facade. Adding behavior that belongs to no single class is closer to Mediator." },
+      { text: "A different interface that an old client expects.", explain: "Converting one interface into another is Adapter. A facade defines a new, simpler one." }] },
+    { tag: "what", prompt: "Which statement about the subsystem classes is true?", options: [
+      { text: "They keep no reference to the facade.", correct: true, explain: "The dependency points one way: facade → subsystem. That keeps the subsystem usable without the facade and avoids cycles." },
+      { text: "They must all be private.", explain: "Many stay public: the book's Scanner and Parser are. Clients that need more go around the facade." },
+      { text: "They call the facade when their work is done.", explain: "Then they would know it. Return a result and let the facade decide what happens next." }] },
+    { tag: "why", prompt: "Why does the book keep Scanner and Parser public although Compiler exists?", options: [
+      { text: "Some clients need more than the common case; the facade should not take that away.", correct: true, explain: "Third consequence: you choose between ease of use and generality, per client." },
+      { text: "C++ cannot make classes private.", explain: "C++ had no module-level privacy then, true, but the book keeps them public on purpose." },
+      { text: "Because the facade needs them to be public to call them.", explain: "A facade inside the subsystem could reach private classes too. Public is a choice for clients." }] },
+    { tag: "why", prompt: "How can a facade reduce compile times in C++?", options: [
+      { text: "Clients include only the facade's header, so a change inside the subsystem recompiles fewer files.", correct: true, explain: "The book's compilation-dependency argument. A pimpl in the facade cuts even more (drift D-C8)." },
+      { text: "Facades are inlined by the compiler.", explain: "Inlining is unrelated to which headers a client depends on." },
+      { text: "It cannot: compile time is the same with or without it.", explain: "Fewer included headers means fewer files rebuilt after a change." }] },
+    { tag: "where", prompt: "Which of these is a facade you may already use?", options: [
+      { text: "SLF4J: one logging API in front of whichever logging framework is deployed.", correct: true, explain: "Its full name is Simple Logging Facade for Java." },
+      { text: "<code>java.util.ArrayList</code>.", explain: "A single class with its own implementation; nothing behind it to simplify." },
+      { text: "A database row object.", explain: "Data, not a front door to a group of classes." }] },
+    { tag: "where", prompt: "In the sample code, which pattern does <code>Parser</code> + <code>ProgramNodeBuilder</code> show?", options: [
+      { text: "Builder: the parser calls back on the builder to create the tree step by step.", correct: true, explain: "The book names it on p. 212. The facade hides this from most clients." },
+      { text: "Façade: the builder is a second facade.", explain: "The builder is a subsystem class with a construction job, not a simplified entry point." },
+      { text: "Proxy: the builder stands in for the tree.", explain: "It creates the tree; it does not stand in for it." }] },
+    { tag: "how", prompt: "<code>checkout.placeOrder</code> reserved stock, then the card was declined. What should the facade do?", options: [
+      { text: "Release the reservation itself, then report the failure.", correct: true, explain: "This is the facade's own work: keeping its multi-step operation consistent (line 15 of the output)." },
+      { text: "Ask Inventory to call back the facade later.", explain: "The subsystem must not know the facade." },
+      { text: "Nothing: the client should notice and release the stock.", explain: "Then every client must know the undo rule again, which the facade was meant to remove." }] },
+    { tag: "how", prompt: "You need a facade that works with two different payment back ends. Which option keeps clients unaware of which one runs?", options: [
+      { text: "Configure the facade with a PaymentGateway object (or make the facade abstract with one subclass per back end).", correct: true, explain: "Implementation issue 1: abstract coupling between clients and the subsystem implementation." },
+      { text: "Give placeOrder a parameter <code>backend: \"stripe\" | \"paypal\"</code>.", explain: "Now every client names the back end: the coupling is back." },
+      { text: "Copy the facade into two classes with different names.", explain: "Clients must pick a class name, which again exposes the back end." }] },
+    { tag: "notfor", prompt: "When is a facade the wrong tool?", options: [
+      { text: "When objects need to coordinate with each other in both directions.", correct: true, explain: "That calls for Mediator: the colleagues know it and talk through it." },
+      { text: "When a subsystem has many classes and most clients need one common task.", explain: "That is exactly the case for a facade." },
+      { text: "When you want to layer subsystems.", explain: "A facade per layer is one of the book's three uses." }] },
+    { tag: "notfor", prompt: "Your <code>OrderFacade</code> has grown 40 methods, with pricing rules and discount logic inside. What went wrong?", options: [
+      { text: "It became a god class: business rules belong in the subsystem; a facade orders the steps and stays thin.", correct: true, explain: "A facade adds no new functionality. Move the rules to the classes that own them." },
+      { text: "Nothing: facades should hold all the logic so clients stay simple.", explain: "Then the subsystem is empty and the facade is the system." },
+      { text: "It needs to be split into a facade per method.", explain: "One-method wrappers add layers and gain nothing." }] },
+    { tag: "scenario", prompt: "Your team's reporting module has 9 classes (query builder, cache, exporter for CSV and PDF, mailer…). Three services each wire 5 of them to send a weekly report. Sketch the change.",
+      hint: "Count the dependencies before and after; decide what stays public.",
+      reveal: "<p>Add a <code>ReportingFacade</code> with one operation such as <code>sendWeeklyReport(team, format)</code> that wires the 5 classes in the right order. Each service now depends on 1 class instead of 5 (15 dependencies → 3 + 5 = 8). Keep the query builder and exporters public for the one service that builds custom reports. Inject the subsystem objects through the constructor so tests can pass a fake mailer (issue 1). Make sure no reporting class imports the facade.</p>" },
+    { tag: "scenario", prompt: "A colleague wants the compiler facade to accept a scanner, a builder, a code generator, an optimizer level and a target, \"to be flexible\". What do you answer?",
+      hint: "The book's own warning in the sample code.",
+      reveal: "<p>Every parameter makes the common case harder, which is the opposite of the facade's purpose. Keep <code>compile(input, output)</code> with a sensible default, maybe add one overload for the target if many clients need it, and let rare needs use the subsystem classes directly (client 2 in the sample). If many clients need many variations, the subsystem may need a <b>Builder</b> for configurations, not a fatter facade.</p>" },
+  ]));
+</script>
+</body>
+</html>
